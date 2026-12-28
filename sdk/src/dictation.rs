@@ -31,6 +31,9 @@ pub enum DictationEvent {
     /// Text that will not change, which follows what was settled before it and takes
     /// the place of the partial text. It carries its own spacing.
     Settled(String),
+    /// How loud it is, from 0 for silence to 100, in even steps for the ear. Only a source
+    /// that was asked for it says so.
+    Level(u8),
     /// Something the person should know. The recording goes on.
     Warning(Warning),
     /// Why the recording cannot go on. What was settled stays.

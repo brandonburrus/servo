@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "schema")]
 use super::connection::Piece;
-use super::connection::{Call, Running, Tell};
+use super::connection::{Call, DetailText, FoundRows, OnLost, Running, Tell};
 use crate::admin::ConfigChange;
-use crate::library::UsageReport;
-use crate::manager::WorktreeChoice;
+use crate::changes::FileDiff;
+use crate::library::{Deleted, Deletion, UsageReport};
+use crate::manager::{ForkChanges, WorktreeChoice};
 use crate::offers::ModelOffers;
 use crate::protocol::{EmptyResult, PermissionMode, ReasoningEffort, SessionId, SessionMeta};
 use crate::providers::{
@@ -25,17 +26,31 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod inspecting;
+mod library;
 mod settings;
+mod voice;
 mod workspaces;
 
 pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
 };
+pub use inspecting::{CloseRecords, FindRecords, OpenRecords, ReadRecords, RecordsOpened};
+pub use library::{
+    ArchiveSession, CardChanges, CardFrom, CardText, DeleteSession, ExportSession, ForkAnswer,
+    ForkSession, ForkTaken, FoundRow, FoundSessions, KeepSession, NewFork, PinSession, ReadCard,
+    ReadDeletion, ReadForkChanges, ReadForkFile, RenameSession, SearchSessions, SeeSession,
+    SessionCard, SessionExported, SessionRenamed, TakeFork, UntakeFork,
+};
 pub use settings::{
     AddPrompt, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts, ListSettings,
     Prompts, ReadChangelog, ReadStorage, ReadUsage, ReleaseNote, ReleaseNotes, RunDoctor,
     SetSetting, Settings, UnsetSetting,
+};
+pub use voice::{
+    CancelVoice, InstallVoice, ReadVoice, RemoveVoice, StartVoice, StopVoice, VoiceEnded,
+    VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
 pub use workspaces::{
     ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry, FileList, FilesChanged,
@@ -117,8 +132,24 @@ methods! {
         WatchSessions => "sessions.watch" -> RunningSessions,
         ReadSession => "sessions.read" -> BlockPage,
         OpenSession => "sessions.open" -> Opening,
+        PresentSession => "sessions.present" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
+        SearchSessions => "sessions.search" -> FoundSessions,
+        RenameSession => "sessions.rename" -> SessionRenamed,
+        SeeSession => "sessions.seen" -> EmptyResult,
+        KeepSession => "sessions.keep" -> EmptyResult,
+        ArchiveSession => "sessions.archive" -> EmptyResult,
+        PinSession => "sessions.pin" -> EmptyResult,
+        ReadCard => "sessions.card" -> SessionCard,
+        ReadDeletion => "sessions.deletion" -> Deletion,
+        DeleteSession => "sessions.delete" -> Deleted,
+        ExportSession => "sessions.export" -> SessionExported,
+        ForkSession => "sessions.fork" -> ForkAnswer,
+        ReadForkChanges => "sessions.fork_changes" -> ForkChanges,
+        ReadForkFile => "sessions.fork_file" -> FileDiff,
+        TakeFork => "sessions.take" -> ForkTaken,
+        UntakeFork => "sessions.untake" -> ForkTaken,
         ListProviders => "providers.list" -> ProviderList,
         ListChoices => "providers.presets" -> ProviderChoices,
         CheckProvider => "providers.check" -> ProviderChecked,
@@ -146,6 +177,16 @@ methods! {
         TrimRequest => "storage.trim" -> TrimReport,
         RunDoctor => "doctor" -> DoctorReport,
         ReadChangelog => "changelog" -> Changelog,
+        OpenRecords => "inspect.open" -> RecordsOpened,
+        ReadRecords => "inspect.read" -> DetailText,
+        FindRecords => "inspect.find" -> FoundRows,
+        CloseRecords => "inspect.close" -> EmptyResult,
+        ReadVoice => "voice.status" -> VoiceState,
+        InstallVoice => "voice.install" -> EmptyResult,
+        RemoveVoice => "voice.remove" -> EmptyResult,
+        StartVoice => "voice.start" -> EmptyResult,
+        StopVoice => "voice.stop" -> EmptyResult,
+        CancelVoice => "voice.cancel" -> EmptyResult,
         ListAgents => "agents.list" -> DefinedAgents,
         ReadAgent => "agents.read" -> AgentText,
         WriteAgent => "agents.write" -> AgentWritten,
@@ -160,6 +201,11 @@ methods! {
         SessionEnded => "sessions.ended",
         WorkspacesChanged => "workspaces.changed",
         FilesChanged => "files.changed",
+        VoiceProgress => "voice.progress",
+        VoiceText => "voice.text",
+        VoiceLevel => "voice.level",
+        VoiceWarned => "voice.warning",
+        VoiceEnded => "voice.ended",
     }
 }
 
@@ -192,6 +238,9 @@ pub struct Hello {
     /// The [`PROTOCOL`] the app speaks.
     pub protocol: u32,
     pub client: App,
+    /// Whether the person who uses it is at this machine, so that its microphone is theirs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_voice: bool,
 }
 
 impl Hello {
@@ -201,10 +250,14 @@ impl Hello {
         Self {
             protocol: PROTOCOL,
             client,
+            local_voice: false,
         }
     }
 
-    with_fields!(with_protocol => protocol: u32);
+    with_fields!(
+        with_protocol => protocol: u32,
+        with_local_voice => local_voice: bool,
+    );
 }
 
 /// Which app it is.
@@ -329,6 +382,15 @@ pub struct SessionRow {
     pub running: Option<Now>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// Whether the owner keeps its files from every cleanup.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
+    /// Whether lists show it first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// What its work came to while nobody looked, until the owner has seen it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<LastEvent>,
 }
 
 impl SessionRow {
@@ -340,6 +402,9 @@ impl SessionRow {
             branch: None,
             running: None,
             archived: false,
+            kept: false,
+            pinned: false,
+            ended: None,
         }
     }
 
@@ -348,6 +413,9 @@ impl SessionRow {
         with_branch => branch: Option<String>,
         with_running => running: Option<Now>,
         with_archived => archived: bool,
+        with_kept => kept: bool,
+        with_pinned => pinned: bool,
+        with_ended => ended: Option<LastEvent>,
     );
 }
 
@@ -366,6 +434,8 @@ pub struct Now {
     pub agents: u32,
     /// How many surfaces show it.
     pub surfaces: u32,
+    /// Whether any of them has it in view.
+    pub attended: bool,
     /// The last thing its owner should hear of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<LastEvent>,
@@ -380,6 +450,7 @@ impl Now {
             line: None,
             agents: 0,
             surfaces: 0,
+            attended: false,
             event: None,
         }
     }
@@ -388,6 +459,7 @@ impl Now {
         with_line => line: Option<String>,
         with_agents => agents: u32,
         with_surfaces => surfaces: u32,
+        with_attended => attended: bool,
         with_event => event: Option<LastEvent>,
     );
 }
@@ -518,6 +590,10 @@ pub struct OpenSession {
     /// How much it counts that this app has it open.
     #[serde(default, rename = "as")]
     pub shown: Shown,
+    /// What it means when this app is gone without a word, if not what
+    /// `session.on_disconnect` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_lost: Option<OnLost>,
     /// The replies to what the last answer said it [needs](Need).
     #[serde(default)]
     pub answers: Answers,
@@ -529,12 +605,14 @@ impl OpenSession {
         Self {
             which,
             shown: Shown::default(),
+            on_lost: None,
             answers: Answers::default(),
         }
     }
 
     with_fields!(
         with_shown => shown: Shown,
+        with_on_lost => on_lost: Option<OnLost>,
         with_answers => answers: Answers,
     );
 }
@@ -598,6 +676,30 @@ pub enum Shown {
     Surface,
     /// Nobody is said to be there, as for an answer from a notification.
     Preview,
+}
+
+/// Say how much it counts from here on that this app has a session open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PresentSession {
+    pub handle: String,
+    /// A change to [`Shown::Preview`] is leaving, as closing the session is.
+    #[serde(rename = "as")]
+    pub shown: Shown,
+    /// Whether the owner has the session in view, for a [`Shown::Surface`].
+    pub in_view: bool,
+}
+
+impl PresentSession {
+    #[must_use]
+    pub fn new(handle: impl Into<String>, shown: Shown, in_view: bool) -> Self {
+        Self {
+            handle: handle.into(),
+            shown,
+            in_view,
+        }
+    }
 }
 
 /// Replies to what opening a session needed.

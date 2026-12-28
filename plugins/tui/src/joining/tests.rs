@@ -365,6 +365,7 @@ async fn what_waits_for_an_answer_is_asked() {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
             look: servo_agent_sdk::QuestionLook::default(),
             page: None,
         });

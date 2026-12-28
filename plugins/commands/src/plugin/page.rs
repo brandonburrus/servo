@@ -1,11 +1,13 @@
 //! The page of the plugins this build has: what the rows are, what is behind each, and what
 //! turning one on or off asks and says.
 
+use servo_agent_sdk::packages::PackageListing;
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, PageAction,
-    PageKey, PagePart, PluginContributionsListing, PluginListing, Role, Sheet,
+    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
+    PageAction, PageKey, PagePart, PluginContributionsListing, PluginListing, Role, Sheet,
 };
 
+use super::packages;
 use crate::text::{listed, padded, plain};
 
 /// What [`PageAct::action`](servo_agent_sdk::PageAct::action) calls what can be done.
@@ -13,10 +15,12 @@ pub(crate) const TURN: &str = "turn";
 pub(crate) const SETTINGS: &str = "settings";
 
 /// The columns a name has before what it does.
-const WIDE: usize = 15;
+pub(super) const WIDE: usize = 18;
 
 #[derive(Clone)]
 pub(crate) struct Plugins {
+    /// The owner's Agent Plugins, or `None` where there can be none.
+    packages: Option<Vec<PackageListing>>,
     /// The ones that are on, then the ones that are off.
     plugins: Vec<PluginListing>,
     /// The keys of every setting, to say which ones each plugin reads.
@@ -26,7 +30,37 @@ pub(crate) struct Plugins {
 impl Plugins {
     pub(crate) fn new(mut plugins: Vec<PluginListing>, keys: Vec<String>) -> Self {
         plugins.sort_by(|one, other| (!one.enabled, &one.id).cmp(&(!other.enabled, &other.id)));
-        Self { plugins, keys }
+        Self {
+            packages: None,
+            plugins,
+            keys,
+        }
+    }
+
+    pub(crate) fn with_packages(mut self, packages: Option<Vec<PackageListing>>) -> Self {
+        self.packages = packages;
+        self
+    }
+
+    /// The Agent Plugin of the row called `id`.
+    pub(crate) fn package(&self, id: &str) -> Option<&PackageListing> {
+        let name = id.strip_prefix(packages::ROW)?;
+        self.packages()
+            .iter()
+            .find(|package| package.about.name == name)
+    }
+
+    pub(super) fn packages(&self) -> &[PackageListing] {
+        self.packages.as_deref().unwrap_or_default()
+    }
+
+    /// The rows before those of the plugins: the Agent Plugins under a heading, when there
+    /// are any, and the heading of the plugins.
+    fn before(&self) -> usize {
+        match self.packages().len() {
+            0 => 1,
+            count => count + 2,
+        }
     }
 
     /// The same list, where a plugin that `before` had on and that is off now still says
@@ -48,13 +82,23 @@ impl Plugins {
 
     /// The plugin of a row, unless it is the heading over them.
     fn plugin(&self, row: usize) -> Option<&PluginListing> {
-        self.plugins.get(row.checked_sub(1)?)
+        self.plugins.get(row.checked_sub(self.before())?)
     }
 
     pub(crate) fn browser(&self) -> Browser {
-        let head = BrowserRow::new("Built in", BrowserCell::default(), vec![0])
-            .with_kind(BrowserRowKind::Label)
-            .with_sheets(Vec::new());
+        let head = |name| {
+            BrowserRow::new(name, BrowserCell::default(), vec![0])
+                .with_kind(BrowserRowKind::Label)
+                .with_sheets(Vec::new())
+        };
+        let mut rows = Vec::new();
+        if !self.packages().is_empty() {
+            rows.push(head("Agent Plugins"));
+            let packages = self.packages().iter();
+            rows.extend(packages.map(|package| packages::row(package).with_under(Some(0))));
+        }
+        let built_in = rows.len();
+        rows.push(head("Built in"));
         let plugins = self.plugins.iter().map(|plugin| {
             let mark = match plugin.enabled {
                 true => BrowserCell::new("✓", Role::User),
@@ -67,13 +111,19 @@ impl Plugins {
                 .with_name(Some(plugin.id.clone()))
                 .with_title(Some(plugin.id.clone()))
                 .with_quiet(!plugin.enabled)
-                .with_under(Some(0))
+                .with_under(Some(built_in))
         });
+        rows.extend(plugins);
+        let add = self
+            .packages
+            .is_some()
+            .then(|| PageAction::new(packages::ADD, Some(PageKey::Letter('a')), "Add"));
         Browser::new(
-            vec![BrowserView::new("Plugins", Vec::new())],
-            Vec::new(),
-            std::iter::once(head).chain(plugins).collect(),
+            vec![BrowserView::new("Plugins", vec![0])],
+            vec![BrowserColumn::new("Update")],
+            rows,
         )
+        .with_actions(add.into_iter().collect())
     }
 
     fn actions(&self, plugin: &PluginListing) -> Vec<PageAction> {
@@ -142,7 +192,8 @@ pub(crate) fn loses(plugin: &PluginListing) -> String {
 impl BrowserSource for Plugins {
     fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
         let Some(plugin) = self.plugin(row) else {
-            return Vec::new();
+            let package = row.checked_sub(1).and_then(|at| self.packages().get(at));
+            return package.map(packages::details).unwrap_or_default();
         };
         let mut parts = vec![
             PagePart::text(plain(&plugin.description)),
@@ -184,10 +235,13 @@ impl BrowserSource for Plugins {
             said.extend(self.settings(plugin).into_iter().map(str::to_owned));
             said.iter().any(|said| said.to_lowercase().contains(&text))
         };
+        let packages = self.packages().iter().enumerate();
+        let packages = packages.filter(|(_, package)| packages::says(&package.about, &text));
         let plugins = self.plugins.iter().enumerate();
-        plugins
-            .filter(|(_, plugin)| says(plugin))
-            .map(|(at, _)| at + 1)
+        let plugins = plugins.filter(|(_, plugin)| says(plugin));
+        let packages = packages.map(|(at, _)| at + 1);
+        packages
+            .chain(plugins.map(|(at, _)| at + self.before()))
             .collect()
     }
 }

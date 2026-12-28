@@ -141,7 +141,7 @@ impl Walker<'_> {
         if !self.spend(words.len()) {
             return Flow::stay(scope);
         }
-        self.record(words.clone(), scope);
+        self.record(words.clone(), scope, stdin);
         let program = program(&name);
         let rest = &words[1..];
         let Some(inner) = self.deeper(scope) else {

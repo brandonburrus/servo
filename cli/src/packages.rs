@@ -10,8 +10,8 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use servo_agent_core::packages::{
-    self, At, Candidate, Contents, Found, Grant, Origin, PackageError, PackagesConfig, Source,
-    State, Status, Transport,
+    self, At, Candidate, Contents, Found, Grant, Hook, Origin, PackageError, PackagesConfig,
+    Source, State, Status, Transport,
 };
 use servo_agent_core::{
     ProjectConfigPolicy, Sources, forget_package, grant_to_package, load_packages_config,
@@ -135,7 +135,7 @@ fn add_in(
     let source = source.map_err(|error| fail(&error))?;
     let mut candidate = match packages::find(&context.home, &source, asked.name.as_deref()) {
         Ok(Found::Package(candidate)) => *candidate,
-        Ok(Found::List(names)) => return Err(several(asked, &names)),
+        Ok(Found::List(shelf)) => return Err(several(asked, &shelf.names())),
         Err(error) => return refuse(&fail(&error)),
     };
     let name = candidate.contents().name.clone();
@@ -413,65 +413,90 @@ fn origin_lines(origin: &Origin, date: Option<jiff::Timestamp>) -> Vec<(&'static
     lines
 }
 
+/// Where a package is, whichever commit of that it is.
+fn place_lines(origin: &Origin) -> Vec<(&'static str, String)> {
+    let lines = origin_lines(origin, None).into_iter();
+    lines.filter(|(label, _)| *label != "Commit").collect()
+}
+
 /// What each server runs or connects to: a line, and those that belong to it.
 fn servers(contents: &Contents) -> Vec<Vec<String>> {
-    let servers = contents.servers.iter();
-    let lines = servers.map(|server| match &server.transport {
+    let servers = contents.servers.iter().map(|server| {
+        let (line, notes) = server_line(&server.transport);
+        let does = match server.transport {
+            Transport::Stdio(_) => "runs",
+            Transport::Http(_) => "connects to",
+        };
+        belonging(format!("{} {does} {line}", server.command), notes)
+    });
+    servers.collect()
+}
+
+fn belonging(line: String, notes: Vec<String>) -> Vec<String> {
+    let notes = notes.into_iter().map(|note| format!("  {note}"));
+    std::iter::once(line).chain(notes).collect()
+}
+
+/// The command line or the address of a server, and what there is to know beside it.
+fn server_line(transport: &Transport) -> (String, Vec<String>) {
+    match transport {
         Transport::Stdio(stdio) => {
             let words = [&stdio.command].into_iter().chain(&stdio.args);
             let line: Vec<String> = words.map(|part| word(part)).collect();
-            let mut lines = vec![format!("{} runs {}", server.command, line.join(" "))];
+            let mut notes = Vec::new();
             if let Some(cwd) = &stdio.cwd {
-                lines.push(format!("  in {}", word(cwd)));
+                notes.push(format!("in {}", word(cwd)));
             }
             for (name, value) in &stdio.env {
-                lines.push(format!("  with {name}={}", word(value)));
+                notes.push(format!("with {name}={}", word(value)));
             }
             if packages::fetches_newest(stdio) {
-                lines.push(
-                    "  This gets its code from the network when it starts, and no version is \
+                notes.push(
+                    "This gets its code from the network when it starts, and no version is \
                      fixed, so what runs can change"
                         .to_owned(),
                 );
             }
-            lines
+            (line.join(" "), notes)
         }
         Transport::Http(http) => {
-            let mut lines = vec![format!("{} connects to {}", server.command, http.url)];
-            for (name, value) in &http.headers {
-                lines.push(format!("  with the header {name}: {value}"));
-            }
-            lines
+            let headers = http.headers.iter();
+            let notes = headers.map(|(name, value)| format!("with the header {name}: {value}"));
+            (http.url.clone(), notes.collect())
         }
-    });
-    lines.collect()
+    }
 }
 
 /// What each hook runs, as [`servers`] has it.
 fn hooks(contents: &Contents) -> Vec<Vec<String>> {
-    let hooks = contents.hooks.iter();
-    let lines = hooks.map(|hook| {
-        let line = match &hook.program {
-            PackageProgram::Shell(line) => line.clone(),
-            PackageProgram::Direct { program, args } => {
-                let words = [program].into_iter().chain(args);
-                let words: Vec<String> = words.map(|part| word(part)).collect();
-                words.join(" ")
-            }
-        };
-        let mut lines = vec![format!("{} runs {line}", hook.event.as_str())];
-        if let Some(only) = &hook.only {
-            lines.push(format!("  only for the command {only}"));
-        }
-        if !hook.starts.is_empty() {
-            lines.push(format!("  only at {}", hook.starts.join(", ")));
-        }
-        if hook.in_background {
-            lines.push("  in the background, so it cannot refuse anything".to_owned());
-        }
-        lines
+    let hooks = contents.hooks.iter().map(|hook| {
+        let (line, notes) = hook_line(hook);
+        belonging(format!("{} runs {line}", hook.event.as_str()), notes)
     });
-    lines.collect()
+    hooks.collect()
+}
+
+/// As [`server_line`] for a hook.
+fn hook_line(hook: &Hook) -> (String, Vec<String>) {
+    let line = match &hook.program {
+        PackageProgram::Shell(line) => line.clone(),
+        PackageProgram::Direct { program, args } => {
+            let words = [program].into_iter().chain(args);
+            let words: Vec<String> = words.map(|part| word(part)).collect();
+            words.join(" ")
+        }
+    };
+    let mut notes = Vec::new();
+    if let Some(only) = &hook.only {
+        notes.push(format!("only for the command {only}"));
+    }
+    if !hook.starts.is_empty() {
+        notes.push(format!("only at {}", hook.starts.join(", ")));
+    }
+    if hook.in_background {
+        notes.push("in the background, so it cannot refuse anything".to_owned());
+    }
+    (line, notes)
 }
 
 /// `part` of a command line, quoted when it would not read as one word.
@@ -791,6 +816,7 @@ fn row_json(row: &Status) -> String {
     .to_string()
 }
 
+pub(crate) mod admin;
 pub(crate) mod update;
 
 #[cfg(test)]

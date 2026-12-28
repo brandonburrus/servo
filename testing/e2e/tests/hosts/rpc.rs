@@ -336,6 +336,74 @@ fn an_app_is_given_the_conversation_as_blocks() {
 
 /// Nothing is answered before the greeting, and nothing after one of another protocol.
 #[test]
+fn an_app_checks_a_glob_answers_in_words_and_tries_a_failed_turn_again() {
+    let home = Home::new();
+    let config = r#"{"permissions": {"mode": "manual"}}"#;
+    std::fs::write(home.servo().join("config.json"), config).expect("a config");
+    let refuses = Reply {
+        status: Some(401),
+        ..Reply::default()
+    };
+    let mock = Mock::start(vec![
+        calls("touch once"),
+        calls("ask-user -c Lint -c Tests 'Which check?'"),
+        refuses,
+        says("Went on."),
+    ]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.open(json!({"new": {"cwd": home.path()}}));
+    app.ask(&handle, "view.open", json!({}));
+    app.ask(&handle, "send", json!({"text": "change it"}));
+    let block = |app: &App, kind: &str| {
+        app.next(kind, |said| {
+            let block = &said["params"]["params"];
+            let is_it = said["method"] == "session.view.block" && block["kind"] == kind;
+            is_it.then(|| block.clone())
+        })
+    };
+
+    let asked = block(&app, "permission")["permission_id"].clone();
+    let mut check = |glob: &str| {
+        let params = json!({"permission_id": asked, "item": 0, "glob": glob});
+        app.ask(&handle, "permission.covers", params)
+    };
+    assert_eq!(check("touch *"), json!({"covers": true}));
+    assert_eq!(check("touch twice"), json!({"covers": false}));
+    let empty = check(" ");
+    assert!(empty["problem"].is_string(), "{empty}");
+    app.ask(
+        &handle,
+        "answer",
+        json!({"permission_id": asked, "answer": "once"}),
+    );
+
+    let question = block(&app, "question");
+    assert_eq!(question["own_words"], true, "{question}");
+    let reply = json!({"answered_choices": {"choices": [], "context": "neither"}});
+    let answer = json!({"question_id": question["question_id"], "reply": reply});
+    app.ask(&handle, "answer", answer);
+
+    let failure = block(&app, "failure");
+    assert_eq!(failure["cause"], "invalid_key", "{failure}");
+    assert!(failure["provider"].is_string() && failure["model"].is_string());
+    let heard = mock.requests()[2].to_string();
+    assert!(heard.contains("In the owner's own words:"), "{heard}");
+    block(&app, "turn_end");
+    app.call("sessions.stop", json!({"id": id}));
+
+    let (again, _) = app.join(&home, Some(&id));
+    app.ask(&again, "turn.retry", json!({}));
+    app.event(&again, "model.response", "Went on.");
+    let sent = mock.requests()[3].to_string();
+    assert_eq!(sent.matches("change it").count(), 1, "{sent}");
+    app.event(&again, "turn.finished", "completed");
+    let error = app.refused("session.turn.retry", within(&again, json!({})));
+    assert_eq!(error["data"]["code"], "not_available", "{error}");
+    app.bye();
+    home.stop_all();
+}
+
+#[test]
 fn an_app_reads_all_that_a_command_printed() {
     let home = Home::new();
     let prints = "seq 1 20000; printf 'the \\033[1mend\\033[0m'";

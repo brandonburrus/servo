@@ -60,6 +60,7 @@ pub(super) fn read(root: &Path, manifest: &str, version: &str) -> Result<Content
     let field = |key| fields.get(key).and_then(Value::as_str).map(str::to_owned);
     contents.version = field("version");
     contents.description = field("description");
+    contents.author = contents::author(&fields);
 
     read_skills(root, &mut contents);
     read_servers(root, version, &mut contents);

@@ -14,10 +14,12 @@ use servo_agent_core::connection::{
 };
 use servo_agent_core::host::HostRecord;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Call, CancelSlash, Hello, INVALID_REQUEST, Interrupt, Leave, Phase, Piece, Place,
-    RunSlash, Settled, State, Stop, Tell, UNKNOWN_METHOD,
+    Answer, Call, CancelSlash, ClientKind, Hello, INVALID_REQUEST, Interrupt, Leave, OnLost, Phase,
+    Piece, Place, Present, RunSlash, Settled, State, Stop, Tell, UNKNOWN_METHOD,
 };
-use servo_agent_sdk::protocol::rpc::{Ending, IN_SESSION, InSession, SessionEnded, SessionMoved};
+use servo_agent_sdk::protocol::rpc::{
+    Ending, IN_SESSION, InSession, SessionEnded, SessionMoved, Shown,
+};
 use servo_agent_sdk::{
     ErrorCode, Result, RpcError, SessionId, StoredSession, SwitchTo, Switched, WarnParams, Warning,
 };
@@ -51,9 +53,44 @@ impl Joining for Raw {
 /// A session that the app has open, whichever that is by now.
 pub(super) struct Link {
     handle: String,
-    /// Whether the app opened it as a preview.
-    preview: bool,
+    /// How much it counts that the app has it open. Held while a host is told, so that the
+    /// last word is what holds.
+    stance: Mutex<Stance>,
     now: Mutex<Arc<Joint>>,
+}
+
+/// How much it counts that an app has a session open.
+#[derive(Clone, Copy)]
+pub(super) struct Stance {
+    pub(super) shown: Shown,
+    pub(super) in_view: bool,
+    pub(super) on_lost: Option<OnLost>,
+}
+
+impl Stance {
+    /// That of a session just opened, as its host takes it when it is only greeted.
+    pub(super) fn of(shown: Shown) -> Self {
+        Self {
+            shown,
+            in_view: true,
+            on_lost: None,
+        }
+    }
+
+    fn present(self) -> Present {
+        let (client, env) = match self.shown {
+            Shown::Preview => (ClientKind::Preview, None),
+            _ => (ClientKind::Surface, Some(crate::host::surface_env())),
+        };
+        Present::new(client, self.in_view)
+            .with_on_lost(self.on_lost)
+            .with_env(env)
+    }
+
+    /// Whether a host has to be told more than how it was greeted.
+    fn says_more(self) -> bool {
+        self.on_lost.is_some() || !self.in_view
+    }
 }
 
 /// The connection to one session's host.
@@ -89,7 +126,7 @@ struct Waiting {
 enum Who {
     /// The app, which knows it by this number.
     App(u64),
-    Us(oneshot::Sender<()>),
+    Us(oneshot::Sender<std::result::Result<(), RpcError>>),
 }
 
 impl Link {
@@ -102,6 +139,7 @@ impl Link {
     ) -> std::result::Result<(), RpcError> {
         let instead = match method {
             Hello::METHOD | Piece::METHOD => Some("nothing: servo rpc does it itself"),
+            Present::METHOD => Some("sessions.present"),
             Leave::METHOD => Some("sessions.close"),
             Stop::METHOD => Some("sessions.stop"),
             _ => None,
@@ -113,6 +151,26 @@ impl Link {
         self.now().call(method, params, Who::App(id))
     }
 
+    /// Tell the host how much it counts from here on that the app has the session open.
+    pub(super) async fn present(
+        &self,
+        shown: Shown,
+        in_view: bool,
+    ) -> std::result::Result<(), RpcError> {
+        let (heard, hears) = oneshot::channel();
+        {
+            let mut stance = self.stance();
+            (stance.shown, stance.in_view) = (shown, in_view);
+            let who = Who::Us(heard);
+            self.now().call(Present::METHOD, &stance.present(), who)?;
+        }
+        hears.await.unwrap_or_else(|_| Err(lost()))
+    }
+
+    fn stance(&self) -> MutexGuard<'_, Stance> {
+        self.stance.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Let go of the session, which goes on, and wait until its host has heard it.
     pub(super) async fn leave(&self) {
         let now = self.now();
@@ -121,6 +179,11 @@ impl Link {
             let _ = tokio::time::timeout(LETS_GO, hears).await;
         }
         now.to_host.close();
+    }
+
+    /// The session it is on now.
+    pub(super) fn session(&self) -> SessionId {
+        self.now().session.clone()
     }
 
     fn now(&self) -> Arc<Joint> {
@@ -182,7 +245,7 @@ impl Joint {
 
     /// Tell the host that the app leaves, and `heard` once it has answered. `false` when there
     /// is nobody to tell.
-    fn begin_leaving(&self, heard: oneshot::Sender<()>) -> bool {
+    fn begin_leaving(&self, heard: oneshot::Sender<std::result::Result<(), RpcError>>) -> bool {
         let told = self.call(Leave::METHOD, &Leave::default(), Who::Us(heard));
         let mut calls = self.calls();
         if calls.stands != Stands::Lost {
@@ -219,7 +282,7 @@ impl App {
     pub(super) fn opened(
         self: &Arc<Self>,
         handle: String,
-        preview: bool,
+        stance: Stance,
         host: Raw,
         tell: impl FnOnce(),
     ) {
@@ -232,9 +295,17 @@ impl App {
         let joint = Arc::new(Joint::new(welcome.session_id, to_host));
         let link = Arc::new(Link {
             handle: handle.clone(),
-            preview,
+            stance: Mutex::new(stance),
             now: Mutex::new(Arc::clone(&joint)),
         });
+        if stance.says_more() {
+            // One that does not know this takes the app for what it was greeted as.
+            let _ = joint.call(
+                Present::METHOD,
+                &stance.present(),
+                Who::Us(oneshot::channel().0),
+            );
+        }
         self.open().links.insert(handle, Arc::clone(&link));
         tell();
         self.follow(link, joint, from_host);
@@ -346,7 +417,7 @@ impl App {
         let id = match call.who {
             Who::App(id) => id,
             Who::Us(heard) => {
-                let _ = heard.send(());
+                let _ = heard.send(result.map(drop));
                 return;
             }
         };
@@ -412,9 +483,10 @@ impl App {
         if !link.is_on(joint) {
             return;
         }
-        let hosts = match link.preview {
-            true => &self.previews,
-            false => &*self.hosts,
+        let greeted = link.stance().shown;
+        let hosts = match greeted {
+            Shown::Preview => &self.previews,
+            _ => &*self.hosts,
         };
         let Raw(host) = match hosts.join_as_is::<Raw>(&id).await {
             Ok(raw) => raw,
@@ -429,7 +501,14 @@ impl App {
             let from = Place::default().with_from(Some(joint.session.clone()));
             let _ = next.call(Place::METHOD, &from, Who::Us(oneshot::channel().0));
         }
-        *link.now.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&next);
+        {
+            let stance = link.stance();
+            *link.now.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&next);
+            if stance.says_more() || stance.shown != greeted {
+                let us = Who::Us(oneshot::channel().0);
+                let _ = next.call(Present::METHOD, &stance.present(), us);
+            }
+        }
         {
             let mut calls = joint.calls();
             if calls.stands == Stands::Open {

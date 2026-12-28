@@ -160,7 +160,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
 - [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
   Reflection (`F194`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
   Search is [designed](../tech/web-search.md). Reading a page (`S152`) needs a design before it is built.
-  Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
+  Goals (`F175`) are built. Loops (`F176`) are parked by the owner and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.
   - [ ] Search the web and read a page inside the network policy.

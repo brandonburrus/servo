@@ -2,7 +2,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::super::testing::{commit, write};
-use super::super::{Address, PackagesConfig, State, installed, load, states};
+use super::super::{Address, Inside, PackagesConfig, State, installed, load, states};
 use super::*;
 
 struct World {
@@ -31,7 +31,7 @@ impl World {
     fn candidate(&self, source: &Source, name: Option<&str>) -> Candidate {
         match self.find(source, name).unwrap() {
             Found::Package(candidate) => *candidate,
-            Found::List(names) => panic!("a list of {names:?}"),
+            Found::List(shelf) => panic!("a list of {:?}", shelf.names()),
         }
     }
 
@@ -176,7 +176,8 @@ fn a_list_gives_its_names_and_each_kind_of_entry() {
     let list = json!({
         "metadata": { "pluginRoot": "./plugins" },
         "plugins": [
-            { "name": "here", "source": "./here" },
+            { "name": "here", "source": "./here", "author": { "name": "Ada" },
+              "description": "It is here" },
             { "name": "bare", "source": "bare" },
             { "name": "npm", "source": { "source": "npm", "package": "x" } },
             { "name": "short", "source": { "source": "github", "repo": "a/b", "sha": "abc1234" } },
@@ -194,13 +195,31 @@ fn a_list_gives_its_names_and_each_kind_of_entry() {
             ("plugins/bare/commands/b.md", "b"),
         ],
     );
-    let Found::List(names) = world.find(&source, None).unwrap() else {
+    let Found::List(shelf) = world.find(&source, None).unwrap() else {
         panic!("it is a list");
     };
     assert_eq!(
-        names,
+        shelf.names(),
         ["bare", "far", "gone", "here", "npm", "out", "short"]
     );
+    let offers = shelf.offers();
+    let Inside::Read(contents) = &offers[0].inside else {
+        panic!("{:?}", offers[0]);
+    };
+    assert_eq!(contents.commands[0].name, "bare:b");
+    assert_eq!(
+        offers[1].inside,
+        Inside::Elsewhere("https://x.invalid/a/b".to_owned())
+    );
+    assert!(matches!(&offers[2].inside, Inside::Refused(why) if why.contains("no folder gone")));
+    assert_eq!(
+        (
+            offers[3].author.as_deref(),
+            offers[3].description.as_deref()
+        ),
+        (Some("Ada"), Some("It is here"))
+    );
+    assert_eq!(shelf.open("here").unwrap().contents().skills.len(), 1);
 
     let here = world.candidate(&source, Some("here"));
     assert_eq!(here.contents().skills[0].name, "here:h");

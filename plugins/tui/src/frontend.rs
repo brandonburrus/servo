@@ -50,7 +50,7 @@ use crate::offers::Offers;
 use crate::opening::{self, Ended, Ready, Taken};
 use crate::pictures;
 use crate::queue::Ticket;
-use crate::surface::{Shared, Signals, terminal_error};
+use crate::surface::{Editing, Shared, Signals, terminal_error};
 use crate::tips::Tips;
 use crate::trace;
 use attaching::Reading;
@@ -584,6 +584,10 @@ impl Attended<'_> {
                 Some(landed) = self.monitor.calls.next() => self.land(landed),
                 // Drawn at the next tick, for the reason a delta is.
                 () = self.shared.frame_asked() => self.arrived = true,
+                asked = self.shared.edit_asked() => {
+                    edit_page(&self.shared, asked).await;
+                    self.dirty = true;
+                }
                 news = self.agents.next() => {
                     self.arrived |= self.agents.heard(&mut self.shared.app(), news);
                 }
@@ -1855,6 +1859,16 @@ pub(crate) async fn edit_line(shared: &Shared) {
         ),
         Err((problem, hint)) => shared.app().report(problem, hint),
     }
+}
+
+/// Hand a text of a page to the editor, and answer the page with what it saved.
+async fn edit_page(shared: &Shared, asked: Editing) {
+    let edited = match shared.edit(&asked.text).await {
+        Ok(Edited::Saved(text)) => Ok(text),
+        Ok(Edited::Failed(why)) => Err(why),
+        Err((problem, hint)) => Err(format!("{problem}: {hint}")),
+    };
+    let _ = asked.answer.send(edited);
 }
 
 /// Open a changed file in the editor, and say on the `/diff` screen when that fails.

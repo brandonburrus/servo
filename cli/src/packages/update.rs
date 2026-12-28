@@ -13,7 +13,8 @@ use servo_agent_core::{BASH_ENV, ProjectConfigPolicy, grant_to_package, load_pac
 
 use super::{
     Context, MANY, agrees, asking, day, fail, grants, hooks, installer_env, left_out, offered,
-    origin_lines, refuse, section, servers, skipped, unwritten, variables, wants_packages,
+    origin_lines, place_lines, refuse, section, servers, skipped, unwritten, variables,
+    wants_packages,
 };
 use crate::app::{self, Given};
 use crate::args::{Fail, UpdatePackages};
@@ -106,7 +107,7 @@ fn one(
     Ok(Done::Settled)
 }
 
-fn held_to(installed: &Installed) -> String {
+pub(super) fn held_to(installed: &Installed) -> String {
     match &installed.origin {
         Origin::Repository {
             at: At::Tag(tag), ..
@@ -214,13 +215,8 @@ fn describe(context: &Context, newer: &Newer) -> String {
     if newer.restores() {
         text.push_str("\nIts files are not the ones you approved. These are, with what differs:\n");
     }
-    let place = |origin| {
-        let lines = origin_lines(origin, None).into_iter();
-        let lines = lines.filter(|(label, _)| *label != "Commit");
-        lines.collect::<Vec<_>>()
-    };
-    let old_place = place(&installed.origin);
-    if old_place != place(candidate.origin()) {
+    let old_place = place_lines(&installed.origin);
+    if old_place != place_lines(candidate.origin()) {
         let lines: Vec<String> = old_place
             .iter()
             .map(|(label, value)| format!("{label:<8} {value}"))

@@ -547,6 +547,7 @@ impl Attended<'_> {
                     app.command_failed(said.problem, said.hint);
                     // A command that failed has sent nothing, whatever it asked for first.
                     self.shared.take_submitted();
+                    self.shared.take_submitted_line();
                     self.shared.take_dictate();
                     self.shared.take_fill();
                 }
@@ -580,6 +581,7 @@ impl Attended<'_> {
         // What the command asked to send goes to the session that is shown after it, the way
         // a typed line would.
         let turns = self.shared.take_submitted();
+        let line = self.shared.take_submitted_line().unwrap_or(line);
         let outgoing = (!turns.is_empty()).then(|| {
             self.shared.app().waiting.sends_a_turn();
             Outgoing::Turns { turns, line }

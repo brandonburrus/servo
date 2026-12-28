@@ -1026,6 +1026,7 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
+        outside: Arc::default(),
         own: OwnWork::default(),
     };
     let spec = spec_from(&recorded, task);

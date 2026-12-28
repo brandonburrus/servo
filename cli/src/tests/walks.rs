@@ -88,6 +88,9 @@ fn refusing() -> String {
 }
 
 /// Run `body` in a throwaway home, given its servo home.
+///
+/// No list of trust files can be kept there. On a busy machine a start can take long enough to
+/// make one, and the walk for it, once the session is ready, may or may not be counted here.
 fn at_home(test: &str, body: impl FnOnce(&Path)) {
     in_throwaway_home(&format!("tests::walks::{test}"), &[], |root| {
         let home = root.join("home/.servo");
@@ -98,6 +101,8 @@ fn at_home(test: &str, body: impl FnOnce(&Path)) {
             "trust": {"deny_behavior": "no_config"},
         });
         write(&home.join("config.json"), &config.to_string());
+        let no_list = home.join(servo_agent_sdk::TRUST_FILES_FILE);
+        std::fs::create_dir(no_list).expect("a folder in place of the list");
         body(&home);
     });
 }

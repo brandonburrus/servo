@@ -11,6 +11,7 @@
 
 mod builtins;
 pub(crate) mod charset;
+mod covering;
 mod disk;
 mod entries;
 mod examine;
@@ -41,6 +42,7 @@ mod tools;
 mod walk;
 mod word;
 
+pub(crate) use covering::check_glob;
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
 pub(crate) use examine::{
@@ -55,6 +57,8 @@ pub(crate) use git::hardened_git_env;
 pub(crate) use history::{Before, Flag, History, Who};
 pub use inherit::Inherited;
 pub(crate) use inherit::METHOD_INHERIT;
+#[cfg(test)]
+pub(crate) use line::LineInput;
 pub use lineage::Lineage;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};

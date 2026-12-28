@@ -23,6 +23,7 @@ use crate::hooks::{
 };
 use crate::manifest::Manifest;
 use crate::name_source::NameSource;
+use crate::opening_text::OpeningText;
 use crate::prompt::PromptContribution;
 use crate::protocol::Sha256Hex;
 use crate::provider::ProviderFactory;
@@ -140,6 +141,8 @@ pub struct HostContext {
     cwd: Option<PathBuf>,
     project_root: Option<PathBuf>,
     project_trusted: bool,
+    main_checkout: Option<PathBuf>,
+    refused: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
     approvals: Vec<ProjectApproval>,
@@ -233,6 +236,23 @@ impl HostContext {
         self
     }
 
+    /// The main checkout of the project, when it is a linked worktree that the repository
+    /// there lists.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_main_checkout(mut self, checkout: impl Into<PathBuf>) -> Self {
+        self.main_checkout = Some(checkout.into());
+        self
+    }
+
+    /// Say that the project has something to trust, and that the owner did not trust it.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_refused_project(mut self) -> Self {
+        self.refused = true;
+        self
+    }
+
     /// Add one approval for a project-scoped plugin entry.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -310,6 +330,24 @@ impl HostContext {
     #[must_use]
     pub fn project_root(&self) -> Option<&Path> {
         self.project_root.as_deref()
+    }
+
+    /// The canonical path that every checkout of this project shares: the main checkout for
+    /// a linked worktree that its repository lists, and the project root for anything else.
+    ///
+    /// A plugin that keeps something for a project keeps it under this. A `.git` file that
+    /// only claims a repository is no worktree of it.
+    #[must_use]
+    pub fn project_identity(&self) -> Option<&Path> {
+        self.main_checkout.as_deref().or(self.project_root())
+    }
+
+    /// Whether the project has content that needs trust and does not have it.
+    ///
+    /// A plain folder with no configuration of its own is neither trusted nor refused.
+    #[must_use]
+    pub fn project_refused(&self) -> bool {
+        self.refused
     }
 
     /// Whether the project's own content may register contributions.
@@ -797,6 +835,15 @@ impl Registry {
         ));
     }
 
+    /// Install a text that a conversation starts with.
+    pub fn opening_text(&mut self, text: Arc<dyn OpeningText>) {
+        self.contributions.opening_texts.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            text,
+        ));
+    }
+
     /// Install an adornment a prompt surface draws around its input field.
     ///
     /// Adornments are ordered by [`PromptAdornmentSlot`], then by
@@ -996,6 +1043,7 @@ pub struct Contributions {
     slash_commands: Vec<RegisteredSlashCommand>,
     slash_command_sources: Vec<RegisteredSlashCommandSource>,
     name_sources: Vec<RegisteredNameSource>,
+    opening_texts: Vec<RegisteredOpeningText>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
@@ -1027,6 +1075,7 @@ impl Contributions {
             slash_commands,
             slash_command_sources,
             name_sources,
+            opening_texts,
             prompt_adornments,
             secret_stores,
             redactors,
@@ -1053,6 +1102,7 @@ impl Contributions {
         self.slash_commands.extend(slash_commands);
         self.slash_command_sources.extend(slash_command_sources);
         self.name_sources.extend(name_sources);
+        self.opening_texts.extend(opening_texts);
         self.prompt_adornments.extend(prompt_adornments);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
@@ -1126,6 +1176,12 @@ impl Contributions {
     #[must_use]
     pub fn name_sources(&self) -> &[RegisteredNameSource] {
         &self.name_sources
+    }
+
+    /// Every text a conversation starts with, in the order the plugins registered them.
+    #[must_use]
+    pub fn opening_texts(&self) -> &[RegisteredOpeningText] {
+        &self.opening_texts
     }
 
     /// Every prompt adornment, in the order the plugins registered them.
@@ -1432,6 +1488,8 @@ pub type RegisteredSlashCommand = Registered<SlashCommandEntry>;
 pub type RegisteredSlashCommandSource = Registered<dyn SlashCommandSource>;
 /// A [`NameSource`] and the plugin that registered it.
 pub type RegisteredNameSource = Registered<dyn NameSource>;
+/// See [`Registered`].
+pub type RegisteredOpeningText = Registered<dyn OpeningText>;
 /// A [`PromptAdornment`] and the plugin that registered it.
 pub type RegisteredPromptAdornment = Registered<dyn PromptAdornment>;
 /// A [`PromptContribution`] and the plugin that registered it.

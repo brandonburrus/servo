@@ -615,6 +615,23 @@
       },
       "type": "object"
     },
+    "goals": {
+      "additionalProperties": false,
+      "description": "Keeps a session working until the goal you set is met.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "hooks": {
       "additionalProperties": false,
       "description": "Runs your own scripts when something happens in a session.",
@@ -1003,6 +1020,23 @@
           },
           "description": "The MCP servers, keyed by name. Each is the command `mcp-<name>`.",
           "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "memory": {
+      "additionalProperties": false,
+      "description": "Keeps short notes from one session to the next.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

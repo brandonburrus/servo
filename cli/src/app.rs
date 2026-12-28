@@ -318,6 +318,14 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         Ok(review) => {
             let root = review.content().root();
             host = host.with_project(root.as_path(), review.is_trusted());
+            let main = root.clone().main_checkout();
+            if main != *root {
+                host = host.with_main_checkout(main.as_path());
+            }
+            // A plain folder without configuration has nothing to trust, and nobody is asked.
+            if !review.is_trusted() && crate::trust::asks_about(&sources.cwd) {
+                host = host.with_refused_project();
+            }
             if review.is_trusted() {
                 host = host.with_approvals(review.approvals().iter().map(|approval| {
                     let given = ProjectApproval::new(
@@ -337,7 +345,9 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         // plugin can say what it left out there.
         Err(error) => {
             if let Some(root) = error.project() {
-                host = host.with_project(root.as_path(), false);
+                host = host
+                    .with_project(root.as_path(), false)
+                    .with_refused_project();
             }
         }
     }

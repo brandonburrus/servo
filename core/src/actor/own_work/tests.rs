@@ -1,7 +1,9 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use servo_agent_sdk::{EndReason, Event, EventPayload, Input, OnAsk, QuestionOutcome, RunTerms};
+use servo_agent_sdk::{
+    EndReason, Event, EventPayload, Input, OnAsk, QuestionOutcome, RunTerms, WorkOrigin,
+};
 
 use super::*;
 use crate::agents::tests::{Top, World, eventually};
@@ -43,11 +45,13 @@ async fn a_plugin_has_the_session_take_a_turn() {
     let own = turn("a failed check", "Fix it.").with_outside(outside);
     let named = top.model.start_turn(own).await.expect("queued");
     assert!(activated(&top.events()).is_empty(), "the first one runs");
+    assert_eq!(top.model.work_origin(), Some(WorkOrigin::Owner));
     // The model hears the last message of a person again in the second turn.
     top.world.open("a");
     top.world.open("a");
     let outcome = top.session.wait_idle().await.expect("both end");
     assert_eq!(outcome.turn_id, named);
+    assert_eq!(top.model.work_origin(), Some(WorkOrigin::Outside));
 
     let activated = activated(&top.events());
     let [(trigger, text)] = activated.as_slice() else {
@@ -185,4 +189,21 @@ async fn a_session_stays_open_while_it_is_held() {
     assert!(standing.finished && !standing.empty, "{standing:?}");
     drop(second);
     assert!(top.session.standing().empty);
+}
+
+/// A plugin that would start a turn hears that something else will.
+#[tokio::test]
+async fn a_session_says_whether_it_goes_on_by_itself() {
+    let top = attended().await;
+    assert!(!top.model.goes_on());
+    let held = top.model.stay_open().expect("held");
+    assert!(top.model.goes_on(), "a plugin keeps it open");
+    drop(held);
+    assert!(!top.model.goes_on());
+    let model = Arc::clone(&top.model);
+    let asked = tokio::spawn(async move { model.ask_owner(question()).await });
+    eventually(|| top.model.goes_on().then_some(())).await;
+    asked.abort();
+    eventually(|| (!top.model.goes_on()).then_some(())).await;
+    assert!(!OwnWork::default().goes_on(), "nothing drives it");
 }

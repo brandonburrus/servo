@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::{AttentionKind, OwnerNeed, Standing};
+use super::{AttentionKind, OwnerNeed, OwnerNews, Standing};
 use crate::protocol::{Event, EventPayload, TransientPayload};
 
 /// Reads `payload` back after checking that it is written as `wire`.
@@ -77,6 +77,13 @@ fn each_need_has_one_fixed_line() {
     assert_eq!(OwnerNeed::Permission.line(), "Needs you: permission");
     assert_eq!(OwnerNeed::Question.line(), "Needs you: question");
     assert_eq!(OwnerNeed::Keychain.line(), "Needs you: keychain");
+}
+
+#[test]
+fn a_goal_that_waits_for_the_owner_needs_them() {
+    let news = OwnerNews::GoalNeedsYou;
+    assert_eq!(news.line(), "Needs you: the goal needs input");
+    assert_eq!(news.kind(), AttentionKind::NeedsYou);
 }
 
 /// Nobody may take a session that cannot say for one that has nothing left to do.

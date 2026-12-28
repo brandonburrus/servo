@@ -339,7 +339,7 @@ pub(super) fn private_dir_all(path: &Path) -> io::Result<()> {
         .create(path)
 }
 
-fn is_executable(meta: &fs::Metadata) -> bool {
+pub(super) fn is_executable(meta: &fs::Metadata) -> bool {
     meta.permissions().mode() & 0o111 != 0
 }
 

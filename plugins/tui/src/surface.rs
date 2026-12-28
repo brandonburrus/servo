@@ -25,6 +25,7 @@
 use servo_agent_sdk::{
     CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
 };
+use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -250,6 +251,20 @@ pub(crate) struct Board {
     app: Arc<Mutex<App>>,
     /// Told when something beside the loop changed what is to be shown.
     changed: Arc<Notify>,
+    /// The texts of pages that wait for the person's editor.
+    edits: Arc<Edits>,
+}
+
+/// A text of a page for the person to edit. Dropping `answer` says that it stays as it is.
+pub(crate) struct Editing {
+    pub(crate) text: String,
+    pub(crate) answer: oneshot::Sender<std::result::Result<String, String>>,
+}
+
+#[derive(Default)]
+struct Edits {
+    waiting: Mutex<VecDeque<Editing>>,
+    came: Notify,
 }
 
 impl Board {
@@ -257,7 +272,22 @@ impl Board {
         Self {
             app: Arc::new(Mutex::new(app)),
             changed: Arc::default(),
+            edits: Arc::default(),
         }
+    }
+
+    /// Have the loop open the person's editor on `text`, and answer what they saved, or why
+    /// there is nothing. Only the loop can give the terminal away.
+    async fn edited(&self, text: String) -> std::result::Result<String, String> {
+        let (answer, answered) = oneshot::channel();
+        self.edits
+            .waiting
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push_back(Editing { text, answer });
+        self.edits.came.notify_one();
+        let closed = || Err("the terminal is closing".to_owned());
+        answered.await.unwrap_or_else(|_| closed())
     }
 
     pub(crate) fn app(&self) -> MutexGuard<'_, App> {
@@ -357,6 +387,23 @@ impl Shared {
             copying: Mutex::new(None),
             #[cfg(test)]
             drawn: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The next text of a page to edit. Nothing is lost when this is dropped.
+    pub(crate) async fn edit_asked(&self) -> Editing {
+        loop {
+            let next = self
+                .board
+                .edits
+                .waiting
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .pop_front();
+            if let Some(next) = next {
+                return next;
+            }
+            self.board.edits.came.notified().await;
         }
     }
 
@@ -818,6 +865,11 @@ impl Shared {
         self.submitted.take()
     }
 
+    /// The line that is shown for them, when it is not the one that was typed.
+    pub(crate) fn take_submitted_line(&self) -> Option<String> {
+        self.submitted.take_line()
+    }
+
     /// Copy an answer that is not in the conversation, and say what came of it in a few
     /// words.
     pub(crate) async fn copy_answer(&self, text: &str) -> String {
@@ -1172,18 +1224,30 @@ impl Shared {
 /// They wait here until the command returns: a command that fails after asking
 /// has sent nothing, and the loop is what knows whether it did.
 #[derive(Debug, Default)]
-struct Submitted(Mutex<Vec<String>>);
+struct Submitted {
+    turns: Mutex<Vec<String>>,
+    line: Mutex<Option<String>>,
+}
 
 impl Submitted {
     fn push(&self, text: String) {
-        self.0
+        self.turns
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .push(text);
     }
 
     fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(|poison| poison.into_inner()))
+        let mut turns = self.turns.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *turns)
+    }
+
+    fn show(&self, line: String) {
+        *self.line.lock().unwrap_or_else(|p| p.into_inner()) = Some(line);
+    }
+
+    fn take_line(&self) -> Option<String> {
+        self.line.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
@@ -1236,6 +1300,9 @@ impl FrontendServices for Shared {
                     screen.told(message, false);
                 }
                 app.by_command(|app| app.feedback(message));
+            }
+            NoticeKind::Goal(note) => {
+                self.app().by_command(|app| app.goal(note, message));
             }
             _ => return,
         }
@@ -1396,6 +1463,11 @@ impl FrontendServices for Shared {
         seen::done();
         self.submitted.push(text);
         Ok(())
+    }
+
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        self.submitted.show(line);
+        self.submit(text)
     }
 
     fn fill_prompt(&self, text: &str) -> Result<()> {

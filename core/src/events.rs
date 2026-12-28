@@ -231,6 +231,11 @@ impl Emitter {
         self.history_guard().clone()
     }
 
+    /// How the newest turn ended, if there is one and it has.
+    pub(crate) fn newest_turn(&self) -> Option<servo_agent_sdk::TurnReason> {
+        self.history_guard().turns.last()?.reason
+    }
+
     pub(crate) fn outstanding(&self) -> &Outstanding {
         &self.inner.outstanding
     }

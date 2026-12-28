@@ -47,9 +47,11 @@ servo-agent-plugin-context.workspace = true
 servo-agent-plugin-context-files.workspace = true
 servo-agent-plugin-copilot.workspace = true
 servo-agent-plugin-github.workspace = true
+servo-agent-plugin-goals.workspace = true
 servo-agent-plugin-hooks.workspace = true
 servo-agent-plugin-jobs.workspace = true
 servo-agent-plugin-mcp.workspace = true
+servo-agent-plugin-memory.workspace = true
 servo-agent-plugin-reviewer.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
@@ -92,9 +94,11 @@ servo-agent-plugin-checkpoints = { workspace = true, features = ["schema"] }
 servo-agent-plugin-compaction = { workspace = true, features = ["schema"] }
 servo-agent-plugin-context-files = { workspace = true, features = ["schema"] }
 servo-agent-plugin-github = { workspace = true, features = ["schema"] }
+servo-agent-plugin-goals = { workspace = true, features = ["schema"] }
 servo-agent-plugin-hooks = { workspace = true, features = ["schema"] }
 servo-agent-plugin-jobs = { workspace = true, features = ["schema"] }
 servo-agent-plugin-mcp = { workspace = true, features = ["schema"] }
+servo-agent-plugin-memory = { workspace = true, features = ["schema"] }
 servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 servo-agent-plugin-skills = { workspace = true, features = ["schema"] }
 servo-agent-plugin-voice = { workspace = true, features = ["schema"] }
