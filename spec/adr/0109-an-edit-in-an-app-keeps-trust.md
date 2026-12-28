@@ -14,6 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md)
+**Amended by**: [ADR-0124](0124-reflection-edits-memory-and-proposes-the-rest.md)
 
 ## Context
 
