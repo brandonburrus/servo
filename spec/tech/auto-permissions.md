@@ -97,7 +97,8 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 - **Core asks both the same way**: some content, and yes or no questions about it. Whatever
   else uses `model.decision` later gets both kinds without knowing which it has.
 - **A decision model cannot hold a conversation**, so naming one as `model.default`,
-  `model.summarizer`, or a backup of either is a config error, and `/model` refuses one.
+  `model.summarizer`, or a backup of either is a config error, `/model` refuses one, and no list of models for a conversation
+  shows one: not `/model`, setup, an app, or an editor. The list of reviewers does.
 - **An ordinary model** gets no tools, its lowest effort level other than `none` unless the config
   sets one for it, and a structured answer where it supports one. Elsewhere it is told the format,
   and an answer that does not fit counts as a failed review.
@@ -109,8 +110,8 @@ policy. Otherwise `servo run -m some-weak-model` from a `bash` call would choose
 
 ### Choosing the reviewer
 
-`r` on Auto in `/permissions` lists the models that could review: Jev at each provider that serves it, the
-models the config names, and the one that reviews when none is named. Any other is behind "All models", which is
+`r` on Auto in `/permissions` lists the models that could review: Jev at each provider that serves it, other decision models that a
+provider lists, the models the config names, and the one that reviews when none is named. Any other is behind "All models", which is
 the list of `/model`. Each says its price, its cutoff, whether its key is there, and who receives the commands.
 
 - **Who is new to them is said first.** When a company that gets no commands today would, the owner is told
@@ -135,8 +136,11 @@ carry no reason.
   it is offered where [a reviewer is chosen](#choosing-the-reviewer).
 - **OpenRouter, OpenCode, and OpenCode Go** serve Jev under keys the owner may already have, and their presets ask it over
   `systemone` by themselves. They go by the name: `jev-` and a version, `latest`, or `preview`, so `typesafe/jev-router`, an
-  ordinary model, is not one. Any other decision model behind a gateway is named in `api_by_model`. Vercel serves Jev on a
+  ordinary model, is not one. Vercel serves Jev on a
   path that has to be confirmed before it is built on.
+- **A provider's own list** can mark a model with `"type": "decision"`, as OpenCode's does. Such a model is asked over `systemone`
+  whatever its name is, also when the entry states another `api`. `api_by_model` wins over the mark, and names the decision
+  models of a gateway that marks none.
 - **Jev's price** ships with the presets, $0.042 per million input tokens and nothing for output, because the
   models.dev catalog does not list it. A configured `pricing` or a price in the catalog wins.
 - **A local server** that speaks it works as a provider with `"api": "systemone"`.

@@ -5,6 +5,27 @@
 - `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0141](adr/0141-auto-is-the-default-mode.md)), by owner
   decision and before the reviewers are measured. The small model of the owner's provider reviews unless they name another, the first setup
   [asks who checks commands](tech/provider-setup.md#who-checks-commands), and a session with no model to review asks the owner instead. `F133` still measures the reviewers.
+- A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
+  changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
+  a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.
+- What grows with a session is [faster](tech/quality.md#what-grows-with-a-session): the redaction before each request, `servo usage`, opening a long session,
+  and commands that print a lot. What is redacted and what is shown did not change.
+- A key held with Shift is in words on a Mac too, as `Shift+Enter`, by owner decision: terminal fonts draw `⇧` as a [thin outline](DESIGN.md).
+- Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S982`), which the owner asked for.
+  Twelve more kinds are drawn, by Servo itself (`S983`, [ADR-0137](adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)).
+- The [system prompt](tech/agent-loop.md#system-prompt) closes by asking for plain language in Markdown with `mermaid` diagrams, in words that the owner approved.
+  `session.output_instructions` replaces that line or leaves it out (`S984`).
+- An app can start [a chat](tech/rpc.md#about-sessions), a session in no project, and make one a project later under the same ID
+  ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)). Whether a session is a chat follows from its folder, so one that is started in a
+  chat's folder is a chat too.
+- An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
+  [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
+  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`). `servo --help` and shell completions leave `servo rpc` out, by owner decision.
+- [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
+  `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
+  The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).
+- A [decision model](tech/auto-permissions.md#systemone) can't be chosen for a conversation anywhere, by owner decision. OpenCode's model list marks them, and
+  Servo goes by that mark, not only by Jev's name. The marked ones can review commands.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

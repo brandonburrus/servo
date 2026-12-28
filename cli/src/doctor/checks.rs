@@ -770,7 +770,7 @@ pub(crate) enum TrustProbe {
 }
 
 pub(crate) fn trust_probe(sources: &Sources) -> TrustProbe {
-    if !in_repository(&sources.cwd) {
+    if sources.in_chats() || !in_repository(&sources.cwd) {
         return TrustProbe::Outside;
     }
     let store = TrustStore::for_env(&sources.env).map(|store| store.path().to_path_buf());

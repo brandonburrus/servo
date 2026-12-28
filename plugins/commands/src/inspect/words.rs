@@ -3,7 +3,7 @@
 use servo_agent_sdk::{
     AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
     InspectedStep, ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal,
-    display_safe,
+    display_safe, format_usd,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -366,6 +366,10 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
         EventPayload::PermissionModeChanged { mode } => {
             Told::new(format!("Permission mode set to {}", mode.as_str())).permission()
         }
+        EventPayload::BudgetChanged { cost_micros } => Told::new(match cost_micros {
+            Some(micros) => format!("Budget set to {}", format_usd(*micros as f64 / 1.0e6)),
+            None => "Budget removed".to_owned(),
+        }),
         EventPayload::PermissionRemembered { pattern, .. } => {
             Told::new(format!("Allowed from here on: {pattern}")).permission()
         }

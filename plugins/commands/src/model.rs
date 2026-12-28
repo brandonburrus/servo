@@ -24,6 +24,10 @@ impl SlashCommand for Model {
         "Choose the model this session runs"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         "[provider/model]"
     }

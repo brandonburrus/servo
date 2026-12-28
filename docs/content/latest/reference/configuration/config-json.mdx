@@ -211,6 +211,7 @@ conversation. [`servo update`](/reference/commands/update/) installs it, and so 
 | `storage.trim_after_days` | Yes | integer | `30` | Remove what `trim` lists from every session unused for this many days, even under the limit. `0` turns this off. | restart |
 | `on_disconnect` | Yes | `detach` \| `finish_turn` \| `stop` | `"detach"` | What a session that runs in a process of its own does when its last terminal is lost: its window is closed, its connection drops, or it is killed. `detach` goes on without a terminal. `finish_turn` lets the turn that is running end, refuses whatever it asks you, then stops the jobs and agents and ends the session. `stop` ends it at once. The conversation is kept in every case. | after `/reload` |
 | `on_ask_detached` | Yes | `wait` \| `refuse` \| time | `"wait"` | What becomes of a question for you while no terminal shows its session, which then runs in a process of its own: permission to run a command, a rerun that the sandbox refused, or what the model, one of its agents, or an MCP server asks. `wait` keeps it open until you answer. `refuse` refuses it at once, and also one that is open when the last terminal goes. A time in `s`, `m`, or `h`, such as `10m`, keeps it open that long and then refuses it. It counts from when the last terminal went, or from the question if that came later. A terminal that comes back stops it, and it starts over when that one goes. The time a computer sleeps does not count, and it does not run out while you preview the session in `/sessions`. The model is told that nobody is there to answer, and goes on without it. A script that is connected is no terminal. | after `/reload` |
+| `output_instructions` | Yes | string | none | What the system prompt tells the model last about how to write its replies, in place of the default line, which asks for plain language in Markdown with Mermaid diagrams. An empty string says nothing. Agents are told the same. | after `/reload` |
 
 {/* /config */}
 
@@ -223,6 +224,24 @@ A resumed or forked session is not titled again, and a name
 you give with [`/rename`](/reference/slash-commands/rename/) is never replaced by
 a generated one. A summarizer on a different provider than the default model is
 reached at that provider's own endpoint and key.
+
+`output_instructions` is how you want the model to write to you. Your text replaces the last line
+of the system prompt, and `""` removes the line. Without the key, the line is:
+
+```text
+Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams where they help. Mermaid is rendered automatically.
+```
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "session": { "output_instructions": "Answer in short bullet points." }
+  }
+}
+```
+
+It works only as `experimental.session.output_instructions` in this version, and is refused outside
+[`experimental`](#experimental).
 
 Two keys say what a session does [without a terminal](/docs/use/detach/). Both are
 user-only, so a project cannot decide it for you:

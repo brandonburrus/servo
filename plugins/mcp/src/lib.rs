@@ -8,6 +8,7 @@ mod command;
 mod config;
 mod connection;
 mod error;
+mod given;
 pub use escape::escape_json;
 mod escape;
 mod http;
@@ -38,6 +39,7 @@ pub use config::{
     ValueSource, is_valid_name, is_valid_secret_name, parse_server, resolve,
 };
 pub use error::{Kind, McpError};
+pub use given::named_for_editor;
 pub use plugin::plugin;
 pub use project_file::Report as ProjectFileReport;
 pub use surface::{

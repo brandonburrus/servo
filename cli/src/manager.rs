@@ -14,18 +14,18 @@ use std::thread;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewSession, OpenSession,
-    PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError,
-    StoredLog, TuiConfig,
+    Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewChat, NewSession,
+    OpenSession, PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started,
+    StoreError, StoredLog, TuiConfig, is_in_chats,
 };
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     HookOutcome, HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened,
     PermissionMode, PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation,
     PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
-    StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    SessionControl, SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -103,9 +103,9 @@ struct Inner {
     /// What the process that began this start found in the project, for the first session
     /// opened here.
     walk: Mutex<ProjectWalk>,
-    /// The walk that the first session was opened with, until the surface has asked what to
-    /// call the models it shows beside that session.
-    names_walk: Mutex<ProjectWalk>,
+    /// Where the last search of a project found its files, for what the surface shows and
+    /// checks beside a session. Nothing of the project is opened on it alone.
+    seen: Mutex<ProjectWalk>,
     /// The search of the project that startup left to do, until a session is ready.
     search: Mutex<Option<PendingSearch>>,
     /// Where the surface's session settings come from, once startup has found that a
@@ -140,6 +140,8 @@ struct Inner {
     /// What the command line asked of the first session opened: a flag is about the
     /// session it was typed for.
     first: Mutex<First>,
+    /// Where the sessions after the first are started, which is where that one was.
+    source: Mutex<Option<SessionSource>>,
     /// Whether a session was opened at all.
     opened: OnceLock<()>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
@@ -255,6 +257,8 @@ pub(crate) struct Fresh {
     pub(crate) worktree: WorktreeChoice,
     /// Whether it is deleted once it has ended.
     pub(crate) unsaved: bool,
+    /// The folder made for it, when it is a chat.
+    pub(crate) chat: Option<NewChat>,
     /// Where the first message was typed, for a session that is made because the one it was
     /// typed in moves.
     pub(crate) before: Option<FirstNames>,
@@ -337,7 +341,7 @@ impl Manager {
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
-                names_walk: Mutex::default(),
+                seen: Mutex::default(),
                 search: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
@@ -349,6 +353,7 @@ impl Manager {
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
                 first: Mutex::default(),
+                source: Mutex::default(),
                 opened: OnceLock::new(),
             }),
         }
@@ -371,12 +376,20 @@ impl Manager {
 
     /// The same manager, opening its first session as `first` says.
     pub(crate) fn starting_with(self, first: First) -> Self {
+        *self.sessions_source() = first.source;
         *self
             .inner
             .first
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = first;
         self
+    }
+
+    fn sessions_source(&self) -> MutexGuard<'_, Option<SessionSource>> {
+        self.inner
+            .source
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// What the first session is to be, for whoever opens it: the ones after it are
@@ -599,46 +612,60 @@ impl Manager {
 
     /// What startup loaded, once: whatever asks after reads the files.
     pub(crate) fn take_startup(&self) -> Option<app::Startup> {
-        self.inner
+        let startup = self
+            .inner
             .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .take()
+            .take();
+        if let Some(startup) = &startup {
+            self.saw(walk_of(&startup.config));
+        }
+        startup
     }
 
     /// What startup found in the project, once, for a process that opens the first session in
     /// place of this one.
-    ///
-    /// The surface's first look at the names of the models is of the same start, so it is
-    /// given the walk as well.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {
-        let walk = self
-            .take_startup()
-            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config));
-        *self.names_walk() = walk.clone();
-        walk
+        self.take_startup()
+            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
     }
 
-    /// What startup found in the project, for what else is asked before the first session is
-    /// opened. Nothing once it is, or once an edit has made what startup loaded old.
-    pub(crate) fn walk_so_far(&self) -> ProjectWalk {
-        self.inner
+    /// Where startup, or else the last search, found the files of a project. Whoever is given
+    /// it still reads them, and searches again when one is gone or a new one is where a start
+    /// opens files.
+    pub(crate) fn seen(&self) -> ProjectWalk {
+        let startup = self
+            .inner
             .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
-    }
-
-    fn names_walk(&self) -> MutexGuard<'_, ProjectWalk> {
+            .map(|startup| walk_of(&startup.config));
+        if let Some(walk) = startup {
+            return walk;
+        }
         self.inner
-            .names_walk
+            .seen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Keep `walk` for what is asked next, unless it found nothing out.
+    fn saw(&self, walk: ProjectWalk) {
+        if walk != ProjectWalk::default() {
+            *self
+                .inner
+                .seen
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = walk;
+        }
     }
 
     /// The same manager, opening its first session in a project that was walked for it.
     pub(crate) fn after_walk(self, walk: ProjectWalk) -> Self {
+        self.saw(walk.clone());
         *self.walk() = walk;
         self
     }
@@ -875,6 +902,20 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
     path.map(workspace).transpose()
 }
 
+/// Make the folder of a new chat, when `dir` is where chats are, or else the folder this process
+/// is in.
+fn new_chat(dir: Option<PathBuf>) -> std::result::Result<Option<NewChat>, Fail> {
+    let home = sessions::home()?;
+    let Some(dir) = dir.or_else(|| std::env::current_dir().ok()) else {
+        return Ok(None);
+    };
+    if !is_in_chats(&home, &dir) {
+        return Ok(None);
+    }
+    let chat = SessionStore::new(&home).new_chat();
+    chat.map(Some).map_err(sessions::fail)
+}
+
 /// Settle the commands a killed servo left running, for a resume that may never
 /// get as far as opening the session it names.
 ///
@@ -1017,8 +1058,11 @@ impl Manager {
             .launch
             .as_ref()
             .map(|launch| launch.frontend.clone());
-        let (sources, setup, set) =
-            app::load_at(cwd.as_deref(), policy, Load::Listing, self.given())?;
+        let sources = app::sources_at(cwd.as_deref(), policy, self.given())?;
+        let (sources, setup, set) = app::load_from(&sources.with_walk(self.seen()), Load::Listing)?;
+        let walk = sources.walk();
+        self.saw(walk.clone());
+        let sources = sources.with_walk(walk);
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -1104,7 +1148,7 @@ impl Manager {
     ) -> Result<servo_agent_sdk::ConfigChange> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
-        let sources = self.user_sources();
+        let sources = self.user_sources().with_walk(self.seen());
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
 }
@@ -1131,6 +1175,7 @@ impl Manager {
         let Fresh {
             worktree,
             unsaved,
+            chat,
             before,
             first,
         } = new;
@@ -1180,10 +1225,10 @@ impl Manager {
                     api,
                     servo_version: SERVO_VERSION.to_owned(),
                 };
-                if unsaved {
-                    creator.create_unsaved(new)
-                } else {
-                    creator.create(new)
+                match chat {
+                    Some(chat) => creator.create_chat(chat, new, unsaved),
+                    None if unsaved => creator.create_unsaved(new),
+                    None => creator.create(new),
                 }
             })
             .await
@@ -1326,6 +1371,7 @@ impl Manager {
         } = opts;
         let policy = self.policy();
         let mut first = first;
+        first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());
             let overrides = self.given().clone();
@@ -1359,6 +1405,23 @@ impl Manager {
             }
             worktree = WorktreeChoice::Off;
         }
+        // One that is started where a chat works is a chat too, with a folder of its own.
+        let dir = asked.clone().or_else(|| self.surface_dir());
+        let chat = tokio::task::spawn_blocking(move || new_chat(dir))
+            .await
+            .map_err(|error| {
+                Unopened::Manager(Error::Other(format!(
+                    "the folder of the chat could not be made: {error}"
+                )))
+            })?
+            .map_err(Unopened::Refused)?;
+        let asked = match &chat {
+            Some(chat) => {
+                worktree = WorktreeChoice::Off;
+                Some(chat.folder().to_path_buf())
+            }
+            None => asked,
+        };
         let branching = matches!(worktree, WorktreeChoice::New(_));
         let prepare_model = model.clone();
         let again = self.given().clone();
@@ -1408,6 +1471,7 @@ impl Manager {
         let new = Fresh {
             worktree,
             unsaved,
+            chat,
             before,
             first,
         };
@@ -1964,8 +2028,10 @@ impl SessionSurfaces for Manager {
     }
 
     fn model_names(&self, cwd: &Path) -> ModelNames {
-        let walk = std::mem::take(&mut *self.names_walk());
-        app::names_at_policy(Some(cwd), self.policy(), self.given(), walk)
+        let (names, walk) =
+            app::names_at_policy(Some(cwd), self.policy(), self.given(), self.seen());
+        self.saw(walk);
+        names
     }
 
     fn slash_commands(
@@ -2045,13 +2111,13 @@ struct Uses {
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
         self.on_blocking_pool("the plugin listing", |manager| {
-            let (_, _, set) = app::load_at(
-                manager.surface_dir().as_deref(),
-                manager.policy(),
-                Load::Listing,
-                manager.given(),
-            )
-            .map_err(failed)?;
+            let folder = manager.surface_dir();
+            let sources = app::sources_at(folder.as_deref(), manager.policy(), manager.given())
+                .map_err(failed)?;
+            let (sources, _, set) =
+                app::load_from(&sources.with_walk(manager.seen()), Load::Listing)
+                    .map_err(failed)?;
+            manager.saw(sources.walk());
             Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
         })
         .await

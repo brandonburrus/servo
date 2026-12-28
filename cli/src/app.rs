@@ -23,12 +23,12 @@ use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
     PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
-    RedactionBoundary, ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig,
-    load_permissions_config, load_tui_config, render, render_with_blocks,
+    RedactionBoundary, ReviewSource, RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig,
+    given_server_secrets, load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
-    AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
+    AuditSink, BuildInfo, CommittedPayload, GivenServers, HostContext, ModelNames, NetworkDenial,
     ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
 };
 
@@ -44,6 +44,9 @@ pub(crate) struct Given {
     pub(crate) trust: Option<RunTrust>,
     /// Whether `--simple` is among what `overrides` stands for.
     pub(crate) simple: bool,
+    /// What an editor or an app gave the session of this process.
+    #[serde(default)]
+    pub(crate) servers: GivenServers,
 }
 
 impl From<Vec<ConfigOverride>> for Given {
@@ -53,6 +56,7 @@ impl From<Vec<ConfigOverride>> for Given {
             entries: RunEntries::default(),
             trust: None,
             simple: false,
+            servers: GivenServers::default(),
         }
     }
 }
@@ -315,6 +319,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         host = host.with_servo_home(servo_home);
     }
     match sources.review() {
+        _ if sources.in_chats() => host = host.with_chat(),
         Ok(review) => {
             let root = review.content().root();
             host = host.with_project(root.as_path(), review.is_trusted());
@@ -353,6 +358,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
     }
     let packages = installed_packages(sources, &host);
     host.with_extension(packages)
+        .with_extension(sources.given_servers.clone())
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.
@@ -382,7 +388,8 @@ pub(crate) fn prepare_from(
     let store = plugins.secret_store();
     let redaction = plugins
         .redaction()
-        .with_seeds(config.credential_values_from_env(&sources.env));
+        .with_seeds(config.credential_values_from_env(&sources.env))
+        .with_seeds(given_server_secrets(&sources.given_servers));
     redaction.withhold(config.secret_env_names());
     let home = sources
         .servo_home()
@@ -463,6 +470,7 @@ async fn render_prompt_from(
         setup.budgets.system_prompt_warn_limit,
         &plugins,
         true,
+        setup.output_instructions.as_deref(),
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
     let prompt = redaction.redact_prompt(&prompt);
@@ -490,7 +498,8 @@ pub(crate) fn sources_at(
         .with_project_config(policy)
         .with_overrides(&overrides.overrides)
         .with_overrides(&overrides.entries.now())
-        .with_run_trust(overrides.trust.clone()))
+        .with_run_trust(overrides.trust.clone())
+        .with_given_servers(overrides.servers.clone()))
 }
 
 /// Add what the project at `folder` asks about or refuses to `permissions`. One that is
@@ -609,22 +618,23 @@ pub(crate) fn tui_at_policy(
 
 /// What to call each model and provider that a config there can name. Nothing is named
 /// when it cannot be read, and then every ID is shown as it is. The project is looked at
-/// through `walk`.
+/// through `walk`, and what that came to is told as well.
 pub(crate) fn names_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
     walk: ProjectWalk,
-) -> ModelNames {
+) -> (ModelNames, ProjectWalk) {
     let loaded = sources_at(cwd, policy, overrides)
         .and_then(|sources| load_from(&sources.with_walk(walk), Load::Listing));
     let Ok((sources, _, plugins)) = loaded else {
-        return ModelNames::default();
+        return Default::default();
     };
-    servo_agent_core::load(&sources, None).map_or_else(
+    let names = servo_agent_core::load(&sources, None).map_or_else(
         |_| ModelNames::default(),
         |config| config.display_names(&sources.env, plugins.secret_store().as_deref()),
-    )
+    );
+    (names, sources.walk())
 }
 
 fn tui_of(sources: &Sources) -> TuiConfig {
@@ -654,13 +664,18 @@ fn render_for(
     system_prompt_warn_limit: u64,
     plugins: &PluginSet,
     owner: bool,
+    output_instructions: Option<&str>,
 ) -> Prompt {
     let index = with_program(plugins.index_for(owner));
-    block_on(render(
+    block_on(render_with_blocks(
         &env_for(cwd, &index),
         plugins.contributions(),
         &index,
         system_prompt_warn_limit,
+        Said {
+            output_instructions,
+            ..Said::default()
+        },
     ))
 }
 
@@ -682,6 +697,7 @@ impl Prepared {
             self.config.budgets.system_prompt_warn_limit,
             &self.plugins,
             owner,
+            self.config.session.output_instructions.as_deref(),
         )
     }
 
@@ -717,8 +733,11 @@ impl Prepared {
             self.plugins.contributions(),
             &index,
             self.config.budgets.system_prompt_warn_limit,
-            base,
-            added,
+            Said {
+                base,
+                added,
+                output_instructions: self.config.session.output_instructions.as_deref(),
+            },
         ))
     }
 

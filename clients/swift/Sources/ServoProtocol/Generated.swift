@@ -2417,6 +2417,9 @@ extension Servo {
     public enum ChangeView: Codable, Hashable, Sendable {
         /// From when the last turn started until it ended, or until now while it runs.
         case turn
+        /// The same for one turn, whatever started since. A source keeps it for the last few
+        /// turns only, and offers it in no list.
+        case oneTurn(OneTurn)
         /// From before the session's first turn until now.
         case session
         /// From the last commit until now, new files included.
@@ -2427,6 +2430,22 @@ extension Servo {
         case agent(Agent)
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
+
+        /// The same for one turn, whatever started since. A source keeps it for the last few
+        /// turns only, and offers it in no list.
+        public struct OneTurn: Codable, Hashable, Sendable {
+            public var turnId: Servo.TurnId
+
+            public init(
+                turnId: Servo.TurnId
+            ) {
+                self.turnId = turnId
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case turnId = "turn_id"
+            }
+        }
 
         /// What an agent did in the worktree it has of its own.
         public struct Agent: Codable, Hashable, Sendable {
@@ -2452,6 +2471,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             switch try box.decode(Swift.String.self, forKey: .kind) {
             case "turn": self = .turn
+            case "one_turn": self = .oneTurn(try OneTurn(from: decoder))
             case "session": self = .session
             case "uncommitted": self = .uncommitted
             case "branch": self = .branch
@@ -2465,6 +2485,10 @@ extension Servo {
             case .turn:
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("turn", forKey: .kind)
+            case .oneTurn(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("one_turn", forKey: .kind)
+                try it.encode(to: encoder)
             case .session:
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("session", forKey: .kind)
@@ -2961,16 +2985,34 @@ extension Servo {
 
     /// Let go of a session, which goes on without this app. Its handle is good for nothing after.
     public struct CloseSession: Codable, Hashable, Sendable {
+        /// End the session too when nobody else has it open, and otherwise only interrupt its
+        /// turn.
+        public var end: Swift.Bool
         public var handle: Swift.String
 
         public init(
+            end: Swift.Bool = false,
             handle: Swift.String
         ) {
+            self.end = end
             self.handle = handle
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case end
             case handle
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            end = try box.decodeIfPresent(Swift.Bool.self, forKey: .end) ?? false
+            handle = try box.decode(Swift.String.self, forKey: .handle)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if end != false { try box.encode(end, forKey: .end) }
+            try box.encode(handle, forKey: .handle)
         }
     }
 
@@ -5245,6 +5287,7 @@ extension Servo {
             case permissionRemembered(PermissionRemembered)
             case permissionForgotten(PermissionForgotten)
             case permissionModeChanged(PermissionModeChanged)
+            case budgetChanged(BudgetChanged)
             case grantRequested(GrantRequested)
             case grantResolved(GrantResolved)
             case grantForgotten(GrantForgotten)
@@ -5287,6 +5330,8 @@ extension Servo {
                 public var api: Swift.String
                 /// The automation that started this session. A fork of it was started by a person.
                 public var automation: Servo.AutomationRun?
+                /// Whether it began as a chat, in a folder of its own that is no project.
+                public var chat: Swift.Bool
                 public var cwd: Swift.String
                 /// How many spawns separate this session from one a person started.
                 public var depth: Swift.Int
@@ -5305,12 +5350,16 @@ extension Servo {
                 public var schemaVersion: Swift.Int
                 public var servoVersion: Swift.String
                 public var sessionId: Servo.SessionId
+                /// What the person or program used that started it. Absent for one from before this
+                /// was recorded, and for an agent's.
+                public var source: Servo.SessionSource?
                 public var systemPromptBlob: Servo.BlobRef
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
                     api: Swift.String,
                     automation: Servo.AutomationRun? = nil,
+                    chat: Swift.Bool = false,
                     cwd: Swift.String,
                     depth: Swift.Int = 0,
                     executor: Swift.String,
@@ -5323,11 +5372,13 @@ extension Servo {
                     schemaVersion: Swift.Int,
                     servoVersion: Swift.String,
                     sessionId: Servo.SessionId,
+                    source: Servo.SessionSource? = nil,
                     systemPromptBlob: Servo.BlobRef,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
                     self.automation = automation
+                    self.chat = chat
                     self.cwd = cwd
                     self.depth = depth
                     self.executor = executor
@@ -5340,6 +5391,7 @@ extension Servo {
                     self.schemaVersion = schemaVersion
                     self.servoVersion = servoVersion
                     self.sessionId = sessionId
+                    self.source = source
                     self.systemPromptBlob = systemPromptBlob
                     self.systemPromptSha256 = systemPromptSha256
                 }
@@ -5347,6 +5399,7 @@ extension Servo {
                 private enum CodingKeys: Swift.String, CodingKey {
                     case api
                     case automation
+                    case chat
                     case cwd
                     case depth
                     case executor
@@ -5359,6 +5412,7 @@ extension Servo {
                     case schemaVersion = "schema_version"
                     case servoVersion = "servo_version"
                     case sessionId = "session_id"
+                    case source
                     case systemPromptBlob = "system_prompt_blob"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
@@ -5367,6 +5421,7 @@ extension Servo {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     api = try box.decode(Swift.String.self, forKey: .api)
                     automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
+                    chat = try box.decodeIfPresent(Swift.Bool.self, forKey: .chat) ?? false
                     cwd = try box.decode(Swift.String.self, forKey: .cwd)
                     depth = try box.decodeIfPresent(Swift.Int.self, forKey: .depth) ?? 0
                     executor = try box.decode(Swift.String.self, forKey: .executor)
@@ -5379,6 +5434,7 @@ extension Servo {
                     schemaVersion = try box.decode(Swift.Int.self, forKey: .schemaVersion)
                     servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
                     sessionId = try box.decode(Servo.SessionId.self, forKey: .sessionId)
+                    source = try box.decodeIfPresent(Servo.SessionSource.self, forKey: .source)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
@@ -5387,6 +5443,7 @@ extension Servo {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode(api, forKey: .api)
                     try box.encodeIfPresent(automation, forKey: .automation)
+                    if chat != false { try box.encode(chat, forKey: .chat) }
                     try box.encode(cwd, forKey: .cwd)
                     if depth != 0 { try box.encode(depth, forKey: .depth) }
                     try box.encode(executor, forKey: .executor)
@@ -5399,6 +5456,7 @@ extension Servo {
                     try box.encode(schemaVersion, forKey: .schemaVersion)
                     try box.encode(servoVersion, forKey: .servoVersion)
                     try box.encode(sessionId, forKey: .sessionId)
+                    try box.encodeIfPresent(source, forKey: .source)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                 }
@@ -5842,6 +5900,8 @@ extension Servo {
             public struct MessageQueued: Codable, Hashable, Sendable {
                 /// The files that came with it.
                 public var attachments: [Servo.ContentPart]
+                /// Lines of files that the person selected, redacted.
+                public var excerpts: [Servo.Excerpt]
                 /// Where in `text` the person typed the name of a file or a skill, in bytes. What
                 /// they name is read when the turn that carries the message starts, so only
                 /// `user.message` holds it.
@@ -5865,6 +5925,7 @@ extension Servo {
 
                 public init(
                     attachments: [Servo.ContentPart] = [],
+                    excerpts: [Servo.Excerpt] = [],
                     expand: [Servo.Range_of_uint] = [],
                     from: Swift.String? = nil,
                     front: Swift.Bool = false,
@@ -5875,6 +5936,7 @@ extension Servo {
                     typed: Swift.String? = nil
                 ) {
                     self.attachments = attachments
+                    self.excerpts = excerpts
                     self.expand = expand
                     self.from = from
                     self.front = front
@@ -5887,6 +5949,7 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case attachments
+                    case excerpts
                     case expand
                     case from
                     case front
@@ -5900,6 +5963,7 @@ extension Servo {
                 public init(from decoder: any Decoder) throws {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     attachments = try box.decodeIfPresent([Servo.ContentPart].self, forKey: .attachments) ?? []
+                    excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
                     expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
                     from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
                     front = try box.decodeIfPresent(Swift.Bool.self, forKey: .front) ?? false
@@ -5913,6 +5977,7 @@ extension Servo {
                 public func encode(to encoder: any Encoder) throws {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+                    if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
                     if expand != [] { try box.encode(expand, forKey: .expand) }
                     try box.encodeIfPresent(from, forKey: .from)
                     if front != false { try box.encode(front, forKey: .front) }
@@ -7546,6 +7611,21 @@ extension Servo {
                 }
             }
 
+            public struct BudgetChanged: Codable, Hashable, Sendable {
+                /// Millionths of a US dollar. Absent for no limit.
+                public var costMicros: Swift.UInt64?
+
+                public init(
+                    costMicros: Swift.UInt64? = nil
+                ) {
+                    self.costMicros = costMicros
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case costMicros = "cost_micros"
+                }
+            }
+
             public struct GrantRequested: Codable, Hashable, Sendable {
                 /// The agent that asks, when it comes from one below the session that
                 /// records it.
@@ -8178,6 +8258,7 @@ extension Servo {
                 case "permission.remembered": self = .permissionRemembered(try PermissionRemembered(from: decoder))
                 case "permission.forgotten": self = .permissionForgotten(try PermissionForgotten(from: decoder))
                 case "permission.mode_changed": self = .permissionModeChanged(try PermissionModeChanged(from: decoder))
+                case "budget.changed": self = .budgetChanged(try BudgetChanged(from: decoder))
                 case "grant.requested": self = .grantRequested(try GrantRequested(from: decoder))
                 case "grant.resolved": self = .grantResolved(try GrantResolved(from: decoder))
                 case "grant.forgotten": self = .grantForgotten(try GrantForgotten(from: decoder))
@@ -8417,6 +8498,10 @@ extension Servo {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("permission.mode_changed", forKey: .type)
                     try it.encode(to: encoder)
+                case .budgetChanged(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("budget.changed", forKey: .type)
+                    try it.encode(to: encoder)
                 case .grantRequested(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("grant.requested", forKey: .type)
@@ -8522,6 +8607,61 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(seq, forKey: .seq)
             try box.encodeIfPresent(ts, forKey: .ts)
+        }
+    }
+
+    /// Lines of a text file, or of a change to one, that a person selected and sends with a
+    /// message. The session puts them after the text of the message.
+    public struct Excerpt: Codable, Hashable, Sendable {
+        /// The number of the first line, from 1.
+        public var first: Swift.UInt64
+        public var last: Swift.UInt64
+        /// Whether a change removed them, so that the file does not have them.
+        public var old: Swift.Bool
+        /// The file, inside the folder the session works in.
+        public var path: Swift.String
+        /// The lines as the person saw them. The session opens the file only to tell the model
+        /// if it has other ones there by now.
+        public var text: Swift.String
+
+        public init(
+            first: Swift.UInt64,
+            last: Swift.UInt64,
+            old: Swift.Bool = false,
+            path: Swift.String,
+            text: Swift.String
+        ) {
+            self.first = first
+            self.last = last
+            self.old = old
+            self.path = path
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case first
+            case last
+            case old
+            case path
+            case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            first = try box.decode(Swift.UInt64.self, forKey: .first)
+            last = try box.decode(Swift.UInt64.self, forKey: .last)
+            old = try box.decodeIfPresent(Swift.Bool.self, forKey: .old) ?? false
+            path = try box.decode(Swift.String.self, forKey: .path)
+            text = try box.decode(Swift.String.self, forKey: .text)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(first, forKey: .first)
+            try box.encode(last, forKey: .last)
+            if old != false { try box.encode(old, forKey: .old) }
+            try box.encode(path, forKey: .path)
+            try box.encode(text, forKey: .text)
         }
     }
 
@@ -9828,6 +9968,195 @@ extension Servo {
         }
     }
 
+    /// Give the session `servers` in place of those that a client gave it before. They are in use
+    /// once no turn runs, and stay when the client leaves, except for those on this machine's
+    /// loopback.
+    public struct GiveServers: Codable, Hashable, Sendable {
+        public var servers: [Servo.GivenServer]
+
+        public init(
+            servers: [Servo.GivenServer]
+        ) {
+            self.servers = servers
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case servers
+        }
+    }
+
+    /// An MCP server that a client knows and the session has for as long as its host runs. It is
+    /// the owner's, and in no config.
+    public struct GivenServer: Codable, Hashable, Sendable {
+        /// What the client calls it. The session makes a name for its command from that.
+        public var name: Swift.String
+        /// What it is, with what only that has.
+        public var content: Content
+
+        public enum Content: Codable, Hashable, Sendable {
+            /// A program that speaks on its standard input and output.
+            case stdio(Stdio)
+            case http(Http)
+            case sse(Sse)
+            /// A form that is newer than this app, as it was sent.
+            case newer(JSONValue)
+
+            /// A program that speaks on its standard input and output.
+            public struct Stdio: Codable, Hashable, Sendable {
+                public var args: [Swift.String]
+                public var command: Swift.String
+                public var env: [Swift.String: Swift.String]
+
+                public init(
+                    args: [Swift.String] = [],
+                    command: Swift.String,
+                    env: [Swift.String: Swift.String] = [:]
+                ) {
+                    self.args = args
+                    self.command = command
+                    self.env = env
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case args
+                    case command
+                    case env
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    args = try box.decodeIfPresent([Swift.String].self, forKey: .args) ?? []
+                    command = try box.decode(Swift.String.self, forKey: .command)
+                    env = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .env) ?? [:]
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if args != [] { try box.encode(args, forKey: .args) }
+                    try box.encode(command, forKey: .command)
+                    if env != [:] { try box.encode(env, forKey: .env) }
+                }
+            }
+
+            public struct Http: Codable, Hashable, Sendable {
+                public var headers: [Swift.String: Swift.String]
+                public var url: Swift.String
+
+                public init(
+                    headers: [Swift.String: Swift.String] = [:],
+                    url: Swift.String
+                ) {
+                    self.headers = headers
+                    self.url = url
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case headers
+                    case url
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    headers = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .headers) ?? [:]
+                    url = try box.decode(Swift.String.self, forKey: .url)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if headers != [:] { try box.encode(headers, forKey: .headers) }
+                    try box.encode(url, forKey: .url)
+                }
+            }
+
+            public struct Sse: Codable, Hashable, Sendable {
+                public var headers: [Swift.String: Swift.String]
+                public var url: Swift.String
+
+                public init(
+                    headers: [Swift.String: Swift.String] = [:],
+                    url: Swift.String
+                ) {
+                    self.headers = headers
+                    self.url = url
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case headers
+                    case url
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let box = try decoder.container(keyedBy: CodingKeys.self)
+                    headers = try box.decodeIfPresent([Swift.String: Swift.String].self, forKey: .headers) ?? [:]
+                    url = try box.decode(Swift.String.self, forKey: .url)
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    if headers != [:] { try box.encode(headers, forKey: .headers) }
+                    try box.encode(url, forKey: .url)
+                }
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case transport
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                switch try box.decode(Swift.String.self, forKey: .transport) {
+                case "stdio": self = .stdio(try Stdio(from: decoder))
+                case "http": self = .http(try Http(from: decoder))
+                case "sse": self = .sse(try Sse(from: decoder))
+                default: self = .newer(try JSONValue(from: decoder))
+                }
+            }
+
+            public func encode(to encoder: any Encoder) throws {
+                switch self {
+                case .stdio(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("stdio", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .http(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("http", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .sse(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("sse", forKey: .transport)
+                    try it.encode(to: encoder)
+                case .newer(let it):
+                    try it.encode(to: encoder)
+                }
+            }
+        }
+
+        public init(
+            name: Swift.String,
+            content: Content
+        ) {
+            self.name = name
+            self.content = content
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            content = try Content(from: decoder)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            try content.encode(to: encoder)
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(name, forKey: .name)
+        }
+    }
+
     /// How a glob stands to one item of a permission question.
     public struct GlobCheck: Codable, Hashable, Sendable {
         /// Whether the item would run without a question once the glob is allowed. A glob that
@@ -10541,7 +10870,7 @@ extension Servo {
     public enum KeyNames: RawRepresentable, Codable, Hashable, Sendable {
         /// The way the keyboards of the platform have it: symbols on a Mac, else words.
         case auto
-        /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+        /// Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.
         case symbols
         /// Modifiers in words, such as `Ctrl+Shift+Up`.
         case words
@@ -10637,6 +10966,52 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case added
             case removed
+        }
+    }
+
+    /// Which lines of a file a message carried, when a person selected them.
+    public struct LineRange: Codable, Hashable, Sendable {
+        /// Whether the file no longer had them there when the message was sent.
+        public var changed: Swift.Bool
+        /// The number of the first line, from 1.
+        public var first: Swift.UInt64
+        public var last: Swift.UInt64
+        /// Whether a change removed them.
+        public var old: Swift.Bool
+
+        public init(
+            changed: Swift.Bool = false,
+            first: Swift.UInt64,
+            last: Swift.UInt64,
+            old: Swift.Bool = false
+        ) {
+            self.changed = changed
+            self.first = first
+            self.last = last
+            self.old = old
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case changed
+            case first
+            case last
+            case old
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            changed = try box.decodeIfPresent(Swift.Bool.self, forKey: .changed) ?? false
+            first = try box.decode(Swift.UInt64.self, forKey: .first)
+            last = try box.decode(Swift.UInt64.self, forKey: .last)
+            old = try box.decodeIfPresent(Swift.Bool.self, forKey: .old) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if changed != false { try box.encode(changed, forKey: .changed) }
+            try box.encode(first, forKey: .first)
+            try box.encode(last, forKey: .last)
+            if old != false { try box.encode(old, forKey: .old) }
         }
     }
 
@@ -10941,6 +11316,55 @@ extension Servo {
         }
     }
 
+    /// Make a chat a project: a new folder with a copy of its files, where the session goes on.
+    ///
+    /// A failure leaves the chat as it was. The owner is asked about trust at the next start only
+    /// when the chat has files that trust is about.
+    public struct MakeProject: Codable, Hashable, Sendable {
+        /// Whether to make it a git repository, which has no commit yet.
+        public var git: Swift.Bool
+        public var id: Servo.SessionId
+        /// What the owner calls the project, when that is not the name of the folder.
+        public var name: Swift.String?
+        /// The folder to make, which is not there yet.
+        public var path: Swift.String
+
+        public init(
+            git: Swift.Bool = false,
+            id: Servo.SessionId,
+            name: Swift.String? = nil,
+            path: Swift.String
+        ) {
+            self.git = git
+            self.id = id
+            self.name = name
+            self.path = path
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case git
+            case id
+            case name
+            case path
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            git = try box.decodeIfPresent(Swift.Bool.self, forKey: .git) ?? false
+            id = try box.decode(Servo.SessionId.self, forKey: .id)
+            name = try box.decodeIfPresent(Swift.String.self, forKey: .name)
+            path = try box.decode(Swift.String.self, forKey: .path)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if git != false { try box.encode(git, forKey: .git) }
+            try box.encode(id, forKey: .id)
+            try box.encodeIfPresent(name, forKey: .name)
+            try box.encode(path, forKey: .path)
+        }
+    }
+
     /// How many memories were loaded, saved, changed, and removed. What is left out is 0.
     public struct MemoryCounts: Codable, Hashable, Sendable {
         public var askedToChange: Swift.UInt64
@@ -11086,15 +11510,15 @@ extension Servo {
         }
     }
 
-    /// What a `MentionedFile` is.
+    /// What a `NamedFile` is.
     public enum MentionKind: RawRepresentable, Codable, Hashable, Sendable {
-        /// What a `MentionedFile` is.
+        /// What a `NamedFile` is.
         case file
-        /// What a `MentionedFile` is.
+        /// What a `NamedFile` is.
         case resource
-        /// What a `MentionedFile` is.
+        /// What a `NamedFile` is.
         case issue
-        /// What a `MentionedFile` is.
+        /// What a `NamedFile` is.
         case pullRequest
         /// A word that is newer than this app.
         case newer(Swift.String)
@@ -11329,6 +11753,8 @@ extension Servo {
         public var unsent: [Servo.UnsentInput]
         /// The `approval.requested` and `question.requested` events with no answer yet.
         public var waiting: [Servo.Event]
+        /// What there was to say of how the session started, for a client that did not see it start.
+        public var warnings: [Servo.Warning]
 
         public init(
             live: [Servo.Event],
@@ -11336,7 +11762,8 @@ extension Servo {
             position: Swift.UInt64,
             queue: [Servo.QueuedInput],
             unsent: [Servo.UnsentInput] = [],
-            waiting: [Servo.Event]
+            waiting: [Servo.Event],
+            warnings: [Servo.Warning] = []
         ) {
             self.live = live
             self.page = page
@@ -11344,6 +11771,7 @@ extension Servo {
             self.queue = queue
             self.unsent = unsent
             self.waiting = waiting
+            self.warnings = warnings
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -11353,6 +11781,7 @@ extension Servo {
             case queue
             case unsent
             case waiting
+            case warnings
         }
 
         public init(from decoder: any Decoder) throws {
@@ -11363,6 +11792,7 @@ extension Servo {
             queue = try box.decode([Servo.QueuedInput].self, forKey: .queue)
             unsent = try box.decodeIfPresent([Servo.UnsentInput].self, forKey: .unsent) ?? []
             waiting = try box.decode([Servo.Event].self, forKey: .waiting)
+            warnings = try box.decodeIfPresent([Servo.Warning].self, forKey: .warnings) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -11373,6 +11803,7 @@ extension Servo {
             try box.encode(queue, forKey: .queue)
             if unsent != [] { try box.encode(unsent, forKey: .unsent) }
             try box.encode(waiting, forKey: .waiting)
+            if warnings != [] { try box.encode(warnings, forKey: .warnings) }
         }
     }
 
@@ -11433,6 +11864,8 @@ extension Servo {
         /// Where it is, or the server and address of a resource, or the `#` and number of an
         /// issue or a pull request.
         public var path: Swift.String
+        /// Which lines of a file they are, when a person selected them.
+        public var range: Servo.LineRange?
         /// How an issue or a pull request stood when the message was sent.
         public var state: Servo.GithubState?
         public var title: Swift.String?
@@ -11441,12 +11874,14 @@ extension Servo {
             kind: Servo.MentionKind? = nil,
             lines: Swift.Int = 0,
             path: Swift.String,
+            range: Servo.LineRange? = nil,
             state: Servo.GithubState? = nil,
             title: Swift.String? = nil
         ) {
             self.kind = kind
             self.lines = lines
             self.path = path
+            self.range = range
             self.state = state
             self.title = title
         }
@@ -11455,6 +11890,7 @@ extension Servo {
             case kind
             case lines
             case path
+            case range
             case state
             case title
         }
@@ -11464,6 +11900,7 @@ extension Servo {
             kind = try box.decodeIfPresent(Servo.MentionKind.self, forKey: .kind)
             lines = try box.decodeIfPresent(Swift.Int.self, forKey: .lines) ?? 0
             path = try box.decode(Swift.String.self, forKey: .path)
+            range = try box.decodeIfPresent(Servo.LineRange.self, forKey: .range)
             state = try box.decodeIfPresent(Servo.GithubState.self, forKey: .state)
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
         }
@@ -11473,6 +11910,7 @@ extension Servo {
             try box.encodeIfPresent(kind, forKey: .kind)
             if lines != 0 { try box.encode(lines, forKey: .lines) }
             try box.encode(path, forKey: .path)
+            try box.encodeIfPresent(range, forKey: .range)
             try box.encodeIfPresent(state, forKey: .state)
             try box.encodeIfPresent(title, forKey: .title)
         }
@@ -11757,6 +12195,8 @@ extension Servo {
         case mode
         case name
         case compaction
+        /// What the session may cost.
+        case budget
         /// The session started to work by itself, such as after a job ended.
         case wake
         /// Anything else, and what this build does not know.
@@ -11771,6 +12211,7 @@ extension Servo {
             case "mode": self = .mode
             case "name": self = .name
             case "compaction": self = .compaction
+            case "budget": self = .budget
             case "wake": self = .wake
             case "other": self = .other
             default: self = .newer(rawValue)
@@ -11784,6 +12225,7 @@ extension Servo {
             case .mode: "mode"
             case .name: "name"
             case .compaction: "compaction"
+            case .budget: "budget"
             case .wake: "wake"
             case .other: "other"
             case .newer(let word): word
@@ -12326,6 +12768,10 @@ extension Servo {
         public var answers: Servo.Answers?
         /// How much it counts that this app has it open.
         public var `as`: Servo.Shown
+        /// MCP servers of the app, for a host that starts for this. To replace those of one that
+        /// runs, and to hear what came of them, the app gives them again with
+        /// `GiveServers`.
+        public var mcpServers: [Servo.GivenServer]?
         /// What it means when this app is gone without a word, if not what
         /// `session.on_disconnect` says.
         public var onLost: Servo.OnLost?
@@ -12372,11 +12818,13 @@ extension Servo {
         public init(
             answers: Servo.Answers? = nil,
             `as`: Servo.Shown = Servo.Shown.surface,
+            mcpServers: [Servo.GivenServer]? = nil,
             onLost: Servo.OnLost? = nil,
             content: Content
         ) {
             self.answers = answers
             self.as = `as`
+            self.mcpServers = mcpServers
             self.onLost = onLost
             self.content = content
         }
@@ -12384,6 +12832,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case answers
             case `as`
+            case mcpServers = "mcp_servers"
             case onLost = "on_lost"
         }
 
@@ -12391,6 +12840,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             answers = try box.decodeIfPresent(Servo.Answers.self, forKey: .answers)
             `as` = try box.decodeIfPresent(Servo.Shown.self, forKey: .`as`) ?? Servo.Shown.surface
+            mcpServers = try box.decodeIfPresent([Servo.GivenServer].self, forKey: .mcpServers)
             onLost = try box.decodeIfPresent(Servo.OnLost.self, forKey: .onLost)
             content = try Content(from: decoder)
         }
@@ -12400,6 +12850,7 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(answers, forKey: .answers)
             if `as` != Servo.Shown.surface { try box.encode(`as`, forKey: .`as`) }
+            try box.encodeIfPresent(mcpServers, forKey: .mcpServers)
             try box.encodeIfPresent(onLost, forKey: .onLost)
         }
     }
@@ -15894,6 +16345,9 @@ extension Servo {
         case answeredChoices(AnsweredChoices)
         /// The owner declined to answer.
         case declined
+        /// This surface has no way to put the question to a person. It is not a no: the model is
+        /// told that it can ask in its reply instead.
+        case unavailable
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
 
@@ -15929,6 +16383,7 @@ extension Servo {
             if let word = try? whole.decode(Swift.String.self) {
                 switch word {
                 case "declined": self = .declined
+                case "unavailable": self = .unavailable
                 default: self = .newer(.string(word))
                 }
                 return
@@ -15954,6 +16409,9 @@ extension Servo {
             case .declined:
                 var box = encoder.singleValueContainer()
                 try box.encode("declined")
+            case .unavailable:
+                var box = encoder.singleValueContainer()
+                try box.encode("unavailable")
             case .newer(let it):
                 try it.encode(to: encoder)
             }
@@ -16038,6 +16496,8 @@ extension Servo {
     public struct QueuedInput: Codable, Hashable, Sendable {
         /// The names of the files attached to it.
         public var attachments: [Swift.String]
+        /// Which lines of files go with it.
+        public var excerpts: [Servo.NamedFile]
         /// Where in `text` are the names that are read when it is sent, in bytes.
         public var expand: [Servo.Range_of_uint]
         /// The same files in the same order, with what each one is.
@@ -16055,6 +16515,7 @@ extension Servo {
 
         public init(
             attachments: [Swift.String] = [],
+            excerpts: [Servo.NamedFile] = [],
             expand: [Servo.Range_of_uint] = [],
             files: [Servo.QueuedFile] = [],
             id: Servo.QueueId,
@@ -16063,6 +16524,7 @@ extension Servo {
             turnId: Servo.TurnId
         ) {
             self.attachments = attachments
+            self.excerpts = excerpts
             self.expand = expand
             self.files = files
             self.id = id
@@ -16073,6 +16535,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case excerpts
             case expand
             case files
             case id
@@ -16084,6 +16547,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Swift.String].self, forKey: .attachments) ?? []
+            excerpts = try box.decodeIfPresent([Servo.NamedFile].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             files = try box.decodeIfPresent([Servo.QueuedFile].self, forKey: .files) ?? []
             id = try box.decode(Servo.QueueId.self, forKey: .id)
@@ -16095,6 +16559,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             if files != [] { try box.encode(files, forKey: .files) }
             try box.encode(id, forKey: .id)
@@ -17568,6 +18033,8 @@ extension Servo {
 
     /// A session that runs.
     public struct RunningRow: Codable, Hashable, Sendable {
+        /// Whether it is a chat, which belongs to no project.
+        public var chat: Swift.Bool
         /// The folder it works in.
         public var cwd: Swift.String
         public var id: Servo.SessionId
@@ -17577,12 +18044,14 @@ extension Servo {
         public var title: Swift.String?
 
         public init(
+            chat: Swift.Bool = false,
             cwd: Swift.String,
             id: Servo.SessionId,
             root: Swift.String? = nil,
             running: Servo.Now,
             title: Swift.String? = nil
         ) {
+            self.chat = chat
             self.cwd = cwd
             self.id = id
             self.root = root
@@ -17591,11 +18060,32 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case chat
             case cwd
             case id
             case root
             case running
             case title
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            chat = try box.decodeIfPresent(Swift.Bool.self, forKey: .chat) ?? false
+            cwd = try box.decode(Swift.String.self, forKey: .cwd)
+            id = try box.decode(Servo.SessionId.self, forKey: .id)
+            root = try box.decodeIfPresent(Swift.String.self, forKey: .root)
+            running = try box.decode(Servo.Now.self, forKey: .running)
+            title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if chat != false { try box.encode(chat, forKey: .chat) }
+            try box.encode(cwd, forKey: .cwd)
+            try box.encode(id, forKey: .id)
+            try box.encodeIfPresent(root, forKey: .root)
+            try box.encode(running, forKey: .running)
+            try box.encodeIfPresent(title, forKey: .title)
         }
     }
 
@@ -17814,6 +18304,9 @@ extension Servo {
         /// Files uploaded with `Attach`. They go with the message, also when it is refused: one
         /// that is sent again needs them uploaded again.
         public var attachments: [Servo.AttachmentId]
+        /// Lines of files that the person selected: see
+        /// `Input::excerpts`. An agent takes none.
+        public var excerpts: [Servo.Excerpt]
         /// Where in `text` the person typed the name of a file or a skill, in bytes: see
         /// `Input::expand`. A client that has no person at it sends
         /// none.
@@ -17837,6 +18330,7 @@ extension Servo {
 
         public init(
             attachments: [Servo.AttachmentId] = [],
+            excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
             front: Swift.Bool = false,
@@ -17845,6 +18339,7 @@ extension Servo {
             typed: Swift.String? = nil
         ) {
             self.attachments = attachments
+            self.excerpts = excerpts
             self.expand = expand
             self.from = from
             self.front = front
@@ -17855,6 +18350,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case excerpts
             case expand
             case from
             case front
@@ -17866,6 +18362,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.AttachmentId].self, forKey: .attachments) ?? []
+            excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
             front = try box.decodeIfPresent(Swift.Bool.self, forKey: .front) ?? false
@@ -17877,6 +18374,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
             if front != false { try box.encode(front, forKey: .front) }
@@ -17963,6 +18461,54 @@ extension Servo {
             case routed
             case serviceTier = "service_tier"
             case systemFingerprint = "system_fingerprint"
+        }
+    }
+
+    /// What came of one `GivenServer`.
+    public struct ServerOutcome: Codable, Hashable, Sendable {
+        /// The command it is, or nothing for one that is left out.
+        public var command: Swift.String?
+        /// Its program or the address of its host, or why it is left out.
+        public var detail: Swift.String
+        /// What the client calls it.
+        public var name: Swift.String
+
+        public init(
+            command: Swift.String? = nil,
+            detail: Swift.String,
+            name: Swift.String
+        ) {
+            self.command = command
+            self.detail = detail
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case command
+            case detail
+            case name
+        }
+    }
+
+    /// What came of `GiveServers`.
+    public struct ServersGiven: Codable, Hashable, Sendable {
+        /// What came of each, in the order they were given. The project's own servers that wait for
+        /// an approval come after them.
+        public var servers: [Servo.ServerOutcome]
+        /// Whether the turn that runs has to end first. Nothing is known of them until then.
+        public var waits: Swift.Bool
+
+        public init(
+            servers: [Servo.ServerOutcome],
+            waits: Swift.Bool
+        ) {
+            self.servers = servers
+            self.waits = waits
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case servers
+            case waits
         }
     }
 
@@ -18122,8 +18668,9 @@ extension Servo {
         }
     }
 
-    /// An open session goes on as another, in another folder: a new one that got a worktree for
-    /// its first message. The handle is now the other's, and the app joins it anew.
+    /// An open session goes on in another folder: a new one that got a worktree for its first
+    /// message, as another session, or a chat that was made a project, under the same `id`. The
+    /// handle is now that one's, and the app joins it anew.
     public struct SessionMoved: Codable, Hashable, Sendable {
         /// Nothing for a folder whose name is not UTF-8.
         public var cwd: Swift.String?
@@ -18169,6 +18716,8 @@ extension Servo {
         public var archived: Swift.Bool
         /// The branch that its folder is on now.
         public var branch: Swift.String?
+        /// Whether it is a chat, which belongs to no project. One that was moved is none.
+        public var chat: Swift.Bool
         /// RFC 3339 UTC with millisecond precision, like every timestamp servo writes.
         public var createdAt: Swift.String
         /// The directory the session was started in; `session resume` with no id
@@ -18198,6 +18747,9 @@ extension Servo {
         /// What it does, when it runs.
         public var running: Servo.Now?
         public var servoVersion: Swift.String
+        /// Where it was started. Absent for a session from before this was recorded, and for an
+        /// agent's.
+        public var source: Servo.SessionSource?
         public var status: Servo.SessionStatus
         /// The first line of the first user message, shortened for a listing. Absent
         /// until the session has been given something to do.
@@ -18208,6 +18760,7 @@ extension Servo {
             api: Swift.String,
             archived: Swift.Bool = false,
             branch: Swift.String? = nil,
+            chat: Swift.Bool = false,
             createdAt: Swift.String,
             cwd: Swift.String,
             depth: Swift.Int = 0,
@@ -18222,6 +18775,7 @@ extension Servo {
             root: Swift.String? = nil,
             running: Servo.Now? = nil,
             servoVersion: Swift.String,
+            source: Servo.SessionSource? = nil,
             status: Servo.SessionStatus,
             title: Swift.String? = nil,
             updatedAt: Swift.String
@@ -18229,6 +18783,7 @@ extension Servo {
             self.api = api
             self.archived = archived
             self.branch = branch
+            self.chat = chat
             self.createdAt = createdAt
             self.cwd = cwd
             self.depth = depth
@@ -18243,6 +18798,7 @@ extension Servo {
             self.root = root
             self.running = running
             self.servoVersion = servoVersion
+            self.source = source
             self.status = status
             self.title = title
             self.updatedAt = updatedAt
@@ -18252,6 +18808,7 @@ extension Servo {
             case api
             case archived
             case branch
+            case chat
             case createdAt = "created_at"
             case cwd
             case depth
@@ -18266,6 +18823,7 @@ extension Servo {
             case root
             case running
             case servoVersion = "servo_version"
+            case source
             case status
             case title
             case updatedAt = "updated_at"
@@ -18276,6 +18834,7 @@ extension Servo {
             api = try box.decode(Swift.String.self, forKey: .api)
             archived = try box.decodeIfPresent(Swift.Bool.self, forKey: .archived) ?? false
             branch = try box.decodeIfPresent(Swift.String.self, forKey: .branch)
+            chat = try box.decodeIfPresent(Swift.Bool.self, forKey: .chat) ?? false
             createdAt = try box.decode(Swift.String.self, forKey: .createdAt)
             cwd = try box.decode(Swift.String.self, forKey: .cwd)
             depth = try box.decodeIfPresent(Swift.Int.self, forKey: .depth) ?? 0
@@ -18290,6 +18849,7 @@ extension Servo {
             root = try box.decodeIfPresent(Swift.String.self, forKey: .root)
             running = try box.decodeIfPresent(Servo.Now.self, forKey: .running)
             servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
+            source = try box.decodeIfPresent(Servo.SessionSource.self, forKey: .source)
             status = try box.decode(Servo.SessionStatus.self, forKey: .status)
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
             updatedAt = try box.decode(Swift.String.self, forKey: .updatedAt)
@@ -18300,6 +18860,7 @@ extension Servo {
             try box.encode(api, forKey: .api)
             if archived != false { try box.encode(archived, forKey: .archived) }
             try box.encodeIfPresent(branch, forKey: .branch)
+            if chat != false { try box.encode(chat, forKey: .chat) }
             try box.encode(createdAt, forKey: .createdAt)
             try box.encode(cwd, forKey: .cwd)
             if depth != 0 { try box.encode(depth, forKey: .depth) }
@@ -18314,9 +18875,46 @@ extension Servo {
             try box.encodeIfPresent(root, forKey: .root)
             try box.encodeIfPresent(running, forKey: .running)
             try box.encode(servoVersion, forKey: .servoVersion)
+            try box.encodeIfPresent(source, forKey: .source)
             try box.encode(status, forKey: .status)
             try box.encodeIfPresent(title, forKey: .title)
             try box.encode(updatedAt, forKey: .updatedAt)
+        }
+    }
+
+    /// Where a session was started.
+    public enum SessionSource: RawRepresentable, Codable, Hashable, Sendable {
+        case terminal
+        case automation
+        /// An app, over `servo rpc`.
+        case app
+        /// `servo run`.
+        case run
+        /// One that this version does not know.
+        case unknown
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "terminal": self = .terminal
+            case "automation": self = .automation
+            case "app": self = .app
+            case "run": self = .run
+            case "unknown": self = .unknown
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .terminal: "terminal"
+            case .automation: "automation"
+            case .app: "app"
+            case .run: "run"
+            case .unknown: "unknown"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -18464,6 +19062,24 @@ extension Servo {
             case .newer(let it):
                 try it.encode(to: encoder)
             }
+        }
+    }
+
+    /// Set what this session and its agents may cost in all, in place of
+    /// `budgeting.limits.cost`. The log keeps it for a resume, and `ReadSpendingTotals` says
+    /// what it is.
+    public struct SetBudget: Codable, Hashable, Sendable {
+        /// US dollars, above zero. Absent or `null` for no limit.
+        public var cost: Swift.Double?
+
+        public init(
+            cost: Swift.Double? = nil
+        ) {
+            self.cost = cost
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cost
         }
     }
 
@@ -19063,6 +19679,9 @@ extension Servo {
         public var kind: Swift.String?
         /// The name, without the slash.
         public var name: Swift.String
+        /// Whether it opens a page or a list, changes to another session, or acts on the terminal
+        /// itself, so that a surface without these has no use for it.
+        public var opens: Swift.Bool
         /// What it adds to `/help` besides itself.
         public var section: Servo.HelpSection?
         /// The subcommands it takes, each documented like a command of its own.
@@ -19081,6 +19700,7 @@ extension Servo {
             echoed: Swift.Bool,
             kind: Swift.String? = nil,
             name: Swift.String,
+            opens: Swift.Bool = false,
             section: Servo.HelpSection? = nil,
             subcommands: [Servo.CommandDoc] = [],
             summary: Swift.String,
@@ -19093,6 +19713,7 @@ extension Servo {
             self.echoed = echoed
             self.kind = kind
             self.name = name
+            self.opens = opens
             self.section = section
             self.subcommands = subcommands
             self.summary = summary
@@ -19107,6 +19728,7 @@ extension Servo {
             case echoed
             case kind
             case name
+            case opens
             case section
             case subcommands
             case summary
@@ -19122,6 +19744,7 @@ extension Servo {
             echoed = try box.decode(Swift.Bool.self, forKey: .echoed)
             kind = try box.decodeIfPresent(Swift.String.self, forKey: .kind)
             name = try box.decode(Swift.String.self, forKey: .name)
+            opens = try box.decodeIfPresent(Swift.Bool.self, forKey: .opens) ?? false
             section = try box.decodeIfPresent(Servo.HelpSection.self, forKey: .section)
             subcommands = try box.decodeIfPresent([Servo.CommandDoc].self, forKey: .subcommands) ?? []
             summary = try box.decode(Swift.String.self, forKey: .summary)
@@ -19137,6 +19760,7 @@ extension Servo {
             try box.encode(echoed, forKey: .echoed)
             try box.encodeIfPresent(kind, forKey: .kind)
             try box.encode(name, forKey: .name)
+            if opens != false { try box.encode(opens, forKey: .opens) }
             try box.encodeIfPresent(section, forKey: .section)
             if subcommands != [] { try box.encode(subcommands, forKey: .subcommands) }
             try box.encode(summary, forKey: .summary)
@@ -19660,20 +20284,24 @@ extension Servo {
 
     /// A session that is to be made.
     public struct StartSession: Codable, Hashable, Sendable {
-        /// The folder it works in.
-        public var cwd: Swift.String
+        /// Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree.
+        public var chat: Swift.Bool
+        /// The folder it works in. A chat has one of its own.
+        public var cwd: Swift.String?
         public var effort: Servo.ReasoningEffort?
         public var mode: Servo.PermissionMode?
         public var model: Swift.String?
         public var worktree: Servo.WorktreeChoice
 
         public init(
-            cwd: Swift.String,
+            chat: Swift.Bool = false,
+            cwd: Swift.String? = nil,
             effort: Servo.ReasoningEffort? = nil,
             mode: Servo.PermissionMode? = nil,
             model: Swift.String? = nil,
             worktree: Servo.WorktreeChoice = Servo.WorktreeChoice.auto
         ) {
+            self.chat = chat
             self.cwd = cwd
             self.effort = effort
             self.mode = mode
@@ -19682,6 +20310,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case chat
             case cwd
             case effort
             case mode
@@ -19691,7 +20320,8 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
-            cwd = try box.decode(Swift.String.self, forKey: .cwd)
+            chat = try box.decodeIfPresent(Swift.Bool.self, forKey: .chat) ?? false
+            cwd = try box.decodeIfPresent(Swift.String.self, forKey: .cwd)
             effort = try box.decodeIfPresent(Servo.ReasoningEffort.self, forKey: .effort)
             mode = try box.decodeIfPresent(Servo.PermissionMode.self, forKey: .mode)
             model = try box.decodeIfPresent(Swift.String.self, forKey: .model)
@@ -19700,7 +20330,8 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
-            try box.encode(cwd, forKey: .cwd)
+            if chat != false { try box.encode(chat, forKey: .chat) }
+            try box.encodeIfPresent(cwd, forKey: .cwd)
             try box.encodeIfPresent(effort, forKey: .effort)
             try box.encodeIfPresent(mode, forKey: .mode)
             try box.encodeIfPresent(model, forKey: .model)
@@ -19803,6 +20434,8 @@ extension Servo {
     public struct SteerInput: Codable, Hashable, Sendable {
         /// As for `SendInput::attachments`.
         public var attachments: [Servo.AttachmentId]
+        /// As for `SendInput::excerpts`.
+        public var excerpts: [Servo.Excerpt]
         /// As for `SendInput::expand`.
         public var expand: [Servo.Range_of_uint]
         /// As for `SendInput::from`.
@@ -19815,6 +20448,7 @@ extension Servo {
 
         public init(
             attachments: [Servo.AttachmentId] = [],
+            excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             from: Swift.String? = nil,
             sendId: Servo.QueueId? = nil,
@@ -19822,6 +20456,7 @@ extension Servo {
             typed: Swift.String? = nil
         ) {
             self.attachments = attachments
+            self.excerpts = excerpts
             self.expand = expand
             self.from = from
             self.sendId = sendId
@@ -19831,6 +20466,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case excerpts
             case expand
             case from
             case sendId = "send_id"
@@ -19841,6 +20477,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.AttachmentId].self, forKey: .attachments) ?? []
+            excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             from = try box.decodeIfPresent(Swift.String.self, forKey: .from)
             sendId = try box.decodeIfPresent(Servo.QueueId.self, forKey: .sendId)
@@ -19851,6 +20488,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encodeIfPresent(from, forKey: .from)
             try box.encodeIfPresent(sendId, forKey: .sendId)
@@ -20453,22 +21091,27 @@ extension Servo {
     public struct Taken: Codable, Hashable, Sendable {
         /// Its files, held for this client so that sending it again uploads nothing.
         public var attachments: [Servo.StagedFile]
+        /// The lines of files that went with it.
+        public var excerpts: [Servo.Excerpt]
         /// Where in `text` its names are, as they were sent.
         public var expand: [Servo.Range_of_uint]
         public var text: Swift.String
 
         public init(
             attachments: [Servo.StagedFile] = [],
+            excerpts: [Servo.Excerpt] = [],
             expand: [Servo.Range_of_uint] = [],
             text: Swift.String
         ) {
             self.attachments = attachments
+            self.excerpts = excerpts
             self.expand = expand
             self.text = text
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case excerpts
             case expand
             case text
         }
@@ -20476,6 +21119,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Servo.StagedFile].self, forKey: .attachments) ?? []
+            excerpts = try box.decodeIfPresent([Servo.Excerpt].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             text = try box.decode(Swift.String.self, forKey: .text)
         }
@@ -20483,6 +21127,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             try box.encode(text, forKey: .text)
         }
@@ -21046,6 +21691,8 @@ extension Servo {
     public struct UnsentInput: Codable, Hashable, Sendable {
         /// The names of the files attached to it.
         public var attachments: [Swift.String]
+        /// Which lines of files go with it.
+        public var excerpts: [Servo.NamedFile]
         /// Where in `text` are the names that are read when it is sent, in bytes.
         public var expand: [Servo.Range_of_uint]
         /// The same files in the same order, with what each one is.
@@ -21056,12 +21703,14 @@ extension Servo {
 
         public init(
             attachments: [Swift.String] = [],
+            excerpts: [Servo.NamedFile] = [],
             expand: [Servo.Range_of_uint] = [],
             files: [Servo.QueuedFile] = [],
             id: Servo.QueueId,
             text: Swift.String
         ) {
             self.attachments = attachments
+            self.excerpts = excerpts
             self.expand = expand
             self.files = files
             self.id = id
@@ -21070,6 +21719,7 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case attachments
+            case excerpts
             case expand
             case files
             case id
@@ -21079,6 +21729,7 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             attachments = try box.decodeIfPresent([Swift.String].self, forKey: .attachments) ?? []
+            excerpts = try box.decodeIfPresent([Servo.NamedFile].self, forKey: .excerpts) ?? []
             expand = try box.decodeIfPresent([Servo.Range_of_uint].self, forKey: .expand) ?? []
             files = try box.decodeIfPresent([Servo.QueuedFile].self, forKey: .files) ?? []
             id = try box.decode(Servo.QueueId.self, forKey: .id)
@@ -21088,6 +21739,7 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if attachments != [] { try box.encode(attachments, forKey: .attachments) }
+            if excerpts != [] { try box.encode(excerpts, forKey: .excerpts) }
             if expand != [] { try box.encode(expand, forKey: .expand) }
             if files != [] { try box.encode(files, forKey: .files) }
             try box.encode(id, forKey: .id)
@@ -21406,6 +22058,11 @@ extension Servo {
         public var queue: [Servo.QueuedInput]
         /// Those that wait for a person to send them.
         public var unsent: [Servo.UnsentInput]
+        /// What there was to say of how the session started, for a client that did not see it start.
+        public var warnings: [Servo.Warning]
+        /// Those that were taken back or dropped since the last time this was told, so that no
+        /// turn will read them. A reader that fell behind may not be told of one.
+        public var withdrawn: [Servo.QueueId]
 
         public init(
             blocks: [Servo.Block],
@@ -21413,7 +22070,9 @@ extension Servo {
             older: Swift.Bool = false,
             position: Swift.UInt64,
             queue: [Servo.QueuedInput] = [],
-            unsent: [Servo.UnsentInput] = []
+            unsent: [Servo.UnsentInput] = [],
+            warnings: [Servo.Warning] = [],
+            withdrawn: [Servo.QueueId] = []
         ) {
             self.blocks = blocks
             self.newer = newer
@@ -21421,6 +22080,8 @@ extension Servo {
             self.position = position
             self.queue = queue
             self.unsent = unsent
+            self.warnings = warnings
+            self.withdrawn = withdrawn
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -21430,6 +22091,8 @@ extension Servo {
             case position
             case queue
             case unsent
+            case warnings
+            case withdrawn
         }
 
         public init(from decoder: any Decoder) throws {
@@ -21440,6 +22103,8 @@ extension Servo {
             position = try box.decode(Swift.UInt64.self, forKey: .position)
             queue = try box.decodeIfPresent([Servo.QueuedInput].self, forKey: .queue) ?? []
             unsent = try box.decodeIfPresent([Servo.UnsentInput].self, forKey: .unsent) ?? []
+            warnings = try box.decodeIfPresent([Servo.Warning].self, forKey: .warnings) ?? []
+            withdrawn = try box.decodeIfPresent([Servo.QueueId].self, forKey: .withdrawn) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -21450,6 +22115,8 @@ extension Servo {
             try box.encode(position, forKey: .position)
             if queue != [] { try box.encode(queue, forKey: .queue) }
             if unsent != [] { try box.encode(unsent, forKey: .unsent) }
+            if warnings != [] { try box.encode(warnings, forKey: .warnings) }
+            if withdrawn != [] { try box.encode(withdrawn, forKey: .withdrawn) }
         }
     }
 
@@ -21476,30 +22143,38 @@ extension Servo {
         public var queue: [Servo.QueuedInput]
         /// Those that wait for a person to send them.
         public var unsent: [Servo.UnsentInput]
+        /// Those that were taken back or dropped since the last time this was told, so that no
+        /// turn will read them. A reader that fell behind may not be told of one.
+        public var withdrawn: [Servo.QueueId]
 
         public init(
             queue: [Servo.QueuedInput] = [],
-            unsent: [Servo.UnsentInput] = []
+            unsent: [Servo.UnsentInput] = [],
+            withdrawn: [Servo.QueueId] = []
         ) {
             self.queue = queue
             self.unsent = unsent
+            self.withdrawn = withdrawn
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case queue
             case unsent
+            case withdrawn
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             queue = try box.decodeIfPresent([Servo.QueuedInput].self, forKey: .queue) ?? []
             unsent = try box.decodeIfPresent([Servo.UnsentInput].self, forKey: .unsent) ?? []
+            withdrawn = try box.decodeIfPresent([Servo.QueueId].self, forKey: .withdrawn) ?? []
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if queue != [] { try box.encode(queue, forKey: .queue) }
             if unsent != [] { try box.encode(unsent, forKey: .unsent) }
+            if withdrawn != [] { try box.encode(withdrawn, forKey: .withdrawn) }
         }
     }
 
@@ -22461,6 +23136,11 @@ extension Servo.ListSessions: ServoCall {
     public typealias Reply = Servo.SessionList
 }
 
+extension Servo.MakeProject: ServoCall {
+    public static let method = "sessions.make_project"
+    public typealias Reply = Servo.EmptyResult
+}
+
 extension Servo.OpenSession: ServoCall {
     public static let method = "sessions.open"
     public typealias Reply = Servo.Opening
@@ -22614,6 +23294,11 @@ extension Servo.ReadBlob: SessionCall {
     public typealias Reply = Servo.BlobPart
 }
 
+extension Servo.SetBudget: SessionCall {
+    public static let method = "budget.set"
+    public typealias Reply = Servo.EmptyResult
+}
+
 extension Servo.ReadChanges: SessionCall {
     public static let method = "changes"
     public typealias Reply = Servo.ChangeSet
@@ -22731,6 +23416,11 @@ extension Servo.SendInput: SessionCall, AgentCall {
     public static let method = "send"
     public typealias Reply = Servo.Sent
     public typealias AgentReply = Servo.AgentTold
+}
+
+extension Servo.GiveServers: SessionCall {
+    public static let method = "servers.give"
+    public typealias Reply = Servo.ServersGiven
 }
 
 extension Servo.ReadModels: SessionCall {

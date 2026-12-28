@@ -790,8 +790,8 @@ const TUI: Node = Node::Object(&[
         doc(
             Json(r#""auto""#),
             "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. \
-             `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. \
-             `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` \
+             `symbols` draws Ctrl and Option as `⌃` and `⌥`, as in `⌃O`, and writes a key held \
+             with Shift in words. `words` writes `Ctrl+O`. `auto` is `symbols` on a Mac and `words` \
              elsewhere.",
         ),
         Node::OneOf(&["auto", "symbols", "words"]),
@@ -1488,6 +1488,18 @@ const SESSION: Node = Node::Object(&[
              is no terminal.",
         ),
         Node::OneOfOrTime(&["wait", "refuse"]),
+    ),
+    entry(
+        "output_instructions",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "What the system prompt tells the model last about how to write its replies, in \
+             place of the default line, which asks for plain language in Markdown with Mermaid \
+             diagrams. An empty string says nothing. Agents are told the same.",
+        ),
+        Node::String,
     ),
 ]);
 

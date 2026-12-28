@@ -158,8 +158,8 @@ fn the_walk_of_a_start_is_given_once() {
     });
 }
 
-/// What the surface asks around the opening of its first session is of the same start. After
-/// that the project is looked at as it then is.
+/// What the surface asks beside a session reads the project where the start found its files,
+/// and searches it again only when one of those is gone.
 #[test]
 fn what_a_surface_asks_at_its_start_walks_no_second_time() {
     in_a_place(
@@ -179,9 +179,20 @@ fn what_a_surface_asks_at_its_start_walks_no_second_time() {
             assert_eq!(walks(), 1);
 
             manager.model_names(&project);
-            assert_eq!(walks(), 2);
             assert!(!providers.needs_setup().await.expect("it reads"));
-            assert_eq!(walks(), 3);
+            assert!(manager.toggle(None, "btw", false).expect("off").changed);
+            manager.plugins().await.expect("a listing");
+            manager
+                .config_set("theme", "light")
+                .await
+                .expect("a setting");
+            assert_eq!(walks(), 1);
+
+            fs::remove_file(project.join(".servo.json")).expect("removed");
+            manager.plugins().await.expect("a listing");
+            assert_eq!(walks(), 2);
+            manager.plugins().await.expect("a listing");
+            assert_eq!(walks(), 2, "it keeps what the last search found");
         },
     );
 }

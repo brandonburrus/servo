@@ -844,6 +844,9 @@ async fn prepare(
         };
         said = there.said;
     }
+    if start.setup {
+        return Ok(None);
+    }
     let _ = news.send(News::Settled);
     if let Some(presentation) = answer.presentation {
         start.presentation = presentation;

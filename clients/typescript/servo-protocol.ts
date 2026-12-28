@@ -943,6 +943,15 @@ export interface ChangeViewTurn {
   kind: "turn";
 }
 
+/**
+ * The same for one turn, whatever started since. A source keeps it for the last few
+ * turns only, and offers it in no list.
+ */
+export interface ChangeViewOneTurn {
+  kind: "one_turn";
+  turn_id: TurnId;
+}
+
 /** From before the session's first turn until now. */
 export interface ChangeViewSession {
   kind: "session";
@@ -968,6 +977,7 @@ export interface ChangeViewAgent {
 /** Two states of the files that can be compared. */
 export type ChangeView =
   | ChangeViewTurn
+  | ChangeViewOneTurn
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
@@ -1127,6 +1137,11 @@ export interface CloseRecords {
 
 /** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
 export interface CloseSession {
+  /**
+   * End the session too when nobody else has it open, and otherwise only interrupt its
+   * turn.
+   */
+  end?: boolean;
   handle: string;
 }
 
@@ -1900,6 +1915,8 @@ export interface EventSessionCreated {
   api: string;
   /** The automation that started this session. A fork of it was started by a person. */
   automation?: AutomationRun | null;
+  /** Whether it began as a chat, in a folder of its own that is no project. */
+  chat?: boolean;
   cwd: string;
   /** How many spawns separate this session from one a person started. */
   depth?: number;
@@ -1922,6 +1939,11 @@ export interface EventSessionCreated {
   schema_version: number;
   servo_version: string;
   session_id: SessionId;
+  /**
+   * What the person or program used that started it. Absent for one from before this
+   * was recorded, and for an agent's.
+   */
+  source?: SessionSource | null;
   system_prompt_blob: BlobRef;
   system_prompt_sha256: Sha256Hex;
 }
@@ -2103,6 +2125,8 @@ export interface EventMessageQueued {
   type: "message.queued";
   /** The files that came with it. */
   attachments?: ContentPart[];
+  /** Lines of files that the person selected, redacted. */
+  excerpts?: Excerpt[];
   /**
    * Where in `text` the person typed the name of a file or a skill, in bytes. What
    * they name is read when the turn that carries the message starts, so only
@@ -2739,6 +2763,12 @@ export interface EventPermissionModeChanged {
   mode: PermissionMode;
 }
 
+export interface EventBudgetChanged {
+  type: "budget.changed";
+  /** Millionths of a US dollar. Absent for no limit. */
+  cost_micros?: number | null;
+}
+
 export interface EventGrantRequested {
   type: "grant.requested";
   /**
@@ -3029,6 +3059,7 @@ export type Event = EventCommon & (
   | EventPermissionRemembered
   | EventPermissionForgotten
   | EventPermissionModeChanged
+  | EventBudgetChanged
   | EventGrantRequested
   | EventGrantResolved
   | EventGrantForgotten
@@ -3048,6 +3079,25 @@ export type Event = EventCommon & (
   | EventQueueChanged
   | EventSessionAttention
 );
+
+/**
+ * Lines of a text file, or of a change to one, that a person selected and sends with a
+ * message. The session puts them after the text of the message.
+ */
+export interface Excerpt {
+  /** The number of the first line, from 1. */
+  first: number;
+  last: number;
+  /** Whether a change removed them, so that the file does not have them. */
+  old?: boolean;
+  /** The file, inside the folder the session works in. */
+  path: string;
+  /**
+   * The lines as the person saw them. The session opens the file only to tell the model
+   * if it has other ones there by now.
+   */
+  text: string;
+}
 
 /** What a session is written down as. */
 export type ExportFormat =
@@ -3488,6 +3538,51 @@ export type GithubState =
   | "not_planned"
   | NewerWord;
 
+/**
+ * Give the session `servers` in place of those that a client gave it before. They are in use
+ * once no turn runs, and stay when the client leaves, except for those on this machine's
+ * loopback.
+ */
+export interface GiveServers {
+  servers: GivenServer[];
+}
+
+/** A program that speaks on its standard input and output. */
+export interface GivenServerStdio {
+  transport: "stdio";
+  args?: string[];
+  command: string;
+  env?: { [key: string]: string };
+}
+
+export interface GivenServerHttp {
+  transport: "http";
+  headers?: { [key: string]: string };
+  url: string;
+}
+
+export interface GivenServerSse {
+  transport: "sse";
+  headers?: { [key: string]: string };
+  url: string;
+}
+
+/** What every form of GivenServer has. */
+export interface GivenServerCommon {
+  /** What the client calls it. The session makes a name for its command from that. */
+  name: string;
+}
+
+/**
+ * An MCP server that a client knows and the session has for as long as its host runs. It is
+ * the owner's, and in no config.
+ */
+export type GivenServer = GivenServerCommon & (
+  | GivenServerStdio
+  | GivenServerHttp
+  | GivenServerSse
+);
+
 /** How a glob stands to one item of a permission question. */
 export interface GlobCheck {
   /**
@@ -3752,7 +3847,7 @@ export interface Kept {
 export type KeyNames =
   /** The way the keyboards of the platform have it: symbols on a Mac, else words. */
   | "auto"
-  /** Modifiers as Apple's symbols, such as `⌃⇧Up`. */
+  /** Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words. */
   | "symbols"
   /** Modifiers in words, such as `Ctrl+Shift+Up`. */
   | "words"
@@ -3780,6 +3875,17 @@ export type LastEventKind =
 export interface LineCounts {
   added: number;
   removed: number;
+}
+
+/** Which lines of a file a message carried, when a person selected them. */
+export interface LineRange {
+  /** Whether the file no longer had them there when the message was sent. */
+  changed?: boolean;
+  /** The number of the first line, from 1. */
+  first: number;
+  last: number;
+  /** Whether a change removed them. */
+  old?: boolean;
 }
 
 /** Which side of a comparison a line is on. */
@@ -3885,6 +3991,22 @@ export interface LocalPortGrants {
   session?: number[];
 }
 
+/**
+ * Make a chat a project: a new folder with a copy of its files, where the session goes on.
+ *
+ * A failure leaves the chat as it was. The owner is asked about trust at the next start only
+ * when the chat has files that trust is about.
+ */
+export interface MakeProject {
+  /** Whether to make it a git repository, which has no commit yet. */
+  git?: boolean;
+  id: SessionId;
+  /** What the owner calls the project, when that is not the name of the folder. */
+  name?: string | null;
+  /** The folder to make, which is not there yet. */
+  path: string;
+}
+
 /** How many memories were loaded, saved, changed, and removed. What is left out is 0. */
 export interface MemoryCounts {
   asked_to_change?: number;
@@ -3918,15 +4040,15 @@ export interface MemoryTouch {
   waits?: boolean;
 }
 
-/** What a `MentionedFile` is. */
+/** What a `NamedFile` is. */
 export type MentionKind =
-  /** What a `MentionedFile` is. */
+  /** What a `NamedFile` is. */
   | "file"
-  /** What a `MentionedFile` is. */
+  /** What a `NamedFile` is. */
   | "resource"
-  /** What a `MentionedFile` is. */
+  /** What a `NamedFile` is. */
   | "issue"
-  /** What a `MentionedFile` is. */
+  /** What a `NamedFile` is. */
   | "pull_request"
   | NewerWord;
 
@@ -4027,6 +4149,8 @@ export interface Moment {
   unsent?: UnsentInput[];
   /** The `approval.requested` and `question.requested` events with no answer yet. */
   waiting: Event[];
+  /** What there was to say of how the session started, for a client that did not see it start. */
+  warnings?: Warning[];
 }
 
 /**
@@ -4054,6 +4178,8 @@ export interface NamedFile {
    * issue or a pull request.
    */
   path: string;
+  /** Which lines of a file they are, when a person selected them. */
+  range?: LineRange | null;
   /** How an issue or a pull request stood when the message was sent. */
   state?: GithubState | null;
   title?: string | null;
@@ -4156,6 +4282,8 @@ export type NoteAbout =
   | "mode"
   | "name"
   | "compaction"
+  /** What the session may cost. */
+  | "budget"
   /** The session started to work by itself, such as after a job ended. */
   | "wake"
   /** Anything else, and what this build does not know. */
@@ -4364,6 +4492,12 @@ export interface OpenSessionCommon {
   answers?: Answers;
   /** How much it counts that this app has it open. */
   as?: Shown;
+  /**
+   * MCP servers of the app, for a host that starts for this. To replace those of one that
+   * runs, and to hear what came of them, the app gives them again with
+   * `GiveServers`.
+   */
+  mcp_servers?: GivenServer[] | null;
   /**
    * What it means when this app is gone without a word, if not what
    * `session.on_disconnect` says.
@@ -5630,7 +5764,8 @@ export interface QuestionReplyAnsweredChoices {
 export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
-  | "declined";
+  | "declined"
+  | "unavailable";
 
 /** A part of a `QuestionPage` under a title of its own. */
 export interface QuestionSection {
@@ -5656,6 +5791,8 @@ export interface QueuedFile {
 export interface QueuedInput {
   /** The names of the files attached to it. */
   attachments?: string[];
+  /** Which lines of files go with it. */
+  excerpts?: NamedFile[];
   /** Where in `text` are the names that are read when it is sent, in bytes. */
   expand?: Range_of_uint[];
   /** The same files in the same order, with what each one is. */
@@ -6262,6 +6399,8 @@ export interface Running {
 
 /** A session that runs. */
 export interface RunningRow {
+  /** Whether it is a chat, which belongs to no project. */
+  chat?: boolean;
   /** The folder it works in. */
   cwd: string;
   id: SessionId;
@@ -6349,6 +6488,11 @@ export interface SendInput {
    */
   attachments?: AttachmentId[];
   /**
+   * Lines of files that the person selected: see
+   * `Input::excerpts`. An agent takes none.
+   */
+  excerpts?: Excerpt[];
+  /**
    * Where in `text` the person typed the name of a file or a skill, in bytes: see
    * `Input::expand`. A client that has no person at it sends
    * none.
@@ -6412,6 +6556,27 @@ export interface ServedBy {
   system_fingerprint?: string | null;
 }
 
+/** What came of one `GivenServer`. */
+export interface ServerOutcome {
+  /** The command it is, or nothing for one that is left out. */
+  command?: string | null;
+  /** Its program or the address of its host, or why it is left out. */
+  detail: string;
+  /** What the client calls it. */
+  name: string;
+}
+
+/** What came of `GiveServers`. */
+export interface ServersGiven {
+  /**
+   * What came of each, in the order they were given. The project's own servers that wait for
+   * an approval come after them.
+   */
+  servers: ServerOutcome[];
+  /** Whether the turn that runs has to end first. Nothing is known of them until then. */
+  waits: boolean;
+}
+
 /** A command that Servo itself has, which a command of the model ran. */
 export interface ServoCommand {
   /** Its first word, such as `start`, or the tool of the MCP server. */
@@ -6463,8 +6628,9 @@ export interface SessionList {
 }
 
 /**
- * An open session goes on as another, in another folder: a new one that got a worktree for
- * its first message. The handle is now the other's, and the app joins it anew.
+ * An open session goes on in another folder: a new one that got a worktree for its first
+ * message, as another session, or a chat that was made a project, under the same `id`. The
+ * handle is now that one's, and the app joins it anew.
  */
 export interface SessionMoved {
   /** Nothing for a folder whose name is not UTF-8. */
@@ -6485,6 +6651,8 @@ export interface SessionRow {
   archived?: boolean;
   /** The branch that its folder is on now. */
   branch?: string | null;
+  /** Whether it is a chat, which belongs to no project. One that was moved is none. */
+  chat?: boolean;
   /** RFC 3339 UTC with millisecond precision, like every timestamp servo writes. */
   created_at: string;
   /**
@@ -6518,6 +6686,11 @@ export interface SessionRow {
   /** What it does, when it runs. */
   running?: Now | null;
   servo_version: string;
+  /**
+   * Where it was started. Absent for a session from before this was recorded, and for an
+   * agent's.
+   */
+  source?: SessionSource | null;
   status: SessionStatus;
   /**
    * The first line of the first user message, shortened for a listing. Absent
@@ -6526,6 +6699,18 @@ export interface SessionRow {
   title?: string | null;
   updated_at: string;
 }
+
+/** Where a session was started. */
+export type SessionSource =
+  | "terminal"
+  | "automation"
+  /** An app, over `servo rpc`. */
+  | "app"
+  /** `servo run`. */
+  | "run"
+  /** One that this version does not know. */
+  | "unknown"
+  | NewerWord;
 
 /** Which session this is, and where it works. */
 export interface SessionState {
@@ -6592,6 +6777,16 @@ export type Set =
   | SetEffort
   | SetName
   | SetMode;
+
+/**
+ * Set what this session and its agents may cost in all, in place of
+ * `budgeting.limits.cost`. The log keeps it for a resume, and `ReadSpendingTotals` says
+ * what it is.
+ */
+export interface SetBudget {
+  /** US dollars, above zero. Absent or `null` for no limit. */
+  cost?: number | null;
+}
 
 /** Have new sessions start on a model, in the owner's config. */
 export interface SetDefaultModel {
@@ -6787,6 +6982,11 @@ export interface SlashState {
   kind?: string | null;
   /** The name, without the slash. */
   name: string;
+  /**
+   * Whether it opens a page or a list, changes to another session, or acts on the terminal
+   * itself, so that a surface without these has no use for it.
+   */
+  opens?: boolean;
   /** What it adds to `/help` besides itself. */
   section?: HelpSection | null;
   /** The subcommands it takes, each documented like a command of its own. */
@@ -6996,8 +7196,10 @@ export interface Standing {
 
 /** A session that is to be made. */
 export interface StartSession {
-  /** The folder it works in. */
-  cwd: string;
+  /** Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree. */
+  chat?: boolean;
+  /** The folder it works in. A chat has one of its own. */
+  cwd?: string | null;
   effort?: ReasoningEffort | null;
   mode?: PermissionMode | null;
   model?: string | null;
@@ -7048,6 +7250,8 @@ export interface Stays {
 export interface SteerInput {
   /** As for `SendInput::attachments`. */
   attachments?: AttachmentId[];
+  /** As for `SendInput::excerpts`. */
+  excerpts?: Excerpt[];
   /** As for `SendInput::expand`. */
   expand?: Range_of_uint[];
   /** As for `SendInput::from`. */
@@ -7291,6 +7495,8 @@ export interface TakeQueued {
 export interface Taken {
   /** Its files, held for this client so that sending it again uploads nothing. */
   attachments?: StagedFile[];
+  /** The lines of files that went with it. */
+  excerpts?: Excerpt[];
   /** Where in `text` its names are, as they were sent. */
   expand?: Range_of_uint[];
   text: string;
@@ -7494,6 +7700,8 @@ export type TurnReason =
 export interface UnsentInput {
   /** The names of the files attached to it. */
   attachments?: string[];
+  /** Which lines of files go with it. */
+  excerpts?: NamedFile[];
   /** Where in `text` are the names that are read when it is sent, in bytes. */
   expand?: Range_of_uint[];
   /** The same files in the same order, with what each one is. */
@@ -7618,6 +7826,13 @@ export interface ViewMoment {
   queue?: QueuedInput[];
   /** Those that wait for a person to send them. */
   unsent?: UnsentInput[];
+  /** What there was to say of how the session started, for a client that did not see it start. */
+  warnings?: Warning[];
+  /**
+   * Those that were taken back or dropped since the last time this was told, so that no
+   * turn will read them. A reader that fell behind may not be told of one.
+   */
+  withdrawn?: QueueId[];
 }
 
 /**
@@ -7635,6 +7850,11 @@ export interface ViewQueue {
   queue?: QueuedInput[];
   /** Those that wait for a person to send them. */
   unsent?: UnsentInput[];
+  /**
+   * Those that were taken back or dropped since the last time this was told, so that no
+   * turn will read them. A reader that fell behind may not be told of one.
+   */
+  withdrawn?: QueueId[];
 }
 
 /**
@@ -7926,6 +8146,7 @@ export interface AppCalls {
   "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
   "sessions.keep": { params: KeepSession; reply: EmptyResult };
   "sessions.list": { params: ListSessions; reply: SessionList };
+  "sessions.make_project": { params: MakeProject; reply: EmptyResult };
   "sessions.open": { params: OpenSession; reply: Opening };
   "sessions.pin": { params: PinSession; reply: EmptyResult };
   "sessions.present": { params: PresentSession; reply: EmptyResult };
@@ -7980,6 +8201,7 @@ export interface SessionCalls {
   "attachment": { params: Attach; reply: StagedFile };
   "attachment.release": { params: ReleaseAttachment; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
+  "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
   "changes.file": { params: ReadFileChanges; reply: FileDiff };
   "changes.views": { params: ReadChangeViews; reply: ChangeViews };
@@ -8003,6 +8225,7 @@ export interface SessionCalls {
   "queue.take": { params: TakeQueued; reply: Taken };
   "reload": { params: Reload; reply: ReloadReport };
   "send": { params: SendInput; reply: Sent };
+  "servers.give": { params: GiveServers; reply: ServersGiven };
   "session.models": { params: ReadModels; reply: ModelOffers };
   "session.take": { params: ForkTake; reply: EmptyResult };
   "set": { params: Set; reply: EmptyResult };

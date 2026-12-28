@@ -1,7 +1,7 @@
 //! The names a person typed in a message, read by the host for a client that only says
 //! where they are.
 
-use servo_agent_sdk::{SlashCommandOptions, mention_block};
+use servo_agent_sdk::{ContentPart, Excerpt, SlashCommandOptions, mention_block};
 
 use super::*;
 
@@ -165,4 +165,46 @@ async fn a_message_that_waits_is_given_back_with_its_names() {
     let take = TakeQueued::new(QueueId::new("queue_2"));
     let taken = surface.client.call(take).await.expect("nobody read it");
     assert_eq!((taken.text.as_str(), taken.expand), ("see @a.txt", expand));
+}
+
+/// Lines that the person selected are put after the text, wait with the message, and are
+/// refused for a file that a name would not read either.
+#[tokio::test]
+async fn lines_of_a_file_go_with_a_message() {
+    let host = Host::start();
+    std::fs::write(host.cwd.join("a.txt"), "one\ntwo\n").unwrap();
+    let surface = host.join().await;
+    let outside = SendInput::new("why?").with_excerpts(vec![Excerpt::new("../b", 1, 1, "x")]);
+    let refused = surface
+        .client
+        .call(outside)
+        .await
+        .expect_err("no such place");
+    assert!(refused.to_string().contains("outside"), "{refused}");
+
+    let lines = vec![Excerpt::new("a.txt", 2, 2, "two")];
+    let first = SendInput::new("why?").with_excerpts(lines.clone());
+    surface.client.call(first).await.expect("it is sent");
+    surface
+        .client
+        .call(SendInput::new("and?").with_excerpts(lines.clone()))
+        .await
+        .unwrap();
+    let waits = surface.open().await.queue.remove(0);
+    let range = waits.excerpts[0].range.expect("which lines");
+    assert_eq!((waits.excerpts[0].path.as_str(), range.first), ("a.txt", 2));
+    let taken = surface
+        .client
+        .call(TakeQueued::new(waits.id))
+        .await
+        .unwrap();
+    assert_eq!((taken.text.as_str(), taken.excerpts), ("and?", lines));
+
+    host.model.say(0, "because").await;
+    let read = "why?\n\n<file path=\"a.txt\" lines=\"2\">\ntwo\n</file>";
+    let said = host.sink.committed().into_iter().any(|event| {
+        matches!(&event.payload, EventPayload::UserMessage { content, .. }
+            if matches!(&content[..], [ContentPart::Text { text }] if text == read))
+    });
+    assert!(said, "{:?}", host.sink.committed());
 }

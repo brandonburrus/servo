@@ -3,7 +3,10 @@
 
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::GivenServers;
+
 use super::*;
+use crate::store::is_in_chats;
 
 /// The encoder a provider uses when it names none: the OpenAI-compatible Chat
 /// Completions wire format.
@@ -476,6 +479,8 @@ pub struct ProviderConfig {
     /// The API the models.dev catalog records for a model, for a gateway that decides
     /// it model by model.
     pub(super) cataloged_apis: BTreeMap<String, String>,
+    /// The models that the provider's own list marks as decision models.
+    pub(super) listed_decisions: BTreeSet<String>,
     /// Where requests go, without the trailing path a client adds.
     pub base_url: Option<String>,
     /// Where they go instead, by API.
@@ -549,6 +554,7 @@ impl Default for ProviderConfig {
             api_stated: false,
             api_by_model: BTreeMap::new(),
             cataloged_apis: BTreeMap::new(),
+            listed_decisions: BTreeSet::new(),
             base_url: None,
             base_url_by_api: BTreeMap::new(),
             api_key_env: None,
@@ -567,12 +573,16 @@ impl Default for ProviderConfig {
 
 impl ProviderConfig {
     /// The API `model` is asked over: that of the most specific glob in
-    /// `api_by_model` that matches it, else the stated `api`, else what the preset
-    /// chooses for it. Two globs that tie choose nothing.
+    /// `api_by_model` that matches it, else the one for decision models when the provider
+    /// lists it as one, else the stated `api`, else what the preset chooses for it. Two
+    /// globs that tie choose nothing.
     #[must_use]
     pub fn api_for(&self, model: &str) -> &str {
         if let Ok(Some(api)) = by_glob(&self.api_by_model, model) {
             return api;
+        }
+        if self.listed_decisions.contains(model) {
+            return SYSTEMONE_API;
         }
         match self.preset {
             Some(preset) if !self.api_stated && preset.decides(model) => SYSTEMONE_API,
@@ -711,6 +721,34 @@ impl ProviderConfig {
             self.cataloged_apis = catalog.apis(name);
         }
         self
+    }
+
+    /// Take which models are decision models from what the provider last listed, or leave
+    /// that as it is when it never was asked.
+    pub(crate) fn with_listed_decisions(mut self, listing: Option<&ModelListing>) -> Self {
+        if let Some(models) = listing.and_then(ModelListing::models) {
+            let decisions = models.iter().filter(|model| model.decides);
+            self.listed_decisions = decisions.map(|model| model.id.clone()).collect();
+        }
+        // A gateway can have an address of its own for them, which an entry that states its
+        // `api` took none of.
+        if !self.listed_decisions.is_empty()
+            && let Some(preset) = self.base_url.as_deref().and_then(Preset::at)
+            && let Some((api, url)) = preset
+                .base_url_by_api
+                .iter()
+                .find(|(api, _)| *api == SYSTEMONE_API)
+        {
+            self.base_url_by_api
+                .entry((*api).to_owned())
+                .or_insert_with(|| (*url).to_owned());
+        }
+        self
+    }
+
+    /// The models that the provider's own list marks as decision models.
+    pub fn listed_decisions(&self) -> impl Iterator<Item = &str> {
+        self.listed_decisions.iter().map(String::as_str)
     }
 }
 
@@ -1142,6 +1180,9 @@ pub struct SessionConfig {
     pub on_disconnect: OnDisconnect,
     /// What becomes of a question for the owner while no terminal shows the session.
     pub on_ask_detached: OnAskDetached,
+    /// What the system prompt says last about how to write a reply, in place of the
+    /// default line. An empty text says nothing.
+    pub output_instructions: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -1151,6 +1192,7 @@ impl Default for SessionConfig {
             storage: StorageConfig::default(),
             on_disconnect: OnDisconnect::default(),
             on_ask_detached: OnAskDetached::default(),
+            output_instructions: None,
         }
     }
 }
@@ -1744,6 +1786,7 @@ impl Config {
     ) -> Result<Endpoint, ConfigError> {
         let mut providers = self.providers.clone();
         if let Some(provider) = providers.get_mut(&reviewer.model.provider) {
+            *provider = self.provider_as_listed(&reviewer.model.provider, env);
             provider.extra_body = self
                 .owner_extra_body
                 .0
@@ -1803,6 +1846,20 @@ impl Config {
             || std::borrow::Cow::Owned(ProviderConfig::default()),
             std::borrow::Cow::Borrowed,
         )
+    }
+
+    /// What the config says about `provider`, with the decision models of the list that is
+    /// kept now, which can be newer than this config.
+    pub(crate) fn provider_as_listed(
+        &self,
+        provider: &str,
+        env: &BTreeMap<String, String>,
+    ) -> ProviderConfig {
+        let endpoint = self.provider_endpoint(provider, env).ok();
+        let listing = endpoint.and_then(|endpoint| self.listings.read(&endpoint));
+        self.provider(provider)
+            .into_owned()
+            .with_listed_decisions(listing.as_deref())
     }
 
     /// What the endpoint's own list and the models.dev catalog say about `model`,
@@ -2114,6 +2171,8 @@ pub struct Sources {
     pub overrides: Vec<Override>,
     /// What `servo run --trust` trusts, for this run alone.
     pub run_trust: Option<RunTrust>,
+    /// The MCP servers that clients gave the sessions these are read for, which are no config.
+    pub given_servers: GivenServers,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -2204,6 +2263,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             run_trust: None,
+            given_servers: GivenServers::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2237,6 +2297,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             run_trust: None,
+            given_servers: GivenServers::default(),
             held: None,
             walk: ProjectWalk::default(),
             start: Start::default(),
@@ -2366,8 +2427,24 @@ impl Sources {
         self
     }
 
+    /// Whether `cwd` is the folder of a chat, where no project is and nothing is read from.
+    #[must_use]
+    pub fn in_chats(&self) -> bool {
+        let home = self.servo_home();
+        home.is_some_and(|home| is_in_chats(&home, &self.cwd))
+    }
+
+    #[must_use]
+    pub fn with_given_servers(mut self, given: GivenServers) -> Self {
+        self.given_servers = given;
+        self
+    }
+
     /// The project files a read of these looks at, in merge order.
     pub(super) fn project_files(&self) -> Vec<PathBuf> {
+        if self.in_chats() {
+            return Vec::new();
+        }
         match self.project_config {
             ProjectConfigPolicy::UserOnly => Vec::new(),
             ProjectConfigPolicy::RequireTrust
@@ -2420,7 +2497,7 @@ impl Sources {
     /// whole project, noting what is left to search. `None` leaves it to
     /// [`Self::current`], which says what is wrong.
     fn of_known_files(&self, start: Start) -> Option<Arc<Held>> {
-        if self.project_config == ProjectConfigPolicy::UserOnly {
+        if self.project_config == ProjectConfigPolicy::UserOnly || self.in_chats() {
             return None;
         }
         let root = ProjectRoot::resolve(&self.cwd).ok()?;
@@ -2482,6 +2559,12 @@ impl Sources {
     fn current(&self) -> Result<Arc<Held>, TrustError> {
         // Plugins are registered on what this answers, so a review would let a trusted
         // project's own content in beside a config that left the project out.
+        if self.in_chats() {
+            return Err(TrustError::new(
+                "a chat has no project to trust",
+                "make it a project first, or run this in the folder of one",
+            ));
+        }
         if self.project_config == ProjectConfigPolicy::UserOnly {
             return Err(TrustError::new(
                 "the project's trust was not checked, because only the user's config was read",
@@ -2736,6 +2819,8 @@ impl RuntimeSelection {
 pub struct PromptSetup {
     /// Core token budgets, including the system prompt warning limit.
     pub budgets: BudgetsConfig,
+    /// What the prompt says last in place of the default line about how to write a reply.
+    pub output_instructions: Option<String>,
     /// The top-level plugin/built-in settings, unvalidated: only the plugins know
     /// their keys.
     pub plugins: BTreeMap<String, Map<String, Value>>,

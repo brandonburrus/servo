@@ -79,7 +79,8 @@ def build_run_command(
     exit_code = shlex.quote((logs_dir / SERVO_EXIT_CODE).as_posix())
     return (
         f'mkdir -p {logs} "${{SERVO_HOME:-{REMOTE_SERVO_HOME}}}" || exit 1; '
-        f"{servo} run --permissions all --no-stream --json - < {instruction} > {jsonl} 2> {stderr}; "
+        f"{servo} run --permissions all --no-stream --json - "
+        f"< {instruction} > {jsonl} 2> {stderr}; "
         f"rc=$?; printf '%s\\n' \"$rc\" > {exit_code}; exit 0"
     )
 

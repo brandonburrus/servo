@@ -870,13 +870,9 @@ impl ConfiguredProviders {
 
     /// Whether `model` answers questions and holds no conversation.
     pub(crate) fn decides(&self, model: &crate::config::ResolvedModel) -> bool {
-        self.config
-            .providers
-            .get(&model.provider)
-            .is_some_and(|provider| {
-                self.decision_factories
-                    .contains_key(provider.api_for(&model.id))
-            })
+        let provider = self.config.provider_as_listed(&model.provider, &self.env);
+        let api = provider.api_for(&model.id);
+        api == SYSTEMONE_API || self.decision_factories.contains_key(api)
     }
 
     /// Whether every model of `provider` does.
@@ -1002,7 +998,7 @@ impl ConfiguredProviders {
         model: &crate::config::ResolvedModel,
         endpoint: &Endpoint,
     ) -> Result<Arc<dyn ProviderFactory>> {
-        if endpoint.api == SYSTEMONE_API {
+        if self.decides(model) {
             return Err(Error::Invalid(format!(
                 "{}/{} is a decision model, which answers questions and cannot hold a \
                  conversation: use it for model.permissions or model.decision",
