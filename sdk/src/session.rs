@@ -395,6 +395,12 @@ pub trait SessionOps: SessionRef {
         HookOutcome::Continue
     }
 
+    /// The context that the hooks of `plugin` get in this session, for a part of that plugin
+    /// that is no hook, such as its slash command. `None` for a handle that has none.
+    fn plugin_ctx(&self, _plugin: &str) -> Option<crate::SessionCtx> {
+        None
+    }
+
     /// Ask the session to resolve an MCP elicitation request from inside a
     /// plugin hook without going through the session mailbox.
     async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {

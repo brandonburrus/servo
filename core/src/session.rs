@@ -3328,6 +3328,11 @@ impl Session {
         }
     }
 
+    /// Have the log begin before what a plugin says or records in it.
+    pub(crate) fn begin_plugins_log(&self) {
+        self.hooks.begin_log_with(self.begins_log());
+    }
+
     /// The record that names this session, for a handle that starts children from it.
     #[must_use]
     pub fn identity(&self) -> Identity {

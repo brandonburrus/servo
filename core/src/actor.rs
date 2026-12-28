@@ -573,6 +573,7 @@ pub(crate) fn launch(
         idle: Arc::clone(&idle),
     })));
     let queue = Queue::of(&mut session, &hosted);
+    session.begin_plugins_log();
     let own = session.place().own.clone();
     own.wire(
         calls.downgrade(),
@@ -904,6 +905,10 @@ impl SessionOps for Driven {
         payload: servo_agent_sdk::HookPayload,
     ) -> servo_agent_sdk::HookOutcome {
         self.hosted.fire_hook(payload).await
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.hosted.plugin_ctx(plugin)
     }
 
     async fn elicit(

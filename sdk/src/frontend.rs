@@ -571,6 +571,14 @@ pub trait PromptAdornment: Send + Sync {
         0
     }
 
+    /// A surface shows `session`, which it says every now and then for as long as it does.
+    ///
+    /// For an adornment that has to look something up, which it does apart from this: a
+    /// surface waits for the answer. Does nothing by default.
+    fn shown(&self, session: &dyn crate::SessionOps) {
+        let _ = session;
+    }
+
     /// The spans to draw, or `None` to draw nothing in this state.
     ///
     /// One call is one visual piece: the spans are drawn together with no gap

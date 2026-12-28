@@ -1294,6 +1294,10 @@ impl SessionOps for CurrentSession {
         }
     }
 
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
+    }
+
     async fn elicit(
         &self,
         request: servo_agent_sdk::ElicitationRequest,
@@ -1571,6 +1575,10 @@ impl SessionOps for ChildSession {
             }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(

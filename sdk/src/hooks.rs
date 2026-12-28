@@ -1096,6 +1096,11 @@ pub trait HookRunner: Send + Sync {
     fn runs_at(&self, _point: HookPoint) -> bool {
         true
     }
+
+    /// The context that the hooks of `plugin` get.
+    fn plugin_ctx(&self, _plugin: &str) -> Option<SessionCtx> {
+        None
+    }
 }
 
 /// Why a session ended, as [`HookPoint::SessionEnd`] reports it.
