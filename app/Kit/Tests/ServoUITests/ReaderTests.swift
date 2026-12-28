@@ -382,16 +382,16 @@ import XCTest
 
     /// The whole window with its title bar, which is never on a screen.
     func testTheWindow() async throws {
-        let (desk, it) = conversation()
-        let id = Servo.SessionId(rawValue: "one")
-        desk.show(
-            .init(groups: [
-                .init(
-                    id: it.root, name: "api", isMissing: false,
-                    items: [.init(id: id, name: "Rate limiter", mark: .working, used: .now)],
-                    more: 0, waiting: 0)
-            ]))
         for (name, width) in [("window", 1280.0), ("window-narrow", 760)] {
+            let (desk, it) = conversation()
+            let id = Servo.SessionId(rawValue: "one")
+            desk.show(
+                .init(groups: [
+                    .init(
+                        id: it.root, name: "api", isMissing: false,
+                        items: [.init(id: id, name: "Rate limiter", mark: .working, used: .now)],
+                        more: 0, waiting: 0)
+                ]))
             let host = NSHostingController(rootView: WindowView(desk: desk))
             host.sceneBridgingOptions = [.toolbars, .title]
             let window = NSWindow(
