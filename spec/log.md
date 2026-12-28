@@ -3,7 +3,8 @@
 ## 2026-12-28
 
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
-  counts as a vulnerability. The owner approved it. By owner decision a change to skills is to keep trust by default while the sandbox is on.
+  counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
+  owner is to be trusted by its name, so that an edit does not ask again.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,

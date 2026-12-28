@@ -91,6 +91,8 @@ A security question needs a reason that survives this list, taken in order:
 A question that is asked follows these rules:
 
 - **One yes covers one thing, for as long as that thing stays the same.** The same content is not asked about twice.
+  A skill or workflow of the project or the owner is one thing by its name, so that tuning it raises no question. A program that runs outside the
+  sandbox is one thing by its exact definition.
 - **It says what is new and what a yes allows**, so that it can be answered without looking anything up.
 - **Text from the model or a server is marked as such**, and is never shown as Servo's own.
 - **No is the safe default**, and no key typed before the question appeared can say yes.
@@ -114,8 +116,10 @@ A new one is added here, with what it protects:
 ### Where this falls short today
 
 - **Trust asks too often.** Any change to a project's skills ends its trust, so each pull of an active repository can ask again
-  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). The owner has also been asked again when no skill had changed. Planned: with the sandbox on,
-  a change to skills keeps trust by default, because the sandbox and the owner's permissions still limit what a changed skill can make the model do.
+  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). The owner has also been asked again when no skill had changed. Planned: a trusted skill or
+  workflow of the project or the owner is trusted by its name. An edit asks nothing, and a new name does. One from an Agent Plugin can be asked about again
+  when the plugin is upgraded. The cost is that a pull can change a trusted skill unnoticed. The owner's permissions still
+  apply to its commands, and so does the sandbox where there is one.
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from an edited skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
