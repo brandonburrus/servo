@@ -23,6 +23,8 @@ sessions/<ulid>/
   turn.lock              # flock held while a turn runs, or while a fork's changes are taken
   dropped                # torn-tail bytes a resume accounted for
   reaped                 # what a resume found running in run/, until recorded
+  ended.json             # how the last work ended while no terminal showed the session
+  seen                   # when you last saw the session
   unsaved                # only with `servo run --no-session`: the run's first session id
   storage.json           # what was trimmed to free disk space, whether you keep it, and when it was archived
   blobs/<sha256>         # content-addressed prompts and attached files (older logs: replies too)
@@ -38,19 +40,24 @@ sessions/<ulid>/
 ```
 
 `meta.json` is a cache written atomically on creation, title, status, or model change.
-It is derived from the log and rebuilt when lost. The title is the latest
+It is derived from the log and rebuilt when lost. It holds the id, working directory, title,
+creation and update times, model, provider, API, parent and depth, where a fork came from, status,
+and Servo version. A rebuilt cache gives a session whose last turn never finished the status
+`active`. The title is the latest
 `session.renamed`, or the first line of the first message when the session was never
 named.
 
 A session is dated by the `ts` of its last event, not by the cache; a rename and a move
-are not counted as events for this.
+are not counted as events for this. When the log has no readable record, `updated_at` in
+`meta.json` counts.
 
 Session directories are mode `0700` and files `0600`. Each session directory is created
 exclusively, so an id collision is refused rather than adopted. `$SERVO_HOME` belongs on
 a local filesystem with reliable `flock`; network mounts cannot enforce single-writer
 exclusion.
 
-Session-owned reads refuse symlinks and non-regular files, and files over 256 MiB. The
+Session-owned reads refuse symlinks and non-regular files, and files over 256 MiB. They open
+without blocking, so a FIFO put in place of a file cannot hang a list. The
 event log can be of any length, but not one of its lines.
 
 A session of a run that is [not kept](/reference/commands/run/#run-without-keeping-a-session)
@@ -209,8 +216,12 @@ host and takes no lock.
 - Process groups left in `run/` are checked. If the group is confirmed to be the
   recorded one, it is killed and `command.reaped` records `stopped`; if it
   cannot be confirmed, nothing is signalled and the outcome is `unverified` with
-  a reason.
-- Sessions this one started are checked the same way. Each child session keeps
+  a reason. A group that had already ended produces no record.
+
+  A guard that does not parse is deleted after one warning. One that cannot be
+  read is kept, because it still names a process. A guard that stays unresolved
+  for a day is dropped as `unverified`.
+- Sessions this one started are checked the same way, down to 255 levels. Each child session keeps
   its own `run/` and `reaped` file, and the resume of the session above it stops
   what the child left running and finishes the turn it left open. The resumed
   session's log records each group with `session_id` naming the child; the
