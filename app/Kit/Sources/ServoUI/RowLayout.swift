@@ -173,6 +173,8 @@ nonisolated struct Composer {
         var old: RowLayout?
         var x: CGFloat = 0
         var y: CGFloat = 0
+        /// The shapes beside the quotes that the last slab is in.
+        var bars: [Int] = []
         var left: CGFloat { width - x }
 
         // MARK: Blocks
@@ -482,6 +484,7 @@ nonisolated struct Composer {
 
         mutating func markdown(_ text: String, dim: Bool = false) {
             let slabs = Rich.slabs(text)
+            bars = []
             for (at, slab) in slabs.enumerated() {
                 if at > 0 { y += space(before: slab, after: slabs[at - 1]) }
                 let boxes = kept(slab, at: at)
@@ -520,15 +523,17 @@ nonisolated struct Composer {
         private mutating func draw(_ slab: Slab, boxes: [TextBox]?, dim: Bool) {
             let start = x
             defer { x = start }
-            for quote in 0..<slab.quotes {
+            bars.removeSubrange(min(slab.openQuotes, bars.count)...)
+            for quote in bars.count..<max(slab.quotes, bars.count) {
                 // Its height is known once the slab is drawn.
                 layout.shapes.append(
                     .ground(
                         CGRect(x: x + CGFloat(quote) * 14, y: y, width: 3, height: 0),
-                        radius: 1.5, slab.alert.map { Look.color(of: $0) } ?? Look.bar))
+                        radius: 1.5,
+                        quote == slab.quotes - 1
+                            ? slab.alert.map { Look.color(of: $0) } ?? Look.bar : Look.bar))
+                bars.append(layout.shapes.count - 1)
             }
-            let bars = layout.shapes.count - slab.quotes..<layout.shapes.count
-            let top = y
             x += CGFloat(slab.quotes) * 14 + CGFloat(min(slab.indent, 8)) * 22
             let color = dim || slab.quotes > 0 && slab.alert == nil ? Look.dim : Look.ink
             switch slab.content {
@@ -563,7 +568,7 @@ nonisolated struct Composer {
                 guard case .ground(var rect, let radius, let color) = layout.shapes[at] else {
                     continue
                 }
-                rect.size.height = y - top
+                rect.size.height = y - rect.minY
                 layout.shapes[at] = .ground(rect, radius: radius, color)
             }
         }

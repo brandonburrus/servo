@@ -79,6 +79,8 @@ public struct Slab: Equatable, Sendable {
     public var marker: String?
     /// How many quotes it is in.
     public var quotes = 0
+    /// How many of them the one before is in too.
+    public var openQuotes = 0
     /// What the quote around it is for.
     public var alert: Alert?
     /// Whether it is the name of that alert, above what it says.
@@ -165,19 +167,26 @@ public enum Rich {
     private struct Place {
         var indent = 0
         var marker: String?
-        var quotes = 0
+        /// The number of each quote around it.
+        var quotes: [Int] = []
         var alert: Slab.Alert?
         var isTight = false
     }
 
     private struct Reader {
         var slabs: [Slab] = []
+        /// How many quotes there were, and those around the last slab.
+        var quotes = 0
+        var around: [Int] = []
 
         mutating func add(_ content: Slab.Content, _ place: Place) {
+            let open = zip(around, place.quotes).prefix { $0 == $1 }.count
+            around = place.quotes
             slabs.append(
                 Slab(
                     content: content, indent: place.indent, marker: place.marker,
-                    quotes: place.quotes, alert: place.alert, isTight: place.isTight))
+                    quotes: place.quotes.count, openQuotes: open, alert: place.alert,
+                    isTight: place.isTight))
         }
 
         mutating func read(_ markup: any Markup, _ place: Place) {
@@ -190,7 +199,9 @@ public enum Rich {
             case is ThematicBreak: add(.rule, place)
             case let it as BlockQuote:
                 var place = place
-                place.quotes += 1
+                quotes += 1
+                place.quotes.append(quotes)
+                place.alert = nil
                 guard let (alert, rest) = alert(it) else { return readAll(it.children, place) }
                 place.alert = alert
                 add(.paragraph(Prose(alert.rawValue.capitalized)), place)

@@ -35,6 +35,8 @@ import XCTest
 
         > [!WARNING]
         > Two servers with their own clocks refill at their own pace.
+        >
+        > - Each has its own bucket
 
         ```rust
         /// Takes one token.

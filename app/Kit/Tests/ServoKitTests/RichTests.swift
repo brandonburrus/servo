@@ -23,6 +23,11 @@ final class RichTests: XCTestCase {
         }
     }
 
+    func testWhatIsInOneQuoteIsKnown() {
+        let slabs = Rich.slabs("> a\n>\n> b\n>\n> > c\n\n---\n\n> d\n\n<!-- -->\n\n> e")
+        XCTAssertEqual(slabs.filter { $0.quotes > 0 }.map(\.openQuotes), [0, 1, 1, 0, 0])
+    }
+
     func testAlertsHaveTheirNames() {
         let slabs = Rich.slabs("> [!WARNING]\n> A **clock** is off.\n>\n> - one\n\n> [!no] it")
         XCTAssertEqual(
