@@ -8,6 +8,8 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
+  percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
   [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
   nothing that was said. The owner approved the lines that say so.
