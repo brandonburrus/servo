@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
-use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
+use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::changes::{ChangeStatus, FileDiff, LineCounts};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
@@ -33,6 +33,7 @@ use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::storage::StorageAdmin;
 use crate::theme::{Role, Theme};
+use crate::update::UpdateAdmin;
 use crate::warning::Warning;
 
 /// The session a slash command asks the surface to show next.
@@ -158,6 +159,9 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// What happened since the last start, as pieces of one line that goes away with the
+    /// first line that is sent.
+    pub news: Vec<BrowserCell>,
     /// Whether to let the person choose among the sessions of
     /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
     /// and leaving opens none. A host sets it only when it has a library, and with nothing
@@ -177,6 +181,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
     );
 }
@@ -464,6 +469,17 @@ pub struct PromptAdornmentSpan {
     pub text: String,
     /// The semantic palette role it is drawn in.
     pub role: Role,
+    /// The `https` address it leads to, for a surface that can open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Whether it begins one of several things that the adornment lists. A surface that
+    /// lacks the room for all of them can leave out the last ones and say how many.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item: bool,
+    /// Whether it is the sign of something that goes on. A surface that has one draws its
+    /// own turning sign in place of the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turning: bool,
 }
 
 impl PromptAdornmentSpan {
@@ -473,8 +489,17 @@ impl PromptAdornmentSpan {
         Self {
             text: text.into(),
             role,
+            link: None,
+            item: false,
+            turning: false,
         }
     }
+
+    with_fields!(
+        with_link => link: Option<String>,
+        with_item => item: bool,
+        with_turning => turning: bool,
+    );
 }
 
 /// The live state a prompt adornment renders from.
@@ -551,6 +576,14 @@ pub trait PromptAdornment: Send + Sync {
         0
     }
 
+    /// A surface shows `session`, which it says every now and then for as long as it does.
+    ///
+    /// For an adornment that has to look something up, which it does apart from this: a
+    /// surface waits for the answer. Does nothing by default.
+    fn shown(&self, session: &dyn crate::SessionOps) {
+        let _ = session;
+    }
+
     /// The spans to draw, or `None` to draw nothing in this state.
     ///
     /// One call is one visual piece: the spans are drawn together with no gap
@@ -571,6 +604,7 @@ pub struct FrontendHost {
     library: Option<Arc<dyn SessionLibrary>>,
     storage: Option<Arc<dyn StorageAdmin>>,
     providers: Option<Arc<dyn ProviderAdmin>>,
+    updates: Option<Arc<dyn UpdateAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -584,6 +618,7 @@ impl fmt::Debug for FrontendHost {
             .field("library", &self.library.is_some())
             .field("storage", &self.storage.is_some())
             .field("providers", &self.providers.is_some())
+            .field("updates", &self.updates.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -602,6 +637,7 @@ impl FrontendHost {
             library: None,
             storage: None,
             providers: None,
+            updates: None,
         }
     }
 
@@ -667,6 +703,13 @@ impl FrontendHost {
         self
     }
 
+    /// Add what replaces the program with a newer one.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Arc<dyn UpdateAdmin>) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
     /// The session lifecycle.
     #[must_use]
     pub fn sessions(&self) -> Arc<dyn Sessions> {
@@ -713,6 +756,12 @@ impl FrontendHost {
     #[must_use]
     pub fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.storage.clone()
+    }
+
+    /// What replaces the program with a newer one, when this host has it.
+    #[must_use]
+    pub fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.updates.clone()
     }
 }
 
@@ -926,6 +975,22 @@ pub enum PagePart {
         row: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sheet: Option<Sheet>,
+    },
+    /// One of several things on a line, which the person goes through and takes. The command
+    /// is told of it with a [`PageAct`](crate::PageAct) of `action` and `id`.
+    Entry {
+        mark: BrowserCell,
+        /// What it is called, in a column of its own, such as when it was.
+        name: String,
+        /// What there is to say of it. This gives way when there is no room.
+        text: String,
+        /// What is said at the right of the line, such as what it cost.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        value: String,
+        action: String,
+        id: String,
+        /// What taking it does, in a word or two.
+        label: String,
     },
     /// One record of the log, for a surface to lay out or to show as it is stored.
     Record {
@@ -1907,6 +1972,12 @@ pub trait FrontendServices: Send + Sync {
     /// The space that stored sessions take, when the surface is backed by a host that
     /// can say and trim it.
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        None
+    }
+
+    /// What replaces the program with a newer one, when the surface is backed by a host
+    /// that can.
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
         None
     }
 

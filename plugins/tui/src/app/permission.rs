@@ -1,20 +1,22 @@
 //! The question whether a line may run, from its arrival to the owner's answer.
 //!
 //! What is asked is an [`Ask`] in the conversation's queue, and the first in the
-//! queue is the box in the prompt field's place. Four boxes can want that place at
+//! queue is the box in the prompt field's place. Five boxes can want that place at
 //! once, and they take it in this order:
 //!
 //! 1. A sandbox approval. There is at most one, and the running call is held on it,
 //!    so nothing waits behind it for long.
 //! 2. The question about leaving. The person asked for it, and stopping answers
 //!    everything behind it, however many questions wait.
-//! 3. Permission questions, oldest first. A line that may not run yet is as good as
+//! 3. Grant requests, oldest first: a job asking to listen on a local port. Opening
+//!    the sandbox is asked before what runs in it is allowed.
+//! 4. Permission questions, oldest first. A line that may not run yet is as good as
 //!    not written, so it comes before what a command that does run wants to know.
-//! 4. An owner question from `ask-user`.
+//! 5. An owner question from `ask-user`.
 //!
 //! What an agent asks interrupts nobody. It is held, and the status row says so, until
 //! the prompt field is empty with nothing in front of it, or the person takes it up with
-//! a key ([`KeyAction::AnswerAgent`]). Then it joins the third kind, one at a time.
+//! a key ([`KeyAction::AnswerAgent`]). Then it joins the fourth kind, one at a time.
 //!
 //! Whatever is behind keeps what was typed into it, and has to stand on its own when it
 //! comes forward: the `Enter` that closed the box in front must not answer it too. A
@@ -797,7 +799,7 @@ impl App {
 }
 
 pub(crate) mod glob;
-pub(super) mod spell;
+pub(crate) mod spell;
 
 #[cfg(test)]
 pub(crate) mod tests;

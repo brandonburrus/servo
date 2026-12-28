@@ -1,48 +1,147 @@
-//! The plain-text table a listing prints.
+//! The table a listing prints.
 //!
-//! Columns are two spaces apart, the last column is not padded, and the header
-//! is a row like any other, so a listing with no rows still says what its
-//! columns are.
+//! Columns are two spaces apart, the last column is not padded, and the header is a row
+//! like any other, so a listing with no rows still says what its columns are. On a
+//! terminal the table keeps to its width (`table/fit.rs`), because one that wraps cannot be read.
+//! Everywhere else every cell is whole.
+
+mod fit;
 
 use std::fmt::Write as _;
+use std::io::IsTerminal;
 
-/// Rows under headers, in one aligned block.
-pub(crate) fn render(mut headers: Vec<String>, mut rows: Vec<Vec<String>>) -> String {
-    // Escaped first, so the widths below and the padding are measured in the
-    // characters that reach the terminal.
-    for cell in &mut headers {
-        *cell = printable(cell);
+use servo_agent_sdk::palette::Role;
+
+use crate::style::Ink;
+
+/// What a column does when the terminal is too narrow for all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gives {
+    /// Nothing: a name to copy, a time, or a count.
+    Nothing,
+    /// It is cut at its end.
+    End,
+    /// It is cut at its start, since a path is told from others by its end.
+    Start,
+    /// The text that the table is read for: cut at its end, after the other columns.
+    Title,
+    /// It goes on below itself, for what is of no use in part.
+    Wraps,
+    /// The same for two lines, and then it is cut: a description, or a long value.
+    TwoLines,
+    /// A session id, of which the beginning is enough for every command.
+    Id,
+}
+
+/// One column: its header, and how it gives way.
+#[derive(Clone, Debug)]
+pub(crate) struct Column {
+    header: String,
+    gives: Gives,
+    /// Left out before any other column gets too narrow to be read.
+    extra: bool,
+}
+
+impl From<String> for Column {
+    fn from(header: String) -> Self {
+        column(header, Gives::Nothing)
     }
-    for row in &mut rows {
-        for cell in row {
-            *cell = printable(cell);
+}
+
+pub(crate) fn column(header: impl Into<String>, gives: Gives) -> Column {
+    Column {
+        header: header.into(),
+        gives,
+        extra: false,
+    }
+}
+
+impl Column {
+    /// The same column, which the table can do without.
+    pub(crate) fn extra(self) -> Self {
+        Self {
+            extra: true,
+            ..self
         }
     }
+}
 
-    let columns = headers.len();
-    let mut widths: Vec<usize> = headers.iter().map(|text| text.chars().count()).collect();
-    for row in &rows {
-        for (index, cell) in row.iter().enumerate() {
-            widths[index] = widths[index].max(cell.chars().count());
+/// What stands in one column of a row, in a role of the theme when it has one.
+#[derive(Clone, Debug)]
+pub(crate) struct Cell {
+    text: String,
+    role: Option<Role>,
+}
+
+impl From<String> for Cell {
+    fn from(text: String) -> Self {
+        Self { text, role: None }
+    }
+}
+
+impl From<(Role, String)> for Cell {
+    fn from((role, text): (Role, String)) -> Self {
+        Self {
+            text,
+            role: Some(role),
         }
     }
+}
 
-    let mut out = String::new();
-    for row in std::iter::once(headers).chain(rows) {
-        let mut line = String::new();
-        for (index, cell) in row.iter().enumerate() {
-            line.push_str(cell);
-            if index + 1 < columns {
-                for _ in 0..widths[index] - cell.chars().count() + 2 {
-                    line.push(' ');
-                }
-            }
-        }
-        // A row whose last cell is empty would otherwise end in its separators.
-        out.push_str(line.trim_end());
-        out.push('\n');
+/// Rows under headers, in one aligned block for stdout.
+pub(crate) fn render<C: Into<Column>, T: Into<Cell>>(columns: Vec<C>, rows: Vec<Vec<T>>) -> String {
+    let width = width_of(&std::io::stdout());
+    fit::table(columns, rows, width, &crate::style::stdout_ink())
+}
+
+/// The same for a message on stderr that indents each line by `indent`.
+pub(crate) fn render_message<C: Into<Column>, T: Into<Cell>>(
+    columns: Vec<C>,
+    rows: Vec<Vec<T>>,
+    indent: usize,
+) -> String {
+    let width = width_of(&std::io::stderr()).map(|width| width.saturating_sub(indent));
+    fit::table(columns, rows, width, &Ink::plain_text())
+}
+
+/// Rows for stdout below a heading that says what they are: without a line of headers, and
+/// each line `indent` cells in.
+pub(crate) fn render_below<C: Into<Column>, T: Into<Cell>>(
+    columns: Vec<C>,
+    rows: Vec<Vec<T>>,
+    indent: usize,
+) -> String {
+    let width = width_of(&std::io::stdout()).map(|width| width.saturating_sub(indent));
+    let text = fit::laid_out(columns, rows, width, false, &crate::style::stdout_ink());
+    indented(&text, indent)
+}
+
+fn indented(text: &str, indent: usize) -> String {
+    let space = " ".repeat(indent);
+    let line = |line: &str| match line.is_empty() {
+        true => "\n".to_owned(),
+        false => format!("{space}{line}\n"),
+    };
+    text.lines().map(line).collect()
+}
+
+/// `text` for stdout behind something `indent` cells wide: on a terminal, the lines it takes
+/// more begin below its first word.
+pub(crate) fn hanging(indent: usize, text: &str) -> String {
+    match width_of(&std::io::stdout()) {
+        Some(width) => fit::wrapped(text, width.saturating_sub(indent).max(fit::LEAST))
+            .join(&format!("\n{}", " ".repeat(indent))),
+        None => text.to_owned(),
     }
-    out
+}
+
+/// How many cells wide `stream` is, when it is a terminal that a person reads.
+fn width_of(stream: &impl IsTerminal) -> Option<usize> {
+    // A test binary's streams are the harness's.
+    if cfg!(test) || std::env::var_os("SERVO_BASH").is_some() || !stream.is_terminal() {
+        return None;
+    }
+    crate::doctor::terminal_size().map(|(columns, _)| usize::from(columns))
 }
 
 /// Text a terminal cannot act on.

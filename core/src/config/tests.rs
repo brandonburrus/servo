@@ -4784,6 +4784,50 @@ fn sandbox_settings_parse_the_executor_and_network_policy() {
 }
 
 #[test]
+fn sandbox_network_local_ports_load_and_are_validated() {
+    let dir = tree(&[(
+        "home/config.json",
+        r#"{"sandbox": {"network": {"listen": [5173, 3000], "connect": [5432]}}}"#,
+    )]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let setup = load_sandbox_config(&sources).expect("local ports load");
+    assert_eq!(setup.sandbox.network.listen, vec![5173, 3000]);
+    assert_eq!(setup.sandbox.network.connect, vec![5432]);
+
+    for bad in ["[0]", "[70000]", r#"["5173"]"#, r#"[5173.5]"#] {
+        let config = format!(r#"{{"sandbox": {{"network": {{"listen": {bad}}}}}}}"#);
+        let dir = tree(&[("home/config.json", &config)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err(bad);
+        assert!(
+            error.problem().contains("sandbox.network.listen"),
+            "{bad}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_project_cannot_set_local_ports() {
+    let dir = tree(&[
+        (
+            "home/config.json",
+            r#"{"sandbox": {"network": {"listen": [5173]}}}"#,
+        ),
+        (
+            ".servo.json",
+            r#"{"sandbox": {"network": {"listen": [3000]}}}"#,
+        ),
+    ]);
+    let sources = Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+    let error = load_sandbox_config(&sources).expect_err("refused in a project");
+    assert!(
+        error.problem().contains("sandbox.network.listen"),
+        "{error}"
+    );
+}
+
+#[test]
 fn sandbox_network_deny_is_the_alias_for_off_and_can_be_read_without_a_model() {
     let dir = tree(&[(
         "home/config.json",

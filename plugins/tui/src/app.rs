@@ -12,12 +12,13 @@ use crossterm::event::{
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, Routed};
+use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
+    Event, EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
+    PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
+    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
@@ -30,6 +31,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::aside::Outcome as AsideOutcome;
+use crate::browser::reading::ReadFirst;
 use crate::compose::ComposingCall;
 use crate::dictation::Dictating;
 use crate::figures::Lines;
@@ -1038,6 +1040,8 @@ pub(crate) enum Action {
     ResolveQuestion(QuestionId, QuestionReply),
     /// Answer the permission question on screen.
     ResolvePermission(PermissionId, PermissionAnswer),
+    /// Answer the grant request on screen.
+    ResolveGrant(GrantId, GrantDecision),
     /// Move this session to the next permission mode.
     CyclePermissions,
     /// Stop every background job the session has running.
@@ -1078,6 +1082,7 @@ pub(crate) enum Front {
     Usage,
     Approval,
     Leaving,
+    Grant,
     Permission,
     Question,
     Agents,
@@ -1390,6 +1395,8 @@ pub(crate) struct Question {
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
     pub(crate) allow_blank: bool,
+    /// What stands beside its words.
+    pub(crate) look: QuestionLook,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -1398,7 +1405,9 @@ pub(crate) struct Question {
     pub(crate) selected: Vec<bool>,
     /// Whether the person just tried to submit without an answer.
     pub(crate) blank: bool,
-    standing: Standing,
+    /// What has to be read first. It has the whole screen.
+    pub(crate) reading: Option<ReadFirst>,
+    pub(crate) standing: Standing,
 }
 
 impl Question {
@@ -1418,14 +1427,30 @@ impl Question {
             choices,
             multiple,
             allow_blank,
+            look: QuestionLook::default(),
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
             pick: 0,
             selected,
             blank: false,
+            reading: None,
             standing: Standing::default(),
         }
+    }
+
+    /// Show `look` beside its words.
+    pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.look = look;
+        self
+    }
+
+    /// Ask with `page` over the conversation. What is selected first changes nothing.
+    fn on_page(mut self, page: Option<Box<QuestionPage>>) -> Self {
+        if let Some(page) = page {
+            self.reading = Some(ReadFirst::of(*page, self.choices.clone()));
+        }
+        self
     }
 
     pub(crate) fn is_choice(&self) -> bool {
@@ -1435,6 +1460,9 @@ impl Question {
     /// Move to the next choice, or the next line of a written answer, stopping at
     /// the ends. `None` when there is nothing here for the wheel to move.
     fn wheel(&mut self, down: bool) -> Option<bool> {
+        if let Some(reading) = &self.reading {
+            return Some(reading.scroll_by(down, WHEEL));
+        }
         if self.is_choice() {
             let last = self.choices.len() - 1;
             let next = match down {
@@ -1463,6 +1491,23 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+    look: QuestionLook,
+    page: Option<Box<QuestionPage>>,
+}
+
+impl From<WaitingQuestion> for Question {
+    fn from(asked: WaitingQuestion) -> Self {
+        Self::new(
+            asked.id,
+            asked.text,
+            asked.title,
+            asked.choices,
+            asked.multiple,
+            asked.allow_blank,
+        )
+        .with_look(asked.look)
+        .on_page(asked.page)
+    }
 }
 
 /// Which way a notch of the wheel turns, `true` for down, or `None` for any other
@@ -1600,6 +1645,8 @@ pub(crate) struct App {
     expand: Vec<Range<usize>>,
     /// What stays on screen about this start of the surface, whichever session is shown.
     pub(crate) notice: Option<String>,
+    /// What happened since the last start, until a line is sent.
+    pub(crate) news: Vec<BrowserCell>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1780,6 +1827,7 @@ impl App {
             numbers: Numbers::default(),
             expand: Vec::new(),
             notice: None,
+            news: Vec::new(),
             unsent: None,
             sending: None,
             reads: Reads::default(),
@@ -1946,6 +1994,7 @@ impl App {
         self.sending = from.sending.take();
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
+        self.news = std::mem::take(&mut from.news);
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -2261,6 +2310,7 @@ impl App {
             if self.plugin_status.is_some()
                 || self.activity.is_some()
                 || !self.permissions.is_empty()
+                || !self.grants.is_empty()
             {
                 self.ticks = self.ticks.wrapping_add(1);
                 changed = true;
@@ -2358,6 +2408,7 @@ impl App {
             () if self.used.is_some() && self.leaving.is_none() => Front::Usage,
             () if self.approval.is_some() => Front::Approval,
             () if self.leaving.is_some() => Front::Leaving,
+            () if !self.grants.is_empty() => Front::Grant,
             () if !self.permissions.is_empty() => Front::Permission,
             () if self.question.is_some() => Front::Question,
             () if self.agents.is_some() => Front::Agents,
@@ -2372,6 +2423,7 @@ impl App {
     fn standings(&mut self) -> impl Iterator<Item = (Front, &mut Standing)> {
         let Conversation {
             approval,
+            grants,
             permissions,
             question,
             ..
@@ -2391,6 +2443,10 @@ impl App {
             (
                 Front::Leaving,
                 self.leaving.as_mut().map(|open| &mut open.standing),
+            ),
+            (
+                Front::Grant,
+                grants.front_mut().map(|open| &mut open.standing),
             ),
             (
                 Front::Permission,
@@ -2424,6 +2480,7 @@ impl App {
             && self.used.is_none()
             && !self.force_stop
             && self.aside.is_none()
+            && self.grants.is_empty()
     }
 
     /// Nothing waits to be read, so what is read from now on was typed at what is on
@@ -2441,6 +2498,7 @@ impl App {
     /// Whether the session asks something, its agents included.
     pub(crate) fn asks(&self) -> bool {
         self.approval.is_some()
+            || !self.grants.is_empty()
             || !self.permissions.is_empty()
             || !self.agent_asks.is_empty()
             || self.question.is_some()
@@ -2524,7 +2582,13 @@ impl App {
 
     /// Give a click to the `/agents` screen while it is in front, and say what it came to.
     pub(crate) fn click(&mut self, event: &MouseEvent) -> Option<Action> {
-        if event.kind != MouseEventKind::Down(MouseButton::Left) || self.front() != Front::Agents {
+        if event.kind != MouseEventKind::Down(MouseButton::Left) {
+            return None;
+        }
+        if self.front() == Front::Question && self.modal_seen().is_none() {
+            return self.question_click(event);
+        }
+        if self.front() != Front::Agents {
             return None;
         }
         let outcome = self.agents.as_mut()?.click(event);
@@ -2584,10 +2648,12 @@ impl App {
     ///
     /// A box in the field's place takes it only over its own rows, since the
     /// transcript above is what a person reads to answer it. The wheel never moves
-    /// the choice of an approval or a permission question: a scroll nobody meant
+    /// the choice of an approval, a grant request or a permission question: a scroll nobody meant
     /// must not change what `Enter` grants. Nor does it move a box nobody has seen.
     fn wheel_box(&mut self, row: u16, down: bool) -> Option<bool> {
-        let over_answer = self.answer_top.is_some_and(|top| row >= top);
+        let paged = |question: &Question| question.reading.is_some();
+        let over_answer = self.answer_top.is_some_and(|top| row >= top)
+            || self.front() == Front::Question && self.question.as_ref().is_some_and(paged);
         if let Some(approval) = &self.approval {
             let scrolls = over_answer && approval.max_scroll() > 0 && approval.standing.seen();
             return scrolls.then(|| {
@@ -2598,6 +2664,9 @@ impl App {
         }
         if let Some(leaving) = &mut self.leaving {
             return over_answer.then(|| leaving.wheel(down));
+        }
+        if !self.grants.is_empty() {
+            return over_answer.then_some(false);
         }
         if let Some(ask) = self.permissions.front() {
             let read = over_answer && ask.standing.seen();
@@ -2618,10 +2687,11 @@ impl App {
         let changed = self.conversation.apply(item);
         if covered && self.approval.is_none() {
             self.stand_leaving();
+            self.stand_grant();
         }
         // A job can ask while the pop-up that stops jobs is up. Left behind the box,
         // it would take the next `Enter` as its own.
-        if !self.permissions.is_empty() {
+        if !self.permissions.is_empty() || !self.grants.is_empty() {
             self.force_stop = false;
         }
         if let Some((work, ending)) = self.conversation.ended.take() {
@@ -2740,7 +2810,7 @@ impl App {
         if matches!(self.front(), Front::Cost | Front::Usage) {
             return;
         }
-        if self.approval.is_some() || self.leaving.is_some() {
+        if self.approval.is_some() || self.leaving.is_some() || !self.grants.is_empty() {
             return;
         }
         if !self.permissions.is_empty() {
@@ -2855,11 +2925,16 @@ impl App {
     }
 
     /// What the next line that was held asks for, once it can go. `idle` is whether the
-    /// session is at rest. Nothing goes while the person is leaving or a permission
-    /// question is up, which a job can raise on an idle session, and nothing at all once
-    /// the line ahead has ended without saying it went well: they all come back.
+    /// session is at rest. Nothing goes while the person is leaving, a grant request or
+    /// a permission question is up, which a job can raise on an idle session, and nothing
+    /// at all once the line ahead has ended without saying it went well: they all come
+    /// back.
     pub(crate) fn release(&mut self, idle: bool) -> Option<Action> {
-        if self.leave || self.leaving.is_some() || !self.permissions.is_empty() {
+        if self.leave
+            || self.leaving.is_some()
+            || !self.permissions.is_empty()
+            || !self.grants.is_empty()
+        {
             return None;
         }
         if self.waiting.stalled(idle) {
@@ -3085,6 +3160,7 @@ impl App {
     /// Take what the session opened with off the screen as a line goes to it, once the
     /// person has had it in front of them, and the marks of what they searched for.
     fn put_startup_warnings_away(&mut self) {
+        self.news.clear();
         self.aim = None;
         if self.seen {
             self.clear_startup_warnings();
@@ -3298,6 +3374,7 @@ impl App {
         let covered = self.startup.is_some()
             || self.approval.is_some()
             || self.leaving.is_some()
+            || !self.grants.is_empty()
             || !self.permissions.is_empty()
             || self.question.is_some()
             || self.agents.is_some()
@@ -3499,6 +3576,7 @@ impl App {
         // A request nobody will answer, its resolution never having reached us.
         if self.approval.take().is_some() {
             self.stand_leaving();
+            self.stand_grant();
             self.stand_permission();
         }
         self.drop_call_permissions();
@@ -3665,10 +3743,14 @@ impl App {
                 Answer::Stop => self.quit = true,
                 Answer::Cancel => {
                     self.leaving = None;
+                    self.stand_grant();
                     self.stand_permission();
                 }
             }
             return Action::None;
+        }
+        if !self.grants.is_empty() {
+            return self.grant_key(&keymap, &key);
         }
         if !self.permissions.is_empty() {
             return self.permission_key(&keymap, &key);
@@ -3758,6 +3840,13 @@ impl App {
             }
             return Action::None;
         }
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|question| question.reading.is_some())
+        {
+            return self.reading_key(keymap, key, settled);
+        }
         if self.scroll_behind(keymap, key, Context::Question) {
             return Action::None;
         }
@@ -3772,7 +3861,9 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            if let Some(question) = &mut self.question {
+            if let Some(question) = &mut self.question
+                && !question.look.only_choices
+            {
                 question.context_focused = !question.context_focused;
             }
             return Action::None;
@@ -3882,6 +3973,54 @@ impl App {
                 _ => Action::None,
             },
         }
+    }
+
+    /// A key while the question on screen has a page.
+    fn reading_key(&mut self, keymap: &Keymap, key: &KeyEvent, settled: bool) -> Action {
+        match keymap.question(key) {
+            Some(KeyAction::QuestionSubmit | KeyAction::SubmitAlternate) => {
+                return match settled {
+                    true => self.submit_reading(),
+                    false => Action::None,
+                };
+            }
+            Some(KeyAction::QuestionDecline | KeyAction::Cancel) => {
+                return self.decline_question();
+            }
+            Some(KeyAction::Interrupt) => {
+                if self.status.busy() {
+                    self.status = Status::Stopping;
+                    return Action::Interrupt;
+                }
+            }
+            _ => {
+                let question = self.question.as_ref();
+                if let Some(reading) = question.and_then(|question| question.reading.as_ref()) {
+                    reading.key(keymap, key);
+                }
+            }
+        }
+        Action::None
+    }
+
+    fn submit_reading(&mut self) -> Action {
+        if let Some(question) = &mut self.question
+            && let Some(reading) = &question.reading
+        {
+            question.pick = reading.pick();
+        }
+        self.submit_question()
+    }
+
+    /// The first click on a choice under a page selects it, and the next one takes it.
+    fn question_click(&mut self, event: &MouseEvent) -> Option<Action> {
+        let question = self.question.as_ref()?;
+        let reading = question.reading.as_ref()?;
+        let answers = question.standing.settled() && reading.click(event.column, event.row);
+        Some(match answers {
+            true => self.submit_reading(),
+            false => Action::None,
+        })
     }
 
     fn move_question_pick(&mut self, down: bool) {
@@ -4015,6 +4154,7 @@ impl App {
         let id = approval.id.clone();
         self.approval = None;
         self.stand_leaving();
+        self.stand_grant();
         self.show_next_question();
         Action::Resolve(id, decision)
     }
@@ -4866,6 +5006,7 @@ pub(crate) mod attaching;
 mod blocks;
 mod conversation;
 pub(crate) mod editing;
+pub(crate) mod grant;
 pub(crate) mod modal;
 mod older;
 pub(crate) use aim::Aimed;

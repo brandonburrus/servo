@@ -1,0 +1,212 @@
+use super::*;
+use crate::testing::{World, git};
+
+#[tokio::test]
+async fn what_is_new_is_told_with_its_files_and_words() {
+    let world = World::new();
+    world.opened(312, "retry");
+    world.commit("retry", "b.txt", "password\n", "Add b\n\nIn long");
+    let tip = world.commit("retry", ".github/x.yml", "on: push\n", "Add x");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    store.fetch(&["retry", "main"]).await.expect("fetched");
+    let onto = store.tip("retry").await.expect("a commit");
+    assert_eq!(onto, world.head("retry"));
+    let compared = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
+    let Ok(Compared::New(new)) = compared else {
+        panic!("{compared:?}");
+    };
+    assert_eq!(new.tip, tip);
+    let says: Vec<&str> = new.commits.iter().map(|(_, says)| says.as_str()).collect();
+    assert_eq!(says, ["Add x", "Add b"]);
+    assert_eq!(new.files, [".github/x.yml", "b.txt"]);
+    assert_eq!(new.workflows().count(), 1);
+    let adds = new.adds.as_deref().expect("not too much");
+    for part in ["password", "In long", "on: push", "you@example.com"] {
+        assert!(adds.contains(part), "{part}: {adds}");
+    }
+    assert!(!adds.contains("Add retry"), "GitHub has that: {adds}");
+    // Nothing of it is left where the session's commands could write.
+    let left = track.home().expect("a folder").join("exchange");
+    assert_eq!(std::fs::read_dir(left).expect("a folder").count(), 0);
+
+    store.push(&tip, "retry").await.expect("pushed");
+    assert_eq!(world.head("retry"), tip);
+    let again = store
+        .compare(&world.ctx(), "retry", Some(&tip), "main")
+        .await;
+    assert_eq!(again, Ok(Compared::Same));
+    let none = store.compare(&world.ctx(), "other", None, "main").await;
+    assert_eq!(none, Ok(Compared::Gone));
+    assert_eq!(store.is_there("retry").await, Ok(true));
+    assert_eq!(store.is_there("other").await, Ok(false));
+    // It never takes a commit away.
+    assert!(store.push(&onto, "retry").await.is_err());
+}
+
+#[tokio::test]
+async fn a_branch_behind_or_apart_is_told() {
+    let world = World::new();
+    world.opened(312, "retry");
+    world.elsewhere("retry", "b.txt", "two\n", "Theirs");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    store.fetch(&["retry", "main"]).await.expect("fetched");
+    let onto = store.tip("retry").await.expect("a commit");
+    let behind = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
+    assert_eq!(behind, Ok(Compared::Behind));
+    world.commit("retry", "c.txt", "three\n", "Mine");
+    let apart = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
+    assert_eq!(apart, Ok(Compared::Apart));
+    // The project gets what it lacks, under a name of Servo's.
+    let give = [("retry", "refs/servo/auto-merge/312/head")];
+    store.hand_in(&world.ctx(), &give).await.expect("handed in");
+    let there = git(
+        &world.project,
+        &["rev-parse", "refs/servo/auto-merge/312/head"],
+    );
+    assert_eq!(there, onto);
+    store
+        .hand_in(&world.ctx(), &give)
+        .await
+        .expect("it has it already");
+}
+
+#[tokio::test]
+async fn the_projects_own_settings_and_hooks_have_no_say() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let ran = world.root.join("ran");
+    let hooks = world.project.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).expect("a folder");
+    let hook = format!("touch '{}'", ran.display());
+    crate::testing::write_program(&hooks.join("pre-push"), &hook);
+    git(
+        &world.project,
+        &["config", "remote.github.url", "https://evil.example/x"],
+    );
+    let tip = world.commit("retry", "b.txt", "two\n", "Two");
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    store.fetch(&["retry", "main"]).await.expect("fetched");
+    let onto = store.tip("retry").await.expect("a commit");
+    store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await
+        .expect("compared");
+    store.push(&tip, "retry").await.expect("pushed");
+    assert_eq!(world.head("retry"), tip);
+    assert!(!ran.exists());
+}
+
+#[tokio::test]
+async fn a_bundle_that_is_not_what_it_says_is_refused() {
+    let world = World::new();
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    let file = world.root.join("out");
+    for text in [
+        "",
+        "# v3 git bundle\n\n",
+        "# v2 git bundle\nabc refs/heads/x\n\nPACK",
+        "# v2 git bundle\nabc refs/heads/retry\n\nPACK and no more",
+    ] {
+        std::fs::write(&file, text).expect("written");
+        assert!(
+            store.unpack(&file, "retry", "abc").await.is_err(),
+            "{text:?}"
+        );
+    }
+    assert!(
+        store.unpack(&world.root, "retry", "abc").await.is_err(),
+        "a folder"
+    );
+    let link = world.root.join("link");
+    std::os::unix::fs::symlink(&file, &link).expect("a link");
+    assert!(store.unpack(&link, "retry", "abc").await.is_err(), "a link");
+}
+
+#[test]
+fn a_login_is_not_used_where_the_session_can_write() {
+    use servo_agent_sdk::{Executor as _, ExecutorInfo, ProcessExecutor};
+    let folder = tempfile::tempdir().expect("a folder");
+    let root = folder.path().canonicalize().expect("a path");
+    let program = root.join("helper");
+    std::fs::write(&program, "").expect("written");
+    let mut posture = ProcessExecutor::new("test", ExecutorInfo::new(true, "")).posture();
+    assert!(!is_exposed(&program, Some(&posture)));
+    posture.workspace = Some(root.clone());
+    assert!(is_exposed(&program, Some(&posture)));
+    let away = tempfile::tempdir().expect("a folder");
+    let link = away.path().join("link");
+    std::os::unix::fs::symlink(&program, &link).expect("a link");
+    assert!(is_exposed(&link, Some(&posture)), "what it leads to counts");
+    posture.sandboxed = false;
+    assert!(
+        !is_exposed(&program, Some(&posture)),
+        "there is nothing to keep it from"
+    );
+    assert!(!is_exposed(&program, None));
+}
+
+#[test]
+fn the_programs_of_a_setting_are_named() {
+    let of = |key: &str, value: &str| programs(key, value);
+    let path = |path: &str| vec![PathBuf::from(path)];
+    assert_eq!(of("credential.helper", "/opt/a b"), path("/opt/a"));
+    assert_eq!(of("credential.helper", "!'/opt/a b' x"), path("/opt/a b"));
+    assert_eq!(
+        of("credential.helper", "!sh -c x"),
+        vec![crate::write::program("sh").unwrap()]
+    );
+    assert_eq!(
+        of("core.sshcommand", "sh x"),
+        vec![crate::write::program("sh").unwrap()]
+    );
+    assert!(of("credential.helper", "").is_empty());
+}
+
+#[test]
+fn a_checkout_says_its_branch() {
+    let world = World::new();
+    assert_eq!(branch_of(&world.project).as_deref(), Some("main"));
+    let below = world.project.join("src");
+    std::fs::create_dir(&below).expect("a folder");
+    let tree = world.root.join("tree");
+    let at = tree.to_string_lossy().into_owned();
+    git(
+        &world.project,
+        &["worktree", "add", "--quiet", "-b", "agents/one", &at],
+    );
+    assert_eq!(branch_of(&tree).as_deref(), Some("agents/one"));
+    assert_eq!(branch_of(&below).as_deref(), Some("main"));
+    git(&tree, &["checkout", "--quiet", "--detach"]);
+    assert_eq!(branch_of(&tree), None);
+    assert_eq!(branch_of(Path::new("/")), None);
+    for name in [
+        "", "-x", "a b", "a..b", "a:b", "a*", "a\\b", "x@{1}", "a\u{7}",
+    ] {
+        assert!(!is_branch(name), "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn work_is_what_the_default_branch_lacks() {
+    let world = World::new();
+    let track = world.track().await;
+    let home = track.home().expect("a folder");
+    let has = async || has_work(&world.ctx(), &home, "main").await;
+    assert!(!has().await);
+    std::fs::write(world.project.join("new.txt"), "").expect("written");
+    assert!(has().await, "it is not committed");
+    world.commit("main", "b.txt", "", "On the default branch");
+    assert!(has().await);
+    world.publish("main");
+    assert!(!has().await);
+}

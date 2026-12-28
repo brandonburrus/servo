@@ -1200,6 +1200,9 @@ impl App {
         if let Some(approval) = &self.approval {
             return Some(plain(&approval.question.question));
         }
+        if let Some(grant) = self.grants.front() {
+            return Some(plain(&grant.question.question));
+        }
         if let Some(ask) = self.permissions.front() {
             return Some(match ask.rerun {
                 true => format!("Run {} again?", plain(&ask.line)),

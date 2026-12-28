@@ -34,6 +34,10 @@ pub struct CommandSpec {
     /// The subcommands that have a help text of their own. Empty by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<SubcommandSpec>,
+    /// Whether the model's index of commands leaves it out, because it works only when
+    /// something else told the model about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
 }
 
 /// One subcommand of a [`CommandSpec`], and what its `--help` prints.
@@ -59,7 +63,15 @@ impl CommandSpec {
             help: help.into(),
             env_allowlist: Vec::new(),
             subcommands: Vec::new(),
+            unlisted: false,
         }
+    }
+
+    /// Leave it out of the index of commands in the model's prompt.
+    #[must_use]
+    pub fn unlisted(mut self) -> Self {
+        self.unlisted = true;
+        self
     }
 
     /// Have the host answer `<command> <name> --help` and `<command> <name> -h`
@@ -267,6 +279,20 @@ pub trait Command: Send + Sync {
     /// take a moment, such as connecting to a server to read a tool's tags.
     async fn effect(&self, _argv: &[String]) -> CommandEffect {
         CommandEffect::Acts
+    }
+
+    /// Whether this command, with the arguments after its name, may only be used
+    /// from the model's own `bash` line. `None` is a word known only when the line
+    /// runs. A line that names such a command is parsed in every mode.
+    fn model_only(&self, _argv: &[Option<String>]) -> bool {
+        false
+    }
+
+    /// Whether this command can be one that [`model_only`](Command::model_only)
+    /// refuses for some arguments. A session with none never parses a line only
+    /// for this check.
+    fn has_model_only(&self) -> bool {
+        false
     }
 
     /// Whether this command keeps to read-only in a session that has no write

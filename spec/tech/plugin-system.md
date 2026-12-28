@@ -378,9 +378,9 @@ the model text at the events below. `additionalContext`,
 `updatedInput`, `systemMessage`, and unknown fields are ignored. A non-object
 answer, or an object with no recognized decision field, is a no-op; a recognized
 field with an invalid value is a handler error. Observational events ignore
-decision fields. On a command question (`kind: "command.permission"`), an `allow` counts
-only from a handler in the user's config and lets that line run once; from a project's it leaves the
-question to the owner. On a sandbox rerun, a permission `allow` grants only the exact offered
+decision fields. A permission `allow` counts only from a handler in the user's config; from a project's it
+leaves the question to the owner. On a command question (`kind: "command.permission"`) it lets that line run
+once. On a sandbox rerun it grants only the exact offered
 `Capabilities` once (`AllowOnce`) and never grants unsandboxed access; with no
 offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
@@ -764,8 +764,8 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`, and
-`ProviderAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`,
+`ProviderAdmin`, and `UpdateAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
 
@@ -940,6 +940,15 @@ pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
     async fn trim(&self, request: TrimRequest) -> Result<TrimReport>;
     /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
+}
+#[async_trait]
+pub trait UpdateAdmin: Send + Sync + 'static {       // distribution.md#update
+    /// Newer { current, latest }, Current(why), or ByHand(what to run). Changes nothing.
+    async fn check(&self) -> Result<UpdateCheck>;
+    async fn install(&self, version: &str) -> Result<()>;
+    /// Whether updates install themselves, and why they cannot here.
+    async fn auto(&self) -> Result<AutoUpdates>;
+    async fn set_auto(&self, on: bool) -> Result<()>;
 }
 #[async_trait]
 pub trait ProviderAdmin: Send + Sync + 'static {     // provider-setup.md; no answer holds a key
@@ -1328,8 +1337,8 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | `servo acp`: Servo in an editor, through the Agent Client Protocol ([editors](editors.md)) |
-| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
-| `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
+| `auto_merge` | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
+| `automations` | servo-agent-plugin-automations | `automation` command (`propose`, `enable`, `ls`, `show`) and `/automation`, for tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
 | `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
@@ -1337,14 +1346,15 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 ### `job` command
 
 ```text
-job start [--name N] [--wake | --exclude] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
+job start [--name N] [--wake | --exclude] [--port N]... -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
 
-Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
-the owner allowed it ([executors](executors.md#listening-on-this-computer)).
+`job start --port N`, up to 4 times, lets the job listen on that port of this computer once the owner allowed it
+([executors](executors.md#listening-on-this-computer)). It is model-only (a script cannot use it), and a command refused for listening
+gets the hint to start it this way.
 
 Waiting for a job is a command of core, [`wake`](wakes.md), which `job start --wake` arms as the job starts. `--exclude`
 [keeps a job out](wakes.md#which-jobs-a-wake-covers) of a wake for all or for any.

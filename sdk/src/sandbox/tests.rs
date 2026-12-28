@@ -69,6 +69,8 @@ fn ip_literals_are_canonicalized_and_match_across_spellings() {
         mode: NetworkMode::Allowlist,
         allow: vec![rule("[::ffff:127.0.0.1]:8080")],
         deny: vec![rule("127.0.0.1:8080")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(!mapped_policy.allows("[::ffff:127.0.0.1]", 8080));
     assert_eq!(
@@ -83,6 +85,8 @@ fn ip_literals_are_canonicalized_and_match_across_spellings() {
         mode: NetworkMode::Allowlist,
         allow: vec![rule("[2001:0DB8::1]:443")],
         deny: vec![rule("[0:0:0:0:0:0:0:1]:443")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(policy.allows("2001:db8:0:0:0:0:0:1", 443));
     assert_eq!(
@@ -107,6 +111,8 @@ fn ip_literal_rules_are_distinguished_from_hostnames() {
         mode: NetworkMode::Allowlist,
         allow: vec![rule("localhost:80"), rule("127.0.0.1:80")],
         deny: vec![rule("blocked.test:80")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(policy.has_hostname_deny());
     assert_eq!(
@@ -117,6 +123,8 @@ fn ip_literal_rules_are_distinguished_from_hostnames() {
         mode: NetworkMode::Allowlist,
         allow: vec![rule("localhost:80")],
         deny: vec![rule("127.0.0.1:80")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(!policy.has_hostname_deny());
     assert_eq!(
@@ -160,6 +168,8 @@ fn posture_from_executor_preserves_the_executors_own_report() {
                     mode: NetworkMode::Off,
                     allow: Vec::new(),
                     deny: Vec::new(),
+                    listen: Vec::new(),
+                    connect: Vec::new(),
                 },
                 egress_broker: None,
                 hosted_boundary_outside_containment: false,
@@ -230,6 +240,8 @@ fn deny_beats_allow_for_the_same_destination() {
         mode: NetworkMode::Allowlist,
         allow: vec![rule("*.example.com"), rule("blocked.example.com:443")],
         deny: vec![rule("blocked.example.com")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(!policy.allows("blocked.example.com", 443));
     assert_eq!(
@@ -250,6 +262,8 @@ fn off_denies_everything_and_open_allows_unless_denied() {
         mode: NetworkMode::Off,
         allow: vec![rule("example.com")],
         deny: Vec::new(),
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(!off.allows("example.com", 443));
     assert_eq!(off.denial_reason("example.com", 443), Some("network off"));
@@ -257,6 +271,8 @@ fn off_denies_everything_and_open_allows_unless_denied() {
         mode: NetworkMode::Open,
         allow: Vec::new(),
         deny: vec![rule("blocked.test")],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert!(open.allows("example.com", 443));
     assert_eq!(open.denial_reason("blocked.test", 80), Some("deny rule"));
@@ -277,6 +293,8 @@ fn effective_allow_drops_rules_wholly_shadowed_by_a_deny() {
             rule("*.blocked.test"),
             rule("api.example.com:443"),
         ],
+        listen: Vec::new(),
+        connect: Vec::new(),
     };
     assert_eq!(
         policy.effective_allow(),
@@ -296,4 +314,47 @@ fn network_mode_parses_aliases_and_rejects_unknown() {
     assert_eq!(NetworkMode::parse("open"), Some(NetworkMode::Open));
     assert_eq!(NetworkMode::parse("sometimes"), None);
     assert_eq!(NetworkMode::default(), NetworkMode::Off);
+}
+
+#[test]
+fn a_connect_listed_local_port_is_reachable_and_never_servos_own() {
+    let policy = NetworkPolicy::default().with_connect(vec![3000, DEFAULT_WEB_PORT]);
+    for host in ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+        assert!(policy.connect_allows(host, 3000), "{host}");
+        assert!(policy.allows(host, 3000), "{host}");
+    }
+    assert!(!policy.connect_allows("127.0.0.1", 3001));
+    assert!(!policy.connect_allows("evil.test", 3000));
+    assert!(!policy.connect_allows("localhost", DEFAULT_WEB_PORT));
+    assert!(!policy.allows("localhost", DEFAULT_WEB_PORT));
+    assert_eq!(policy.denial_reason("localhost", 3000), None);
+    assert_eq!(policy.connect_ports(), vec![3000]);
+}
+
+#[test]
+fn a_deny_rule_wins_over_a_connect_listed_port() {
+    let policy = NetworkPolicy {
+        mode: NetworkMode::Off,
+        allow: Vec::new(),
+        deny: vec![rule("localhost:3000")],
+        listen: Vec::new(),
+        connect: vec![3000],
+    };
+    assert!(!policy.connect_allows("localhost", 3000));
+    assert!(!policy.connect_allows("127.0.0.1", 3000));
+    assert_eq!(policy.connect_ports(), Vec::<u16>::new());
+    assert!(policy.denial_reason("localhost", 3000).is_some());
+}
+
+#[test]
+fn servo_own_port_is_refused_even_when_an_allow_rule_names_it() {
+    let policy = NetworkPolicy {
+        mode: NetworkMode::Allowlist,
+        allow: vec![rule("localhost:5470")],
+        deny: Vec::new(),
+        listen: Vec::new(),
+        connect: Vec::new(),
+    };
+    assert!(!policy.allows("localhost", DEFAULT_WEB_PORT));
+    assert!(!policy.allows("127.0.0.1", DEFAULT_WEB_PORT));
 }

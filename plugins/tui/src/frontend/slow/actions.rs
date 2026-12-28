@@ -33,6 +33,7 @@ const _: fn(&Action) -> fn() = |action| match action {
     Action::Resolve(..) => an_approval_does_not_hold_the_surface,
     Action::ResolveQuestion(..) => an_answer_does_not_hold_the_surface,
     Action::ResolvePermission(..) => a_permission_does_not_hold_the_surface,
+    Action::ResolveGrant(..) => a_grant_does_not_hold_the_surface,
     Action::CyclePermissions => a_permission_mode_does_not_hold_the_surface,
     Action::ForceStop => stopping_jobs_does_not_hold_the_surface,
     Action::Agents(_) => stopping_an_agent_does_not_hold_the_surface,
@@ -225,6 +226,15 @@ async fn a_permission_does_not_hold_the_surface() {
     desk.gates.let_go(Call::Permission);
     desk.does_once(&["send fix it", "perm_1 Deny { reason: None }"])
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_grant_does_not_hold_the_surface() {
+    let desk = Desk::stuck_on(Call::Grant).await;
+    desk.stays_up_during(Call::Grant).await;
+
+    desk.gates.let_go(Call::Grant);
+    desk.does_once(&["grant_1 deny"]).await;
 }
 
 #[tokio::test(start_paused = true)]

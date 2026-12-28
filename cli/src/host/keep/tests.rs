@@ -171,6 +171,7 @@ fn record() -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        automation: false,
         news: None,
     }
 }
@@ -187,6 +188,8 @@ fn question() -> Event {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: servo_agent_sdk::QuestionLook::default(),
+            page: None,
         },
     )
 }
@@ -537,6 +540,16 @@ fn a_question_is_one_line_in_the_file() {
     assert_eq!(
         asks(&escalation).as_deref(),
         Some("Run a command again with more access?")
+    );
+    let port = CommittedPayload::GrantRequested {
+        grant_id: "grant_1".into(),
+        call_id: None,
+        request: servo_agent_sdk::GrantRequest::listen(vec![5173], "npm run dev"),
+        agent: None,
+    };
+    assert_eq!(
+        asks(&Event::committed(3, "2026-01-01T00:00:00.000Z", port)).as_deref(),
+        Some("Let this job listen on port 5173?")
     );
 }
 

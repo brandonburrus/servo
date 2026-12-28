@@ -752,6 +752,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         session_id: "sess_connection".into(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),
@@ -1604,9 +1605,9 @@ impl Raw {
     }
 
     async fn greet(&mut self) {
-        let hello = serde_json::json!({"protocol": 2, "version": "x", "client": "script"});
+        let hello = serde_json::json!({"protocol": 3, "version": "x", "client": "script"});
         let welcome = self.call(1, "hello", hello).await;
-        assert_eq!(welcome["result"]["protocol"], 2, "{welcome}");
+        assert_eq!(welcome["result"]["protocol"], 3, "{welcome}");
     }
 }
 
@@ -1902,7 +1903,7 @@ async fn nothing_is_served_before_the_greeting() {
     let refused = raw.call(1, "send", serde_json::json!({"text": "go"})).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     raw.greet().await;
-    let again = serde_json::json!({"protocol": 2, "version": "x", "client": "script"});
+    let again = serde_json::json!({"protocol": 3, "version": "x", "client": "script"});
     let refused = raw.call(4, "hello", again).await;
     assert_eq!(refused["error"]["code"], -32010, "{refused}");
     assert!(host.logged().is_empty());
@@ -1997,7 +1998,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 2")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 3")),
         "{refused:?}"
     );
     client

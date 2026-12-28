@@ -19,6 +19,7 @@ use servo_agent_sdk::{StartupQuestion, Warning};
 use crate::app;
 use crate::args::{Fail, TrustArgs};
 use crate::style;
+use crate::table::{Gives, column};
 
 /// What a surface does after its startup question is answered.
 #[derive(Debug)]
@@ -372,7 +373,10 @@ fn list(store: &TrustStore, json: bool, out: &mut dyn Write) -> Result<u8, Fail>
     } else if rows.is_empty() {
         "No project is trusted.\n".to_owned()
     } else {
-        let headers = ["STATUS", "ROOT"].map(str::to_owned).to_vec();
+        let headers = vec![
+            column("STATUS", Gives::Nothing),
+            column("ROOT", Gives::Wraps),
+        ];
         let rows = rows
             .into_iter()
             .map(|(root, status, _)| vec![status.to_owned(), root.to_string()])

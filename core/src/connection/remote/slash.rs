@@ -63,7 +63,7 @@ struct StandIns {
 
 /// What a command hears.
 enum Said {
-    Host(HostSaid),
+    Host(Box<HostSaid>),
     Aside(Aside, oneshot::Receiver<Result<String>>),
 }
 
@@ -120,11 +120,11 @@ impl Slash {
             | HostSaid::AskOnPage(..)
             | HostSaid::ChangePage(_)
             | HostSaid::SayOnPage(_)
-            | HostSaid::Switch(..) => Said::Host(said),
+            | HostSaid::Switch(..) => Said::Host(Box::new(said)),
             other => return Some(other),
         };
         match self.tell(said) {
-            Some(Said::Host(unheard)) => Some(unheard),
+            Some(Said::Host(unheard)) => Some(*unheard),
             _ => None,
         }
     }
@@ -460,7 +460,7 @@ fn serve<'a>(
     floated: &mut FuturesUnordered<BoxFuture<'a, ()>>,
 ) {
     let said = match said {
-        Said::Host(said) => said,
+        Said::Host(said) => *said,
         Said::Aside(aside, answered) => {
             let open = Open {
                 session: Arc::downgrade(session),

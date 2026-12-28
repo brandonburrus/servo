@@ -125,6 +125,7 @@ impl Seeded {
             system_prompt_blob: BlobRef::new(format!("sha256:{prompt_hash}")),
             reasoning_effort: None,
             forked_from: None,
+            automation: None,
         });
         open.write_blob(PROMPT.as_bytes()).expect("the prompt");
         Self {
@@ -1896,6 +1897,7 @@ fn driven(
         session_id: id,
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: dir.display().to_string(),
         model: MODEL.to_owned(),
         provider: "test".to_owned(),

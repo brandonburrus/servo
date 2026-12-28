@@ -40,6 +40,9 @@ pub(crate) struct Conversation {
     pub(crate) frozen_high: usize,
     pub(crate) unseen: usize,
     pub(crate) approval: Option<Approval>,
+    /// The grant requests waiting for an answer, oldest first. The first is the
+    /// one on screen.
+    pub(crate) grants: VecDeque<grant::Grant>,
     /// The permission questions waiting for an answer, oldest first. The first is
     /// the one on screen.
     pub(crate) permissions: VecDeque<permission::Ask>,
@@ -223,6 +226,7 @@ impl Conversation {
             frozen_high: 0,
             unseen: 0,
             approval: None,
+            grants: VecDeque::new(),
             permissions: VecDeque::new(),
             agent_asks: VecDeque::new(),
             taking_agents: false,
@@ -758,6 +762,18 @@ impl Conversation {
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
+            EventPayload::GrantRequested { request, agent, .. } => {
+                if let servo_agent_sdk::GrantRequest::Listen { command, .. } = request {
+                    Self::safe(command);
+                }
+                if let Some(agent) = agent {
+                    Self::safe(&mut agent.id);
+                    Self::safe(&mut agent.label);
+                    if let Some(dir) = &mut agent.dir {
+                        Self::safe(dir);
+                    }
+                }
+            }
             EventPayload::PermissionRequested {
                 line,
                 items,
@@ -791,6 +807,7 @@ impl Conversation {
                 question,
                 title,
                 choices,
+                // The page spells out what a terminal would act on, and does not take it out.
                 ..
             } => {
                 Self::safe(question);
@@ -1240,10 +1257,18 @@ impl Conversation {
                     .take_if(|approval| approval.id == approval_id)
                     .is_some();
                 if resolved {
+                    self.stand_grant();
                     self.show_next_question();
                 }
                 resolved
             }
+            EventPayload::GrantRequested {
+                grant_id,
+                request,
+                agent,
+                ..
+            } => self.grant_requested(grant_id, request, agent),
+            EventPayload::GrantResolved { grant_id, .. } => self.grant_resolved(&grant_id),
             EventPayload::PermissionRequested {
                 permission_id,
                 call_id,
@@ -1280,6 +1305,8 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
+                page,
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {
@@ -1289,6 +1316,8 @@ impl Conversation {
                     choices,
                     multiple,
                     allow_blank,
+                    look,
+                    page,
                 },
             ),
             EventPayload::QuestionResolved { question_id, .. } => {
@@ -1844,6 +1873,7 @@ impl Conversation {
         at: Option<i64>,
     ) -> bool {
         if self.approval.take().is_some() {
+            self.stand_grant();
             self.stand_permission();
         }
         self.clear_questions();
@@ -1996,36 +2026,14 @@ impl Conversation {
 
     /// Ask the owner now, or queue the question behind what is on screen.
     fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
-        let WaitingQuestion {
-            id: question_id,
-            text: question,
-            title,
-            choices,
-            multiple,
-            allow_blank,
-        } = asked;
         let counted = self.count_question(call_id);
         if self.replaying {
             return counted;
         }
         if self.question.is_none() && self.approval.is_none() {
-            self.question = Some(Question::new(
-                question_id,
-                question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            ));
+            self.question = Some(asked.into());
         } else {
-            self.questions.push_back(WaitingQuestion {
-                id: question_id,
-                text: question,
-                title,
-                choices,
-                multiple,
-                allow_blank,
-            });
+            self.questions.push_back(asked);
         }
         true
     }
@@ -2076,14 +2084,7 @@ impl Conversation {
             return;
         }
         if let Some(next) = self.questions.pop_front() {
-            self.question = Some(Question::new(
-                next.id,
-                next.text,
-                next.title,
-                next.choices,
-                next.multiple,
-                next.allow_blank,
-            ));
+            self.question = Some(next.into());
         }
     }
 

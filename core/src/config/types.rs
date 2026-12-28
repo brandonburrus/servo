@@ -1272,6 +1272,8 @@ impl TrustDenyBehavior {
 pub struct UpdateConfig {
     /// `update.check`: whether a terminal looks once a day.
     pub check: bool,
+    /// `update.auto`: whether what it finds is installed without being asked for.
+    pub auto: bool,
 }
 
 /// User-only project-trust preferences.

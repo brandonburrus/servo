@@ -23,9 +23,10 @@ use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId,
-    PermissionMode, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId,
-    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
+    PermissionId, PermissionMode, QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput,
+    ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason,
+    UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -362,6 +363,11 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// The automation whose run this session is, when it is one and the handle can say.
+    /// Nobody is there then, until the owner comes to see it.
+    fn automation(&self) -> Option<crate::AutomationRun> {
+        None
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.
@@ -395,10 +401,34 @@ pub trait SessionOps: SessionRef {
         HookOutcome::Continue
     }
 
+    /// The context that the hooks of `plugin` get in this session, for a part of that plugin
+    /// that is no hook, such as its slash command. `None` for a handle that has none.
+    fn plugin_ctx(&self, _plugin: &str) -> Option<crate::SessionCtx> {
+        None
+    }
+
     /// Ask the session to resolve an MCP elicitation request from inside a
     /// plugin hook without going through the session mailbox.
     async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {
         ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+    }
+
+    /// Ask the owner to let one background job listen on `ports` of this
+    /// computer, and answer the ports it may use.
+    ///
+    /// The ports are validated, checked against `sandbox.network.listen` and the
+    /// owner's earlier answers, and the owner is asked for the rest. A session
+    /// that cannot grant ports refuses.
+    async fn grant_listen(
+        &self,
+        _ports: &[u16],
+        _command: &str,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        Err(crate::Error::Invalid(
+            "this session cannot allow a local port".to_owned(),
+        ))
     }
 
     /// Start a child, run its task, and hand back the handle that drives it.
@@ -501,6 +531,40 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot keep a warning".to_owned(),
         ))
     }
+    /// Have the session take a turn that nobody typed, once what it does now and what waits
+    /// for it is done, and say which turn that will be.
+    ///
+    /// The model reads the plugin's words as the harness's, never as the owner's. It is
+    /// for work that the owner asked the plugin to see to, and the turn runs under the
+    /// session's own permissions like any other. A session that has ended, and a handle
+    /// that cannot, answer with an error.
+    async fn start_turn(&self, _turn: OwnTurn) -> Result<TurnId> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot start a turn".to_owned(),
+        ))
+    }
+    /// Ask the owner something that belongs to no command, and wait for what they say.
+    ///
+    /// `None` when nobody was there to answer. Dropping the future takes the question
+    /// back. The question holds a session that goes on by itself, as any other does.
+    async fn ask_owner(&self, _question: QuestionRequest) -> Result<Option<QuestionReply>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot ask the owner".to_owned(),
+        ))
+    }
+    /// Tell the owner something that they want to know also while they look elsewhere.
+    ///
+    /// A surface that they have in front of them shows nothing, so this stands beside what
+    /// the plugin says in the session. Does nothing for a handle that cannot.
+    fn tell_owner(&self, _news: crate::OwnerNews) {}
+
+    /// Keep the session from being empty for as long as what this gives is held, because
+    /// something goes on that is part of its work and no process of its own.
+    ///
+    /// It keeps no session from being finished. `None` for a handle that cannot.
+    fn stay_open(&self) -> Option<StayOpen> {
+        None
+    }
     /// The messages `ids` name, as text a model can read: each with its id and
     /// role, and for an assistant message the calls it made and their results.
     ///
@@ -558,6 +622,60 @@ pub trait SessionOps: SessionRef {
     /// where a `#` names nothing.
     async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
         Ok(Completions::default().with_absent(true))
+    }
+}
+
+/// A turn that a plugin has a session take.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OwnTurn {
+    /// The plugin's id.
+    pub plugin: String,
+    /// What it is about, for the owner, such as `a failed check on #312: macOS`. A surface
+    /// writes it after `Servo activated from`.
+    pub cause: String,
+    /// What the model reads, in the plugin's words.
+    pub text: String,
+    /// What somebody else wrote, each with the name of where it came from: at most 40
+    /// letters, digits, and `-_./#:`. The model reads it as theirs, after `text`.
+    pub outside: Vec<(String, String)>,
+}
+
+impl OwnTurn {
+    #[must_use]
+    pub fn new(
+        plugin: impl Into<String>,
+        cause: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            plugin: plugin.into(),
+            cause: cause.into(),
+            text: text.into(),
+            outside: Vec::new(),
+        }
+    }
+
+    with_fields!(with_outside => outside: Vec<(String, String)>);
+}
+
+/// Keeps a session from being empty until it is dropped. See [`SessionOps::stay_open`].
+#[derive(Debug)]
+#[must_use]
+pub struct StayOpen(Arc<std::sync::atomic::AtomicUsize>);
+
+impl StayOpen {
+    /// One more that `count` counts, until it is dropped.
+    #[cfg(any(feature = "host", test))]
+    pub fn counted(count: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for StayOpen {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
     }
 }
 
@@ -669,6 +787,13 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(
             "this session handle cannot forget a permission".to_owned(),
         ))
+    }
+    /// Answer the pending grant request named `grant_id`. One that is not pending
+    /// is refused, so a late or repeated answer grants nothing.
+    async fn resolve_grant(&self, grant_id: &GrantId, _decision: GrantDecision) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve grant {grant_id}"
+        )))
     }
     /// Answer the pending permission question named `permission_id`. One that is
     /// not pending is refused, so a late or repeated answer allows nothing.

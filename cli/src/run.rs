@@ -507,17 +507,17 @@ fn worktree_choice(choice: WorktreeChoice, access: Access) -> WorktreeChoice {
 }
 
 /// What the command line chose, which an agent definition fills in where that says nothing.
-struct Chosen {
-    model: Option<String>,
-    effort: Option<ReasoningEffort>,
-    worktree: WorktreeChoice,
-    limits: SpendLimits,
-    read_only: bool,
+pub(crate) struct Chosen {
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<ReasoningEffort>,
+    pub(crate) worktree: WorktreeChoice,
+    pub(crate) limits: SpendLimits,
+    pub(crate) read_only: bool,
 }
 
 impl Chosen {
     /// What is left of the definition `spec` without what was chosen over it.
-    fn following(
+    pub(crate) fn following(
         &mut self,
         mut spec: ChildSpec,
         resuming: bool,

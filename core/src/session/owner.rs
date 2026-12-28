@@ -10,11 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    OnAsk, OwnerNeed, PermissionAnswer, PermissionId, PermissionItem, PermissionPattern,
-    QuestionId, QuestionOutcome, QuestionReply, Result, RunTerms, display_safe,
+    GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
+    PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, Result,
+    RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -25,8 +27,8 @@ use crate::permissions::Allowed;
 pub(in crate::session) mod asking;
 pub(super) mod waiting;
 
-pub(crate) use waiting::Waiting;
 use waiting::Watched;
+pub(crate) use waiting::{Waited, Waiting};
 
 /// Nobody was there to answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +121,8 @@ struct RunSays {
     on_ask: Option<OnAsk>,
     /// Whether it has answered already what a command wants past the sandbox.
     approves: bool,
+    /// How long a question may wait, whoever is there.
+    ask_timeout: Option<Duration>,
 }
 
 /// The requests a session is waiting on, shared with the handle that answers
@@ -128,6 +132,7 @@ pub(crate) struct OwnerRequests {
     run: Mutex<RunSays>,
     approvals: Mutex<HashMap<ApprovalId, PendingApproval>>,
     permissions: Mutex<HashMap<PermissionId, PendingPermission>>,
+    grants: Mutex<HashMap<GrantId, PendingGrant>>,
     questions: Mutex<HashMap<QuestionId, PendingQuestion>>,
     /// How the owner is told that one waits, and the ones they were told of.
     attention: OnceLock<Attention>,
@@ -138,6 +143,8 @@ pub(crate) struct OwnerRequests {
     nobody: AtomicBool,
     /// Says who is there, for a session whose terminals come and go.
     watched: OnceLock<Watched>,
+    /// How long questions have waited.
+    waited: Arc<Waited>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -149,6 +156,16 @@ pub(crate) struct PendingQuestion {
     /// The outcome the owner resolved with, recorded before the waiter wakes so
     /// a waiter that disappears just after a resolution still records it.
     outcome: Arc<Mutex<Option<QuestionOutcome>>>,
+}
+
+pub(crate) struct PendingGrant {
+    answer: oneshot::Sender<Answer<GrantDecision>>,
+}
+
+impl PendingGrant {
+    fn refuse(self) {
+        let _ = self.answer.send(Err(Nobody));
+    }
 }
 
 impl PendingQuestion {
@@ -173,11 +190,13 @@ impl OwnerRequests {
             run: Mutex::default(),
             approvals: Mutex::default(),
             permissions: Mutex::default(),
+            grants: Mutex::default(),
             questions: Mutex::default(),
             attention: OnceLock::new(),
             told: Mutex::default(),
             nobody: AtomicBool::new(false),
             watched: OnceLock::new(),
+            waited: Arc::default(),
         }
     }
 
@@ -192,6 +211,9 @@ impl OwnerRequests {
             request.refuse();
         }
         for (_, request) in self.permissions().drain() {
+            request.refuse();
+        }
+        for (_, request) in self.grants().drain() {
             request.refuse();
         }
         for (_, request) in self.questions().drain() {
@@ -222,6 +244,7 @@ impl OwnerRequests {
         *self.run.lock().unwrap_or_else(PoisonError::into_inner) = RunSays {
             on_ask: terms.on_ask,
             approves: terms.approve.is_some(),
+            ask_timeout: terms.ask_timeout_ms.map(Duration::from_millis),
         };
     }
 
@@ -263,10 +286,21 @@ impl OwnerRequests {
         }
     }
 
+    /// Tell the owner something that waits for no answer.
+    pub(crate) fn news(&self, news: OwnerNews) {
+        if let Some(attention) = self.attention.get() {
+            attention.news(news);
+        }
+    }
+
     fn approvals(&self) -> MutexGuard<'_, HashMap<ApprovalId, PendingApproval>> {
         self.approvals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn grants(&self) -> MutexGuard<'_, HashMap<GrantId, PendingGrant>> {
+        self.grants.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn questions(&self) -> MutexGuard<'_, HashMap<QuestionId, PendingQuestion>> {
@@ -413,6 +447,34 @@ impl OwnerRequests {
             .answer
             .send(Ok(Given { answer, entries }))
             .map_err(|_| gone())
+    }
+
+    /// Register one grant request and return the receiver its answer arrives on.
+    pub(crate) fn wait_for_grant(&self, id: GrantId) -> oneshot::Receiver<Answer<GrantDecision>> {
+        let (answer, receiver) = oneshot::channel();
+        let request = PendingGrant { answer };
+        let mut pending = self.grants();
+        if self.unanswered() {
+            request.refuse();
+        } else {
+            pending.insert(id, request);
+        }
+        receiver
+    }
+
+    /// Drop a pending grant after its waiter has stopped reading.
+    pub(crate) fn forget_grant(&self, id: &GrantId) {
+        self.grants().remove(id);
+    }
+
+    /// Answer the grant request named `id`, and only that one.
+    pub(crate) fn resolve_grant(&self, id: &GrantId, decision: GrantDecision) -> Result<()> {
+        let mut pending = self.grants();
+        let Some(request) = pending.remove(id) else {
+            return Err(Error::Invalid(format!("no grant {id} is pending")));
+        };
+        let _ = request.answer.send(Ok(decision));
+        Ok(())
     }
 
     /// Register one question and return both the receiver of its reply and the

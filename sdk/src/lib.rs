@@ -45,6 +45,8 @@ mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
 #[cfg(feature = "plugin")]
+mod automation;
+#[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
 mod base_env;
@@ -68,6 +70,8 @@ mod executor;
 mod extensions;
 #[cfg(feature = "plugin")]
 mod frontend;
+#[cfg(feature = "plugin")]
+mod github;
 mod grouping;
 #[cfg(feature = "plugin")]
 mod hooks;
@@ -146,6 +150,8 @@ pub mod testing;
 mod theme;
 #[cfg(feature = "plugin")]
 mod tokens;
+#[cfg(feature = "plugin")]
+mod update;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -161,6 +167,8 @@ pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "plugin")]
 pub use warning::Warning;
 
+#[cfg(feature = "plugin")]
+pub use github::{GitHubHandle, GitHubProblem, GitHubReader, GitHubRepository};
 pub use grouping::{grouped, joined};
 
 #[cfg(feature = "plugin")]
@@ -181,7 +189,12 @@ pub use attachment::{
 };
 #[cfg(feature = "protocol")]
 pub use attention::{
-    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
+    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNews, OwnerNotice, OwnerNotices,
+    Standing,
+};
+#[cfg(feature = "plugin")]
+pub use automation::{
+    RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
@@ -223,7 +236,8 @@ pub use error::{
 pub use events::{DiscardEvents, EventSink};
 #[cfg(feature = "plugin")]
 pub use executor::{
-    ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
+    ExecChild, Executor, ExecutorInfo, ExitStatus, Listener, ProcessSignal, Reaped, Signal,
+    SpawnSpec, Stdin,
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
@@ -241,7 +255,7 @@ pub use hooks::{
     BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
     FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
-    ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
+    ModelResponseInput, NoticeFn, RecordFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
     StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
@@ -285,18 +299,19 @@ pub use offers::{
 };
 #[cfg(feature = "plugin")]
 pub use page_actions::{
-    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
-    PageQuestion,
+    FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer, PageChoice,
+    PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
-    BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR, KEPT_FILE,
-    KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
-    OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE,
-    RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
+    AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE,
+    DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE,
+    HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE,
+    LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
+    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
+    SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
     SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
     THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR,
     WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
@@ -304,9 +319,10 @@ pub use paths::{
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
-    CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
-    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport, folded_name,
+    CommandGlob, FileAccess, FileRule, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob, PathMatcher,
+    PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry,
+    PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
+    folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -353,8 +369,9 @@ pub use rows::{
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
-    NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
+    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
+    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;
@@ -370,11 +387,11 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
-    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport,
-    PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
-    TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched,
-    counts_as_request,
+    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
+    PromptReport, PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
+    SessionHandle, SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem,
+    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
+    ViewStream, Viewed, WatchFrom, Watched, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -402,3 +419,5 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
+#[cfg(feature = "plugin")]
+pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};

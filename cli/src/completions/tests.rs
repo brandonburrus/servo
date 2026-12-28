@@ -74,7 +74,7 @@ fn parser_takes(verb: &Verb, flag: &str) -> bool {
         words.push("--system-prompt");
     }
     // Read there only to say why not: a resumed session keeps its folder and its name.
-    let kept = ["--worktree", "--no-worktree", "--name"];
+    let kept = ["--worktree", "-w", "--no-worktree", "-W", "--name", "-n"];
     if words == ["session", "resume"] && kept.contains(&flag) {
         return false;
     }
@@ -117,6 +117,59 @@ fn every_verb_declares_the_flags_its_parser_takes_and_no_other() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A letter means one thing. `servo mcp` has the letters of `claude mcp add` instead.
+#[test]
+fn a_letter_is_short_for_the_same_flag_in_every_command() {
+    let same = [
+        ("-d", "--diagnostic"),
+        ("-s", "--session"),
+        ("-t", "--timeout"),
+        ("-P", "--mode"),
+    ];
+    let mut meanings = std::collections::BTreeMap::new();
+    for verb in all_verbs().filter(|verb| path_to(verb).first() != Some(&"mcp")) {
+        for flag in verb.takes.flags {
+            let long = flag.names[0];
+            let letters = flag.names.iter().filter(|name| !name.starts_with("--"));
+            for letter in letters.filter(|letter| !same.contains(&(**letter, long))) {
+                let known = *meanings.entry(*letter).or_insert(long);
+                assert_eq!(known, long, "{letter} in {:?}", path_to(verb));
+            }
+        }
+    }
+    assert_eq!(meanings["-e"], "--effort");
+}
+
+/// A short flag is read as the long one, whatever the parser then says about the line.
+#[test]
+fn a_short_flag_does_what_the_long_one_does() {
+    for verb in all_verbs() {
+        for flag in verb.takes.flags {
+            let read = |name: &str| {
+                let mut words = path_to(verb);
+                let topic = verb.topic;
+                if topic == HelpTopic::McpAdd {
+                    words.push("a");
+                }
+                if topic == HelpTopic::SessionInspect {
+                    words.push("--system-prompt");
+                }
+                words.push(name);
+                words.extend((flag.value != Given::Never).then_some("x=1"));
+                args::parse(words.iter().map(OsString::from)).map_err(|fail| fail.message())
+            };
+            for short in flag.names.iter().filter(|name| !name.starts_with("--")) {
+                assert_eq!(
+                    read(short),
+                    read(flag.names[0]),
+                    "{:?} {short}",
+                    path_to(verb)
+                );
+            }
+        }
+    }
 }
 
 /// Whether a flag takes a value is also what the parser says.

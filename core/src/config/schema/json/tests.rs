@@ -2,6 +2,7 @@ use servo_agent_sdk::{Manifest, PluginConfig, Registry};
 
 use super::*;
 use crate::config::experimental::UNRELEASED;
+use crate::config::written_key;
 
 /// A plugin with nothing but an id and a schema.
 struct Stub(&'static str, Option<Value>);
@@ -45,13 +46,20 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
             .is_empty(),
         "{path} has no description"
     );
-    let (mut node, mut schema) = (&entry.node, schema);
+    let (mut node, mut schema, mut path) = (&entry.node, schema, path.to_owned());
     while let Node::Map(inner) = node {
         (node, schema) = (inner, &schema["additionalProperties"]);
+        path.push_str(".*");
     }
     if let Node::Object(fields) | Node::OpenObject(fields) = node {
         for field in *fields {
             let path = format!("{path}.{}", field.name);
+            // One of a feature that is not released works under `experimental` alone, and an
+            // editor is not told of it.
+            if written_key(&path) != path {
+                assert_eq!(schema["properties"].get(field.name), None, "{path}");
+                continue;
+            }
             visit(field, at(schema, field.name), &path, seen);
         }
     }

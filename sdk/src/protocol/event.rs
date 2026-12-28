@@ -10,12 +10,13 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkWorkspace,
-    ForkedFrom, HookPoint, ModelRef, OutputAnnotation, PermissionAccess, PermissionDecision,
-    PermissionId, PermissionItem, PermissionKind, PermissionMode, ProviderOpaque, QuestionId,
-    QuestionOutcome, QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer,
-    ReviewContext, ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal,
-    display_safe, id_type,
+    AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
+    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef,
+    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
+    QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
+    ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
+    id_type,
 };
 
 id_type! {
@@ -675,6 +676,14 @@ pub enum WakeTrigger {
         /// The job's id.
         job: String,
     },
+    /// A plugin had the session do something for the owner.
+    Plugin {
+        /// The plugin's id.
+        plugin: String,
+        /// What it was about, such as `a failed check on #312: macOS`. It follows
+        /// `activated from`.
+        cause: String,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -713,6 +722,13 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "job_output")?;
                 map.serialize_entry("job", job)?;
+                map.end()
+            }
+            Self::Plugin { plugin, cause } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("kind", "plugin")?;
+                map.serialize_entry("plugin", plugin)?;
+                map.serialize_entry("cause", cause)?;
                 map.end()
             }
             Self::Unknown { kind, fields } => {
@@ -759,6 +775,18 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 .ok_or_else(|| D::Error::missing_field("job"))?;
             let job = serde_json::from_value::<String>(job).map_err(D::Error::custom)?;
             return Ok(Self::JobOutput { job });
+        }
+        if kind == "plugin" {
+            let mut text = |name: &'static str| {
+                let value = map
+                    .remove(name)
+                    .ok_or_else(|| D::Error::missing_field(name))?;
+                serde_json::from_value::<String>(value).map_err(D::Error::custom)
+            };
+            return Ok(Self::Plugin {
+                plugin: text("plugin")?,
+                cause: text("cause")?,
+            });
         }
         Ok(Self::Unknown {
             kind,
@@ -809,7 +837,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 11;
+pub const EVENT_SCHEMA_VERSION: u32 = 12;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1261,6 +1289,9 @@ event_payload! {
         /// Absent for a session started from nothing.
         @serde(default, skip_serializing_if = "Option::is_none")
         forked_from: Option<ForkedFrom>,
+        /// The automation that started this session. A fork of it was started by a person.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        automation: Option<AutomationRun>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -2034,6 +2065,30 @@ event_payload! {
     PermissionModeChanged("permission.mode_changed") {
         mode: PermissionMode,
     },
+    /// The owner is asked to grant something the sandbox keeps out of reach.
+    GrantRequested("grant.requested") {
+        grant_id: GrantId,
+        /// The call that asked, when a live model call did.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        call_id: Option<CallId>,
+        request: GrantRequest,
+        /// The agent that asks, when it comes from one below the session that
+        /// records it.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        agent: Option<AskingAgent>,
+    },
+    /// The owner answered a grant request.
+    GrantResolved("grant.resolved") {
+        grant_id: GrantId,
+        decision: GrantDecision,
+        by: ApprovalBy,
+    },
+    /// The owner took back a session grant, or all of them.
+    GrantForgotten("grant.forgotten") {
+        /// Absent when every session grant was taken back.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        port: Option<u16>,
+    },
     /// The model asked the owner a question during a bash call.
     QuestionRequested("question.requested") {
         question_id: QuestionId,
@@ -2048,6 +2103,10 @@ event_payload! {
         /// Whether a free-form answer may be empty or whitespace-only.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         allow_blank: bool,
+        @serde(flatten)
+        look: crate::protocol::QuestionLook,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        page: Option<Box<QuestionPage>>,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

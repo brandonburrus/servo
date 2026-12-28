@@ -25,6 +25,7 @@ mod storage;
 mod testing;
 mod text;
 mod turn;
+mod update;
 
 use std::sync::Arc;
 
@@ -64,7 +65,8 @@ impl Plugin for Commands {
             let options = match command.name() {
                 // What they put up is drawn by the terminal's own process, and what they need
                 // of the session they ask it.
-                model::NAME | provider::NAME => options.for_surface(),
+                // What `/update` replaces is the program that the terminal was started from.
+                model::NAME | provider::NAME | update::NAME => options.for_surface(),
                 _ => options,
             };
             registry.slash_command_with(command, options);
@@ -96,6 +98,7 @@ fn by_topic(prices: PriceTable) -> Vec<(HelpTopic, Arc<dyn SlashCommand>)> {
         (HelpTopic::Setup, Arc::new(storage::Storage)),
         (HelpTopic::Setup, Arc::new(config::Config)),
         (HelpTopic::Setup, Arc::new(reload::Reload)),
+        (HelpTopic::Setup, Arc::new(update::Update)),
     ]
 }
 

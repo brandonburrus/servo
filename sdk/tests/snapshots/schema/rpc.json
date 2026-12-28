@@ -513,6 +513,20 @@
           "type": "object"
         },
         {
+          "$ref": "#/$defs/GrantBlock",
+          "description": "A question whether a job may listen on a port of this computer.",
+          "properties": {
+            "kind": {
+              "const": "grant",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "$ref": "#/$defs/NoteBlock",
           "properties": {
             "kind": {
@@ -2081,6 +2095,126 @@
           "const": "not_planned",
           "description": "An issue that was closed for another reason.",
           "type": "string"
+        }
+      ]
+    },
+    "GrantBlock": {
+      "description": "What a [`BlockKind::Grant`] asks for.",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it waits, and when it was dropped with its turn."
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "request": {
+          "$ref": "#/$defs/GrantRequest"
+        }
+      },
+      "required": [
+        "grant_id",
+        "request"
+      ],
+      "type": "object"
+    },
+    "GrantDecision": {
+      "description": "What the owner answered about a grant request.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "No.",
+          "type": "string"
+        },
+        {
+          "const": "once",
+          "description": "Yes, for this one use.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Yes, for this session.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "Yes, and kept for this project.",
+          "type": "string"
+        }
+      ]
+    },
+    "GrantId": {
+      "description": "Identifies one grant request, so an answer applies to that request and no\nother.",
+      "type": "string"
+    },
+    "GrantRequest": {
+      "description": "What the owner is asked to grant.",
+      "oneOf": [
+        {
+          "description": "This job may listen on these ports of this computer.",
+          "properties": {
+            "command": {
+              "description": "The job's command, as it is shown to the owner, already redacted.",
+              "type": "string"
+            },
+            "ports": {
+              "description": "The ports the job named, in order.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "listen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "ports",
+            "command"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -3763,6 +3897,10 @@
         "multiple": {
           "type": "boolean"
         },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
         "outcome": {
           "anyOf": [
             {
@@ -3774,6 +3912,17 @@
           ],
           "description": "Absent while it waits."
         },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What has to be read before it can be answered. The last of `choices` then changes\nnothing."
+        },
         "question": {
           "type": "string"
         },
@@ -3781,6 +3930,13 @@
           "$ref": "#/$defs/QuestionId"
         },
         "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
           "type": [
             "string",
             "null"
@@ -3797,6 +3953,117 @@
     "QuestionId": {
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
+    },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change adds.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "added",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change takes away.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
@@ -3817,6 +4084,53 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ],
+      "type": "object"
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
     },
     "QueueId": {
       "description": "Names one queued message, so it can be taken back.",

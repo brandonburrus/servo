@@ -662,6 +662,28 @@ fn a_command_counts_what_the_commands_inside_it_did() {
 }
 
 #[test]
+fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "automation")]));
+    script.starts("c", "automation");
+    let page = json!({
+        "path": ["Proposed automation", "news"], "about": "Tell the news",
+        "sections": [{"title": "Task", "lines": [{"type": "text", "text": "a \u{202e}b"}]}],
+    });
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "c",
+        "question": "Turn it on?", "choices": ["Save", "No"], "page": page,
+    }));
+    let blocks = script.blocks();
+    let BlockKind::Question(asked) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
+}
+
+#[test]
 fn a_question_ends_with_its_answer_or_with_the_turn() {
     let mut script = Script::new();
     script.turn("t");
@@ -1141,6 +1163,43 @@ fn what_the_sandbox_stopped_is_asked_about_and_answered() {
     assert!(
         matches!(&block.kind, BlockKind::Sandbox(it) if it.answer.is_some() && it.by.is_some())
     );
+}
+
+#[test]
+fn a_port_a_job_wants_is_asked_about_and_answered() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "job start --port 5173 -- npm run dev")]));
+    script.starts("c", "job start --port 5173 -- npm run dev");
+    let wants = |id: &str, call: Option<&str>| {
+        json!({
+            "type": "grant.requested", "grant_id": id, "call_id": call,
+            "request": {"type": "listen", "ports": [5173], "command": "npm run dev"},
+        })
+    };
+    let answered = script.log(wants("g1", Some("c")));
+    let block = script.block(BlockId::new(answered, 0));
+    assert_eq!(block.state, BlockState::Live);
+    assert_eq!(block.text, "Let this job listen on port 5173?");
+    script.log(json!({
+        "type": "grant.resolved", "grant_id": "g1", "decision": "session", "by": "user",
+    }));
+    let block = script.block(BlockId::new(answered, 0));
+    assert_eq!(block.state, BlockState::Done);
+    assert!(matches!(
+        &block.kind,
+        BlockKind::Grant(it) if it.request.ports() == [5173]
+            && it.answer == Some(servo_agent_sdk::GrantDecision::Session)
+            && it.by.is_some()
+    ));
+
+    // One that the turn left open ends with it, and one from outside the turn still waits.
+    let left = script.log(wants("g2", Some("c")));
+    let waits = script.log(wants("g3", None));
+    script.over("t");
+    assert_eq!(script.block(BlockId::new(left, 0)).state, BlockState::Done);
+    assert_eq!(script.block(BlockId::new(waits, 0)).state, BlockState::Live);
 }
 
 /// What `servo rpc` writes to an app that has a session open, which the tests of the Swift

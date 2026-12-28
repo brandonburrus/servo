@@ -24,6 +24,7 @@ use crate::args::{ConfigArgs, Fail};
 use crate::out::Out;
 use crate::plugins;
 use crate::table::printable_json;
+use crate::table::{Gives, column};
 use crate::verbs::Needs;
 
 /// What `servo config edit` opens when there is no config file yet: the line naming
@@ -200,7 +201,11 @@ fn resolved_table(settings: &[ResolvedSetting]) -> String {
         false => setting.source.clone(),
     };
     crate::table::render(
-        ["KEY", "SOURCE", "VALUE"].map(str::to_owned).to_vec(),
+        vec![
+            column("KEY", Gives::Nothing),
+            column("SOURCE", Gives::Start),
+            column("VALUE", Gives::TwoLines),
+        ],
         settings
             .iter()
             .map(|setting| {
@@ -398,7 +403,7 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
 }
 
 /// `$VISUAL`, else `$EDITOR`; an empty value counts as unset.
-fn editor(env: &BTreeMap<String, String>) -> Option<String> {
+pub(crate) fn editor(env: &BTreeMap<String, String>) -> Option<String> {
     ["VISUAL", "EDITOR"]
         .iter()
         .filter_map(|name| env.get(*name))
@@ -409,7 +414,7 @@ fn editor(env: &BTreeMap<String, String>) -> Option<String> {
 /// Run `editor` on `file` the way a shell would, so an editor configured with
 /// arguments (`code --wait`) works, while the path is passed as an argument and
 /// never pasted into the command text.
-fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
+pub(crate) fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
     std::process::Command::new("sh")
         .arg("-c")
         .arg(format!("{editor} \"$1\""))
@@ -418,7 +423,7 @@ fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
         .status()
 }
 
-fn exit(status: ExitStatus) -> String {
+pub(crate) fn exit(status: ExitStatus) -> String {
     match status.code() {
         Some(code) => format!("status {code}"),
         None => "a signal".to_owned(),
@@ -574,7 +579,10 @@ fn plain(value: &Value) -> String {
 
 fn table(entries: &[ConfigEntry]) -> String {
     crate::table::render(
-        vec!["KEY".to_owned(), "VALUE".to_owned()],
+        vec![
+            column("KEY", Gives::Nothing),
+            column("VALUE", Gives::TwoLines),
+        ],
         entries
             .iter()
             .map(|entry| vec![entry.key.clone(), entry.value.to_string()])

@@ -38,6 +38,9 @@ pub(crate) struct Start {
     pub(crate) agent: Option<String>,
     /// What the session is opened to do, when nobody goes to it.
     pub(crate) run: Option<Run>,
+    /// The `servo` that starts it. The host itself runs from a copy of that.
+    #[serde(default)]
+    pub(crate) program: Option<PathBuf>,
 }
 
 impl Start {
@@ -55,6 +58,7 @@ impl Start {
             base: None,
             agent: None,
             run: None,
+            program: super::program().ok(),
         }
     }
 }

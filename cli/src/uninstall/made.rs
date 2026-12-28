@@ -9,10 +9,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
-    CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR,
-    LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR,
-    WORKTREES_DIR,
+    AUTOMATIONS_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX,
+    LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE,
+    USAGE_DIR, WORKTREES_DIR,
 };
+
+use crate::automation::service::LOG_FILE;
 
 /// The files right in the home.
 const FILES: &[&str] = &[
@@ -38,7 +40,15 @@ const FOLDERS: &[Folder] = &[
     (LOCKS_DIR, |name| {
         name == "mcp"
             || name.strip_suffix(LOCK_SUFFIX).is_some_and(|name| {
-                matches!(name, "update" | "update-check" | "usage") || is_hex(name, 64)
+                matches!(
+                    name,
+                    "update"
+                        | "update-check"
+                        | "usage"
+                        | "automations"
+                        | "automations-service"
+                        | "automations-installing"
+                ) || is_hex(name, 64)
             })
     }),
     (USAGE_DIR, |name| name == KEPT_FILE),
@@ -54,6 +64,7 @@ const FOLDERS: &[Folder] = &[
     (LOGS_DIR, |name| {
         name == ".servo.log.lock"
             || name == "servo.log"
+            || name == LOG_FILE
             || name.starts_with("servo.log.")
             || of_any(name, &[NETWORK_DENIALS_FILE])
     }),
@@ -63,6 +74,10 @@ const FOLDERS: &[Folder] = &[
             || user.is_some_and(|user| {
                 !user.is_empty() && user.bytes().all(|byte| byte.is_ascii_digit())
             })
+    }),
+    (AUTOMATIONS_DIR, |name| {
+        // The owner's own, as their config is, with the log of each.
+        name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),

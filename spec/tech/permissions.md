@@ -180,9 +180,9 @@ mode, after row 4 of the table and before the rows that let it run. It is asked 
 write the workflow first. It does not count as an entry, so in the mode `all` lines are still not read. An `allow` entry or an answer settles it, and a project cannot allow it.
 `/permissions` lists it among the entries as built in. The question shows [the workflow](workflows.md#when-the-model-starts-one) in place of the line.
 
-**Planned: a command that only the model's own line can use** (`F164`, `F166`). `browser`, and `job start`
-with `--port`, reach further than the sandbox that a script runs in, so a script must not be able to use
-them. Such a command says so (`Command::model_only`), and then:
+**A command that only the model's own line can use** (`F166`; `browser` will use it when built, `F164`). `job start`
+with `--port` reaches further than the sandbox that a script runs in, so a script must not be able to use it. Such a
+command says so (`Command::model_only`), and then:
 
 - A line that names it is parsed in every mode, `all` without rules included.
 - When it is invoked, its name and all of its arguments have to be those of a command on the line of the
@@ -498,8 +498,8 @@ nobody, and what would ask is refused in it.
 The `permission_request` hook runs for a command question as it does for a sandbox rerun,
 with a new kind and the parsed commands. It can answer `deny`, `allow` once, or leave it to
 the owner. It runs only when the result is `ask`, so it cannot override a `deny`. `allow`
-counts only from a handler in the user's config, because a project may not loosen anything. From
-a project's handler it leaves the question to the owner.
+counts only from a handler in the user's config, for a rerun too, because a project may not loosen anything.
+From a project's handler it leaves the question to the owner.
 A hook that fails leaves the question to the owner.
 
 ## Records
@@ -550,6 +550,9 @@ one ends, and whenever the thread cannot be made, every line is unreadable.
 | `BackgroundProcesses::start_for`, `Invocation::call_id` | The call that started a job, so the job is given what the call was |
 | `Escalation::guarded` | Whether a refused file is one a `deny` guards, so a surface does not offer to run without the sandbox |
 | `ExecChild::process_id` | The process a call started, to tell whether a connection came from it. An executor that cannot say leaves the token as the only proof |
+| `Command::model_only`, `Command::has_model_only` | A command only the model's own line may use, and whether a session has one so a line is parsed for it |
+| `SessionOps::grant_listen`, `SessionDriver::resolve_grant` | Asking the owner for a local port grant and answering it |
+| `BackgroundStart::listen`, `SpawnSpec::listen`, `BackgroundStatus::reason`, `Executor::listening` | A job's ports, the reason Servo ended it, and the monitor that checks its listeners |
 
 Each is additive. The new events are separate from the approval events for that reason.
 

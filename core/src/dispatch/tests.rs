@@ -2581,6 +2581,7 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
         any_clock(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     let models = token_of(&model);
     assert_eq!(seen(&models, &[]).await, marked(&models), "a model's call");
@@ -3062,6 +3063,47 @@ async fn question_metadata_is_redacted_and_revalidated_before_registration() {
 }
 
 #[tokio::test]
+async fn the_page_of_a_question_is_redacted_before_it_reaches_the_log() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call = CallId::from("call_1");
+    let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
+    let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
+    let page = |secret: &str| {
+        let task = servo_agent_sdk::QuestionLine::Text {
+            text: format!("use {secret}"),
+        };
+        let section = servo_agent_sdk::QuestionSection::new("Task", vec![task]);
+        servo_agent_sdk::QuestionPage::new(vec![secret.to_owned()], "about", vec![section])
+    };
+    let asked = QuestionRequest::new("Save it?")
+        .with_choices(vec!["Save".to_owned(), "No".to_owned()], false)
+        .with_page(page("hunter2"));
+    let asking = tokio::spawn(async move { host.ask_question(&asked).await });
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let recorded = events(&log).into_iter().next();
+    let Some(EventPayload::QuestionRequested {
+        question_id,
+        page: Some(recorded),
+        ..
+    }) = recorded
+    else {
+        panic!("unexpected event: {recorded:?}");
+    };
+    assert_eq!(*recorded, page("[redacted]"));
+    let choices = vec!["No".to_owned()];
+    let context = None;
+    let reply = QuestionReply::AnsweredChoices { choices, context };
+    requests
+        .resolve_question(&question_id, reply)
+        .expect("offered");
+    asking.await.expect("task").expect("answered");
+}
+
+#[tokio::test]
 async fn cancelling_a_live_call_records_cancelled_and_fails_the_question() {
     let log = QuestionLog::default();
     let requests = Arc::new(OwnerRequests::default());
@@ -3269,6 +3311,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         registration.shared(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -3352,6 +3395,7 @@ async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
         &call_id,
         &cancel,
         registration.shared(),
+        Vec::new(),
         Vec::new(),
         Vec::new(),
     );
@@ -3633,6 +3677,7 @@ async fn only_a_running_persons_command_can_name_a_secret() {
         any_clock(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     refused(&token).await;
     refused(&token_of(&model)).await;
@@ -3810,6 +3855,7 @@ async fn a_call_that_became_a_job_keeps_its_commands_and_is_no_longer_interrupte
         &cancel,
         clock.shared(),
         settled.clone(),
+        Vec::new(),
         Vec::new(),
     );
     let token = dispatcher.token().to_owned();
