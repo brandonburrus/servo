@@ -256,7 +256,8 @@ struct SessionView: View {
             conversation.reply(to: question, conversation.draft)
             return
         }
-        place.reading.follow()
+        // What is said into a turn that runs doesn't end what the owner reads further up.
+        if !conversation.isWorking || !place.reading.isAway { place.reading.follow() }
         conversation.send(way)
     }
 }

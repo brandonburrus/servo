@@ -102,6 +102,7 @@ final class Reader: NSObject {
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.verticalScroller = ReaderScroller()
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -140,7 +141,8 @@ final class Reader: NSObject {
         let y = clip.bounds.minY
         moving {
             scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-            scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+            // They are added to the room above, most of which the scroller needs for itself.
+            scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 12 - bottom, right: 0)
         }
         if !follows || isPast { move(to: y) }
     }

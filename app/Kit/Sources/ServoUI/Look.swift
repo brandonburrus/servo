@@ -37,6 +37,8 @@ nonisolated enum Look {
     static let message = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.075, 0.07)
     static let hair = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.08, 0.12)
     static let bar = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.2, 0.17)
+    static let scroller = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.32, 0.34)
+    static let scrollerOver = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.5, 0.52)
     static let chip = color(dark: 0xb096e2, light: 0x049a8b, opacity: 0.17, 0.15)
     static let over = color(dark: 0xb096e2, light: 0x049a8b, opacity: 0.09, 0.075)
     static let selection = color(dark: 0x54a0da, light: 0x0089fa, opacity: 0.3, 0.2)

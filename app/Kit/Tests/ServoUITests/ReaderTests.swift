@@ -97,6 +97,21 @@ import XCTest
         XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
     }
 
+    /// The room past the end is no part of what the scroller loses.
+    func testTheScrollerIsAsHighAsTheConversationAndEasyToHold() async throws {
+        let stage = try await stage((1...400).map { block($0) })
+        stage.window.layoutIfNeeded()
+        let scroller = try XCTUnwrap(stage.reader.scroll.verticalScroller)
+        XCTAssertTrue(scroller is ReaderScroller)
+        XCTAssertGreaterThan(scroller.frame.height, 600)
+        for y in [stage.end, stage.end / 2, -50] {
+            stage.scroll(to: y)
+            let knob = scroller.rect(for: .knob)
+            XCTAssertGreaterThanOrEqual(knob.height, ReaderScroller.least - 6)
+            XCTAssertTrue(scroller.bounds.insetBy(dx: 0, dy: -1).contains(knob))
+        }
+    }
+
     func testAShortConversationIsAtTheTopAndHasNoWayToItsEnd() async throws {
         let stage = try await stage([block(1), block(2)])
         XCTAssertEqual(stage.clip.bounds.minY, -50, accuracy: 1)
@@ -547,11 +562,7 @@ import XCTest
     }
 
     func testLoading() async throws {
-        try await picture("loading", CGSize(width: 480, height: 320), LoadingView())
-        // It is as round as the logo, and as big as it is asked to be.
-        let bounds = Wheel.path(size: 72).boundingBoxOfPath
-        XCTAssertEqual(bounds.midY, 0, accuracy: 0.1)
-        XCTAssertEqual(bounds.maxX, 30.9, accuracy: 0.1)
+        try await picture("loading", CGSize(width: 480, height: 400), LoadingView())
     }
 
     func testTheSidebar() async throws {

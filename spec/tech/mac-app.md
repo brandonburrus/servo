@@ -305,10 +305,10 @@ opens the session there. The arrows and
   can be interrupted, and none is longer than 280 ms, except for the logo while the app starts and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
-**While the app starts**, the window shows Servo's logo in white, or in the text's color in light mode, fading to teal at
-the lower right. The fade stays where it is while the logo turns. It turns in soft pulses that slow to a
-stop, with `Loading` pulsing in the same rhythm below it, until the sessions are there. With
-`Reduce motion` both are still.
+**While the app starts**, the window shows Servo's logo in dots with a little depth, as
+[the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
+It sways once in 4 seconds and turns in 15, four times as fast as in the terminal, because the app is ready before
+more of that would be seen. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
 **The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step
@@ -339,6 +339,9 @@ How these pages work:
 - **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
   room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
   When something folds at the end, what is above it stays where it is.
+- **A message sent into a running turn moves nothing** when the owner has scrolled away. Any other message goes to the end.
+- **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
+  wide enough to take hold of, wider under the pointer, and never shorter than 56 points.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
