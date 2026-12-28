@@ -500,6 +500,9 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
 pub(crate) fn toggle(name: &str, enabled: bool) -> Result<PluginToggle, Fail> {
     let sources = crate::app::sources_for(verbs::PLUGIN_ADMIN, &[])?;
     let (sources, setup, set) = crate::app::load_from(&sources, verbs::PLUGIN_ADMIN.plugin_set()?)?;
+    // One command searches the project once. Each read below still reads the files.
+    let walk = sources.walk();
+    let sources = sources.with_walk(walk);
     let runtime = admin::runtime_view_parts(
         setup.runtime.default_provider_api().as_deref(),
         Some(setup.runtime.sandbox_mode()),

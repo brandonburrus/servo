@@ -1430,6 +1430,10 @@
           },
           "type": "array"
         },
+        "open": {
+          "description": "Whether it opens with what is behind that row on the whole page. When there is no other\nrow, there is no list to go back to either.",
+          "type": "boolean"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/BrowserRow"
@@ -1456,6 +1460,13 @@
             "$ref": "#/$defs/BrowserView"
           },
           "type": "array"
+        },
+        "workflow": {
+          "description": "The workflow that the title of the page begins with, whose name is drawn in its color.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8112,7 +8123,7 @@
         },
         {
           "const": "symbols",
-          "description": "Modifiers as Apple's symbols, such as `⌃⇧Up`.",
+          "description": "Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.",
           "type": "string"
         },
         {
@@ -9491,6 +9502,39 @@
             },
             "type": {
               "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A file, with a number before each of its lines. The person can copy it.",
+          "properties": {
+            "language": {
+              "description": "The language that it is code in, such as `python`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "description": "The line, counted from 1, that it is opened at.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "source",
               "type": "string"
             }
           },

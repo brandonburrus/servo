@@ -15,6 +15,7 @@ use crate::changed::draw::{Window, drawn_lines};
 use crate::list::{GAP, cells, fit, naming, seam};
 use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
+use crate::view::spinner;
 
 /// The fewest rows that leave room for a line between the path and the views.
 const ROOMY: usize = 18;
@@ -575,7 +576,13 @@ impl Pen<'_> {
         };
         let mark = match row.mark.text.is_empty() {
             true => BrowserCell::new(" ", Role::Faint),
-            false => row.mark.clone(),
+            false => match browser.turning(row) {
+                Some(phase) => {
+                    let mark = pad(&spinner(phase).to_string(), cells(&row.mark.text));
+                    BrowserCell::new(mark, Role::Accent)
+                }
+                None => row.mark.clone(),
+            },
         };
         let mut room = width.saturating_sub(taken + cells(indent) + cells(&mark.text) + 1);
         let mut line = vec![

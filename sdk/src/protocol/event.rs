@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
+use memchr::memmem::Finder;
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -634,6 +636,9 @@ impl Logged {
     /// The line is not JSON, has no string `type`, or is a known record this
     /// build cannot decode.
     pub fn parse_line(line: &[u8]) -> Result<Self, serde_json::Error> {
+        if let Some(event) = Self::of_this_schema(line) {
+            return Ok(Self::Known(event));
+        }
         let value: Value = serde_json::from_slice(line)?;
         let tag = value
             .get("type")
@@ -661,6 +666,33 @@ impl Logged {
             ts,
             r#type: tag,
             raw,
+        })
+    }
+
+    /// A committed event as this build writes it, which nearly every line of a log is. What
+    /// an older one spelled differently, and what is broken, is left to the caller.
+    fn of_this_schema(line: &[u8]) -> Option<Event> {
+        #[derive(Deserialize)]
+        struct Head<'a> {
+            #[serde(borrow, rename = "type")]
+            tag: Cow<'a, str>,
+            seq: Option<u64>,
+            #[serde(borrow)]
+            ts: Option<Cow<'a, str>>,
+            blocks: Option<serde::de::IgnoredAny>,
+        }
+        let line = std::str::from_utf8(line).ok()?;
+        let head: Head<'_> = serde_json::from_str(line).ok()?;
+        // The two whose older shapes `EventPayload` upgrades.
+        if head.tag == "child.spawned" || (head.tag == "model.response" && head.blocks.is_none()) {
+            return None;
+        }
+        Some(Event {
+            stamp: head.seq.map(|seq| Stamp {
+                seq,
+                ts: head.ts.map(Cow::into_owned).unwrap_or_default(),
+            }),
+            payload: payload_of_line(&head.tag, line)?.into(),
         })
     }
 
@@ -922,8 +954,8 @@ impl<'de> Deserialize<'de> for WakeTrigger {
 ///
 /// The line is not JSON, or its header fields have the wrong JSON types.
 pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
-    const MARKER: &[u8] = b"session.created";
-    if !line.windows(MARKER.len()).any(|window| window == MARKER) {
+    static MARKER: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new("session.created"));
+    if MARKER.find(line).is_none() {
         return Ok(None);
     }
     let value: Value = serde_json::from_slice(line)?;
@@ -1066,6 +1098,28 @@ macro_rules! event_payload {
         }
 
         const KNOWN_EVENT_TYPES: &[&str] = &[$($tag),*];
+
+        /// The payload of a known `tag` read straight from its line, or `None` when it does
+        /// not read that way. [`CommittedPayload`] reads the same from a [`Value`], at many
+        /// times the cost, since every string of the line is copied on the way.
+        fn payload_of_line(tag: &str, line: &str) -> Option<CommittedPayload> {
+            match tag {
+                $(
+                    $tag => {
+                        #[derive(serde::Deserialize)]
+                        struct Fields {
+                            $(
+                                $(#[serde($($serde)*)])?
+                                $field: $ty,
+                            )*
+                        }
+                        let Fields { $($field),* } = serde_json::from_str(line).ok()?;
+                        Some(CommittedPayload::$variant { $($field),* })
+                    }
+                )*
+                _ => None,
+            }
+        }
 
         impl PartialEq for EventPayload {
             fn eq(&self, other: &Self) -> bool {

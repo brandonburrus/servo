@@ -112,7 +112,7 @@ pub use session::{
 pub use snapshot::{
     ContextEdit, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, answered_calls,
 };
-pub use text::{display_safe, is_hidden, is_invisible, without_escapes};
+pub use text::{display_safe, is_hidden, is_invisible, is_plain, without_escapes};
 pub use tool::{
     BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, DefaultTimeout, FunctionDefinition,
     OutputAnnotation, ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema,

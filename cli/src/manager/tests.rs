@@ -1970,15 +1970,15 @@ fn a_plugin_toggle_drops_the_startup_load() {
 }
 
 #[test]
-fn a_toggle_of_a_trusted_project_walks_it_once_for_each_read() {
+fn a_toggle_of_a_trusted_project_walks_it_once() {
     crate::checkouts::toggled(
-        "manager::tests::a_toggle_of_a_trusted_project_walks_it_once_for_each_read",
+        "manager::tests::a_toggle_of_a_trusted_project_walks_it_once",
         0,
         || manager().toggle(None, "btw", false),
         |toggled| {
             assert!(toggled.result.expect("toggled").changed);
             assert_eq!(toggled.btw, Some(serde_json::json!({ "disabled": true })));
-            assert_eq!(toggled.walks, 3);
+            assert_eq!(toggled.walks, 1);
         },
     );
 }

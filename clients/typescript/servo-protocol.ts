@@ -704,6 +704,11 @@ export interface Browser {
   empty?: PagePart[];
   /** What the top edge says at its right while no row is open. */
   facts?: BrowserCell[];
+  /**
+   * Whether it opens with what is behind that row on the whole page. When there is no other
+   * row, there is no list to go back to either.
+   */
+  open?: boolean;
   rows: BrowserRow[];
   /** The row the page opens on. */
   start?: number;
@@ -714,6 +719,8 @@ export interface Browser {
    * `view`.
    */
   views: BrowserView[];
+  /** The workflow that the title of the page begins with, whose name is drawn in its color. */
+  workflow?: string | null;
 }
 
 /** A few words in one colour. */
@@ -4008,7 +4015,7 @@ export interface Kept {
 export type KeyNames =
   /** The way the keyboards of the platform have it: symbols on a Mac, else words. */
   | "auto"
-  /** Modifiers as Apple's symbols, such as `⌃⇧Up`. */
+  /** Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words. */
   | "symbols"
   /** Modifiers in words, such as `Ctrl+Shift+Up`. */
   | "words"
@@ -4878,6 +4885,16 @@ export interface PagePartText {
   text: string;
 }
 
+/** A file, with a number before each of its lines. The person can copy it. */
+export interface PagePartSource {
+  type: "source";
+  /** The language that it is code in, such as `python`. */
+  language?: string | null;
+  /** The line, counted from 1, that it is opened at. */
+  line?: number | null;
+  text: string;
+}
+
 /** Words about what is being read, drawn dimmed so they are not taken for it. */
 export interface PagePartNote {
   type: "note";
@@ -5029,6 +5046,7 @@ export interface PagePartDiff {
  */
 export type PagePart =
   | PagePartText
+  | PagePartSource
   | PagePartNote
   | PagePartMarkdown
   | PagePartRule

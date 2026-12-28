@@ -7,6 +7,12 @@
   message of the owner. A project's workflows are trusted by name.
 - The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S985` to `S987`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
+  changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
+  a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.
+- What grows with a session is [faster](tech/quality.md#what-grows-with-a-session): the redaction before each request, `servo usage`, opening a long session,
+  and commands that print a lot. What is redacted and what is shown did not change.
+- A key held with Shift is in words on a Mac too, as `Shift+Enter`, by owner decision: terminal fonts draw `⇧` as a [thin outline](DESIGN.md).
 - Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S982`), which the owner asked for.
   Twelve more kinds are drawn, by Servo itself (`S983`, [ADR-0137](adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)).
 - The [system prompt](tech/agent-loop.md#system-prompt) closes by asking for plain language in Markdown with `mermaid` diagrams, in words that the owner approved.

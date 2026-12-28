@@ -1714,6 +1714,9 @@ extension Servo {
         public var empty: [Servo.PagePart]
         /// What the top edge says at its right while no row is open.
         public var facts: [Servo.BrowserCell]
+        /// Whether it opens with what is behind that row on the whole page. When there is no other
+        /// row, there is no list to go back to either.
+        public var open: Swift.Bool
         public var rows: [Servo.BrowserRow]
         /// The row the page opens on.
         public var start: Swift.Int
@@ -1722,25 +1725,31 @@ extension Servo {
         /// The ways to look at the rows. The person goes from one to the next, and starts on
         /// `view`.
         public var views: [Servo.BrowserView]
+        /// The workflow that the title of the page begins with, whose name is drawn in its color.
+        public var workflow: Swift.String?
 
         public init(
             actions: [Servo.PageAction] = [],
             columns: [Servo.BrowserColumn] = [],
             empty: [Servo.PagePart] = [],
             facts: [Servo.BrowserCell] = [],
+            open: Swift.Bool = false,
             rows: [Servo.BrowserRow],
             start: Swift.Int = 0,
             view: Swift.Int = 0,
-            views: [Servo.BrowserView]
+            views: [Servo.BrowserView],
+            workflow: Swift.String? = nil
         ) {
             self.actions = actions
             self.columns = columns
             self.empty = empty
             self.facts = facts
+            self.open = open
             self.rows = rows
             self.start = start
             self.view = view
             self.views = views
+            self.workflow = workflow
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
@@ -1748,10 +1757,12 @@ extension Servo {
             case columns
             case empty
             case facts
+            case open
             case rows
             case start
             case view
             case views
+            case workflow
         }
 
         public init(from decoder: any Decoder) throws {
@@ -1760,10 +1771,12 @@ extension Servo {
             columns = try box.decodeIfPresent([Servo.BrowserColumn].self, forKey: .columns) ?? []
             empty = try box.decodeIfPresent([Servo.PagePart].self, forKey: .empty) ?? []
             facts = try box.decodeIfPresent([Servo.BrowserCell].self, forKey: .facts) ?? []
+            open = try box.decodeIfPresent(Swift.Bool.self, forKey: .open) ?? false
             rows = try box.decode([Servo.BrowserRow].self, forKey: .rows)
             start = try box.decodeIfPresent(Swift.Int.self, forKey: .start) ?? 0
             view = try box.decodeIfPresent(Swift.Int.self, forKey: .view) ?? 0
             views = try box.decode([Servo.BrowserView].self, forKey: .views)
+            workflow = try box.decodeIfPresent(Swift.String.self, forKey: .workflow)
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -1772,10 +1785,12 @@ extension Servo {
             if columns != [] { try box.encode(columns, forKey: .columns) }
             if empty != [] { try box.encode(empty, forKey: .empty) }
             if facts != [] { try box.encode(facts, forKey: .facts) }
+            if open != false { try box.encode(open, forKey: .open) }
             try box.encode(rows, forKey: .rows)
             if start != 0 { try box.encode(start, forKey: .start) }
             if view != 0 { try box.encode(view, forKey: .view) }
             try box.encode(views, forKey: .views)
+            try box.encodeIfPresent(workflow, forKey: .workflow)
         }
     }
 
@@ -11331,7 +11346,7 @@ extension Servo {
     public enum KeyNames: RawRepresentable, Codable, Hashable, Sendable {
         /// The way the keyboards of the platform have it: symbols on a Mac, else words.
         case auto
-        /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+        /// Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.
         case symbols
         /// Modifiers in words, such as `Ctrl+Shift+Up`.
         case words
@@ -13897,6 +13912,8 @@ extension Servo {
     public enum PagePart: Codable, Hashable, Sendable {
         /// What is being read, drawn exactly as given.
         case text(Text)
+        /// A file, with a number before each of its lines. The person can copy it.
+        case source(Source)
         /// Words about what is being read, drawn dimmed so they are not taken for it.
         case note(Note)
         /// Markdown, drawn as a reply is.
@@ -13954,6 +13971,31 @@ extension Servo {
             private enum CodingKeys: Swift.String, CodingKey {
                 case language
                 case marker
+                case text
+            }
+        }
+
+        /// A file, with a number before each of its lines. The person can copy it.
+        public struct Source: Codable, Hashable, Sendable {
+            /// The language that it is code in, such as `python`.
+            public var language: Swift.String?
+            /// The line, counted from 1, that it is opened at.
+            public var line: Swift.Int?
+            public var text: Swift.String
+
+            public init(
+                language: Swift.String? = nil,
+                line: Swift.Int? = nil,
+                text: Swift.String
+            ) {
+                self.language = language
+                self.line = line
+                self.text = text
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case language
+                case line
                 case text
             }
         }
@@ -14417,6 +14459,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             switch try box.decode(Swift.String.self, forKey: .type) {
             case "text": self = .text(try Text(from: decoder))
+            case "source": self = .source(try Source(from: decoder))
             case "note": self = .note(try Note(from: decoder))
             case "markdown": self = .markdown(try Markdown(from: decoder))
             case "rule": self = .rule
@@ -14441,6 +14484,10 @@ extension Servo {
             case .text(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("text", forKey: .type)
+                try it.encode(to: encoder)
+            case .source(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("source", forKey: .type)
                 try it.encode(to: encoder)
             case .note(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)

@@ -22,6 +22,7 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -38,6 +39,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::browser::{Ask, Browser, Got, Question, Said, draw_question};
 use crate::clicks::Clicks;
 use crate::flow::Flow;
+use crate::frontend::NOTICE;
 use crate::keymap::{By, Context, Keymap};
 use crate::list;
 use crate::palette_style::PaletteStyle;
@@ -198,6 +200,54 @@ struct Wrapped {
     lines: Vec<Laid>,
 }
 
+/// What a page says of work that has no better word.
+const WORKING: &str = "Working";
+
+/// How the labels of actions begin, and what the page says while one is done.
+const DOING: [(&str, &str); 31] = [
+    ("Add", "Adding"),
+    ("Approve", "Approving"),
+    ("Bring", "Bringing"),
+    ("Change", "Changing"),
+    ("Check", "Checking"),
+    ("Decline", "Declining"),
+    ("Delete", "Deleting"),
+    ("End", "Ending"),
+    ("Forget", "Forgetting"),
+    ("Fork", "Forking"),
+    ("Install", "Installing"),
+    ("Log", "Logging"),
+    ("Look", "Looking"),
+    ("Make", "Making"),
+    ("Move", "Moving"),
+    ("Open", "Opening"),
+    ("Pause", "Pausing"),
+    ("Put", "Putting"),
+    ("Remove", "Removing"),
+    ("Restart", "Restarting"),
+    ("Restore", "Restoring"),
+    ("Resume", "Resuming"),
+    ("Run", "Running"),
+    ("Save", "Saving"),
+    ("See", "Reading"),
+    ("Start", "Starting"),
+    ("Stop", "Stopping"),
+    ("Take", "Taking"),
+    ("Try", "Trying"),
+    ("Turn", "Turning"),
+    ("Update", "Updating"),
+];
+
+/// What the page says while the action `label` names is done: `Turning off` for `Turn off`.
+fn doing(label: &str) -> String {
+    let label = one_line(label);
+    // What comes after the first thing it does is yet to be asked.
+    let label = label.split(" and ").next().unwrap_or(&label);
+    let (verb, rest) = label.split_at(label.find(' ').unwrap_or(label.len()));
+    let known = DOING.iter().find(|(says, _)| *says == verb);
+    known.map_or_else(|| WORKING.to_owned(), |(_, does)| format!("{does}{rest}"))
+}
+
 /// A page that is open.
 pub(crate) struct Pager {
     title: String,
@@ -217,6 +267,9 @@ pub(crate) struct Pager {
     question: Option<Question>,
     /// Whether the command is at something the person did here, which is one at a time.
     acting: bool,
+    /// What it is doing for the person, and since when they wait for it.
+    doing: String,
+    since: Instant,
     /// How many things the command was given to do.
     begun: usize,
     /// The rows of a table.
@@ -286,6 +339,8 @@ impl Pager {
             wrapped: RefCell::new(None),
             question: None,
             acting: false,
+            doing: String::new(),
+            since: Instant::now(),
             begun: 0,
             clicks: Clicks::default(),
         }
@@ -311,6 +366,8 @@ impl Pager {
         *self = Self {
             question: self.question.take(),
             acting: self.acting,
+            doing: std::mem::take(&mut self.doing),
+            since: self.since,
             begun: self.begun,
             scroll: self.scroll,
             ..Self::new(page, height)
@@ -334,6 +391,11 @@ impl Pager {
     /// may not have heard of the last one yet, which is then what it does first.
     pub(crate) fn ready(&mut self, taken: usize) {
         self.acting = self.begun != taken;
+        if !self.acting
+            && let Some(browser) = self.browser_mut()
+        {
+            browser.turn(None);
+        }
         if self.question.as_ref().is_some_and(Question::is_answered) {
             self.question = None;
         }
@@ -394,6 +456,7 @@ impl Pager {
                 if !self.acting {
                     self.question = None;
                 }
+                self.since = Instant::now();
                 Control::Stay
             }
             Said::Act(act) => {
@@ -409,7 +472,40 @@ impl Pager {
             return Control::Stay;
         }
         self.begun += 1;
+        self.since = Instant::now();
+        let actions = self.browser().map(Browser::actions).unwrap_or_default();
+        let action = actions.iter().find(|action| action.id == act.action);
+        self.doing = action.map_or_else(|| WORKING.to_owned(), |action| doing(&action.label));
+        if let Some(browser) = self.browser_mut() {
+            browser.begin(&act);
+        }
         Control::Act(act)
+    }
+
+    /// What the command does for the person, once they have waited for it long enough to
+    /// wonder. A question that is up is theirs to answer, and nothing they wait for.
+    pub(crate) fn working(&self) -> Option<&str> {
+        let waits = self.acting && self.question.as_ref().is_none_or(Question::is_answered);
+        (waits && self.since.elapsed() >= NOTICE).then_some(&*self.doing)
+    }
+
+    /// Have the person wait for `by` longer than they did.
+    #[cfg(test)]
+    pub(crate) fn waited(&mut self, by: std::time::Duration) {
+        self.since = self.since.checked_sub(by).expect("a clock that ran");
+    }
+
+    /// Turn the marks of a page whose command takes a while to `phase`, and let go of a
+    /// question that is answered, for the page behind it. Says whether anything turns.
+    pub(crate) fn spin(&mut self, phase: u8) -> bool {
+        let works = self.working().is_some();
+        if works {
+            self.question = None;
+        }
+        if let Some(browser) = self.browser_mut() {
+            browser.turn(works.then_some(phase));
+        }
+        works
     }
 
     /// Take a click at a cell of the screen.

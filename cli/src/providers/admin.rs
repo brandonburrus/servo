@@ -44,7 +44,7 @@ impl Admin {
             sources: Arc::new(move || {
                 let dir = reads.surface_dir();
                 app::sources_at(dir.as_deref(), reads.policy(), reads.given())
-                    .map(|sources| sources.with_walk(reads.walk_so_far()))
+                    .map(|sources| sources.with_walk(reads.seen()))
             }),
             given: manager.given().clone(),
             // What was read of the config before the first session does not have it.

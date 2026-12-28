@@ -103,6 +103,26 @@ of a new session whose scripted provider streams 1,000 deltas; and `stream/turn_
 (46ms), one turn over that 10,000-message session. These are local measurements, not CI
 records.
 
+### What grows with a session
+
+Measured on 2026-12-28 on Linux with four cores, `dist` builds before and after reading and redacting were made faster.
+Only search has a target, and none of this was measured on a Mac:
+
+| Measure | Before | After |
+|---|---|---|
+| One step of a turn without the model and the command, 5 KB sent | 18ms | 9ms |
+| The same late in a turn of 300 commands, 655 KB sent | 138ms | 26ms |
+| `servo usage` over 2,000 sessions, 1 GB of logs | 10.9s | 1.9s |
+| Opening a session of 3,000 turns, a log of 37 MB, until ready | 1.8s | 1.1s |
+| A command that prints 100 MB | 5.8s | 2.4s |
+| `servo session search` for a word nothing has, 1 GB | 860ms | 410ms |
+| Drawing one frame late in a reply of 100 KB of prose | 7.9ms | 5.1ms |
+
+Every request is redacted whole before it is sent, so a step costs more the longer the session is. The patterns that find
+a credential by its name are looked for at their `:` or `=` (`sdk/src/redaction/separator.rs`). A test holds them to the
+matches that the same patterns find alone, on random text made of what they look for. Logs are parsed on up to eight threads,
+and what follows in order still sees the lines in order.
+
 The CLI reports the model-facing prompt budget (base prompt ≤150 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds
 `budgets.system_prompt_warn_limit` (default `10000`) without trimming context.

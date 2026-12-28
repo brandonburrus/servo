@@ -2308,7 +2308,8 @@ struct MarkdownState {
     right_margin: usize,
     source: String,
     prefix_end: usize,
-    prefix: Vec<Line<'static>>,
+    /// How many of `lines` the text up to `prefix_end` drew.
+    settled: usize,
     scan_offset: usize,
     scan_pending: String,
     scan_fence: Option<ScanFence>,
@@ -2336,6 +2337,8 @@ struct OpenFence {
     highlighter: crate::highlight::Highlighter,
     header: Line<'static>,
     body: Vec<Line<'static>>,
+    /// Where in `lines` the rows of `body` start, and how many of them are there.
+    drawn: Option<(usize, usize)>,
     footer: Line<'static>,
     pending: String,
     #[cfg(test)]
@@ -2351,7 +2354,7 @@ impl MarkdownState {
             right_margin,
             source: String::new(),
             prefix_end: 0,
-            prefix: Vec::new(),
+            settled: 0,
             scan_offset: 0,
             scan_pending: String::new(),
             scan_fence: None,
@@ -2383,7 +2386,7 @@ impl MarkdownState {
         // source only ever grows: appending the new bytes avoids copying the
         // whole reply into the cache on every frame.
         self.source.push_str(delta);
-        self.lines = self.compose(text);
+        self.compose(text);
     }
 
     fn drain_scan(&mut self, text: &str) {
@@ -2451,7 +2454,7 @@ impl MarkdownState {
     /// earlier line reads, so none of it can be kept.
     fn drop_prefix(&mut self) {
         self.unsafe_doc = true;
-        self.prefix.clear();
+        self.settled = 0;
         self.prefix_end = 0;
         self.boundary = None;
         self.open = None;
@@ -2474,10 +2477,9 @@ impl MarkdownState {
             self.right_margin,
         );
         if !chunk.is_empty() {
-            if !self.prefix.is_empty() {
-                self.prefix.push(Line::default());
-            }
-            self.prefix.extend(chunk);
+            self.lines.truncate(self.settled);
+            self.append(chunk);
+            self.settled = self.lines.len();
         }
         self.prefix_end = boundary;
         if self.open_blocked.is_some_and(|at| at != boundary) {
@@ -2551,6 +2553,7 @@ impl MarkdownState {
             highlighter: crate::highlight::Highlighter::new(syntaxes(), &language),
             header,
             body: Vec::new(),
+            drawn: None,
             footer,
             pending: String::new(),
             #[cfg(test)]
@@ -2576,34 +2579,48 @@ impl MarkdownState {
         self.open = Some(open);
     }
 
-    fn compose(&mut self, text: &str) -> Vec<Line<'static>> {
-        let mut out = self.prefix.clone();
-        if let Some(open) = self.open.as_ref() {
+    /// `rows` as the next block, with the blank row between two.
+    fn append(&mut self, rows: Vec<Line<'static>>) {
+        if !self.lines.is_empty() {
+            self.lines.push(Line::default());
+        }
+        self.lines.extend(rows);
+    }
+
+    /// Draw what comes after the rows that stand. Those are left where they are, so a
+    /// frame costs what its open end does and not what the whole reply does.
+    fn compose(&mut self, text: &str) {
+        if let Some(open) = self.open.as_mut() {
             let pending_line = open.pending.strip_suffix('\r').unwrap_or(&open.pending);
             if !is_fence_close(pending_line, open.marker, open.len) {
-                if !out.is_empty() {
-                    out.push(Line::default());
-                }
-                out.push(open.header.clone());
-                out.extend(open.body.iter().cloned());
-                open.preview_into(&mut out);
-                out.push(open.footer.clone());
-                return out;
+                let (from, had) = open.drawn.unwrap_or_else(|| {
+                    self.lines.truncate(self.settled);
+                    if !self.lines.is_empty() {
+                        self.lines.push(Line::default());
+                    }
+                    self.lines.push(open.header.clone());
+                    (self.lines.len(), 0)
+                });
+                self.lines.truncate(from + had);
+                self.lines.extend(open.body[had..].iter().cloned());
+                open.drawn = Some((from, open.body.len()));
+                open.preview_into(&mut self.lines);
+                self.lines.push(open.footer.clone());
+                return;
             }
+            // Drawn as closed below, which takes these rows away.
+            open.drawn = None;
         }
+        self.lines.truncate(self.settled);
         let tail = &text[self.prefix_end..];
         #[cfg(test)]
         {
             self.parsed_bytes += tail.len();
         }
-        let tail_lines = render_chunk(tail, self.width, self.chrome, self.base, self.right_margin);
-        if !tail_lines.is_empty() {
-            if !out.is_empty() {
-                out.push(Line::default());
-            }
-            out.extend(tail_lines);
+        let rows = render_chunk(tail, self.width, self.chrome, self.base, self.right_margin);
+        if !rows.is_empty() {
+            self.append(rows);
         }
-        out
     }
 }
 

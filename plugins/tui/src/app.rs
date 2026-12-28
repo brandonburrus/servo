@@ -2350,6 +2350,9 @@ impl App {
         if self.numbers.are_named() && self.adornment_ticks.is_multiple_of(WEDGE) {
             changed |= self.numbers_fetch();
         }
+        if self.adornment_ticks.is_multiple_of(WEDGE) {
+            changed |= self.spin_page();
+        }
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }

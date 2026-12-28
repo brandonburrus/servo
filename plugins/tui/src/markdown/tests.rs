@@ -1023,6 +1023,7 @@ fn the_incremental_cache_matches_a_full_render_at_every_growth_step() {
         "Some text\n\n<div>\nhtml\n</div>\n\nAfter html.\n",
         "| a | b |\n| - | - |\n| 1 | 2 |\n\nAfter table.\n",
         "Claimed[^1].\n\n[^1]: Source.\n\nAfter the note.\n",
+        "Intro.\n\n````\nfirst\n```` not the end\nlast\n````\n\n```\nmore\n```\nend\n",
     ];
     let chrome = chrome();
     let base = Style::new().add_modifier(Modifier::ITALIC);
@@ -1067,14 +1068,14 @@ fn the_incremental_cache_keeps_stable_prefix_and_open_fence_work() {
         first.len(),
         "the blank-ended block became stable"
     );
-    let prefix_len = state.prefix.len();
+    let settled = state.settled;
     let prefix_end = state.prefix_end;
     let before = state.parsed_bytes;
 
     let third = format!("{second}fourth paragraph\n");
     let _ = cache.render(&third, 40, chrome, base, 0);
     let state = cache.state.as_ref().expect("state");
-    assert_eq!(state.prefix.len(), prefix_len);
+    assert_eq!(state.settled, settled);
     assert_eq!(state.prefix_end, prefix_end);
     assert!(
         state.parsed_bytes - before < third.len() - second.len() + 32,

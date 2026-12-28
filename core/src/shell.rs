@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use servo_agent_sdk::protocol::is_plain;
 use servo_agent_sdk::resolve_dir;
 use servo_agent_sdk::{
     CallId, Capabilities, Denial, Error, Executor, ExitStatus, FileAccess, Grant, Reaped, Signal,
@@ -1530,7 +1531,9 @@ async fn run_to_exit(
     deadline: impl std::future::Future<Output = ()>,
 ) -> Result<Ended, ShellError> {
     tokio::pin!(deadline);
-    let mut chunk = [0u8; CHUNK];
+    // What a pipe holds. A command that writes a lot wakes this once per pipe, not once
+    // per eighth of it.
+    let mut chunk = vec![0; 8 * CHUNK];
     // Once the pipe ends there is nothing left to read; the shell may still be
     // running, so the wait stays armed and the read does not.
     let mut open = true;
@@ -2201,11 +2204,12 @@ impl Capture {
         if text.is_empty() {
             return;
         }
-        for ch in text.chars() {
-            self.chars += 1;
-            if ch == '\0' || ch == char::REPLACEMENT_CHARACTER {
-                self.junk += 1;
-            }
+        if is_plain(text) {
+            self.chars += text.len() as u64;
+        } else {
+            let junk = ['\0', char::REPLACEMENT_CHARACTER];
+            self.chars += text.chars().count() as u64;
+            self.junk += text.matches(junk).count() as u64;
         }
         if matches!(self.spill, SpillState::Inactive) {
             self.pending_redact.push_str(text);
@@ -2493,15 +2497,15 @@ impl StreamCut {
     }
 
     fn feed(&mut self, text: &str) {
-        for ch in text.chars() {
-            let len = ch.len_utf8() as u64;
+        for piece in text.split_inclusive('\n') {
+            let len = piece.len() as u64;
             self.total_bytes += len;
             self.active_line = true;
             if self.head_open {
                 if self.head.len() as u64 + self.head_cur.len() as u64 + len
                     <= self.head_budget_bytes
                 {
-                    self.head_cur.push(ch);
+                    self.head_cur.push_str(piece);
                 } else {
                     self.head_open = false;
                     self.head_cur.clear();
@@ -2509,16 +2513,14 @@ impl StreamCut {
             }
             self.tail_cur_len += len;
             if !self.tail_overflow {
-                if self.tail_cur_len <= self.tail_budget_bytes
-                    && self.tail_cur.len() as u64 + len <= self.tail_budget_bytes
-                {
-                    self.tail_cur.push(ch);
+                if self.tail_cur_len <= self.tail_budget_bytes {
+                    self.tail_cur.push_str(piece);
                 } else {
                     self.tail_overflow = true;
                     self.tail_cur.clear();
                 }
             }
-            if ch == '\n' {
+            if piece.ends_with('\n') {
                 self.total_lines += 1;
                 self.active_line = false;
                 self.finish_line();
