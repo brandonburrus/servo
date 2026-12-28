@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- [Automations](tech/automations.md) (`F100`) are finished but for workflows: they start for what happens on [GitHub](tech/automations.md#github), go on in a session or let
+  a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
+  ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
+  reads the commits of a run from its checkout. The owner approved the screens.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

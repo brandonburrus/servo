@@ -23,12 +23,8 @@ The owner approved the file and its keys, the triggers, where a run goes, the li
 
 ## What is built
 
-Automations that start at a time or by a check: the file, `cron`, `every`, and `once`, `git`, `files`, `session`, and `check` with its
-sandbox, the page that turns one on, the limits, the line, the log, the service, `automation propose|enable|ls|show`, `/automation`, and
-`servo automation` without `--item`. A file that uses a key of a later part is refused with the name of that key.
-
-Planned are GitHub (`S732`), `continue` and `dispatch` (`S733`), workflows, `auto` (`S850`), and what follows a
-[fix that fails](#when-a-fix-fails-too) (`S849`). With them come `RunHost::send`, `ask_model`, and `SendInput::terms`.
+All of this but [workflows](#starting-a-workflow) (`S811`). A file with `workflow` or `inputs` is refused with the name of that key. The queries to
+GitHub are checked against its published schema and tried against a stand-in.
 
 ## The file
 
@@ -123,7 +119,15 @@ starts with `#!`, and Python or Node runs it. The model can write it. An automat
 
 It asks with the login of the owner's `gh`, and does not work without one. Servo's own code does it,
 outside the sandbox, and only reads. The `gh` it uses is found when the automation is turned on, and
-has to be in a folder that commands cannot write.
+has to be in a folder that commands cannot write. Only github.com is asked.
+
+- **It asks for the 50 that changed last**, issues and pull requests or, for `ci_failed`, open pull requests with the checks of their newest commit, and
+  the default branch unless `mine` is set. It asks who can write only about the authors of new items.
+- **`mine: true`** keeps to what the owner opened. It is refused with `review_requested`, which is about what others opened.
+- **`commented`** covers comments, reviews with a text, and comments on lines. `labeled` needs `label`.
+- **A text is cut at 16 KiB.**
+- **What is out of date does not start.** An item in line whose branch has a newer commit, or whose checks pass by then, is dropped, and the log says so.
+- **Without a login or without `gh`** the check waits an hour. That is no failure of the check and turns nothing off.
 
 **Only text by people who can write to the repository counts**, unless the automation says `by:
 anyone`. That is asked of whoever wrote each text and not of whoever caused the event. When a member
@@ -148,14 +152,14 @@ A check on GitHub often fails long after the run that pushed has ended, so neith
 - **A failure on a commit that a run made goes back to the session of the automation's last run for that branch**, whatever
   `goes_to` says. That session knows what it tried. If there is none, it goes where `goes_to` says. An automation with a
   [workflow](#starting-a-workflow) starts it anew, in a new session, and that is a try too.
-- **After the first run for a branch there are two more.** Then the branch starts nothing, and the owner is told, also with
-  `tell: never`.
+- **After the first run for a branch there are two more.** Then the branch starts nothing, and the owner is told once, also with
+  `tell: never`. The list says `Gave up` until the tries start over.
 - **The tries start over** when the checks of the branch pass, when a commit fails that the owner made and no run did, or when the automation is turned on
-  again. A commit of anyone else, such as a bot that formats each push, does not start them over. They are counted for each automation,
+  again. A commit of anyone else, such as a bot that formats each push or an author that GitHub knows no user for, does not start them over. They are counted for each automation,
   repository, and branch.
 - **A run's commits are those made in its own checkout while it worked**: by a commit, an amend, a rebase, or a merge, as the log
   of that checkout's `HEAD` says. What it fetched is not its own, and neither is what the owner commits in another checkout of the repository. In a
-  checkout that both use at once, a commit counts as the run's. The run's host records them, because it outlives the service.
+  checkout that both use at once, a commit counts as the run's. The service reads them from that log when it looks at the run and at its end, so none are lost when it was away.
 - **What it made elsewhere**, in a clone of its own or on GitHub, is not known to be a run's. Such a failure starts a run as a stranger's or the
   owner's would, and the limits of the day hold.
 - **Each is a run like any other**: it has its own limits, counts toward the day, and is allowed nothing from before.
@@ -198,15 +202,16 @@ inputs: { url: "{{item.url}}" }
 
 ### Dispatch
 
-**Dispatch asks a small model one question.** It is given the item, the task, and the automation's
+**Dispatch asks a small model once.** It is given the item, the task, and the automation's
 last 20 sessions that still exist, each with a number, its title, state, age, and the first 500
-characters of its last answer. It answers with one of those numbers, `new`, or `none`, and why.
+characters of its last answer. It answers yes or no to whether there is nothing to do, and to whether the item is about the same matter
+as each session. The yes it is surest of counts, and no yes at all is a new session.
 
-- **It can do nothing else.** It has no commands, sees no other session, and its answer has to be
-  one of those. Anything else counts as `new`.
-- **The model** is `model.summarizer`. `model.decision` can name a [decision model](auto-permissions.md#two-kinds-of-model), which
-  answers only yes or no and gives no reason. It costs well under a cent, counts toward the automation's day, and is asked at most 100 times in one.
-- **`none`** starts nothing, and is in the automation's log with the reason.
+- **It can do nothing else.** It has no commands, sees no other session, and an answer that cannot be read counts as a new session.
+- **The model** is `model.decision`, or else `model.summarizer`. A [decision model](auto-permissions.md#two-kinds-of-model)
+  gives no reason. It costs well under a cent, counts toward the automation's day, and is asked at most 100 times in one.
+- **Nothing to do** starts nothing, and is in the automation's log with the reason.
+- **What a time starts** goes to a new session, because there is nothing to choose by.
 
 **What an earlier run was allowed does not carry over.** A turn that an item starts ignores what the
 owner answered with `this session` in an earlier one, in a session that goes on as well as in one
@@ -221,6 +226,10 @@ during that run, and nothing older. What the owner refused in the session stays 
 **The item is never the owner speaking.** The task in the file is the owner's, since they approved
 it. The item arrives marked as coming from somewhere else, as
 [`--from`](detached-sessions.md#sending-from-a-script) does, and so does the last run's answer.
+
+**`continue` begins a new session** when `cwd`, `worktree`, `model`, `effort`, `agent`, or `permissions` changed since, because
+a session keeps what it was made with. With `session: <id>` those of the session hold, so all of them but `cwd` and `permissions` are refused in the file, and `cwd` has to be the
+session's folder.
 
 **An item for a session that is busy waits** for the turn to end. One for a session that waits for
 the owner waits with it, for as long as `on_ask` says, and then goes to a new session. With `on_ask: wait` it stays in
@@ -249,7 +258,7 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 - **[`auto`](auto-permissions.md) has to be in the file.** The owner who chose it for sessions they watch has not chosen it for runs that
   nobody does. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
 - **In `auto` the reviewer decides what no rule does.** What it flags is refused with a reason, and what it flags again is a
-  question, for `on_ask`. Its reviews count toward `cost`.
+  question, for `on_ask`. Its reviews count toward `cost`. It still sees which commands ran in the session before.
 - **The reviewer gets the task as the owner's words**, since they approved it. Of the item it gets one fact, that something from outside started
   this run, and which kind of trigger. It gets neither the item's text nor the last run's answer, because each could argue for the command.
 - **It has to be there.** Turning the automation on and each start check it as [`auto` does](auto-permissions.md#failures): without a key, or without a
@@ -262,7 +271,7 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 
 A run ends when its session has [finished](detached-sessions.md#what-counts-as-running), or at a
 limit, a failure, or a stop. **Then everything it started ends too**, agents and jobs included, so
-nothing goes on spending. Its limits also hold for any later turn in that session that the owner did
+nothing goes on spending. What was at work in the session before the run began is left alone. Its limits also hold for any later turn in that session that the owner did
 not start.
 
 ### Limits
@@ -429,7 +438,7 @@ on macOS 15 and 26. All of them work with this:
 
 ### Names in the SDK
 
-Approved by the owner on 2026-12-26. `send`, `ask_model`, and `SendInput::terms` are planned.
+Approved by the owner on 2026-12-26.
 
 **`RunHost`** is a trait that the CLI implements and hands to the plugin:
 
@@ -438,11 +447,12 @@ Approved by the owner on 2026-12-26. `send`, `ask_model`, and `SendInput::terms`
 | `servo_home()`, `user_home()` | The two folders that names in a file start from |
 | `outlook(RunRequest)` | What a run would have, without starting it: its mode, its model and whether that has a price, and whether there is a sandbox |
 | `start(StartRun)` | Starts a new session |
-| `send(SessionId, SendInput)` | Sends an item to a session |
-| `status(SessionId)` | Gives a `RunStatus`: how the session stands, and what it cost |
-| `glance(SessionId)` | The same at a look, for the loop: working, waits for the owner, or over |
+| `send(SessionId, Input)` | Begins a run in a session that is there, and gives its `TurnId`. `busy` while the session is at work or waits for the owner |
+| `status(SessionId, TurnId)` | Gives a `RunStatus`: how the run stands that began with the session, or else with that turn, what it cost, and the commits made in its checkout |
+| `glance(SessionId)` | The same at a look, for the loop: working, waits for the owner, over, or gone |
 | `stop(SessionId)` | Ends the run and everything it started |
-| `ask_model(ModelQuestion)` | Asks the [dispatch](#dispatch) question, with no commands |
+| `ask_model(DecisionRequest)` | Asks the [dispatch](#dispatch) question, with no commands, and gives a `ModelAnswer`: the decision and what it cost |
+| `gh(cwd)`, `github(cwd, gh, repository)` | The `gh` with the owner's login, and what reads a repository with it |
 | `tell(title, line)` | Notifies the owner of something that belongs to no session |
 | `sessions(cwd, since, known)` | The sessions of a folder that are open, changed since a time, or are among those named, for `session: { ends: true }` |
 | `runner(line, cwd)` | The `Runner` that the first line of a script leads to: the program, its Homebrew package or its digest, and whether a sandbox will hold the script |
@@ -452,18 +462,21 @@ Approved by the owner on 2026-12-26. `send`, `ask_model`, and `SendInput::terms`
 **`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
 `ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. [The prototype](#what-an-interpreter-needs) needed nothing beyond a list of paths.
 
-**`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. It gains three optional fields:
+**`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. `SendInput::beside` is what comes with it from
+outside. A message with terms is refused as `busy` while anything is at work. The fields for this are all optional:
 
 | Field | Meaning |
 |---|---|
 | `permissions` | The run's [permission mode](#permissions-of-a-run) |
 | `ask_timeout_ms` | How long a question waits before it is refused |
 | `max_active_ms` | How long the run may work, without the time it waits for the owner. `max_time_ms` counts that time too |
+| `automation` | The automation whose run it is, with the item and the kind of trigger |
+| `tells` | Which ends the owner is told of |
 
 ## Records
 
 - **A session that an automation started** says so in its `session.created`, with the automation's
-  name and the item's `id`. Lists show the name.
+  name and the item's `id`. Lists show the name. A run in a session that was there says so with its message.
 - **Each automation has a log**, `~/.servo/automations/log/<name>.jsonl`: every item, where it went
   and why, the session, how it ended, and what it cost. What an automation did itself is in it as `ignored`. It keeps the last 1,000 lines.
 - **What a check knows** is in `checks/<name>.json`, apart from the state because it grows, and the notes of its script are in

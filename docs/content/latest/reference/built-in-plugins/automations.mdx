@@ -31,16 +31,17 @@ Read the issues that were opened since yesterday. Say which ones need me.
 | `description` | What it does, in one line | Required |
 | `cwd` | The folder a run works in, absolute or starting with `~/` | Required |
 | `on` | A list of [times](#times) and [checks](#checks) | Required |
-| `goes_to` | `new`: each run is a new session | `new` |
+| `goes_to` | `new`, `continue`, or `dispatch`. See [Where a run goes](#where-a-run-goes) | `new` |
+| `session` | The ID of a session to go on in, with `goes_to: continue` | None |
 | `worktree` | `true` for a git worktree of its own for each run | `false` |
 | `on_ask` | What a question does: `wait`, `refuse`, or a time after which it is refused, such as `30m` | `24h` |
 | `model` | The model, as `provider/model` | Your default |
 | `effort` | The model's reasoning level | Your default |
 | `agent` | The [agent definition](/reference/built-in-plugins/agents/) a run works as | None |
-| `permissions` | `manual` or `all` | Your mode, with `manual` in place of `auto` |
+| `permissions` | `manual`, `auto`, or `all` | Your mode, with `manual` in place of `auto` |
 | `limits` | See [Limits](#limits) | See there |
 | `missed` | `once` or `skip`, for times at which the computer was off or asleep | `once` |
-| `tell` | `always`, `problems`, or `never`. A question always notifies you | `problems` |
+| `tell` | `always`, `problems`, or `never`. A question always notifies you, and so does a branch that is [given up on](#when-a-fix-fails-too) | `problems` |
 
 The text below the settings is the task. An unknown setting or a value that cannot be read turns the
 automation off, and `servo automation show` names it.
@@ -66,6 +67,7 @@ A check looks again and again for something new, and each new thing starts one r
 | `files: { paths: ["docs/**"] }` | When files in `cwd` that match were added, changed, or deleted, once they have been still for 10 seconds |
 | `session: { ends: true }` | When a session of yours in `cwd` has ended |
 | `check: watch-prices.py` | For each new item that [a script](#check-scripts) prints |
+| `github: { repo: owner/name, event: ci_failed }` | For each new [event on GitHub](#github) |
 
 They look every 5 minutes. Write `every` beside one to change that, from `1m` to `1d`:
 
@@ -87,6 +89,48 @@ folder and `**` across folders. Nothing in `.git` counts.
 
 `servo automation test <name>` [looks once](/reference/commands/automation/#servo-automation-test-name---json)
 and says what it found.
+
+## GitHub
+
+```yaml
+on:
+  - github: { repo: ada/news, event: labeled, label: bug }
+```
+
+| Setting | Meaning |
+|---|---|
+| `repo` | The repository on github.com, as `owner/name`. Required |
+| `event` | What to look for. Required |
+| `label` | The name of the label, for `labeled` |
+| `mine` | `true` for only the issues and pull requests that you opened. Not for `review_requested` |
+| `by` | `anyone` lets a run read what people wrote who cannot write to the repository |
+
+| `event` | Starts a run |
+|---|---|
+| `ci_failed` | For each commit whose checks have failed, at the end of an open pull request or, without `mine`, of the default branch |
+| `review_requested` | When your review of an open pull request is asked for, or that of a team of yours |
+| `labeled` | When an issue or pull request gets the label |
+| `commented` | For each comment, review, and comment on a line |
+
+Servo asks with the login of your [GitHub CLI](https://cli.github.com), `gh`. The program that is on your
+`PATH` when you turn the automation on is the one that is used, and it must not be in a folder that
+commands can write. Without a login the check waits an hour and tries again. That turns nothing off.
+
+- **It looks at the 50 issues and pull requests that changed last.** What happens on others is not seen.
+- **Whose words count.** A run gets the title and text only when the author can write to the repository.
+  For `ci_failed` that is the author of the pull request, because it brings its own checks along. Otherwise
+  the run is told that they were left out. `by: anyone` lifts this, and is refused where there is no sandbox.
+- **A long text is cut** at 16 KiB.
+- **What came from your login while a run worked starts nothing**, because a run writes on GitHub as you.
+- **A newer commit takes the place of an older one** of the same branch that still waits in line. When the
+  checks have passed since, nothing starts.
+
+### When a fix fails too
+
+A commit that a run made can fail as well. Its session then gets the new failure, up to two more times for
+one branch. After that the branch gets no more runs, and you are told once, also with `tell: never`. The
+count begins again when the checks pass, when a commit of yours that no run made is at the end of the
+branch, or when you turn the automation on again.
 
 ## Check scripts
 
@@ -136,6 +180,32 @@ page says so when you turn on one that you wrote.
 - After 5 failures in a row the automation is turned off, and you are told why. A failure is an exit status
   other than `0`, a line that cannot be read, or no answer in time. No network is not a failure.
 
+## Where a run goes
+
+| `goes_to` | A run goes to |
+|---|---|
+| `new` | A new session |
+| `continue` | The session of the run before it. With `session`, the one that you name |
+| `dispatch` | A session that a small model picks for what a check found |
+
+**A run in a session that is there** adds the task and what was found to it as a message. The limits,
+`on_ask`, and `tell` are those of the automation, and hold for that run alone. What you allowed for the rest of the session
+does not count in it. The stricter of the two permission modes holds.
+
+- While the session is at work, the run waits in line.
+- While it waits for your answer, the run waits as long as `on_ask` says, and then goes to a new session.
+- When the session was deleted, the run goes to a new one.
+- `continue` begins a new session when you change `cwd`, `worktree`, `model`, `effort`, `agent`, or
+  `permissions`.
+- `session` needs one that works in the folder `cwd`. It has a model and folder already, so `worktree`,
+  `model`, `effort`, and `agent` are refused beside it.
+
+**`dispatch`** asks a small model for each thing that a check found. It sees the task, what was found, and the
+title, state, and start of the last answer of the last 20 sessions of this automation. It picks one of them, a
+new session, or nothing to do. The log says why. It is asked at most 100 times a day, and what it costs counts
+toward the day. When it cannot be asked, the run goes to a new session. The model is
+`model.decision`, or else `model.summarizer`. A run for a time always goes to a new session.
+
 ## Limits
 
 ```yaml
@@ -166,6 +236,8 @@ wait, no other starts.
 - The task, as if you had typed it.
 - The last answer of the run before it, up to 4 KiB, marked as something you did not write.
 - What a check found, marked in the same way.
+- With `permissions: auto`, a [reviewer](/docs/use/permissions/) for the commands that no rule decides. It does
+  not take what a check found for something you asked for. What the reviews cost counts toward the run.
 - What a session in that folder gets: its context files, skills, config, and hooks, as they are then.
   A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
 - Your permission rules and sandbox. A project can make the mode stricter, never looser.
@@ -175,8 +247,8 @@ When a run ends, the agents and jobs it started end too. A run cannot propose an
 
 ## What you approved
 
-Turning an automation on records its whole file, its script with the program that runs it, and the agent
-definition it names. When one of them is different later, whoever changed it, the automation stops with the state `changed`. Turning it on
+Turning an automation on records its whole file, its script with the program that runs it, the `gh` that it
+asks GitHub with, and the agent definition it names. When one of them is different later, whoever changed it, the automation stops with the state `changed`. Turning it on
 again shows the difference. An upgrade within one Homebrew package, such as `python@3.14`, changes
 nothing.
 
