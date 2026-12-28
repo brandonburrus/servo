@@ -120,7 +120,7 @@ pub(super) enum Did {
     Open,
     Refuse(&'static str),
     Send {
-        input: servo_agent_sdk::Input,
+        input: Box<servo_agent_sdk::Input>,
         steer: bool,
         draft: Draft,
     },
@@ -336,7 +336,7 @@ impl Preview {
         Did::Send {
             // A file is attached only where the session is open, which can say what may be
             // read. What the line names is left to the session, which reads text.
-            input: self.app.wire(&line).0,
+            input: Box::new(self.app.wire(&line).0),
             steer,
             draft: Draft { files, ..draft },
         }
@@ -402,11 +402,17 @@ impl Preview {
         self.app.hands = before.hands;
         self.known = match (runs, &self.found) {
             (true, _) => Known::Runs,
-            (false, Some(found)) => {
-                self.app.aim_at(found.seq, found.words.clone());
+            (
+                false,
+                Some(Place {
+                    at: Some((seq, words)),
+                    ..
+                }),
+            ) => {
+                self.app.aim_at(*seq, words.clone());
                 Known::Around
             }
-            (false, None) => Known::Stored,
+            (false, _) => Known::Stored,
         };
         self.taking = false;
         self.arrange();

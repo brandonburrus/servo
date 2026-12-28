@@ -480,6 +480,16 @@ fn plugin_switch(key: &[String]) -> Option<String> {
     }
 }
 
+/// The path of `key`, for the config of a project. One to set has to be a key that this
+/// build reads, and one to take out can be left from another.
+pub(crate) fn project_key(key: &str, sets: bool) -> Result<Vec<String>, Fail> {
+    let path = servo_agent_core::parse_config_key(key)?;
+    if sets {
+        locate(&path)?;
+    }
+    Ok(path)
+}
+
 /// Refuse a key this build does not read, or one under a plugin it does not have.
 fn locate(key: &[String]) -> Result<(), Fail> {
     match servo_agent_core::locate_config_key(key)? {
@@ -523,7 +533,7 @@ pub(crate) fn user_path(sources: &Sources) -> Result<PathBuf, Fail> {
     })
 }
 
-fn change(key: &[String], edit: servo_agent_core::ConfigEdit) -> ConfigChange {
+pub(crate) fn change(key: &[String], edit: servo_agent_core::ConfigEdit) -> ConfigChange {
     ConfigChange::new(
         servo_agent_core::config_key_text(key),
         servo_agent_core::config_applies(key),

@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Distribution and updates
 
 **Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned. Used since 0.20.0-rc.1 · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`, `F204`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md), [ADR-0121](../adr/0121-merging-the-release-pull-request-releases.md), [ADR-0131](../adr/0131-the-owner-can-have-updates-installed.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`, `F205`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md), [ADR-0121](../adr/0121-merging-the-release-pull-request-releases.md), [ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
 holds binaries. A script installs one, `servo update` replaces it with a newer one, and `servo uninstall`
@@ -344,7 +344,7 @@ never through a setting.
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
-| Automatic updates are off by default | The owner's choice ([ADR-0131](../adr/0131-the-owner-can-have-updates-installed.md)) |
+| Automatic updates are off by default | The owner's choice ([ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)) |
 | `update.check` and `update.auto` are user-only | A project must not decide whether the owner's machine makes a request, or what is installed on it |
 | An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
 | 15 minutes for a release build job | The owner's choice, over splitting each Mac build into two jobs that pass a gigabyte between them |

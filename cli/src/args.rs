@@ -4016,7 +4016,8 @@ Options:
                          accepted after `run`
   -r, --resume [<session>]
                          With no command: open a stored session in the terminal,
-                         by its id or words from its title, or the latest one a
+                         by its id or words from its title. Without either, one
+                         that is running in this repository, or the latest one a
                          person started in this checkout
   -s, --sessions         With no command: open the list of sessions, of which the
                          running ones are from every project. Of the other options
@@ -4359,9 +4360,8 @@ Sub-commands:
 pub(crate) const SESSION_LS_HELP: &str = "\
 Usage: servo session ls [options]
 
-List sessions, newest first. By default only those started in this git checkout,
-in any of its folders, or in this directory outside one. Other worktrees are other
-checkouts.
+List sessions, newest first. By default only those started in this git repository,
+in any folder of any of its worktrees, or in this directory outside one.
 Aliases: `list`.
 
 Options:
@@ -4408,8 +4408,9 @@ Arguments:
   <session>    A session id, or enough of one to name it, as `servo session ls`
                prints it; or words from the title of a session in this repository,
                its worktrees included. Without it, the session that is running
-               in this checkout, or in this directory outside git; it asks when
-               there are several. When none is, the latest a person started there
+               in this checkout, or else in another worktree of the repository,
+               or in this directory outside git; it asks when there are several.
+               When none is, the latest a person started, in the same order
 
 Options:
   -m, --model <model>     Continue on this model instead of the stored one
@@ -4866,9 +4867,9 @@ gone is named by the root `servo trust ls` shows. Takes effect on the next start
 pub(crate) const TRUST_LS_HELP: &str = "\
 Usage: servo trust ls [options]
 
-List every project that was granted trust: trusted, changed when its files are no
-longer those that were trusted, or missing when the folder is gone. A worktree
-that inherits trust has no row.
+List every project that was granted trust: trusted, changed when it has to be
+trusted again, or missing when the folder is gone. A worktree that inherits trust
+has no row.
 Aliases: `list`.
 
 Options:

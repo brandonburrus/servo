@@ -4,7 +4,8 @@ use std::fs;
 
 use servo_agent_core::{ProjectContent, TRUST_FILE, TrustStore, project_walks};
 use servo_agent_sdk::{
-    CommandLevel, CommandSpec, Manifest, Plugin, PluginConfig, Registry, StartupQuestion,
+    CommandLevel, CommandSpec, Manifest, Plugin, PluginConfig, ProviderAdmin as _, Registry,
+    StartupQuestion,
 };
 
 use super::*;
@@ -154,6 +155,34 @@ fn the_walk_of_a_start_is_given_once() {
             }
         }
     });
+}
+
+/// What the surface asks around the opening of its first session is of the same start. After
+/// that the project is looked at as it then is.
+#[test]
+fn what_a_surface_asks_at_its_start_walks_no_second_time() {
+    in_a_place(
+        "what_a_surface_asks_at_its_start_walks_no_second_time",
+        async |place| {
+            let project = place.dir("project");
+            place.trust("project");
+            let manager = Arc::new(for_surface(None));
+            let providers = crate::providers::admin::Admin::of(&manager);
+            let before = project_walks(&project);
+            let walks = || project_walks(&project) - before;
+
+            ready(manager.startup().await.expect("settled"));
+            assert!(!providers.needs_setup().await.expect("it reads"));
+            assert_ne!(manager.startup_walk(), ProjectWalk::default());
+            manager.model_names(&project);
+            assert_eq!(walks(), 1);
+
+            manager.model_names(&project);
+            assert_eq!(walks(), 2);
+            assert!(!providers.needs_setup().await.expect("it reads"));
+            assert_eq!(walks(), 3);
+        },
+    );
 }
 
 /// A start opens files in such a directory, and a walk that found none there does not say

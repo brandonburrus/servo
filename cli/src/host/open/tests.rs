@@ -7,7 +7,7 @@ use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, 
 
 use super::super::tests::{
     SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, hold, new_in,
-    posing, program, runs, scripted, stored,
+    posing, program, runs, scripted, store_agent, stored,
 };
 use super::*;
 use crate::app::Given;
@@ -401,6 +401,59 @@ fn a_session_that_cannot_be_opened_says_why() {
 /// What a terminal says of a session that it could not open.
 async fn refused(hosts: &Hosts, start: &Start) -> String {
     hosts.open(start, true).await.unwrap_err().to_string()
+}
+
+/// Store `id` as an agent that `parent` started.
+fn saved_agent(root: &Path, id: &str, parent: &str) -> Start {
+    store_agent(root, id, parent);
+    asked(Asked::Stored {
+        id: SessionId::new(id),
+        model: None,
+    })
+}
+
+#[test]
+fn an_agent_that_runs_is_named_with_the_session_it_runs_in() {
+    at_home(
+        "host::open::tests::an_agent_that_runs_is_named_with_the_session_it_runs_in",
+        |root| async move {
+            const AGENT: &str = "20261218-100000-a001";
+            const BELOW: &str = "20261218-100000-a002";
+            const ALONE: &str = "20261218-100000-a003";
+            saved(&root);
+            let agent = saved_agent(&root, AGENT, STORED);
+            let below = saved_agent(&root, BELOW, AGENT);
+            let alone = saved_agent(&root, ALONE, "20261218-100000-gone");
+            let store = SessionStore::new(root.join("home/.servo"));
+            let locks = [AGENT, BELOW, ALONE]
+                .map(|id| store.lock_only(&SessionId::new(id)).expect("it is free"));
+            let mut hosts = hosts(&root);
+            hosts.patience = Duration::from_millis(100);
+            let (file, _listener) = posing(&root, std::process::id());
+
+            for (start, id) in [(&agent, AGENT), (&below, BELOW)] {
+                let error = hosts.open(start, true).await.unwrap_err();
+                assert!(matches!(error, Error::Locked(_)), "{error:?}");
+                let why = Fail::read(error.message(), "none");
+                assert!(why.problem().contains(id), "{why:?}");
+                let runs_in = format!("runs in session {STORED}");
+                assert!(why.problem().contains(&runs_in), "{why:?}");
+                let way = format!("servo session resume {STORED}");
+                assert!(why.hint().contains(&way), "{why:?}");
+            }
+            // Its parent is not what holds it.
+            let why = refused(&hosts, &alone).await;
+            assert!(why.contains("is open in another servo process"), "{why}");
+            file.remove().expect("removed");
+
+            // Another process than this one, which has the agent, runs the parent.
+            let (file, _listener) = posing(&root, std::os::unix::process::parent_id());
+            let why = refused(&hosts, &agent).await;
+            assert!(why.contains("is open in another servo process"), "{why}");
+            file.remove().expect("removed");
+            drop(locks);
+        },
+    );
 }
 
 #[test]

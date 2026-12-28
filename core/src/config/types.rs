@@ -2089,6 +2089,8 @@ pub struct Sources {
     pub(super) walk: ProjectWalk,
     /// What says whether the plugins of this build take a config.
     pub(super) plugins_check: Option<PluginsCheck>,
+    /// A project file that is read as this text, whatever is on the disk.
+    pub(super) instead: Option<(PathBuf, String)>,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -2158,6 +2160,7 @@ impl Sources {
             held: None,
             walk: ProjectWalk::default(),
             plugins_check: None,
+            instead: None,
         }
     }
 
@@ -2189,6 +2192,7 @@ impl Sources {
             held: None,
             walk: ProjectWalk::default(),
             plugins_check: None,
+            instead: None,
         }
     }
 
@@ -2279,7 +2283,16 @@ impl Sources {
             ProjectConfigPolicy::UserOnly => Vec::new(),
             ProjectConfigPolicy::RequireTrust
             | ProjectConfigPolicy::SkipUntrusted
-            | ProjectConfigPolicy::IgnoreUntrusted => files::project_files(&self.cwd),
+            | ProjectConfigPolicy::IgnoreUntrusted => {
+                let mut files = files::project_files(&self.cwd);
+                // One that is about to be made is the root's, which comes first.
+                if let Some((instead, _)) = &self.instead
+                    && !files.contains(instead)
+                {
+                    files.insert(0, instead.clone());
+                }
+                files
+            }
         }
     }
 

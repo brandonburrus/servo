@@ -351,6 +351,14 @@ pub enum ErrorCode {
     TooMany,
     /// There is no session by that name.
     NotFound,
+    /// Something is there already.
+    Exists,
+    /// Servo keeps it from being read.
+    Denied,
+    /// It is not any more as it was read.
+    Changed,
+    /// It takes a project that its owner trusts as it is.
+    Untrusted,
     /// Unclassified failure, including codes from a newer peer.
     #[serde(other)]
     Other,
@@ -389,6 +397,10 @@ impl ErrorCode {
             Self::NotOpen => "not_open",
             Self::TooMany => "too_many",
             Self::NotFound => "not_found",
+            Self::Exists => "exists",
+            Self::Denied => "denied",
+            Self::Changed => "changed",
+            Self::Untrusted => "untrusted",
             Self::Other => "other",
         }
     }
