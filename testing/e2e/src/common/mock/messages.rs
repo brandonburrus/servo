@@ -1,13 +1,14 @@
 //! The Anthropic Messages side of the mock.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use super::{Reply, Script, failure, handle, pieces};
+use super::{Reply, Script, event_stream, failure, handle, pieces};
 
 /// Refuses what the real API refuses before it reads a word of the request, so a
 /// client that leaves one out fails here too.
@@ -85,14 +86,14 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
     }
     events.push(json!({"type": "message_delta", "delta": ending, "usage": usage}));
     events.push(json!({"type": "message_stop"}));
-    let body: String = events
+    let lines = events
         .iter()
         .map(|event| {
             let name = event["type"].as_str().unwrap_or_default();
             format!("event: {name}\ndata: {event}\n\n")
         })
         .collect();
-    ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+    event_stream(lines, Duration::from_millis(reply.piece_ms))
 }
 
 /// One content block as the API streams it: opened empty, filled in pieces, and

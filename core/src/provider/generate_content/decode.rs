@@ -162,6 +162,8 @@ struct OpenBlock {
 pub(in crate::provider) struct Decoder {
     model: Option<String>,
     usage: WireUsage,
+    /// What the last event said was used, until it is passed on.
+    counted: Option<Usage>,
     finish_reason: Option<String>,
     finish_message: Option<String>,
     block_reason: Option<String>,
@@ -179,6 +181,7 @@ impl Decoder {
         }
         self.model = reply.model_version.or(self.model.take());
         if let Some(usage) = reply.usage_metadata {
+            self.counted = Some(usage.total());
             self.usage = usage;
         }
         if let Some(feedback) = reply.prompt_feedback {
@@ -294,6 +297,7 @@ impl http::Decoder for Decoder {
             ))
         })?;
         self.take(reply, out)?;
+        out.extend(self.counted.take().map(ModelDelta::Usage));
         // Nothing marks the last event, so the reply is over when the stream is.
         Ok(false)
     }

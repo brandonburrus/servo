@@ -318,6 +318,7 @@ fn told(report: &Report) -> UsageReport {
             .with_requests(figures.requests())
             .with_usage(usage)
             .with_cost(cost)
+            .with_estimated(figures.estimated())
     });
     let unread = report
         .skipped()

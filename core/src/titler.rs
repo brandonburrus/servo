@@ -2,18 +2,20 @@
 //! asked first.
 //!
 //! This is one request to one provider and nothing around it: no child session,
-//! no tools, no transcript, no record of its own. Only its result reaches the
-//! log, as a `session.renamed` that says it was generated. It is best effort. A
+//! no tools, no transcript. Its result reaches the log, as a `session.renamed` that
+//! says it was generated, and what it used, with nothing of what was asked. It is best
+//! effort. A
 //! title is a label, so a model that is slow, wrong, or unreachable costs the
 //! session nothing but a title: the first line of its first message stays.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use servo_agent_sdk::{Message, ModelRequest};
+use servo_agent_sdk::{Message, ModelRequest, TITLE_PURPOSE};
 
+use crate::metering::Meter;
 use crate::plugins::RedactionBoundary;
 use crate::session::Providers;
-use crate::side_request::send;
+use crate::side_request::{Account, send};
 use crate::title::chosen_title;
 
 /// What the summarizer is told it is for.
@@ -42,19 +44,21 @@ const WAIT: Duration = Duration::from_secs(30);
 pub(crate) async fn generate(
     providers: &dyn Providers,
     redaction: &RedactionBoundary,
+    meter: &Meter,
     prompt: &str,
 ) -> Result<String, String> {
-    generate_within(providers, redaction, prompt, WAIT).await
+    generate_within(providers, redaction, meter, prompt, WAIT).await
 }
 
 /// [`generate`], waiting `wait` for the answer.
 async fn generate_within(
     providers: &dyn Providers,
     redaction: &RedactionBoundary,
+    meter: &Meter,
     prompt: &str,
     wait: Duration,
 ) -> Result<String, String> {
-    let (provider, _, profile) = providers
+    let (provider, choice, profile) = providers
         .resolve_summarizer()
         .map_err(|error| error.to_string())?;
     let mut request = ModelRequest::new(
@@ -78,10 +82,17 @@ async fn generate_within(
     // and no tool to make strict.
     request.dialect.system_role = profile.dialect.system_role;
     request.max_output_tokens = profile.max_output_tokens;
-    let mut said = tokio::time::timeout(wait, send(&*provider, &request))
+    let account = Account {
+        meter,
+        purpose: TITLE_PURPOSE,
+        choice: &choice,
+    };
+    let started = Instant::now();
+    let mut said = tokio::time::timeout(wait, send(&*provider, &request, account))
         .await
         .map_err(|_| "the summarizer did not answer in time".to_owned())?
         .map_err(|error| error.to_string())?;
+    account.answered(&said, started);
     // A refusal arrives as text, and its words are not a title.
     if said.declined() {
         return Err("the summarizer declined to give a title".to_owned());

@@ -6,8 +6,8 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::{Palette, Theme};
 use servo_agent_sdk::{
-    MsgId, REVIEW_PURPOSE, SessionId, Skipped, SpendingCost, SpendingEntry, SpendingMessage,
-    SpendingSession, Usage, UsageRow,
+    Estimated, MsgId, REVIEW_PURPOSE, SessionId, Skipped, SpendingCost, SpendingEntry,
+    SpendingMessage, SpendingSession, Usage, UsageRow,
 };
 
 use super::*;
@@ -190,6 +190,22 @@ async fn it_opens_on_this_session_with_its_agents() {
     // Three requests each, and the review is none.
     insta::assert_snapshot!(surface.wide());
     assert!(surface.asked().is_empty(), "no other session is read");
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_says_how_much_is_an_estimate() {
+    let cut = |requests, cents| Estimated::new(requests, Some(cents * CENT));
+    let mut rows = rows();
+    rows[5].estimated = cut(9, 130);
+    rows[6].estimated = cut(5, 8);
+    let mut surface = Surface::over(of(rows));
+    surface.hear().await;
+    assert!(!surface.wide().contains("cut off"), "not this session");
+    surface.press(KeyCode::BackTab);
+    surface.hear().await;
+    let frame = surface.wide();
+    let note = "14 requests were cut off. Their $1.38 is an estimate.";
+    assert!(frame.contains(note), "{frame}");
 }
 
 #[tokio::test(start_paused = true)]

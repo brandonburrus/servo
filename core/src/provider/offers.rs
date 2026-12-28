@@ -247,7 +247,7 @@ impl ConfiguredProviders {
             // by itself or by a mark is charged for writing it there.
             let tokens = asked.conversation_tokens;
             let read = Usage::new(tokens, 0, None, Some(tokens));
-            let conversation = price.cost_of(read) / PER_MICRO;
+            let conversation = price.cost_of(read, None) / PER_MICRO;
             let rates = price.rates();
             OfferedPrice::new(
                 rates.input_micros_per_mtok,

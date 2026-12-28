@@ -5,14 +5,11 @@ use std::io;
 use serde::Serialize;
 use servo_agent_sdk::protocol::{Message, ModelRequest};
 use servo_agent_sdk::{LimitReached, Pricing, Spend, SpendLimit, estimate_tokens};
-pub(crate) use servo_agent_sdk::{format_count as grouped, format_usd as usd};
+pub(crate) use servo_agent_sdk::{calibration, format_count as grouped, format_usd as usd, scaled};
 
 use crate::cost;
 use crate::settings::Limits;
 use crate::usage::Tally;
-
-/// How far the byte estimate is trusted to be wrong in either direction.
-const RATIO_RANGE: (f64, f64) = (0.25, 4.0);
 
 impl Tally {
     /// The first configured limit already used up, as the reason to stop.
@@ -114,23 +111,6 @@ fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
     // would only shorten the count.
     let _ = serde_json::to_writer(&mut counter, value);
     counter.0
-}
-
-/// How the estimate compares with what the provider counted for the same request,
-/// when both are known. A provider that reports no usage says zero, which is not a
-/// measurement.
-pub(crate) fn calibration(actual_input_tokens: u64, estimate: u64) -> Option<f64> {
-    if actual_input_tokens == 0 || estimate == 0 {
-        return None;
-    }
-    let ratio = actual_input_tokens as f64 / estimate as f64;
-    Some(ratio.clamp(RATIO_RANGE.0, RATIO_RANGE.1))
-}
-
-/// `estimate` scaled by `ratio`, rounded up so the estimate never errs low by a
-/// rounding.
-pub(crate) fn scaled(estimate: u64, ratio: f64) -> u64 {
-    (estimate as f64 * ratio).ceil() as u64
 }
 
 #[cfg(test)]
