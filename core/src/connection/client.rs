@@ -164,7 +164,7 @@ pub enum HostSaid {
     ShowAgent(ShowAgent, Answering<ShowAgent>),
     Page(ShowPage, Answering<ShowPage>),
     /// What is asked, shown, or said on a page that is [open](ShowPage::open).
-    AskOnPage(AskOnPage, Answering<AskOnPage>),
+    AskOnPage(Box<AskOnPage>, Answering<AskOnPage>),
     ChangePage(ChangePage),
     SayOnPage(SayOnPage),
     /// The slash command this surface runs asks it to show another session.
@@ -567,7 +567,9 @@ impl Reading {
             FillIn::METHOD => self.asking(id, params, HostSaid::FillIn),
             ShowAgent::METHOD => self.asking(id, params, HostSaid::ShowAgent),
             ShowPage::METHOD => self.asking(id, params, HostSaid::Page),
-            AskOnPage::METHOD => self.asking(id, params, HostSaid::AskOnPage),
+            AskOnPage::METHOD => self.asking(id, params, |asked, answering| {
+                HostSaid::AskOnPage(Box::new(asked), answering)
+            }),
             // By what was read before this, not by what the surface has taken: the answer to
             // the command and this can be here before it has looked at either.
             SwitchTo::METHOD => match self.inner.upgrade() {

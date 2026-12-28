@@ -154,6 +154,28 @@ impl Installed {
     }
 }
 
+impl Origin {
+    /// The owner of the repository that the package is in, on a host that has owners.
+    #[must_use]
+    pub fn owner(&self) -> Option<&str> {
+        let Self::Repository {
+            address, listed, ..
+        } = self
+        else {
+            return None;
+        };
+        let elsewhere = listed.as_ref().and_then(|listed| listed.elsewhere.as_ref());
+        owner_of(elsewhere.map_or(address, |elsewhere| &elsewhere.address))
+    }
+}
+
+/// The owner in `https://<host>/<owner>/<repository>`.
+pub(super) fn owner_of(address: &str) -> Option<&str> {
+    let (_, path) = address.strip_prefix("https://")?.split_once('/')?;
+    let (owner, repository) = path.split_once('/')?;
+    (!owner.is_empty() && !repository.is_empty()).then_some(owner)
+}
+
 /// Where packages are kept in a servo home.
 #[derive(Clone, Debug)]
 pub(crate) struct Places {

@@ -723,7 +723,7 @@ pub(crate) struct Checkpoint {
 }
 
 impl Checkpoint {
-    /// Whether `argv` may run for `caller`, or what it is told instead.
+    /// Whether `argv`, which reads `stdin`, may run for `caller`, or what it is told instead.
     ///
     /// The owner is asked only for a caller that is still running. One that
     /// outlived its call cannot use a later call's permission, and nobody is
@@ -731,7 +731,7 @@ impl Checkpoint {
     pub(crate) async fn admit(
         &self,
         caller: &Caller,
-        argv: &[String],
+        (argv, stdin): (&[String], &[u8]),
         dir: &Path,
         cancel: &CancellationToken,
     ) -> Result<(), String> {
@@ -742,7 +742,7 @@ impl Checkpoint {
             let words: Vec<Option<String>> = argv[1..].iter().cloned().map(Some).collect();
             if command.model_only(&words) {
                 caller
-                    .take_model_only(name, &argv[1..])
+                    .take_model_only(name, &argv[1..], stdin)
                     .map_err(|reason| self.gate.desk.redaction.redact_text(&reason))?;
             }
         }

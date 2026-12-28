@@ -39,7 +39,9 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
+use crate::{
+    GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result,
+};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -264,6 +266,23 @@ impl Activity {
         with_surfaces => surfaces: Option<usize>,
         with_workflow => workflow: Option<String>,
     );
+}
+
+/// Whose work a session's running turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkOrigin {
+    /// The owner's, in a session that they started.
+    Owner,
+    /// An agent's, in a session that another session started.
+    Agent,
+    /// A `servo run` that a command of another session started.
+    Nested,
+    /// An automation's, in a run that a time started.
+    Automation,
+    /// Text from somewhere else, such as an issue, is part of the turn, or a plugin
+    /// started it.
+    Outside,
 }
 
 /// Read-only facts about a session.
@@ -552,6 +571,10 @@ pub trait SessionOps: SessionRef {
     fn read_only(&self) -> bool {
         false
     }
+    /// Whose work the running turn is, or `None` for a handle that cannot say.
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        None
+    }
     /// Whether an `allow` entry of the owner covers the command `argv` and spells out
     /// its name and its first argument, with no wildcard in either.
     ///
@@ -640,6 +663,17 @@ pub trait SessionOps: SessionRef {
     /// A surface that they have in front of them shows nothing, so this stands beside what
     /// the plugin says in the session. Does nothing for a handle that cannot.
     fn tell_owner(&self, _news: crate::OwnerNews) {}
+
+    /// Whether something will have the session take another turn, or may, once the one that
+    /// runs is over: a message that waits, a wake, an agent that works, a question to the
+    /// owner, or a plugin that keeps the session open.
+    ///
+    /// A plugin that would have the session go on by itself asks this first, so that it does
+    /// not start a turn while there is something to wait for. A handle that cannot say
+    /// answers with `false`.
+    fn goes_on(&self) -> bool {
+        false
+    }
 
     /// Keep the session from being empty for as long as what this gives is held, because
     /// something goes on that is part of its work and no process of its own.
@@ -857,6 +891,18 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot check a command".to_owned(),
         ))
     }
+    /// Say whether `glob` would cover item `item` of the permission question that waits as
+    /// `permission_id`, by the rules that decide a command.
+    async fn check_glob(
+        &self,
+        permission_id: &PermissionId,
+        _item: usize,
+        _glob: &str,
+    ) -> Result<GlobCheck> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot check a glob for permission {permission_id}"
+        )))
+    }
     /// Choose the permission mode for this session and the sessions it started,
     /// from their next command. The choice is recorded, so a resume keeps it.
     async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
@@ -947,6 +993,9 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
+    /// The person at this surface has the session in view from here on, or has not. A surface
+    /// that never says is taken to have it in view.
+    fn set_in_view(&self, _in_view: bool) {}
     /// The conversation as blocks that a surface can draw as they are: about `limit` of the
     /// newest, and what changes after that.
     async fn view(&self, _limit: usize) -> Result<Viewed> {
@@ -981,6 +1030,16 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot send message {id}"
         )))
+    }
+    /// Go on with the newest turn, which failed, as a turn of its own and without a new
+    /// message.
+    ///
+    /// Refused as [`Error::Busy`](crate::Error::Busy) while a turn runs, and as
+    /// [`Error::NotAvailable`](crate::Error::NotAvailable) when the newest turn did not fail.
+    async fn retry_turn(&self) -> Result<TurnId> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot try a turn again".to_owned(),
+        ))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
     async fn snapshot(&self) -> Result<SessionSnapshot>;

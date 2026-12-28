@@ -41,13 +41,20 @@ open log says how the job stands.
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between jobs. |
 | `Enter` | Open the log. |
-| `x` | Stop a running job, after a question that starts on keeping it. |
+| `x` | Stop a running job, after a question that starts on keeping it. Take back a [timed wake](#timed-wakes) at once. |
 | `/` | Search the names, the commands, and the logs. |
 | `Esc` | Go back, or close the screen. |
 
 An open log shows its last 2,000 lines and stays at the end while the job runs.
 Scroll up to stop following it. `/jobs logs <id> --from 0` prints a longer log in
 full.
+
+### Timed wakes
+
+When the model waits for a time with
+[`wake --in`](/reference/built-in-plugins/jobs/#waiting-for-a-time), the list has a
+`Timed wake` row with the time that is left. `x` there takes the wake back, and so
+does `/jobs kill wake`. The session then waits for your next message.
 
 ## Listing jobs as text
 
@@ -65,7 +72,8 @@ full.
 - **Notes** lists `truncated` when output passed the log cap. `-` when nothing
   applies.
 
-With no jobs, it prints `No background jobs`.
+With no jobs, it prints `No background jobs`. A timed wake is a line below the
+table, such as `Timed wake in 10m`.
 
 ## Reading a log
 

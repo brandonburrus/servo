@@ -41,6 +41,12 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
         Value::Workflow => described(read.plugin(servo_agent_plugin_workflows::ID, |config| {
             Ok::<_, ()>(servo_agent_plugin_workflows::workflows(config.host()))
         })?),
+        Value::Memory => {
+            let host = app::host_context(&read.sources()?);
+            let memories = servo_agent_plugin_memory::Memories::open(&host)?;
+            let listed = memories.list().ok()?.into_iter();
+            described(listed.map(|memory| (memory.name, memory.about)))
+        }
         Value::McpServer => {
             let resolved = read.plugin("mcp", servo_agent_plugin_mcp::resolve)?;
             described(

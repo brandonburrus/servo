@@ -480,6 +480,12 @@ pub fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::JobOutput { job } => {
             format!("Servo activated from the output of background job {job}")
         }
+        WakeTrigger::Timer { seconds } => {
+            format!(
+                "Servo activated from a wake: {} is up",
+                readable_time(*seconds)
+            )
+        }
         WakeTrigger::Plugin { cause, .. } => format!("Servo activated from {cause}"),
         _ => "Servo activated".to_owned(),
     }
@@ -496,7 +502,18 @@ pub fn ended_caption(trigger: &WakeTrigger) -> Option<String> {
         WakeTrigger::JobOutput { job } => {
             Some(format!("Background job {job} printed the text waited for"))
         }
+        WakeTrigger::Timer { seconds } => Some(format!("{} is up", readable_time(*seconds))),
         _ => Some("Background work ended".to_owned()),
+    }
+}
+
+/// A time as it would be typed: `90s`, `20m`, `1h`.
+#[must_use]
+pub fn readable_time(seconds: u64) -> String {
+    match seconds {
+        seconds if seconds > 0 && seconds % 3600 == 0 => format!("{}h", seconds / 3600),
+        seconds if seconds > 0 && seconds % 60 == 0 => format!("{}m", seconds / 60),
+        seconds => format!("{seconds}s"),
     }
 }
 

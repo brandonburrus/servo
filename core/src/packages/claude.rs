@@ -84,6 +84,7 @@ pub(super) fn read(
     let text = |key: &str| manifest.get(key).and_then(Value::as_str).map(str::to_owned);
     contents.version = text("version");
     contents.description = text("description");
+    contents.author = contents::author(&manifest);
 
     let reader = Reader {
         root,
@@ -135,7 +136,7 @@ fn joined(
         ));
     }
     // The list may describe a plugin that does not describe itself.
-    for key in ["name", "version", "description"] {
+    for key in ["name", "version", "description", "author"] {
         if !manifest.contains_key(key)
             && let Some(value) = entry.get(key)
         {

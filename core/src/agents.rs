@@ -1131,6 +1131,7 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
         assignment: agent.cell().assignment.clone(),
+        outside: Arc::default(),
         own: OwnWork::default(),
     };
     let spec = spec_from(&recorded, task);

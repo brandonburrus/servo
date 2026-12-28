@@ -36,8 +36,8 @@ use tokio_util::sync::CancellationToken;
 
 use servo_agent_sdk::{ApprovalDecision, ApprovalId, ApprovalReport};
 use servo_agent_sdk::{
-    GrantDecision, GrantId, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
-    PermissionPattern, PermissionReport,
+    GlobCheck, GrantDecision, GrantId, PermissionAnswer, PermissionCheck, PermissionId,
+    PermissionMode, PermissionPattern, PermissionReport,
 };
 
 use crate::accounts::SpendingSources;
@@ -53,7 +53,7 @@ use crate::connection::Attendance;
 use crate::events::{Fanout, SinkError};
 use crate::names;
 use crate::outside::check_outside_name;
-use crate::permissions::{Permissions, check_permissions};
+use crate::permissions::{Permissions, check_glob, check_permissions};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
@@ -80,6 +80,10 @@ enum Call {
     Steer {
         message: Accepted,
         reply: oneshot::Sender<Result<Delivery>>,
+    },
+    /// A turn that goes on with the newest one, which failed.
+    Retry {
+        reply: oneshot::Sender<Result<TurnId>>,
     },
     /// A turn whose answer the caller wants, rather than its name.
     Ask {
@@ -158,7 +162,7 @@ impl Call {
 
     /// Whether the session counts as busy from the moment it was sent.
     fn is_counted(&self) -> bool {
-        self.is_message() || matches!(self, Self::Ask { .. })
+        self.is_message() || matches!(self, Self::Ask { .. } | Self::Retry { .. })
     }
 
     /// Whether it gives the session work, which begins it.
@@ -585,6 +589,10 @@ pub(crate) fn launch(
         Arc::clone(&idle),
         ids.clone(),
         Arc::downgrade(&approvals),
+        session
+            .background()
+            .map(|background| Arc::downgrade(&background))
+            .unwrap_or_default(),
     );
     let watch = Watch {
         own,
@@ -1067,6 +1075,10 @@ impl SessionOps for Driven {
         self.hosted.read_only()
     }
 
+    fn work_origin(&self) -> Option<servo_agent_sdk::WorkOrigin> {
+        self.hosted.work_origin()
+    }
+
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         self.hosted.allowed_by_name(argv)
     }
@@ -1239,6 +1251,18 @@ impl SessionDriver for Driven {
         Ok(check_permissions(line, policy, around).await)
     }
 
+    async fn check_glob(
+        &self,
+        permission_id: &PermissionId,
+        item: usize,
+        glob: &str,
+    ) -> Result<GlobCheck> {
+        let item = self.approvals.permission_item(permission_id, item)?;
+        let around = self.published.surroundings();
+        let around = around.ok_or_else(|| gone(&self.hosted.id()))?;
+        Ok(check_glob(&item, glob, &around))
+    }
+
     // These three are the owner's to make, so a command the model started that
     // reached back for its own session is refused, as it is for a send.
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
@@ -1359,6 +1383,24 @@ impl SessionDriver for Driven {
         }
         let input = self.unsent(id).await?;
         self.queue_turn(input, Some(id.clone())).await
+    }
+
+    async fn retry_turn(&self) -> Result<TurnId> {
+        reached_itself(&self.hosted.id())?;
+        let counted = Counted::by(&self.idle);
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Retry { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        counted.hand_over();
+        handed_over();
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => {
+                self.idle.finish(None);
+                Err(gone(&"the session"))
+            }
+        }
     }
 
     // Through the hosted handle, not the mailbox: the session's task owns the
@@ -1907,6 +1949,8 @@ enum TurnSource {
     },
     /// What the session's agents answered, read from its mail as the turn starts.
     Mail,
+    /// Nothing new: the turn before it failed, and this one goes on with it.
+    Retry,
 }
 
 /// Queue a turn for a person's `message`, and hand its id back once the message is safe.
@@ -2020,6 +2064,38 @@ fn enqueue_own(turn: TurnId, input: String, trigger: WakeTrigger, queue: &Queue)
 fn enqueue_mail(ids: &Ids, queue: &Queue) {
     let turn = TurnId::from(ids.next("turn"));
     enqueue_harness(String::new(), TurnSource::Mail, turn, queue);
+}
+
+/// Queue a turn that goes on with the newest one, if that failed. One that is refused is no
+/// longer counted.
+fn enqueue_retry(
+    session: &Session,
+    ids: &Ids,
+    queue: &Queue,
+    idle: &Idle,
+    reply: oneshot::Sender<Result<TurnId>>,
+) {
+    if let Err(refused) = still_idle(queue).and_then(|()| session.can_retry()) {
+        idle.finish(None);
+        let _ = reply.send(Err(refused));
+        return;
+    }
+    let next = Pending {
+        turn: TurnId::from(ids.next("turn")),
+        message: Accepted::plain(Input::new(String::new())),
+        source: TurnSource::Retry,
+        answer: None,
+        start: Some(reply),
+    };
+    queue.push(next, None);
+}
+
+/// Refuse a retry when something else is to run first.
+fn still_idle(queue: &Queue) -> Result<()> {
+    if queue.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Busy("another turn is about to run".to_owned()))
 }
 
 /// Queue a turn whose caller waits for the answer instead of the name.
@@ -2642,7 +2718,10 @@ async fn run(
     // when this turn is picked up is answered by the select below, possibly ahead of
     // the turn's own first step, and an inbox not yet open would send it to the queue.
     queue.steering.open(turn.clone());
-    session.run_goes_on(&turn, matches!(source, TurnSource::User));
+    session.run_goes_on(
+        &turn,
+        matches!(source, TurnSource::User | TurnSource::Retry),
+    );
     let time = session.run_time();
 
     let mut left = false;
@@ -2663,6 +2742,7 @@ async fn run(
                         .await
                 }
                 TurnSource::Mail => session.read_mail_as(turn.clone(), &cancel).await,
+                TurnSource::Retry => session.retry_as(turn.clone(), &cancel).await,
             }
         };
         let dropped = async {
@@ -2949,6 +3029,13 @@ fn serve_while_running(
             enqueue_ask(task, ids, queue, reply);
             None
         }
+        Call::Retry { reply } => {
+            idle.finish(None);
+            let _ = reply.send(Err(Error::Busy(
+                "a turn runs already, so there is none to try again".to_owned(),
+            )));
+            None
+        }
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         call @ Call::End { .. } => {
@@ -3060,6 +3147,7 @@ fn refuse(call: Call, why: Error, idle: &Idle) {
         Call::Send { reply, .. } => drop(reply.send(Err(why))),
         Call::Steer { reply, .. } => drop(reply.send(Err(why))),
         Call::Ask { reply, .. } => drop(reply.send(Err(why))),
+        Call::Retry { reply } => drop(reply.send(Err(why))),
         // It is counted once it runs.
         Call::Shell { reply, .. } => return drop(reply.send(Err(why))),
         _ => {}
@@ -3345,6 +3433,10 @@ async fn serve(
         }
         Call::Ask { task, reply } => {
             enqueue_ask(task, ids, queue, reply);
+            Served::Continue
+        }
+        Call::Retry { reply } => {
+            enqueue_retry(session, ids, queue, idle, reply);
             Served::Continue
         }
         // Nothing is running, so nothing is cancelled: a frontend's cancel button

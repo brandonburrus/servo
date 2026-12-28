@@ -27,6 +27,8 @@ mod text;
 mod turn;
 mod update;
 
+pub use inspect::records;
+
 use std::sync::Arc;
 
 use servo_agent_sdk::{

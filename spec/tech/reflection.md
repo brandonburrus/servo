@@ -525,7 +525,7 @@ model was not fooled either way. It was one request for each run, not the separa
 | A host call that writes a skill, an agent definition, a workflow, a hook, or a permission of the project and keeps trust for exactly that | `SettingEdit::keep_trust` does it for a plugin's settings only |
 | Opening a session at a place in it, from a page | A page can only open the session |
 | A new session that a slash command or a page opens for a purpose, read-only where that can be enforced, with a text to start from and a command of its own, and a record of the purpose in the log | The command index is the same for every session of the owner today |
-| `MemoryStore` | See [memory](memory.md#what-has-to-be-added) |
+| `MemoryStore` | See [memory](memory.md#what-it-uses) |
 
 The notebook, the suggestions, and what was declined are in `~/.servo/plugins/reflection/`, by project. When a session is deleted, its quotes there go with it.
 

@@ -836,7 +836,8 @@ impl HookChain {
                         && let Some(text) = &patch.context
                     {
                         let text = ctx.redact(text);
-                        let text = HookText::of_plugin(HookPoint::UserMessage, ctx.plugin(), &text);
+                        let (point, plugin) = (HookPoint::UserMessage, ctx.plugin());
+                        let text = HookText::of_plugin(point, plugin, &text, patch.quiet);
                         lock_all(&hears).extend(text);
                     }
                     Ok(answer)

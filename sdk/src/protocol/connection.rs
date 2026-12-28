@@ -31,7 +31,7 @@ use crate::inputs::{FilledInputs, InputForm};
 use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
-use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
+use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,
@@ -171,6 +171,7 @@ methods! {
         TakeQueued => "queue.take" -> Taken,
         DropQueued => "queue.drop" -> EmptyResult,
         SendUnsent => "queue.send" -> Sent,
+        RetryTurn => "turn.retry" -> Sent,
         Attach => "attachment" -> StagedFile,
         ReleaseAttachment => "attachment.release" -> EmptyResult,
         Interrupt => "interrupt" -> EmptyResult,
@@ -180,6 +181,7 @@ methods! {
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
         CheckPermissions => "permissions.check" -> PermissionCheck,
+        CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -199,6 +201,7 @@ methods! {
         ReadModels => "session.models" -> ModelOffers,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
+        Present => "present" -> EmptyResult,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
     }
@@ -630,6 +633,21 @@ impl Sent {
     }
 }
 
+/// Go on with the newest turn, which failed, as a turn of its own and without a new message.
+/// It asks the model that is chosen now, with what the log has. Refused as `busy` while a turn
+/// runs, and as `not_available` when the newest turn did not fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RetryTurn {}
+
+impl RetryTurn {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// Send a message into the turn that is running, or as a turn of its own when none
 /// can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -948,6 +966,30 @@ impl CheckPermissions {
     #[must_use]
     pub fn new(line: impl Into<String>) -> Self {
         Self { line: line.into() }
+    }
+}
+
+/// Ask whether a glob would cover what a permission question that waits asks about, before
+/// it is answered with that glob. Nothing is remembered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckGlob {
+    pub permission_id: PermissionId,
+    /// Which of the `items` of the question, counted from 0.
+    #[serde(default)]
+    pub item: u32,
+    pub glob: String,
+}
+
+impl CheckGlob {
+    #[must_use]
+    pub fn new(permission_id: PermissionId, item: u32, glob: impl Into<String>) -> Self {
+        Self {
+            permission_id,
+            item,
+            glob: glob.into(),
+        }
     }
 }
 
@@ -1551,6 +1593,53 @@ impl StoredRequest {
             hint: Some(hint.into()),
         }
     }
+}
+
+/// Say how much it counts from here on that this client is connected. One that goes from a
+/// surface to something else leaves, as with [`Leave`], and stays connected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Present {
+    #[serde(rename = "as")]
+    pub client: ClientKind,
+    /// Whether its owner has the session in view, which only a surface can say. A surface
+    /// that never said has it in view.
+    pub in_view: bool,
+    /// What it means when the connection ends without a word. `session.on_disconnect` says
+    /// so when this does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_lost: Option<OnLost>,
+    /// As in [`Hello`], for a client that becomes a surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<SurfaceEnv>,
+}
+
+impl Present {
+    #[must_use]
+    pub fn new(client: ClientKind, in_view: bool) -> Self {
+        Self {
+            client,
+            in_view,
+            on_lost: None,
+            env: None,
+        }
+    }
+
+    with_fields!(
+        with_on_lost => on_lost: Option<OnLost>,
+        with_env => env: Option<SurfaceEnv>,
+    );
+}
+
+/// What the end of a connection means when nobody said that it would end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OnLost {
+    /// The same as [`Leave`].
+    Detach,
 }
 
 /// Leave on purpose. A connection that ends without it is a lost terminal.

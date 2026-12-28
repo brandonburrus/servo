@@ -31,7 +31,8 @@ pub(super) struct Services {
     host: Arc<Shared>,
     person: Arc<Person>,
     /// Turns the command asked for, which are sent only if it succeeds.
-    submitted: Mutex<Vec<String>>,
+    /// What is sent once the command is over, each with the line that is shown for it.
+    submitted: Mutex<Vec<(String, Option<String>)>>,
     /// What the command has for the person to go on typing, sent like those.
     fill: Mutex<Option<String>>,
     /// Whether the command said that it did what was asked of it.
@@ -75,9 +76,9 @@ impl Services {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        for text in submitted {
+        for (text, line) in submitted {
             self.link
-                .tell(&SubmitParams::new(self.link.session(), text));
+                .tell(&SubmitParams::new(self.link.session(), text).with_line(line));
         }
         if let Some(text) = lock(&self.fill).take() {
             self.link.tell(&FillPrompt::new(text));
@@ -207,7 +208,12 @@ impl FrontendServices for Services {
         self.submitted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(text);
+            .push((text, None));
+        Ok(())
+    }
+
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        lock(&self.submitted).push((text, Some(line)));
         Ok(())
     }
 

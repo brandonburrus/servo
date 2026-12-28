@@ -134,6 +134,9 @@ pub enum BackgroundWake {
     AllOf(BackgroundKind),
     /// Wait until any running job of one kind settles.
     AnyOf(BackgroundKind),
+    /// Wait for no job, only for the time that [`WakeRequest::within`] gives. A session has
+    /// one such wake at a time: a new one takes the place of the one before.
+    Timer,
 }
 
 /// One wake to arm.
@@ -150,6 +153,12 @@ pub struct WakeRequest {
 }
 
 impl WakeRequest {
+    /// A wake after `time`, whatever runs or does not.
+    #[must_use]
+    pub fn after(time: Duration) -> Self {
+        Self::new(BackgroundWake::Timer).with_within(Some(time))
+    }
+
     /// A wake on `on`, with no limit on how long it waits.
     #[must_use]
     pub fn new(on: BackgroundWake) -> Self {
@@ -177,6 +186,32 @@ pub enum WakeReason {
     TimeUp(Duration),
     /// The job named in `still_running` printed the text waited for.
     Output,
+    /// It waited for this long, and for nothing else.
+    Timer(Duration),
+}
+
+/// A wake that waits for time alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WakeTimer {
+    /// How long it waits in all.
+    pub time: Duration,
+    /// When it was armed, in milliseconds since the Unix epoch.
+    pub armed_at_ms: u64,
+}
+
+impl WakeTimer {
+    #[must_use]
+    pub fn new(time: Duration, armed_at_ms: u64) -> Self {
+        Self { time, armed_at_ms }
+    }
+
+    /// How long it still waits at `now_ms`, in milliseconds since the Unix epoch.
+    #[must_use]
+    pub fn left(&self, now_ms: u64) -> Duration {
+        let waited = Duration::from_millis(now_ms.saturating_sub(self.armed_at_ms));
+        self.time.saturating_sub(waited)
+    }
 }
 
 /// What a background job is.
@@ -377,6 +412,9 @@ impl BackgroundWakeEvent {
                     .first()
                     .map(|(id, ..)| id.clone())
                     .unwrap_or_default(),
+            },
+            WakeReason::Timer(time) => crate::WakeTrigger::Timer {
+                seconds: time.as_secs(),
             },
             WakeReason::Ended => crate::WakeTrigger::BackgroundJobs {
                 count: self.jobs.len() + self.agents.len() + self.also_ended.len(),
@@ -582,6 +620,16 @@ pub trait BackgroundProcesses: Send + Sync {
             ));
         }
         self.wake_entries(request.on.clone()).await
+    }
+
+    /// The wake that waits for time alone, when one is armed.
+    fn timer(&self) -> Option<WakeTimer> {
+        None
+    }
+
+    /// Take that wake back, so that it starts no turn. `false` when there was none.
+    fn stop_timer(&self) -> bool {
+        false
     }
 
     /// Install the one listener woke requests notify, or clear it.

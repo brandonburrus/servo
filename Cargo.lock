@@ -3700,9 +3700,11 @@ dependencies = [
  "servo-agent-plugin-context-files",
  "servo-agent-plugin-copilot",
  "servo-agent-plugin-github",
+ "servo-agent-plugin-goals",
  "servo-agent-plugin-hooks",
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
+ "servo-agent-plugin-memory",
  "servo-agent-plugin-reviewer",
  "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
@@ -3963,6 +3965,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-goals"
+version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "schemars",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "servo-agent-plugin-hooks"
 version = "0.22.0"
 dependencies = [
@@ -4023,6 +4039,18 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-memory"
 version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "jiff",
+ "nix 0.32.0",
+ "schemars",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-reflection"

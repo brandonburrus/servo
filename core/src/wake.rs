@@ -9,11 +9,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     BackgroundEntry, BackgroundEntryState, BackgroundKind, BackgroundWake, Command, CommandEffect,
-    CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeRequest, without_escapes,
+    CommandIo, CommandSpec, Invocation, Result, SessionOps, WakeRequest, Warning, readable_time,
+    without_escapes,
 };
 use tokio::io::AsyncWriteExt as _;
 
-use crate::background::{describe_status, line_has};
+use crate::background::{TOO_MANY_TIMERS, describe_status, line_has};
 
 const NAME: &str = "wake";
 /// The commands that start something to wait for. A session has `wake` when it has one.
@@ -21,14 +22,19 @@ const STARTS_JOBS: [&str; 2] = ["job", "agent"];
 const SUMMARY: &str = "Wait for jobs or agents without `sleep` or polling: it returns at once, you can \
      safely end your turn, and a new turn starts when they end.";
 const USAGE: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
-       wake <id> --on-output TEXT [--within TIME]";
+       wake <id> --on-output TEXT [--within TIME]
+       wake --in TIME";
+/// The shortest and the longest time that `--in` takes.
+const TIMES: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
 /// The longest line `wake` prints of a log that has the text already.
 const LONGEST_LINE: usize = 500;
 const HELP: &str = "usage: wake [all | any | <id>...] [--only agents|commands] [--within TIME]
        wake <id> --on-output TEXT [--within TIME]
+       wake --in TIME
 
-Have this session woken when background jobs or agents end. Prefer it over `sleep`
-whenever you have to wait.
+Have this session woken when background jobs or agents end, or after a time. Prefer it
+over `sleep` whenever you have to wait.
 
 wake does not block. Once it prints `wake armed`, you can safely end your turn: a new
 turn starts when the wake fires. A wake stays armed until it fires, also when other
@@ -48,6 +54,12 @@ Options:
                            has not fired by then; nothing is stopped
   --on-output TEXT         wake when a line of the job's log contains TEXT, or when the
                            job ends first; takes the id of one command
+  --in TIME                wake after TIME, from 1m to 24h, with nothing to wait for; to
+                           look again at something outside this computer
+
+Each look after `--in` costs a turn. When a command can do the waiting, such as one that
+polls until a deploy is done, start it with `job start --wake` instead. A session has one
+`--in` wake at a time: a new one takes the place of the one before.
 
 TEXT is matched exactly and is case-sensitive. A line that is already in the log
 counts: it is printed, and no wake is armed.
@@ -123,6 +135,16 @@ impl Command for Wake {
                 Ok(0)
             }
             Err(error) => {
+                if matches!(&error, servo_agent_sdk::Error::Invalid(why) if why == TOO_MANY_TIMERS)
+                {
+                    let warning = Warning::new(
+                        "50 timed wakes fired in a row with nothing from you, so Servo stopped \
+                         waking itself",
+                        "send a message to have it go on",
+                    );
+                    // A session that keeps no warnings still refuses.
+                    let _ = session.log_warning(NAME, &warning).await;
+                }
                 say(
                     io.stderr(),
                     &format!("wake: {}", redact(&error.to_string())),
@@ -238,6 +260,7 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
     let mut only = None;
     let mut within = None;
     let mut output: Option<String> = None;
+    let mut after = None;
     let mut words: Vec<&str> = Vec::new();
     let mut rest = argv.iter();
     while let Some(token) = rest.next() {
@@ -253,6 +276,20 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
             }
             if output.replace(text.to_owned()).is_some() {
                 return Err("--on-output was given twice".to_owned());
+            }
+            continue;
+        }
+        let timed = match token.strip_prefix("--in") {
+            Some("") => Some(rest.next().map(String::as_str).unwrap_or_default()),
+            Some(joined) => joined.strip_prefix('='),
+            None => None,
+        };
+        if let Some(value) = timed {
+            let Some(time) = time(value).filter(|time| TIMES.contains(time)) else {
+                return Err("--in takes a time from 1m to 24h, such as 10m".to_owned());
+            };
+            if after.replace(time).is_some() {
+                return Err("--in was given twice".to_owned());
             }
             continue;
         }
@@ -290,6 +327,12 @@ fn parse(argv: &[String]) -> std::result::Result<WakeRequest, String> {
         if only.replace(kind).is_some() {
             return Err("--only was given twice".to_owned());
         }
+    }
+    if let Some(time) = after {
+        if !words.is_empty() || only.is_some() || within.is_some() || output.is_some() {
+            return Err("--in waits for time alone, so it takes nothing beside it".to_owned());
+        }
+        return Ok(WakeRequest::after(time));
     }
     const ONE: &str = "--on-output takes the id of one command";
     let every = match words.as_slice() {
@@ -344,6 +387,21 @@ async fn arm(session: &dyn SessionOps, request: WakeRequest) -> Result<String> {
             "agent {id} reports to agent {starter}, which started it; wake on an agent of this \
              session"
         )));
+    }
+    if let (BackgroundWake::Timer, Some(time)) = (selector, request.within) {
+        let before = background.timer();
+        background.arm(&request).await?;
+        let instead = match before {
+            Some(before) => format!(
+                ", in place of the one for {}",
+                readable_time(before.time.as_secs())
+            ),
+            None => String::new(),
+        };
+        return Ok(format!(
+            "wake armed in {}{instead}",
+            readable_time(time.as_secs())
+        ));
     }
     let entries = background.arm(&request).await?;
     let mut said = report(&entries, !named.is_empty())?;

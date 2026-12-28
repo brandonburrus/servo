@@ -603,8 +603,8 @@ impl Top {
         }
     }
 
-    /// Ask for a wake as a command of the session does, and say what was selected.
-    async fn wake(&self, on: BackgroundWake) -> Vec<(String, bool)> {
+    /// Jobs beside the agents of the session.
+    pub(crate) fn background(&self) -> Arc<Background> {
         let background = Background::new(
             Arc::new(LocalExecutor::new()),
             Vec::new(),
@@ -612,6 +612,12 @@ impl Top {
             &self.world.cwd(),
         );
         background.set_agents(self.agents.clone());
+        background
+    }
+
+    /// Ask for a wake as a command of the session does, and say what was selected.
+    async fn wake(&self, on: BackgroundWake) -> Vec<(String, bool)> {
+        let background = self.background();
         background.set_wake_listener(Some(Arc::new(|event| {
             panic!("an answer needs no wake beside it: {event:?}")
         })));

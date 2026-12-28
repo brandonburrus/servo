@@ -29,6 +29,7 @@ mod logging;
 mod manager;
 mod mcp;
 mod memory;
+mod memory_cmd;
 mod out;
 mod packages;
 mod permissions_cmd;
@@ -377,6 +378,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         },
         Command::Workflow(args) => match workflow_cmd::run(&args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Memory(memory_args) => match memory_cmd::run(memory_args, verb, &overrides) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
         Command::Usage(usage_args) => match usage::run(usage_args, verb, &overrides) {

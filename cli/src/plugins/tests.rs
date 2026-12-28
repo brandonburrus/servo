@@ -859,6 +859,12 @@ fn the_build_links_the_auto_merge_plugin() {
     assert!(own.is_some() && reader < own, "{ids:?}");
 }
 
+/// The `goals` plugin is linked in every build.
+#[test]
+fn the_build_links_the_goals_plugin() {
+    assert!(ids().contains(&servo_agent_plugin_goals::ID), "{:?}", ids());
+}
+
 /// The `github` plugin is linked in every build, so its settings are checked and `#123` is known
 /// wherever it is not turned off.
 #[test]

@@ -7,17 +7,9 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use servo_agent_sdk::packages::{Package, Packages};
-use servo_agent_sdk::{Error, PluginConfig, Result, joined};
+use servo_agent_sdk::{Error, PluginConfig, Result, SKILL_PARENTS, joined};
 
-/// The tool directories searched, in precedence order. Each holds `skills/`.
-///
-/// They are the places other agents keep skills, so a library written for one of
-/// them loads here with no configuration. The first is Servo's own.
-const PREFIXES: [&str; 9] = [
-    ".servo", ".agents", ".claude", ".pi", ".codex", ".gemini", ".github", ".copilot", ".cursor",
-];
-
-/// The directory under each prefix that holds the skills.
+/// The directory under each of [`SKILL_PARENTS`] that holds the skills.
 const SKILLS_DIR: &str = "skills";
 
 /// What `skills` may say in config. A list that is present replaces the default,
@@ -77,7 +69,7 @@ impl Dirs {
                 .iter()
                 .map(|entry| project_entry(entry))
                 .collect::<Result<Vec<_>>>()?,
-            None => PREFIXES
+            None => SKILL_PARENTS
                 .iter()
                 .map(|prefix| Path::new(prefix).join(SKILLS_DIR))
                 .collect(),
@@ -122,7 +114,7 @@ fn default_global(servo_home: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf
     }
     if let Some(home) = home {
         dirs.extend(
-            PREFIXES
+            SKILL_PARENTS
                 .iter()
                 .skip(1)
                 .map(|prefix| home.join(prefix).join(SKILLS_DIR)),

@@ -212,6 +212,15 @@ impl OpenPage for Up {
 
     async fn ask(&self, question: PageQuestion) -> Option<PageAnswer> {
         seen::asked();
+        if let Some(field) = question.field.as_ref().filter(|field| field.lines) {
+            return match self.board.edited(field.text.clone()).await {
+                Ok(text) => Some(PageAnswer::Typed(text)),
+                Err(why) => {
+                    self.say(&why);
+                    None
+                }
+            };
+        }
         let (answer, answered) = oneshot::channel();
         self.board
             .app()

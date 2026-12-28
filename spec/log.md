@@ -5,8 +5,27 @@
 - [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
   `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
   message of the owner. A project's workflows are trusted by name.
-- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S963`, `S964`, `S966`, `S973`): the check, agent and command steps, groups and loops, `/workflows`
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S973` to `S975`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- [Goals](tech/goals.md) (`F175`) are built: `/goal` keeps a session working until what the owner asked for is true, which their check and a second model
+  decide ([ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)). Loops (`F176`) are parked by owner decision, since `wake --in`, automations, and goals cover what they were for.
+- The model can wait for [a time and nothing else](tech/wakes.md) with `wake --in 10m` (`F206`), for what no command can watch, such as a
+  deployment. The terminal shows the time that is left.
+- For an app, [a failure says its cause, `turn.retry` goes on with a turn that failed, and `permission.covers` checks an edited glob](tech/rpc.md#what-the-session-connection-gains)
+  (`S965`). The owner can answer a choice question of `ask-user` in their own words. `no_model` is a new `error_kind`.
+- [`sessions.card` and `sessions.pin`](tech/rpc.md#about-sessions) are built. A card has no changes of a session that does not run, since only its host
+  can compare files.
+- An app says with [`sessions.present`](tech/rpc.md#about-sessions) whether its owner is at a session and has it in view, and with `on_lost` that losing
+  the app is only a detach. The terminal reports its focus the same way, and a row of the listing has `attended`.
+- An app can [search, name, keep, archive, delete, export, and fork](tech/rpc.md#about-sessions) stored sessions over `servo rpc`, and bring a fork's changes
+  over. Deleting takes back what `sessions.deletion` showed, in place of a token, `archived` and `kept` are values and not calls of their own, and a
+  fork's changes are read with `sessions.fork_changes` before `sessions.take`.
+- An app can [read the records of a session](tech/rpc.md#about-a-sessions-records) over `servo rpc`, as `/inspect` shows them, without starting it.
+- An app on the same machine can [record speech](tech/rpc.md#voice) over `servo rpc` and hears how loud it is. New beside what was specified: the states
+  `installing` and `unsupported`, `voice.warning`, and `voice.cancel` for a download.
+- A start of the terminal in a large trusted project checks [the files it knows first](tech/config.md) and walks the rest once the session is ready
+  ([ADR-0134](adr/0134-a-start-checks-the-files-it-knows-first.md)). A new file where the start opens nothing is asked about one start later, which the owner accepted
+  after a security review of the design.
 - [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
   `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
   through the `github` plugin. What an app needs (`S915`) is still open.
@@ -18,10 +37,17 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [`/plugin`](tech/surfaces.md#agent-plugins-on-the-page) installs, updates, and removes Agent Plugins in a session (`S846`), which completes `F183`. The
+  owner approved the mock. The setting stays under `experimental` until the release that has it.
 - [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
   the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
   agent is given. Only `/plugin` (`S846`) is left.
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
+- [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) is built: the model keeps notes with `memory`, a new session
+  starts with a line for each, and the owner has `/memory` and `servo memory`. By owner decision it works in a plain folder, the transcript also says when a
+  memory is loaded, and nothing is said of the list at a session's start. `memory.approve` is experimental until the release and takes `none` or `model`;
+  `MemoryStore` in the SDK moved to reflection (`S927`), its first user.
+
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
@@ -56,6 +82,7 @@
   sample of each. Swift reads a page of 200 blocks in 5 ms, which settles that the protocol stays JSON.
 - A start of the terminal walks the project [once](tech/config.md) again, also for what it asks of the config before and just after the first
   session opens. The [shadow repository](tech/plugin-system.md) of checkpoints is configured in one write, so the first message waits less.
+  agent is given.
 - [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
   `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.

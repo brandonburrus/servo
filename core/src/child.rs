@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
@@ -19,7 +19,7 @@ use servo_agent_sdk::{
     EndReason, Error, EventStream, HostedJob, HostedWork, JobPost, LineOutcome, ModelInfo, OwnTurn,
     PluginLine, QuestionReply, QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError,
     SessionOps, SessionRef, Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest,
-    TurnOutcome, Warning,
+    TurnOutcome, Warning, WorkOrigin,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -86,6 +86,8 @@ pub struct Place {
     pub agent: Option<AskingAgent>,
     /// What it works for, when that is not the session it was started from.
     pub assignment: Option<Assignment>,
+    /// Whether the running turn read text that came from somewhere else than the owner.
+    pub outside: Arc<AtomicBool>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
 }
@@ -977,6 +979,21 @@ impl Hosting {
         &self.id
     }
 
+    /// Whose work the running turn is.
+    pub(crate) fn work_origin(&self) -> WorkOrigin {
+        if self.depth > 0 {
+            WorkOrigin::Agent
+        } else if self.permissions.is_nested() {
+            WorkOrigin::Nested
+        } else if self.identity.automation().is_some() {
+            WorkOrigin::Automation
+        } else if self.place.outside.load(Ordering::SeqCst) {
+            WorkOrigin::Outside
+        } else {
+            WorkOrigin::Owner
+        }
+    }
+
     /// How deep it is: the session its frontend opened is 0.
     #[must_use]
     pub fn depth(&self) -> u8 {
@@ -1408,6 +1425,10 @@ impl SessionOps for CurrentSession {
         self.lineage.hosting.place.read_only
     }
 
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        Some(self.lineage.hosting.work_origin())
+    }
+
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         let permissions = &self.lineage.hosting.permissions;
         permissions.policy().allows_by_name(argv)
@@ -1512,6 +1533,10 @@ impl SessionOps for CurrentSession {
 
     fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
         self.lineage.hosting.place.own.tell_owner(news);
+    }
+
+    fn goes_on(&self) -> bool {
+        self.lineage.hosting.place.own.goes_on()
     }
 
     fn stay_open(&self) -> Option<StayOpen> {
@@ -1748,6 +1773,10 @@ impl SessionOps for ChildSession {
 
     fn read_only(&self) -> bool {
         self.lineage.hosting.place.read_only
+    }
+
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        Some(self.lineage.hosting.work_origin())
     }
 
     fn allowed_by_name(&self, argv: &[String]) -> bool {
@@ -2019,6 +2048,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         max_depth: above.max_depth,
         agent: None,
         assignment: None,
+        outside: Arc::default(),
         own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;

@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # ADR-0123: Memory belongs to the owner, and the model keeps it
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 

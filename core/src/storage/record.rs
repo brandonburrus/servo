@@ -25,6 +25,9 @@ pub(crate) struct Record {
     /// When the person archived it. It is out of sight while its log has nothing later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) archived: Option<String>,
+    /// Whether the person pinned it, which only says where a list shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pinned: bool,
     /// What was removed, by kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) trimmed: BTreeMap<String, Trimmed>,

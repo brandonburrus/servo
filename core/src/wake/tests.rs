@@ -256,6 +256,18 @@ async fn lines_that_do_not_fit_are_refused_with_the_usage() {
         ("--only", "--only takes agents or commands"),
         ("--only agents --only commands", "--only was given twice"),
         ("--timeout 1", "unknown option --timeout"),
+        ("--in 59s", "--in takes a time from 1m to 24h, such as 10m"),
+        ("--in=25h", "--in takes a time from 1m to 24h, such as 10m"),
+        ("--in", "--in takes a time from 1m to 24h, such as 10m"),
+        ("--in 5m --in 6m", "--in was given twice"),
+        (
+            "1 --in 5m",
+            "--in waits for time alone, so it takes nothing beside it",
+        ),
+        (
+            "--in 5m --within 6m",
+            "--in waits for time alone, so it takes nothing beside it",
+        ),
     ] {
         let (code, out, err) = running.wake(line).await;
         assert_eq!((code, out.as_str()), (2, ""), "{line}");
@@ -644,4 +656,96 @@ async fn a_job_that_has_ended_still_has_its_log_read_first() {
         running.wake("1 --on-output nothing").await.1,
         "1 already ended (exited 0); no wake armed\n"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wake_on_time_alone_needs_nothing_that_runs() {
+    let mut running = Running::start(&[]).await;
+    assert_eq!(
+        running.wake("--in 10m").await,
+        (0, "wake armed in 10m\n".to_owned(), String::new())
+    );
+    assert!(running.background.has_pending_wake());
+    let timer = running.background.timer().unwrap();
+    assert_eq!(timer.time, Duration::from_secs(600));
+    tokio::time::sleep(Duration::from_secs(601)).await;
+    let event = running.events.try_recv().unwrap();
+    assert_eq!(
+        event.trigger(),
+        servo_agent_sdk::WakeTrigger::Timer { seconds: 600 }
+    );
+    assert_eq!(
+        crate::wake_prompt(&event),
+        "10m is up, which you asked to wait.\nThis wake is used up: run wake again to keep \
+         waiting, or continue with what you waited for."
+    );
+    assert!(!running.background.has_pending_wake());
+    assert!(running.background.timer().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_one_takes_the_place_of_the_first() {
+    let mut running = Running::start(&[]).await;
+    running.wake("--in 5m").await;
+    assert_eq!(
+        running.wake("--in 1h").await.1,
+        "wake armed in 1h, in place of the one for 5m\n"
+    );
+    tokio::time::sleep(Duration::from_secs(1_000)).await;
+    assert!(running.events.try_recv().is_err());
+    tokio::time::sleep(Duration::from_secs(3_000)).await;
+    assert!(running.events.try_recv().is_ok());
+    assert!(running.events.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_is_stopped_or_ends_with_its_session_starts_no_turn() {
+    let mut running = Running::start(&[]).await;
+    running.wake("--in 5m").await;
+    assert!(running.background.stop_timer());
+    assert!(!running.background.stop_timer());
+    running.wake("--in 5m").await;
+    running.background.stop_all().await.unwrap();
+    assert!(!running.background.has_pending_wake());
+    running.wake("--in 5m").await;
+    running.background.call_off_wakes();
+    tokio::time::sleep(Duration::from_secs(1_000)).await;
+    assert!(running.events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_excluded_job_that_ended_is_told_with_it() {
+    let mut running = Running::start(&[]).await;
+    running
+        .add("1", "exit 1", |job| job.with_excluded(true))
+        .await;
+    running.ended("1").await;
+    // Only now, since the job takes real time.
+    tokio::time::pause();
+    running.wake("--in 1m").await;
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    let message = crate::wake_prompt(&running.events.try_recv().unwrap());
+    assert!(
+        message.starts_with(
+            "1m is up, which you asked to wait.\nExcluded jobs that ended:\n- 1: exited 1"
+        ),
+        "{message}"
+    );
+}
+
+/// Each look is a turn, and nothing else would end them.
+#[tokio::test(start_paused = true)]
+async fn no_more_are_armed_after_fifty_until_the_owner_says_something() {
+    let mut running = Running::start(&[]).await;
+    for _ in 0..50 {
+        assert_eq!(running.wake("--in 1m").await.0, 0);
+        tokio::time::sleep(Duration::from_secs(61)).await;
+        assert!(running.events.try_recv().is_ok());
+    }
+    let (code, out, err) = running.wake("--in 1m").await;
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("until they send a message"), "{err}");
+    assert!(!running.background.has_pending_wake());
+    running.background.heard_owner();
+    assert_eq!(running.wake("--in 1m").await.0, 0);
 }

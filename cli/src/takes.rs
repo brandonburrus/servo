@@ -27,6 +27,8 @@ pub(crate) enum Value {
     Agent,
     Skill,
     Workflow,
+    /// A memory of the project here, or for every project.
+    Memory,
     McpServer,
     /// A plugin that can be turned off.
     Plugin,

@@ -25,6 +25,7 @@ const MAX_LINK_BYTES: u64 = 4096;
 const PROTOCOL: &str = "https";
 
 /// A bare copy of the part of a repository that was asked for.
+#[derive(Clone, Debug)]
 pub(super) struct Fetched {
     dir: PathBuf,
     protocol: &'static str,
@@ -555,8 +556,15 @@ fn run(command: Command) -> Result<String, String> {
     String::from_utf8(run_bytes(command)?).map_err(|_| "git answered with no text".to_owned())
 }
 
+/// `git` on the repository that is `dir` itself, with no way to the network.
+pub(super) fn alone(dir: &Path) -> Command {
+    let mut command = git(dir, "none");
+    command.arg("--git-dir").arg(dir);
+    command
+}
+
 /// The output of `command`, or the last thing it said when it failed.
-fn run_bytes(mut command: Command) -> Result<Vec<u8>, String> {
+pub(super) fn run_bytes(mut command: Command) -> Result<Vec<u8>, String> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

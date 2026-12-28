@@ -14,6 +14,7 @@ use servo_agent_sdk::{
 use tokio::sync::mpsc;
 
 use super::{Call, Idle};
+use crate::background::Background;
 use crate::events::Emitter;
 use crate::outside::{check_outside_name, fenced};
 use crate::plugins::RedactionBoundary;
@@ -35,6 +36,8 @@ struct Wired {
     idle: Arc<Idle>,
     ids: Ids,
     owner: Weak<Approvals>,
+    /// The jobs and agents of the session.
+    background: Weak<Background>,
 }
 
 impl fmt::Debug for OwnWork {
@@ -53,12 +56,14 @@ impl OwnWork {
         idle: Arc<Idle>,
         ids: Ids,
         owner: Weak<Approvals>,
+        background: Weak<Background>,
     ) {
         let _ = self.wired.set(Wired {
             calls,
             idle,
             ids,
             owner,
+            background,
         });
     }
 
@@ -70,6 +75,18 @@ impl OwnWork {
     /// Whether a plugin waits for the owner's answer.
     pub(crate) fn is_asking(&self) -> bool {
         self.asking.load(Ordering::Acquire) > 0
+    }
+
+    /// See [`SessionOps::goes_on`](servo_agent_sdk::SessionOps::goes_on).
+    pub(crate) fn goes_on(&self) -> bool {
+        let more = |wired: &Wired| {
+            let background = wired.background.upgrade();
+            // The turns are counted last: whatever starts one counts it before it stops
+            // being waited for.
+            background.is_some_and(|background| background.has_more_to_say())
+                || wired.idle.at_work().turns > 1
+        };
+        self.is_held() || self.is_asking() || self.wired.get().is_some_and(more)
     }
 
     pub(crate) fn stay_open(&self) -> Option<StayOpen> {

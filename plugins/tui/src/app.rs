@@ -15,7 +15,7 @@ use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
-    Event, EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
+    Event, EventPayload, GoalNote, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
     PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
     StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
     Warning,
@@ -24,6 +24,7 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
     SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
+use servo_agent_sdk::{MemoryCounts, MemoryTouch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -87,8 +88,8 @@ pub(crate) const WHEEL: usize = 2;
 ///
 /// The mark names the kind and the tone says how much it matters, so neither has
 /// to be inferred from the words: `~` is the machine talking about itself, `?` is
-/// the surface waiting on the person, `▰` is a compaction outcome, and `↵` is a
-/// harness wake.
+/// the surface waiting on the person, `▰` is a compaction outcome, `↵` is a
+/// harness wake, and `◎` is the session's goal.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum NoteKind {
     /// The harness talking: what a command did or why it did nothing, a session
@@ -100,6 +101,8 @@ pub(crate) enum NoteKind {
     Compaction,
     /// The harness activated itself, such as when a background job settled.
     Wake,
+    /// What became of the session's goal.
+    Goal(GoalNote),
 }
 
 /// The kind of file a turn carried, which is the word the transcript draws for it.
@@ -472,6 +475,8 @@ pub(crate) struct Tool {
     pub(crate) agents_started: usize,
     /// How many agents this call started, waited for, and had an answer from.
     pub(crate) agents_completed: usize,
+    /// What this call did to memories.
+    pub(crate) memories: Vec<MemoryTouch>,
 }
 
 /// How a command ended.
@@ -521,6 +526,7 @@ impl Tool {
             mcp_calls: 0,
             agents_started: 0,
             agents_completed: 0,
+            memories: Vec::new(),
         }
     }
 
@@ -556,6 +562,16 @@ impl Tool {
             return None;
         };
         servo_agent_sdk::is_skill_name(name).then_some(name)
+    }
+}
+
+impl Tool {
+    /// What this call did to memories, when that is all it did.
+    pub(crate) fn memory_sentence(&self) -> Option<String> {
+        match self.state {
+            ToolState::Ok => servo_agent_sdk::memory_sentence(&self.command, &self.memories),
+            _ => None,
+        }
     }
 }
 
@@ -796,6 +812,8 @@ pub(crate) struct Summary {
     pub(crate) agents_started: usize,
     /// How many agents finished and gave their answer.
     pub(crate) agents_completed: usize,
+    /// What became of memories.
+    pub(crate) memories: MemoryCounts,
 }
 
 impl Summary {
@@ -809,6 +827,7 @@ impl Summary {
             || self.mcp_calls > 0
             || self.agents_started > 0
             || self.agents_completed > 0
+            || !self.memories.is_empty()
     }
 }
 
@@ -841,13 +860,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
     for block in blocks {
+        if let Block::Tool(tool) = block {
+            // Whatever became of the rest of the call.
+            tool.memories
+                .iter()
+                .for_each(|touch| summary.memories.add(touch));
+        }
         match block {
             Block::Reply {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if matches!(tool.state, ToolState::Ok | ToolState::Job) => {
-                let mut ordinary = true;
+                let mut ordinary =
+                    tool.memories.is_empty() || !servo_agent_sdk::is_memory_alone(&tool.command);
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
                     ordinary = false;
@@ -3077,7 +3103,11 @@ impl App {
     /// goes there.
     pub(crate) fn sent_by_command(&mut self, line: &str, input: &servo_agent_sdk::Input) -> Ticket {
         self.put_startup_warnings_away();
-        self.show_command();
+        match conversation::is_command_with(line, &input.text) {
+            // The message is shown as this line once it is read.
+            true => self.own.held = None,
+            false => drop(self.show_command()),
+        }
         self.enqueue(self.typed(line), input)
     }
 
@@ -3560,10 +3590,10 @@ impl App {
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.ended(Work::Turn, Ending::of_turn(outcome.reason));
         self.last = Some(outcome.reason);
-        self.turn = None;
+        let open = self.turn.take().is_some();
         self.turn_start = self.blocks.end();
         self.status = Status::Idle;
-        self.abandoned();
+        self.abandoned(open);
     }
 
     /// The turn is over, and the session could not say how it went.
@@ -3574,10 +3604,10 @@ impl App {
     pub(crate) fn unreported(&mut self) {
         self.ended(Work::Turn, Ending::Unsaid);
         self.last = Some(TurnReason::Error);
-        self.turn = None;
+        let open = self.turn.take().is_some();
         self.turn_start = self.blocks.end();
         self.status = Status::Idle;
-        self.abandoned();
+        self.abandoned(open);
     }
 
     /// Settle what a turn that ended without saying so left in flight.
@@ -3589,7 +3619,10 @@ impl App {
     /// so the surface would have no word to say over a transcript that does.
     /// Nothing here claims a command succeeded: a block whose end was never
     /// reported shows as stopped, which is the one thing that is known.
-    fn abandoned(&mut self) {
+    ///
+    /// `open` says that the turn's end never arrived. A turn that did end took its questions
+    /// with it, so one that is up now was asked after it, by a plugin, and still waits.
+    fn abandoned(&mut self, open: bool) {
         if let Some(at) = self.reply.take() {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -3613,7 +3646,9 @@ impl App {
             self.stand_permission();
         }
         self.drop_call_permissions();
-        self.clear_questions();
+        if open {
+            self.clear_questions();
+        }
         // A turn nothing is going to start is not owed any more, and keeping it
         // would leave the dock above the field promising turns the session has
         // given up on.

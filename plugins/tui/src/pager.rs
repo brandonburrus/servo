@@ -471,7 +471,9 @@ impl Pager {
         let Some(browser) = self.browser() else {
             return;
         };
-        let actions = browser.actions().into_iter().map(|action| {
+        let actions = browser.actions().into_iter();
+        let actions = actions.filter(|action| !browser.is_unread(action));
+        let actions = actions.map(|action| {
             let key = action.key.map(key_name).unwrap_or_default();
             (action.label.clone(), key, browser.act_on(action))
         });

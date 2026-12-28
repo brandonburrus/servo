@@ -75,6 +75,8 @@ async fn a_hosted_job_has_a_number_and_keeps_the_session_from_being_idle() {
     assert_eq!((agent.info().await.id, post.id()), ("1".into(), "2".into()));
     let table = top.agents();
     assert_eq!(table.live(), 1);
+    let background = top.background();
+    assert!(background.has_more_to_say(), "its news will start a turn");
 
     post.stands(WorkflowState::Blocked, Some("waits for you".to_owned()));
     assert_eq!(table.live(), 0, "nothing goes on until somebody acts");
@@ -88,6 +90,7 @@ async fn a_hosted_job_has_a_number_and_keeps_the_session_from_being_idle() {
     post.stands(WorkflowState::Stopped, None);
     let entry = table.entries().pop().expect("still listed");
     assert!(!entry.is_running() && entry.ended_at_ms.is_some());
+    assert!(!background.has_more_to_say());
 }
 
 #[tokio::test]

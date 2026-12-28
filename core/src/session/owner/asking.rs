@@ -33,9 +33,7 @@ pub(crate) async fn ask(
     let (mut receiver, mut attempt) = match owner.begin_question_with_choices(
         question_id.clone(),
         call_id.clone(),
-        request.choices.clone(),
-        request.multiple,
-        request.allow_blank,
+        &request,
         emitter.clone(),
         None,
     ) {
@@ -55,6 +53,7 @@ pub(crate) async fn ask(
         choices: request.choices,
         multiple: request.multiple,
         allow_blank: request.allow_blank,
+        own_words: request.own_words,
         look: request.look,
         page: request.page,
     });
