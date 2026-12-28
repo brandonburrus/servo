@@ -2,16 +2,15 @@
 //!
 //! A project's identity is its canonical local root plus the content of the
 //! project-owned files that can change host behavior (`.servo.json`, the files of the
-//! project's skills, and agent definitions). Changing any of them invalidates trust
-//! and asks again. The only trust state is `$SERVO_HOME/trust.json`; config can
+//! project's skills, and agent definitions). Changing config or an agent definition
+//! invalidates trust and asks again, and so does a skill with a name that was not trusted
+//! there. A trusted skill stays trusted by its name when its files change ([ADR-0131]).
+//! The only trust state is `$SERVO_HOME/trust.json`; config can
 //! never grant trust. A linked worktree also takes its main checkout's grant while
 //! every such file it has is that checkout's ([ADR-0072]).
 //!
-//! A person can choose, in their own config, that a changed skill does not ask again
-//! ([ADR-0131]). A grant then leaves the files of skills out of its digest.
-//!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
-//! [ADR-0131]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0131-trust-can-outlast-a-skill-change.md
+//! [ADR-0131]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0131-skills-are-trusted-by-name.md
 
 use crate::config::path_name;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
@@ -49,6 +48,14 @@ pub const TRUST_VERSION: u64 = 2;
 
 /// The file that makes a directory a skill.
 const SKILL_FILE: &str = "SKILL.md";
+
+/// What the store calls a skill that is trusted by its name, where it keeps the plugin of an
+/// approved entry.
+const SKILLS: &str = "skills";
+
+/// The kinds of trust files that are trusted by name. Another kind joins them here and in
+/// [`ProjectContent::named`].
+const TRUSTED_BY_NAME: &[&str] = &[SKILLS];
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
@@ -218,6 +225,9 @@ impl ProjectApproval {
     }
 }
 
+/// The kind of something that is trusted by name, from [`TRUSTED_BY_NAME`], and its name.
+type Name = (&'static str, String);
+
 /// A project root and the digest of its trust-relevant content.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ProjectContent {
@@ -254,14 +264,52 @@ impl ProjectContent {
         &self.digest
     }
 
-    /// The digest of these files without those that only skills use, which a grant holds
-    /// when it is to outlast a change to a skill. It is never equal to [`Self::digest`],
-    /// also for a project without skills, so a grant always says which of them it is.
-    fn digest_without_skills(&self) -> Sha256Hex {
+    /// What of these files is trusted by name: the kind and name each is part of, in the order
+    /// of the files, or `None` for one that is trusted by its bytes.
+    ///
+    /// A skill is called what its folder is, or it does not load. One in the project's root,
+    /// or whose folder has a name that the store cannot hold, is trusted by its bytes.
+    fn named(&self) -> Vec<Option<Name>> {
+        let skills: BTreeSet<&Path> = self
+            .files
+            .iter()
+            .map(|(file, _)| Path::new(file))
+            .filter(|file| file.file_name() == Some(OsStr::new(SKILL_FILE)))
+            .filter_map(Path::parent)
+            .collect();
+        let name = |file: &str| {
+            if is_config_or_agent(Path::new(file)) {
+                return None;
+            }
+            let mut folders = Path::new(file).ancestors().skip(1);
+            let name = folders
+                .find(|folder| skills.contains(folder))?
+                .file_name()?;
+            let name = name.to_str().filter(|name| validate_entry(name).is_ok())?;
+            Some((SKILLS, name.to_owned()))
+        };
+        self.files.iter().map(|(file, _)| name(file)).collect()
+    }
+
+    /// The names in [`Self::named`], each with the hash of the first file it has.
+    fn names(&self) -> BTreeMap<Name, String> {
+        let mut names = BTreeMap::new();
+        for (name, (_, fingerprint)) in self.named().into_iter().zip(&self.files) {
+            if let Some(name) = name {
+                names.entry(name).or_insert_with(|| hex(fingerprint));
+            }
+        }
+        names
+    }
+
+    /// The digest of the files that are trusted by their bytes, which is what a grant holds
+    /// beside the names. It is never equal to [`Self::digest`], which grants from before
+    /// ADR-0131 hold.
+    fn digest_beside_names(&self) -> Sha256Hex {
         let mut hasher = Sha256::new();
-        hasher.update(b"servo-project-content-without-skills-v1\0");
-        for (relative, fingerprint) in &self.files {
-            if !is_of_skills_alone(relative) {
+        hasher.update(b"servo-project-content-beside-names-v1\0");
+        for (name, (relative, fingerprint)) in self.named().iter().zip(&self.files) {
+            if name.is_none() {
                 let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
                 hasher.update(length.to_be_bytes());
                 hasher.update(relative.as_bytes());
@@ -269,6 +317,16 @@ impl ProjectContent {
             }
         }
         Sha256Hex::new(hex(&hasher.finalize()))
+    }
+
+    /// Whether trusting `trusted` trusts this content in its place: every name is one of its
+    /// names, and all else is the same.
+    #[must_use]
+    pub fn is_covered_by(&self, trusted: &Self) -> bool {
+        let known = trusted.names();
+        self.digest == trusted.digest
+            || (self.digest_beside_names() == trusted.digest_beside_names()
+                && self.names().keys().all(|name| known.contains_key(name)))
     }
 
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
@@ -727,29 +785,35 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
 }
 
 /// Why the trust files of `worktree` are not all content of `checkout`, or `None`
-/// when each is there with the same bytes. Only what the checkout's own digest
+/// when each is there with the same bytes, or is part of what is trusted by a name that
+/// `checkout` has or that `is_known` there. Only what the checkout's own digest
 /// covers counts, because only that was reviewed, and the bytes compared are the
 /// ones each digest was made of, so a file edited meanwhile changes nothing here.
-///
-/// With `keeps_on_skill_change` the files of skills do not count.
 fn difference(
     worktree: &ProjectContent,
     checkout: &ProjectContent,
-    keeps_on_skill_change: impl Fn() -> bool,
+    is_known: impl Fn(&Name) -> bool,
 ) -> Option<String> {
-    worktree.files.iter().find_map(|(relative, bytes)| {
-        let differs = match checkout
-            .files
-            .binary_search_by(|(path, _)| path.cmp(relative))
-        {
-            Err(_) => Some(format!("{} is not there", path_name(relative))),
-            Ok(at) if checkout.files[at].1 != *bytes => {
-                Some(format!("{} differs there", path_name(relative)))
+    let names = checkout.names();
+    let files = worktree.files.iter().zip(worktree.named());
+    files
+        .filter(|(_, name)| {
+            !name
+                .as_ref()
+                .is_some_and(|name| names.contains_key(name) || is_known(name))
+        })
+        .find_map(|((relative, bytes), _)| {
+            match checkout
+                .files
+                .binary_search_by(|(path, _)| path.cmp(relative))
+            {
+                Err(_) => Some(format!("{} is not there", path_name(relative))),
+                Ok(at) if checkout.files[at].1 != *bytes => {
+                    Some(format!("{} differs there", path_name(relative)))
+                }
+                Ok(_) => None,
             }
-            Ok(_) => None,
-        };
-        differs.filter(|_| !(is_of_skills_alone(relative) && keeps_on_skill_change()))
-    })
+        })
 }
 
 /// Where a project stands with the trust store.
@@ -777,8 +841,8 @@ impl Standing {
 /// A project's content that is trusted for one run and the agents it starts, with
 /// nothing of it in the store.
 ///
-/// It is the content as it was when the run started, so a project that changes while the
-/// run goes on is not trusted by it any more.
+/// It is the content as it was when the run started, so a project whose config or agents
+/// change, or that gets a new skill, while the run goes on is not trusted by it any more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ProjectContent", into = "ProjectContent")]
 pub struct RunTrust(Arc<ProjectContent>);
@@ -808,16 +872,16 @@ impl RunTrust {
         self.0.root()
     }
 
-    /// Whether `content` is trusted by this: the same content in the same place, or a
-    /// worktree of that repository whose trust files are all among it.
+    /// Whether `content` is trusted by this: content [it covers](ProjectContent::is_covered_by)
+    /// in the same place, or a worktree of that repository whose trust files are all among it.
     #[must_use]
     pub fn covers(&self, content: &ProjectContent) -> bool {
         if content.root == self.0.root {
-            return content.digest == self.0.digest;
+            return content.is_covered_by(&self.0);
         }
         let main = |root: &ProjectRoot| main_checkout(&root.0).unwrap_or_else(|| root.0.clone());
         main(&content.root) == main(&self.0.root)
-            && difference(content, &self.0, || false).is_none()
+            && difference(content, &self.0, |_| false).is_none()
     }
 }
 
@@ -1060,23 +1124,21 @@ fn add_trust_files(
     add_file(root, &relative.join(SKILL_FILE), files)
 }
 
-/// Whether the trust file at `relative` is there for a skill and is neither config nor an
-/// agent definition, which a folder of a skill can hold too.
+/// Whether the trust file at `relative` is config or an agent definition, which a skill's
+/// folder can hold too.
 ///
 /// The walk writes the names of both as their loaders open them, however they are spelled on
 /// disk, so an exact match finds them.
-fn is_of_skills_alone(relative: &str) -> bool {
-    let path = Path::new(relative);
-    let is_config = path.file_name() == Some(OsStr::new(PROJECT_FILE));
-    let is_definition = path
+fn is_config_or_agent(relative: &Path) -> bool {
+    let is_markdown = relative
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        && path.parent().is_some_and(|folder| {
-            servo_agent_sdk::AGENT_DEFINITION_PARENTS
-                .iter()
-                .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
-        });
-    !is_config && !is_definition
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+    let is_in_agents = relative.parent().is_some_and(|folder| {
+        servo_agent_sdk::AGENT_DEFINITION_PARENTS
+            .iter()
+            .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
+    });
+    relative.file_name() == Some(OsStr::new(PROJECT_FILE)) || (is_markdown && is_in_agents)
 }
 
 /// Record the file listed as `name` in a directory of a skill at `relative`.
@@ -1173,8 +1235,6 @@ fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<boo
 struct StoreState {
     grants: BTreeMap<PathBuf, String>,
     approvals: BTreeMap<(PathBuf, String, String), String>,
-    /// The environment of the store it was read from.
-    env: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl StoreState {
@@ -1183,27 +1243,39 @@ impl StoreState {
             .get(content.root.as_path())
             .is_some_and(|digest| {
                 digest == content.digest.as_str()
-                    || (digest == content.digest_without_skills().as_str()
-                        && self.keeps_on_skill_change())
+                    || (digest == content.digest_beside_names().as_str()
+                        && content
+                            .names()
+                            .keys()
+                            .all(|name| self.knows(&content.root, name)))
             })
     }
 
-    /// Whether the person set `trust.keep_on_skill_change`. It reads their config, so it is
-    /// asked for last.
-    fn keeps_on_skill_change(&self) -> bool {
-        self.env
-            .as_deref()
-            .is_some_and(crate::config::keeps_trust_on_skill_change)
+    /// Whether `name` was trusted in `root`.
+    fn knows(&self, root: &ProjectRoot, (kind, name): &Name) -> bool {
+        let key = (root.0.clone(), (*kind).to_owned(), name.clone());
+        self.approvals.contains_key(&key)
     }
 
-    /// Grant `content`, and say whether that changed anything.
+    /// Grant `content`, and say whether that changed anything. A name that was trusted before
+    /// stays so when the content no longer has it, since a branch without it may be checked out.
     fn grant(&mut self, content: &ProjectContent) -> bool {
-        let digest = match self.keeps_on_skill_change() {
-            true => content.digest_without_skills(),
-            false => content.digest.clone(),
-        };
-        let digest = digest.as_str().to_owned();
-        self.grants.insert(content.root.0.clone(), digest.clone()) != Some(digest)
+        let root = &content.root.0;
+        let digest = content.digest_beside_names().as_str().to_owned();
+        let mut changed = self.grants.insert(root.clone(), digest.clone()) != Some(digest);
+        for ((kind, name), hash) in content.names() {
+            let key = (root.clone(), kind.to_owned(), name);
+            // The hash says what was trusted first. Nothing is decided by it.
+            changed |= !self.approvals.contains_key(&key);
+            self.approvals.entry(key).or_insert(hash);
+        }
+        changed
+    }
+
+    /// The approvals of plugin entries, without what is trusted by name.
+    fn entries(&self) -> impl Iterator<Item = &(PathBuf, String, String)> {
+        let keys = self.approvals.keys();
+        keys.filter(|(_, plugin, _)| !TRUSTED_BY_NAME.contains(&plugin.as_str()))
     }
 
     /// Where `content` stands. `inheritance` is what [`Self::inheritance`] gives, asked
@@ -1236,7 +1308,7 @@ impl StoreState {
         let granted = self.granted(&content);
         let run = run.filter(|run| run.covers(&content));
         let mut walked = None;
-        let inheritance = if granted && self.approvals.keys().all(|(other, _, _)| other == root) {
+        let inheritance = if granted && self.entries().all(|(other, _, _)| other == root) {
             Standing::Untrusted(None)
         } else {
             self.inheritance_from(&content, walk, &mut walked)
@@ -1259,6 +1331,7 @@ impl StoreState {
         let approvals = self
             .approvals
             .into_iter()
+            .filter(|((_, plugin, _), _)| !TRUSTED_BY_NAME.contains(&plugin.as_str()))
             .filter_map(|((root, plugin, entry), definition)| {
                 let root = roots.iter().find(|given| given.as_path() == root)?;
                 Some(ProjectApproval {
@@ -1308,7 +1381,7 @@ impl StoreState {
                 "{worktree}, which has changed since it was trusted"
             ));
         }
-        match difference(content, checkout, || self.keeps_on_skill_change()) {
+        match difference(content, checkout, |name| self.knows(&checkout.root, name)) {
             None => Standing::Inherited(checkout.root.clone()),
             Some(why) => untrusted(format!("{worktree}, but {why}")),
         }
@@ -1320,24 +1393,16 @@ impl StoreState {
 #[derive(Clone, Debug)]
 pub struct TrustStore {
     path: PathBuf,
-    /// What names the person's config, which says whether a grant outlasts a changed skill.
-    env: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl TrustStore {
-    /// The store at `path`. Any change to a project ends its trust, unless
-    /// [`Self::with_config_of`] says whose config may choose otherwise.
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            env: None,
-        }
+        Self { path: path.into() }
     }
 
     /// Resolve the store under the environment's `SERVO_HOME`, or
-    /// `$HOME/.servo`, with the same fallback rules as config, and
-    /// [with that config](Self::with_config_of).
-    pub fn for_env(env: &BTreeMap<String, String>) -> Result<Self, TrustError> {
+    /// `$HOME/.servo`, with the same fallback rules as config.
+    pub fn for_env(env: &std::collections::BTreeMap<String, String>) -> Result<Self, TrustError> {
         let home = env
             .get("SERVO_HOME")
             .filter(|value| !value.is_empty())
@@ -1353,15 +1418,7 @@ impl TrustStore {
                     "set SERVO_HOME or HOME to a directory for servo's state",
                 )
             })?;
-        Ok(Self::at(home.join(TRUST_FILE)).with_config_of(env))
-    }
-
-    /// Go by `trust.keep_on_skill_change` in the config file that `env` names, as it is at
-    /// each decision. `-c` does not count, because a grant outlives the command.
-    #[must_use]
-    pub fn with_config_of(mut self, env: &BTreeMap<String, String>) -> Self {
-        self.env = Some(Arc::new(env.clone()));
-        self
+        Ok(Self::at(home.join(TRUST_FILE)))
     }
 
     pub fn path(&self) -> &Path {
@@ -1415,7 +1472,7 @@ impl TrustStore {
     /// Each granted root, in path order, with how many entries are approved in it.
     pub fn grants(&self) -> Result<Vec<(ProjectRoot, usize)>, TrustError> {
         let state = self.read_state()?;
-        let approved = |root: &Path| state.approvals.keys().filter(|key| key.0 == root).count();
+        let approved = |root: &Path| state.entries().filter(|key| key.0 == root).count();
         Ok(state
             .grants
             .keys()
@@ -1423,8 +1480,8 @@ impl TrustStore {
             .collect())
     }
 
-    /// Record trust for this root and content digest. Existing server approvals
-    /// stay in place: each is bound to its own definition digest, so an unchanged
+    /// Record trust for this root, its content, and the names of its skills. Existing server
+    /// approvals stay in place: each is bound to its own definition digest, so an unchanged
     /// definition remains approved while a changed one stops matching. Returns
     /// whether the store changed.
     pub fn grant(&self, content: &ProjectContent) -> Result<bool, TrustError> {
@@ -1521,13 +1578,6 @@ impl TrustStore {
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
-        Ok(StoreState {
-            env: self.env.clone(),
-            ..self.read_file()?
-        })
-    }
-
-    fn read_file(&self) -> Result<StoreState, TrustError> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1811,11 +1861,7 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
             approvals.insert(key, definition.to_owned());
         }
     }
-    Ok(StoreState {
-        grants,
-        approvals,
-        env: None,
-    })
+    Ok(StoreState { grants, approvals })
 }
 
 fn validate_plugin(plugin: &str) -> Result<(), TrustError> {

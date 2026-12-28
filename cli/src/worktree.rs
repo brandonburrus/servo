@@ -158,7 +158,7 @@ impl Worktrees {
             home: app::user_home(env),
             // The home `TrustStore::for_env` resolves too, so `servo trust` reads
             // the decisions written here.
-            trust: TrustStore::at(servo_home.join(TRUST_FILE)).with_config_of(env),
+            trust: TrustStore::at(servo_home.join(TRUST_FILE)),
             servo_home,
             run_trust: None,
         })
@@ -427,7 +427,7 @@ impl Worktrees {
                 // ran, and never an inherited decision, which would outlive a revoke
                 // of the checkout it came from.
                 let source = ProjectContent::resolve(source)?;
-                if target.digest() == source.digest()
+                if target.is_covered_by(&source)
                     && self.trust.standing(&source)? == Standing::Granted
                 {
                     self.trust.grant(&target)?;

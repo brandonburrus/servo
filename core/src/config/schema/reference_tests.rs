@@ -6,7 +6,7 @@
 
 use super::super::extract::ECHO_TOKENS;
 use super::super::{
-    CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, experimental, load,
+    CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, load,
 };
 use super::*;
 use serde_json::{Value, json};
@@ -90,23 +90,19 @@ fn table(root: &Entry) -> String {
     let mut table = "| Key | User-only | Type | Default | Meaning | Applies |\n\
                      |---|---|---|---|---|---|\n"
         .to_owned();
-    rows(root, root.name, "", &mut table);
+    rows(root, "", &mut table);
     table
 }
 
-/// One row for every key under `entry` that holds a value, named from `root`. The setting of a
-/// feature that is not released has none.
-fn rows(entry: &Entry, root: &str, prefix: &str, table: &mut String) {
+/// One row for every key under `entry` that holds a value, named from the root.
+fn rows(entry: &Entry, prefix: &str, table: &mut String) {
     let Node::Object(fields) = &entry.node else {
         return;
     };
     for field in *fields {
         let key = join(prefix, field.name);
-        if experimental::is_unreleased(&join(root, &key)) {
-            continue;
-        }
         if matches!(field.node, Node::Object(_)) {
-            rows(field, root, &key, table);
+            rows(field, &key, table);
             continue;
         }
         let user_only = match field.scope {
@@ -412,10 +408,6 @@ fn every_json_default_loads_as_the_same_settings_as_leaving_it_out() {
                 assert_eq!(value, json!(crate::DEFAULT_HOOK_TIMEOUT.as_secs()), "{key}")
             }
             _ => {
-                let path = match experimental::is_unreleased(&key) {
-                    true => [&["experimental"], &path[..]].concat(),
-                    false => path,
-                };
                 let given = loaded(&with(base(), &path, value))
                     .unwrap_or_else(|error| panic!("{key}: {error}"));
                 assert!(

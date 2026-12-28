@@ -130,13 +130,19 @@ fn the_store_keeps_roots_sorted_and_writes_version_two() {
     let low_root = low.root().as_path().to_str().expect("utf8");
     let high_root = high.root().as_path().to_str().expect("utf8");
     assert_eq!(trusted[0]["root"], low_root);
-    assert_eq!(trusted[0]["content_sha256"], low.digest().as_str());
+    assert_eq!(
+        trusted[0]["content_sha256"],
+        low.digest_beside_names().as_str()
+    );
     assert_eq!(trusted[1]["root"], high_root);
-    assert_eq!(trusted[1]["content_sha256"], high.digest().as_str());
+    assert_eq!(
+        trusted[1]["content_sha256"],
+        high.digest_beside_names().as_str()
+    );
 }
 
 #[test]
-fn changing_project_config_or_a_skill_invalidates_trust() {
+fn changing_project_config_or_adding_a_skill_invalidates_trust() {
     let dir = tempfile::tempdir().expect("temp dir");
     let project = repo();
     let store = store(dir.path());
@@ -169,98 +175,6 @@ fn changing_project_config_or_a_skill_invalidates_trust() {
     let with_skill = content(project.path());
     assert_ne!(changed.digest(), with_skill.digest());
     assert!(!store.status(&with_skill).expect("skill status"));
-}
-
-/// A store whose person's config is `config`, both in `home`.
-fn configured(home: &std::path::Path, config: &str) -> TrustStore {
-    fs::write(home.join("config.json"), config).expect("config");
-    let env = BTreeMap::from([(
-        "SERVO_HOME".to_owned(),
-        home.to_str().expect("utf-8").to_owned(),
-    )]);
-    TrustStore::for_env(&env).expect("a store")
-}
-
-const KEEPS: &str = r#"{"experimental":{"trust":{"keep_on_skill_change":true}}}"#;
-
-#[test]
-fn a_grant_outlasts_a_changed_skill_where_the_person_chose_that() {
-    let home = tempfile::tempdir().expect("temp dir");
-    let project = repo();
-    let skill = ".claude/skills/demo/SKILL.md";
-    define(project.path(), ".servo.json", "{}");
-    define(project.path(), ".claude/agents/reviewer.md", "review");
-    define(project.path(), skill, "one");
-    let trusts = |store: &TrustStore| store.status(&content(project.path())).expect("status");
-
-    // Granted before the choice, it asks once more, since it says nothing of what is left out.
-    let store = configured(home.path(), "{}");
-    store.grant(&content(project.path())).expect("grant");
-    configured(home.path(), KEEPS);
-    assert!(trusts(&store));
-    define(project.path(), skill, "two");
-    assert!(!trusts(&store));
-
-    assert!(store.grant(&content(project.path())).expect("grant"));
-    assert!(!store.grant(&content(project.path())).expect("again"));
-    for (at, text) in [
-        (skill, "three"),
-        (".claude/skills/demo/scripts/run.sh", "echo"),
-        (".claude/skills/other/SKILL.md", "new"),
-    ] {
-        define(project.path(), at, text);
-        assert!(trusts(&store), "{at}");
-    }
-    fs::remove_file(project.path().join(skill)).expect("removed");
-    assert!(trusts(&store));
-
-    // What else is trusted still asks, also inside the folder of a skill.
-    for at in [
-        ".servo.json",
-        ".claude/agents/reviewer.md",
-        ".claude/agents/new.md",
-        ".claude/skills/other/.servo.json",
-        ".claude/skills/other/.claude/agents/hidden.MD",
-    ] {
-        let path = project.path().join(at);
-        let before = fs::read(&path).ok();
-        define(project.path(), at, r#"{"changed":true}"#);
-        assert!(!trusts(&store), "{at}");
-        match before {
-            Some(before) => fs::write(&path, before).expect("put back"),
-            None => fs::remove_file(&path).expect("removed"),
-        }
-        assert!(trusts(&store), "{at}");
-    }
-
-    // Turned off, the grant does not hold: it never covered the skills.
-    configured(home.path(), "{}");
-    assert!(!trusts(&store));
-}
-
-#[test]
-fn only_a_config_that_says_so_loosens_trust() {
-    for config in [
-        "",
-        "not json",
-        "{}",
-        r#"{"trust":{"keep_on_skill_change":true}}"#,
-        r#"{"experimental":{"trust":{"keep_on_skill_change":false}}}"#,
-        r#"{"experimental":{"trust":{"keep_on_skill_change":"true"}}}"#,
-    ] {
-        let home = tempfile::tempdir().expect("temp dir");
-        let project = repo();
-        // A project cannot choose it for the person.
-        define(project.path(), ".servo.json", KEEPS);
-        define(project.path(), "SKILL.md", "one");
-        let store = configured(home.path(), config);
-        let granted = content(project.path());
-        store.grant(&granted).expect("grant");
-        assert!(store.status(&granted).expect("status"), "{config}");
-        define(project.path(), "SKILL.md", "two");
-        let changed = content(project.path());
-        assert!(!store.status(&changed).expect("status"), "{config}");
-    }
 }
 
 /// Write `text` as the file at `at` in `project`.
@@ -1434,38 +1348,6 @@ fn revoking_the_main_checkout_ends_inherited_trust() {
 }
 
 #[test]
-fn a_worktree_with_other_skills_inherits_where_the_person_chose_that() {
-    let mut checkouts = Checkouts::untrusted();
-    let (main, home) = (checkouts.main.path(), checkouts.home.path());
-    let worktree = checkouts.worktree();
-    define(main, ".servo.json", "{}");
-    define(&worktree, ".servo.json", "{}");
-    define(&worktree, "SKILL.md", "of its branch");
-    checkouts.store = configured(home, KEEPS);
-    checkouts.grant(main);
-    let standing = || {
-        checkouts
-            .store
-            .standing(&content(&worktree))
-            .expect("standing")
-    };
-    assert_eq!(standing(), Standing::Inherited(canonical(main)));
-
-    // An approval there makes a grant of its own, which outlasts a changed skill too.
-    let definition = Sha256Hex::new("a".repeat(64));
-    let approve = |at: &ProjectContent| checkouts.store.approve(at, "mcp", "github", &definition);
-    assert!(approve(&content(&worktree)).expect("approved"));
-    define(&worktree, "SKILL.md", "changed");
-    assert_eq!(standing(), Standing::Granted);
-
-    define(&worktree, ".servo.json", r#"{"model":"other"}"#);
-    let Standing::Untrusted(Some(why)) = standing() else {
-        panic!("its config is its own");
-    };
-    assert!(why.contains(".servo.json differs"), "{why}");
-}
-
-#[test]
 fn a_worktree_granted_for_itself_needs_no_inheritance() {
     let checkouts = Checkouts::new();
     fs::write(checkouts.worktree().join("SKILL.md"), "another skill").expect("write");
@@ -1619,7 +1501,7 @@ fn a_file_edited_after_it_was_fingerprinted_does_not_change_the_comparison() {
     // was made: what was granted is still what is compared.
     fs::write(checkouts.main.path().join("SKILL.md"), "unreviewed").expect("write");
     assert_eq!(
-        difference(&worktree, &checkout, || false).as_deref(),
+        difference(&worktree, &checkout, |_| false).as_deref(),
         Some("SKILL.md differs there")
     );
 }
@@ -2902,32 +2784,128 @@ fn another_spelling_of_the_skill_file_is_recorded_once() {
     }
 }
 
+/// The owner of a skill tunes it, and is not asked again for what they trusted by its name.
 #[test]
-fn any_change_in_a_skill_ends_trust() {
+fn a_trusted_skill_stays_trusted_whatever_changes_in_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    define(project.path(), ".servo.json", "{}");
+    define(project.path(), ".agents/skills/x/SKILL.md", "skill");
+    define(project.path(), ".agents/skills/x/scripts/check.py", "check");
+    define(
+        project.path(),
+        "tools/y/SKILL.md",
+        "outside a skills folder",
+    );
+    let is_trusted = || store.status(&content(project.path())).expect("status");
+    let at = |path: &str| project.path().join(path);
+    store.grant(&content(project.path())).expect("grant");
+
+    define(project.path(), ".agents/skills/x/SKILL.md", "changed");
+    assert!(is_trusted(), "instructions");
+    define(
+        project.path(),
+        ".agents/skills/x/scripts/check.py",
+        "changed",
+    );
+    assert!(is_trusted(), "a script");
+    define(project.path(), ".agents/skills/x/new/file", "new");
+    assert!(is_trusted(), "a new file");
+    define(project.path(), "tools/y/references/more.md", "new");
+    assert!(is_trusted(), "a new file of a skill elsewhere");
+    fs::remove_dir_all(at(".agents/skills/x")).expect("remove");
+    assert!(is_trusted(), "removed");
+    define(project.path(), ".claude/skills/x/SKILL.md", "moved");
+    assert!(
+        is_trusted(),
+        "the name is what is trusted, wherever it is kept"
+    );
+
+    // A grant without the skill does not forget it, since a branch may lack it.
+    fs::remove_dir_all(at(".claude/skills/x")).expect("remove");
+    define(project.path(), ".servo.json", r#"{"secrets": {}}"#);
+    assert!(!is_trusted());
+    assert!(store.grant(&content(project.path())).expect("grant"));
+    define(project.path(), ".agents/skills/x/SKILL.md", "back");
+    assert!(is_trusted(), "back on another branch");
+    assert!(store.revoke(&canonical(project.path())).expect("revoke"));
+    store
+        .grant(&content(repo().path()))
+        .expect("another project");
+    assert!(!is_trusted(), "a revoke takes the names with it");
+}
+
+#[test]
+fn what_is_not_a_trusted_name_still_asks() {
+    for new in [
+        ".agents/skills/new/SKILL.md",
+        ".agents/skills/x/nested/SKILL.md",
+        // Config and agents count by their bytes inside a skill too.
+        ".agents/skills/x/.servo.json",
+        ".agents/skills/x/.claude/agents/helper.md",
+        ".claude/agents/helper.md",
+        ".servo.json",
+        // A skill in the root has no folder of its own to be called by.
+        "SKILL.md",
+        "scripts/run.sh",
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = repo();
+        let store = store(dir.path());
+        if new == "scripts/run.sh" {
+            define(project.path(), "SKILL.md", "the root's");
+        }
+        define(project.path(), ".agents/skills/x/SKILL.md", "skill");
+        let trusted = content(project.path());
+        store.grant(&trusted).expect("grant");
+        define(project.path(), new, "{}");
+        let changed = content(project.path());
+        assert!(!store.status(&changed).expect("status"), "{new}");
+        assert!(!changed.is_covered_by(&trusted), "{new}");
+        store.grant(&changed).expect("grant");
+        define(project.path(), new, r#"{"secrets": {}}"#);
+        let is_named = new.starts_with(".agents") && new.ends_with("SKILL.md");
+        let status = store.status(&content(project.path())).expect("status");
+        assert_eq!(status, is_named, "{new}");
+    }
+}
+
+/// A grant from before skills were trusted by name has the digest of all files and no names.
+#[test]
+fn an_older_grant_holds_until_something_changes() {
     let dir = tempfile::tempdir().expect("temp dir");
     let project = repo();
     let store = store(dir.path());
     define(project.path(), "skills/x/SKILL.md", "skill");
-    define(project.path(), "skills/x/scripts/check.py", "check");
-    let is_trusted = || store.status(&content(project.path())).expect("status");
-    let grant = || store.grant(&content(project.path())).expect("grant");
-    let at = |path: &str| project.path().join(path);
+    let old = content(project.path());
+    let text = serde_json::json!({
+        "version": 2,
+        "trusted": [{"root": old.root().as_path(), "content_sha256": old.digest().as_str()}],
+    });
+    fs::create_dir_all(store.path().parent().expect("a home")).expect("mkdir");
+    fs::write(store.path(), text.to_string()).expect("a store");
+    assert!(store.status(&old).expect("status"));
+    define(project.path(), "skills/x/SKILL.md", "changed");
+    assert!(!store.status(&content(project.path())).expect("status"));
+    store.grant(&content(project.path())).expect("grant");
+    define(project.path(), "skills/x/SKILL.md", "changed again");
+    assert!(store.status(&content(project.path())).expect("status"));
+}
 
-    grant();
-    define(project.path(), "skills/x/scripts/__pycache__/check.pyc", "");
-    define(project.path(), "src/main.rs", "");
-    assert!(is_trusted());
-    define(project.path(), "skills/x/scripts/check.py", "changed");
-    assert!(!is_trusted(), "changed");
-    grant();
-    define(project.path(), "skills/x/new/file", "new");
-    assert!(!is_trusted(), "added");
-    grant();
-    fs::rename(at("skills/x/new/file"), at("skills/x/new/other")).expect("rename");
-    assert!(!is_trusted(), "renamed");
-    grant();
-    fs::remove_file(at("skills/x/new/other")).expect("remove");
-    assert!(!is_trusted(), "removed");
+#[test]
+fn trusted_names_are_no_approvals_of_entries() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let project = repo();
+    let store = store(dir.path());
+    define(project.path(), "skills/x/SKILL.md", "skill");
+    let content = content(project.path());
+    store.grant(&content).expect("grant");
+    assert!(store.approvals(&content).expect("approvals").is_empty());
+    let [(_, approvals)] = &store.grants().expect("a listing")[..] else {
+        panic!("one project");
+    };
+    assert_eq!(*approvals, 0);
 }
 
 /// The digest of a project whose skills are only their `SKILL.md`, which trust granted
@@ -2952,7 +2930,7 @@ fn a_project_whose_skills_are_one_file_keeps_its_grant() {
 }
 
 #[test]
-fn a_worktree_with_another_file_in_a_skill_does_not_inherit() {
+fn a_worktree_inherits_with_changed_skills_and_not_with_new_ones() {
     let checkouts = Checkouts::new();
     for root in [checkouts.main.path().to_path_buf(), checkouts.worktree()] {
         define(&root, "skills/x/SKILL.md", "skill");
@@ -2970,10 +2948,17 @@ fn a_worktree_with_another_file_in_a_skill_does_not_inherit() {
     };
     assert!(standing().is_trusted());
     define(&checkouts.worktree(), "skills/x/run.sh", "changed");
+    assert!(standing().is_trusted(), "a branch with another version");
+    define(&checkouts.worktree(), "skills/new/SKILL.md", "new");
     let Standing::Untrusted(Some(why)) = standing() else {
-        panic!("the script differs");
+        panic!("a skill the checkout does not have");
     };
-    assert!(why.contains("skills/x/run.sh differs there"), "{why}");
+    assert!(why.contains("skills/new/SKILL.md is not there"), "{why}");
+    // Trusted in the checkout once, so its branch need not have it now.
+    define(checkouts.main.path(), "skills/new/SKILL.md", "new");
+    checkouts.grant(checkouts.main.path());
+    fs::remove_dir_all(checkouts.main.path().join("skills/new")).expect("another branch");
+    assert!(standing().is_trusted());
 }
 
 #[test]

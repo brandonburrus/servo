@@ -4730,9 +4730,9 @@ gone is named by the root `servo trust ls` shows. Takes effect on the next start
 pub(crate) const TRUST_LS_HELP: &str = "\
 Usage: servo trust ls [options]
 
-List every project that was granted trust: trusted, changed when its files are no
-longer those that were trusted, or missing when the folder is gone. A worktree
-that inherits trust has no row.
+List every project that was granted trust: trusted, changed when it has to be
+trusted again, or missing when the folder is gone. A worktree that inherits trust
+has no row.
 Aliases: `list`.
 
 Options:

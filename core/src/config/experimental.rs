@@ -24,7 +24,7 @@ pub(super) const ROOT: &str = "experimental";
 ///
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
-pub(super) const UNRELEASED: &[&[&str]] = &[&["trust", "keep_on_skill_change"]];
+pub(super) const UNRELEASED: &[&[&str]] = &[];
 
 /// Whether the plugins of a build take the settings that core read from a config.
 ///
@@ -260,14 +260,6 @@ fn find(value: &Value, pattern: &[&str]) -> Option<KeyPath> {
             key.extend(find(child, rest)?);
             Some(key)
         })
-}
-
-/// Whether `key`, written with dots, is a setting of a feature that is not released.
-#[cfg(test)]
-pub(super) fn is_unreleased(key: &str) -> bool {
-    UNRELEASED
-        .iter()
-        .any(|unreleased| unreleased.join(".") == key)
 }
 
 /// Take the settings of features that are not released out of a config `schema`.

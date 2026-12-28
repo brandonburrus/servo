@@ -291,10 +291,10 @@ A limit on a session covers that session and everything below it.
 its own branch, made by the same host path as every other Servo worktree.
 
 **It is trusted as any linked worktree is** ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)):
-while the main checkout is trusted and every file that trust covers has the same content there, which
-it has in a copy of that checkout. It then has the checkout's MCP server approvals too. A parent in a
+while the main checkout is trusted and [what trust covers](config.md) is trusted there too, which
+it is in a copy of that checkout. It then has the checkout's MCP server approvals too. A parent in a
 worktree that was trusted by itself passes on a copy of that grant, and only when both have the same
-files that trust covers. A file that trust covers and git ignores is not in the copy, so the agent runs
+config and agent definitions and the copy has no other skill. A file that trust covers and git ignores is not in the copy, so the agent runs
 without it, and `agent start` names it.
 
 **It works where its parent does.** The agent opens in the folder of its worktree that matches the
@@ -577,7 +577,7 @@ Each is additive. A plugin built against today's contract still compiles.
 - **Agent output is untrusted** (see [Results](#results)). The residual risk is a parent
   model that follows a report anyway; its own sandbox still applies.
 - **Definitions are instructions.** A project's are read only when it is trusted, and trust
-  covers their content the way it covers skills. The digest that trust is bound to has to include them,
+  covers their content, so changing one asks again. The digest that trust is bound to has to include them,
   which amends [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md): it covers
   the Markdown files directly in `agents/` under the folders [definitions](#definition-files) are
   read from, wherever in the project those are.

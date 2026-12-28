@@ -1356,37 +1356,21 @@ const SESSION: Node = Node::Object(&[
     ),
 ]);
 
-const TRUST: Node = Node::Object(&[
-    entry(
-        "deny_behavior",
-        UserOnly,
-        Restart,
-        doc(
-            Json(r#""quit""#),
-            "What bare `servo` does after you decline the startup trust question in the TUI \
+const TRUST: Node = Node::Object(&[entry(
+    "deny_behavior",
+    UserOnly,
+    Restart,
+    doc(
+        Json(r#""quit""#),
+        "What bare `servo` does after you decline the startup trust question in the TUI \
          for an untrusted project workspace (a repository or a directory with project \
          config): exit without starting, or start with every layer of the untrusted \
          project's config skipped and a warning that names its keys. Headless runs \
          always refuse with the grant hint, and a child session inherits its parent \
          surface's policy.",
-        ),
-        Node::OneOf(&["quit", "no_config"]),
     ),
-    entry(
-        "keep_on_skill_change",
-        UserOnly,
-        Reload,
-        doc(
-            Json("false"),
-            "Whether a trusted project stays trusted when only the files of its skills change, \
-             as they do when you pull. A changed `.servo.json` or agent definition still asks \
-             again. A project you trusted before you turned this on asks once more, or run \
-             `servo trust grant` in it. It is read from the config file alone, so `-c` does \
-             not set it.",
-        ),
-        Node::Bool,
-    ),
-]);
+    Node::OneOf(&["quit", "no_config"]),
+)]);
 
 /// What a permission entry can say.
 const VERDICTS: &[&str] = &["allow", "ask", "deny"];
