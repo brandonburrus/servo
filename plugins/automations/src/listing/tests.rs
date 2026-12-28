@@ -153,6 +153,7 @@ async fn colors_go_around_the_words_and_leave_the_columns_as_they_are() {
     let shown = office.show("news", &clock(NOW), Form::Text(&paint)).await;
     let shown = shown.expect("shown");
     assert!(shown.contains("[heading]When[/]"), "{shown}");
+    assert!(shown.contains("[user]On[/]"), "{shown}");
     let without = |text: &str| {
         let mut text = text.replace("[/]", "");
         for role in Role::ALL {

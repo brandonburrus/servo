@@ -379,6 +379,9 @@ fn between<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(char, &'a str)> {
     lines
 }
 
+/// The line that says that an automation is on.
+pub(crate) const ON: (&str, &str) = ("State", "On");
+
 /// `sections` as plain text, for a terminal that shows no page and for the model.
 ///
 /// `paint` gives each part its color, once it is known how wide everything is.
@@ -398,7 +401,11 @@ pub(crate) fn printed(sections: &[QuestionSection], paint: Paint<'_>) -> String 
         for line in &section.lines {
             let (name, role, said) = match line {
                 QuestionLine::Field { name, value, warns } => {
-                    let role = if *warns { Role::Warn } else { Role::Prose };
+                    let role = match *warns {
+                        true => Role::Warn,
+                        false if (name.as_str(), value.as_str()) == ON => Role::User,
+                        false => Role::Prose,
+                    };
                     (Some(name), role, value.clone())
                 }
                 QuestionLine::Text { text } => (None, Role::Prose, text.clone()),

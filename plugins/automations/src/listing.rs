@@ -13,7 +13,7 @@ use crate::log::{Line, Outcome};
 use crate::manage::{Automations, Listed, last, next};
 use crate::schedule::spelled;
 use crate::state::Day;
-use crate::words::{Paint, field, note, past, printed, sections, spelled_out, warning, when};
+use crate::words::{ON, Paint, field, note, past, printed, sections, spelled_out, warning, when};
 
 /// How many runs `show` has.
 const LAST_RUNS: usize = 5;
@@ -138,7 +138,7 @@ impl Automations {
             lines.push(note(automation.description.clone()));
         }
         let stands = match &listed.standing {
-            Standing::On(_) => field("State", "On"),
+            Standing::On(_) => field(ON.0, ON.1),
             Standing::Off(_, None) => field("State", "Off"),
             Standing::Off(_, Some(why)) => warning("State", format!("Off: {why}")),
             Standing::Changed(_) => warning(

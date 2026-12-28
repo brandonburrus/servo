@@ -124,12 +124,13 @@ pub(crate) fn news() -> Vec<BrowserCell> {
 /// `text` in the color of `role`, on a terminal that has any.
 fn paint(role: Role, text: &str) -> String {
     let ink = style::stdout_ink();
-    // A heading stands out without a color, so that the names under it have that to themselves.
-    if role == Role::Heading && ink.paint(Role::Accent, ".") != "." {
-        return format!("\x1b[1m{text}\x1b[0m");
-    }
     match role {
-        Role::Heading | Role::Prose => text.to_owned(),
+        // Bold as well, as it is on the page that the terminal shows.
+        Role::Heading => match ink.paint(Role::Accent, text) {
+            painted if painted == text => painted,
+            painted => format!("\x1b[1m{painted}"),
+        },
+        Role::Prose => text.to_owned(),
         _ => ink.paint(role, text),
     }
 }
