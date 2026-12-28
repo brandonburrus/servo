@@ -5,16 +5,16 @@ order: 39
 ---
 
 `/automation` opens your [automations](/docs/use/automations/), the tasks that Servo starts at set
-times. It comes from the [automations plugin](/reference/built-in-plugins/automations/) and takes no
+times or when something new turns up. It comes from the [automations plugin](/reference/built-in-plugins/automations/) and takes no
 arguments.
 
-The list shows for each when it runs next, how its last run ended, and what it cost today. The numbers
+The list shows for each when it runs next or what it waits for, how its last run ended, and what it cost today. The numbers
 stay up to date while it is open.
 
 | Key | Action |
 |---|---|
 | `Up` / `Down` or `k` / `j` | Move between automations. |
-| `Enter` | Open one: its state, limits, last runs, and task. On a run, open its session. |
+| `Enter` | Open one: its state, last check, limits, last runs, task, and script. On a run, open its session. |
 | `Ctrl+K` | Choose what to do: run it now, turn it on or off, or delete it. |
 | `/` | Search. |
 | `Esc` | Go back, or close the screen. |

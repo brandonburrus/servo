@@ -22,7 +22,7 @@ pub(crate) mod draw;
 const TAB: &str = "    ";
 
 /// The most lines that are colored. A file with more is one nobody reads by its colors.
-const MOST_COLORED: usize = 8_000;
+pub(crate) const MOST_COLORED: usize = 8_000;
 
 /// How much of the longer line two lines have to share before the part that differs is
 /// marked. With less, nearly all of both would be.

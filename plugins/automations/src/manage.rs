@@ -7,15 +7,17 @@ use std::sync::Arc;
 
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook,
+    BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook, Runner,
     SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
 };
 
+use crate::check::script::{self, Script, Scripts};
+use crate::check::{Check, Last};
 use crate::desk::{Desk, Kept, Standing, Start, upcoming};
 use crate::file::{Automation, check_name};
 use crate::log::{By, Line, Outcome};
 use crate::state::{Approved, Day, Entry, State, StateError, Store};
-use crate::words::{Paint, changes, note, past, printed, sections, time};
+use crate::words::{Paint, changes, clock, note, past, printed, program, sections, time};
 
 /// What the page says to an owner whose first automation it is.
 const FIRST: &str = "Turning it on also installs a small background service, which goes again \
@@ -31,6 +33,10 @@ on:
   - cron: \"0 9 * * 1-5\"
   # - every: 2h
   # - once: 2030-01-31T09:00
+  # - git: { branch: main }
+  # - files: { paths: [\"docs/**\"] }
+  # - session: { ends: true }
+  # - check: watch-prices.py
 limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
 ---
 Write here what it is to do, as you would tell Servo.
@@ -47,6 +53,8 @@ pub struct Automations {
 pub struct Proposal {
     name: String,
     text: String,
+    /// The scripts of its checks, with what runs them.
+    pub(crate) scripts: Scripts,
     outlook: RunOutlook,
     /// Whether an earlier version is on meanwhile.
     runs_on: bool,
@@ -63,6 +71,13 @@ impl Proposal {
     #[must_use]
     pub fn page(&self) -> &QuestionPage {
         &self.page
+    }
+
+    /// A script that no sandbox would hold here.
+    pub(crate) fn unconfined(&self) -> Option<&str> {
+        let mut scripts = self.scripts.iter();
+        let (file, _) = scripts.find(|(_, script)| !script.runner.confined)?;
+        Some(file)
     }
 
     /// The same as text, in the colors of `paint`.
@@ -106,12 +121,22 @@ pub(crate) struct Listed {
     pub(crate) log: Vec<Line>,
     /// Whether a change was saved that is not on.
     pub(crate) drafted: bool,
+    /// Its scripts as they are saved, and what runs each when that was approved.
+    pub(crate) scripts: Vec<Shown>,
+    /// When its last check was, and how it went.
+    pub(crate) checked: Option<(Timestamp, Last)>,
 }
 
 impl Listed {
+    /// The last run, or what kept one from starting.
+    pub(crate) fn last(&self) -> Option<&Line> {
+        let mut log = self.log.iter();
+        log.find(|line| line.outcome != Outcome::Ignored)
+    }
+
     /// Whether it does nothing until the owner looks at it.
     pub(crate) fn needs_owner(&self) -> bool {
-        let stopped = matches!(&self.standing, Standing::Changed(_) | Standing::Broken(_));
+        let stopped = matches!(&self.standing, Standing::Changed(..) | Standing::Broken(_));
         stopped || self.entry.runs.iter().any(|run| run.needs_you)
     }
 }
@@ -182,23 +207,33 @@ impl Automations {
         }
     }
 
-    /// Ask the owner about `text` as the automation `name`.
+    /// Ask the owner about `text` as the automation `name`, whose scripts `read` reads.
     ///
     /// # Errors
     ///
     /// When it cannot run as it is, or is on already.
-    pub async fn propose(
+    pub(crate) async fn propose(
         &self,
         name: &str,
         text: String,
+        read: impl Fn(&str) -> Result<String, String>,
         now: &ZonedDateTime,
     ) -> Result<Proposal, String> {
         let home = self.desk.host.user_home();
         let automation = Automation::parse(name, &text, home.as_deref())?;
-        if upcoming(&automation, now.timestamp(), now, 1).is_empty() {
+        let times = upcoming(&automation, now.timestamp(), now, 1);
+        if times.is_empty() && automation.checks.is_empty() {
             return Err("it would never run, because its time has passed".to_owned());
         }
         let outlook = self.desk.outlook(&automation).await?;
+        let mut scripts = Scripts::new();
+        for Script { file, .. } in automation.checks.iter().filter_map(Check::script) {
+            let text = read(file)?;
+            let line = script::first_line(file, &text)?;
+            let runner = self.desk.host.runner(line, &automation.cwd).await;
+            let runner = runner.map_err(|error| format!("{file} cannot run: {error}"))?;
+            scripts.insert(file.clone(), script::Approved { text, runner });
+        }
         let state = self.state()?;
         let entry = state.automations.get(name);
         let approved = entry.and_then(|entry| entry.approved.as_ref());
@@ -208,7 +243,14 @@ impl Automations {
         let agent = approved.is_some_and(|approved| {
             approved.agent_sha256.is_some() && approved.agent_sha256 != outlook.agent_sha256
         });
-        if runs_on && same && !agent {
+        let was = approved.map(|approved| &approved.scripts);
+        let same_scripts = was.is_some_and(|was| {
+            let is = |(file, script): (&String, &script::Approved)| {
+                was.get(file).is_some_and(|was| was.is(script))
+            };
+            scripts.iter().all(is)
+        });
+        if runs_on && same && same_scripts && !agent {
             return Err(format!("{name} is on already, exactly as it is here"));
         }
         let saved = self.store().text(&self.store().file(name)).unwrap_or(None);
@@ -219,6 +261,23 @@ impl Automations {
             Some(before) => changes(before, &text),
             None => Vec::new(),
         };
+        if !scripts.is_empty() && !different.is_empty() {
+            different.insert(0, note(format!("{name}.md")));
+        }
+        for (file, script) in &scripts {
+            let saved = || {
+                self.store()
+                    .text(&self.store().script(file))
+                    .unwrap_or(None)
+            };
+            let was = was.and_then(|was| was.get(file));
+            different.extend(script_changes(
+                file,
+                was,
+                was.is_none().then(saved).flatten(),
+                script,
+            ));
+        }
         if let Some(name) = automation.agent.as_ref().filter(|_| agent) {
             different.push(note(format!("The definition of the agent {name} changed.")));
         }
@@ -239,6 +298,7 @@ impl Automations {
         }
         parts.extend(sections(
             &automation,
+            &shown(&automation, Some(&scripts), |_| None),
             Some(&outlook),
             home.as_deref(),
             now.timestamp(),
@@ -249,18 +309,14 @@ impl Automations {
                 true => format!("This is your first automation. {FIRST}"),
                 false => FIRST.to_owned(),
             };
-            let said = vec![
-                QuestionLine::Text {
-                    text: String::new(),
-                },
-                note(first),
-            ];
+            let said = vec![QuestionLine::text(""), note(first)];
             parts.push(QuestionSection::new("", said));
         }
         let path = vec![what.to_owned(), name.to_owned()];
         Ok(Proposal {
             name: name.to_owned(),
             text,
+            scripts,
             outlook,
             runs_on,
             page: QuestionPage::new(path, automation.description, parts),
@@ -275,13 +331,46 @@ impl Automations {
     pub async fn saved(&self, name: &str, now: &ZonedDateTime) -> Result<Proposal, String> {
         check_name(name)?;
         let store = self.store();
-        let text = match store.text(&store.draft(name))? {
+        let draft = store.text(&store.draft(name))?;
+        self.of_saved(name, draft, now).await
+    }
+
+    /// The same without a change to it that waits.
+    pub(crate) async fn in_place(
+        &self,
+        name: &str,
+        now: &ZonedDateTime,
+    ) -> Result<Proposal, String> {
+        self.of_saved(name, None, now).await
+    }
+
+    async fn of_saved(
+        &self,
+        name: &str,
+        draft: Option<String>,
+        now: &ZonedDateTime,
+    ) -> Result<Proposal, String> {
+        let store = self.store();
+        let drafted = draft.is_some();
+        let text = match draft {
             Some(text) => text,
             None => store
                 .text(&store.file(name))?
                 .ok_or_else(|| unknown(name))?,
         };
-        self.propose(name, text, now).await
+        let read = |file: &str| {
+            let draft = match drafted {
+                true => store.text(&store.script_draft(file))?,
+                false => None,
+            };
+            let text = match draft {
+                Some(text) => Some(text),
+                None => store.text(&store.script(file))?,
+            };
+            let dir = store.dir();
+            text.ok_or_else(|| format!("its script {file} is not in {}", dir.display()))
+        };
+        self.propose(name, text, read, now).await
     }
 
     /// Keep `proposal` for later. An earlier version that is on goes on.
@@ -294,6 +383,10 @@ impl Automations {
         let bytes = proposal.text.as_bytes();
         if proposal.runs_on {
             let draft = store.draft(&proposal.name);
+            for (file, script) in &proposal.scripts {
+                let draft = store.script_draft(file);
+                store.write(&draft, script.text.as_bytes()).map_err(said)?;
+            }
             return store.write(&draft, bytes).map_err(said);
         }
         self.put(proposal)?;
@@ -313,12 +406,18 @@ impl Automations {
         let store = self.store();
         let file = store.file(&proposal.name);
         let bytes = proposal.text.as_bytes();
+        for (file, script) in &proposal.scripts {
+            let path = store.script(file);
+            store.write(&path, script.text.as_bytes()).map_err(said)?;
+            let _ = fs::remove_file(store.script_draft(file));
+        }
         store.write(&file, bytes).map_err(said)?;
         let _ = fs::remove_file(store.draft(&proposal.name));
         Ok(())
     }
 
-    /// Save `proposal` and turn it on, with the service that starts it. Says when it runs next.
+    /// Save `proposal` and turn it on, with the service that starts it. Says in a sentence when
+    /// it runs.
     ///
     /// # Errors
     ///
@@ -333,6 +432,7 @@ impl Automations {
         let approved = Approved {
             text: proposal.text.clone(),
             agent_sha256: proposal.outlook.agent_sha256.clone(),
+            scripts: proposal.scripts.clone(),
         };
         self.desk.turn_on(name, approved, now).map_err(said)?;
         // After it is on, because a service that finds none that is on goes away.
@@ -350,8 +450,12 @@ impl Automations {
         }
         let home = self.desk.host.user_home();
         let read = Automation::parse(name, &proposal.text, home.as_deref())?;
+        let mut when: Vec<_> = read.checks.iter().map(Check::when).collect();
         let next = upcoming(&read, now.timestamp(), now, 1);
-        Ok(next.first().map_or_else(String::new, |at| spoken(at, now)))
+        if let Some(at) = next.first() {
+            when.insert(0, format!("next {}", spoken(at, now)));
+        }
+        Ok(format!("It runs {}", when.join(", and ")))
     }
 
     /// Turn `name` off. A run that is at work goes on. Whether it was on.
@@ -376,13 +480,30 @@ impl Automations {
         self.known(name)?;
         let store = self.store();
         self.desk.turn_off(name, "", false).await.map_err(said)?;
-        for path in [store.file(name), store.draft(name), store.log_file(name)] {
+        let mut gone = vec![store.file(name), store.draft(name), store.log_file(name)];
+        let mut others = Vec::new();
+        for other in self.names()?.iter().filter(|other| *other != name) {
+            others.extend(self.scripts_of(other)?);
+        }
+        let own = self.scripts_of(name)?.into_iter();
+        for file in own.filter(|file| !others.contains(file)) {
+            gone.extend([store.script(&file), store.script_draft(&file)]);
+        }
+        for path in gone {
             match fs::remove_file(&path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(format!("{} could not be removed: {error}", path.display()));
                 }
                 _ => {}
             }
+        }
+        store.forget(name).map_err(|error| error.to_string())?;
+        let notes = store.checks_dir(name);
+        match fs::remove_dir_all(&notes) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{} could not be removed: {error}", notes.display()));
+            }
+            _ => {}
         }
         let forgotten = store.change(|state| {
             // One with a run is kept until that has ended, for the limit of the day.
@@ -396,6 +517,27 @@ impl Automations {
         });
         forgotten.map_err(said)?;
         self.rest().await
+    }
+
+    /// The names of the scripts that `name` has: in its file, in a change to it, and as it was
+    /// approved.
+    fn scripts_of(&self, name: &str) -> Result<Vec<String>, String> {
+        let (store, home) = (self.store(), self.desk.host.user_home());
+        let state = self.state()?;
+        let approved = state.automations.get(name);
+        let approved = approved.and_then(|entry| entry.approved.as_ref());
+        let mut scripts: Vec<String> = approved
+            .map(|approved| approved.scripts.keys().cloned().collect())
+            .unwrap_or_default();
+        for path in [store.file(name), store.draft(name)] {
+            let text = store.text(&path).ok().flatten().unwrap_or_default();
+            let Ok(read) = Automation::parse(name, &text, home.as_deref()) else {
+                continue;
+            };
+            let read = read.checks.iter().filter_map(Check::script);
+            scripts.extend(read.map(|script| script.file.clone()));
+        }
+        Ok(scripts)
     }
 
     /// How many runs ended since this was last asked, for the owner who starts Servo now, as
@@ -419,7 +561,7 @@ impl Automations {
         for name in names {
             for line in store.read_log(&name).map_err(said)? {
                 let is_new = line.ended.is_some_and(|ended| before < Some(ended));
-                if is_new && line.by == By::Time && line.outcome != Outcome::Skipped {
+                if is_new && line.by != By::Owner && line.outcome != Outcome::Skipped {
                     ran += 1;
                     unfinished += usize::from(line.outcome != Outcome::Completed);
                 }
@@ -480,9 +622,9 @@ impl Automations {
             Some(Standing::On(automation)) => Ok(automation),
             Some(Standing::Off(automation, _)) if approved => Ok(automation),
             Some(Standing::Broken(why)) => Err(why),
-            Some(Standing::Changed(_)) => Err(format!(
-                "the file of {name} is not the one you approved; turn it on to see what is \
-                 different"
+            Some(Standing::Changed(_, script)) => Err(format!(
+                "{} is not the one you approved; turn it on to see what is different",
+                script.unwrap_or_else(|| format!("the file of {name}"))
             )),
             _ => Err(format!(
                 "{name} was never turned on, so you have not approved what it does"
@@ -617,6 +759,19 @@ impl Automations {
             Standing::On(automation) => upcoming(automation, entry.since, now, 3),
             _ => Vec::new(),
         };
+        let approved = entry.approved.as_ref().map(|approved| &approved.scripts);
+        let saved = |file: &str| self.store().text(&self.store().script(file)).ok().flatten();
+        let scripts = standing.automation().map(|read| {
+            // What is saved is what is said, whether or not it is what was approved.
+            let mut scripts = shown(read, approved, saved);
+            for script in &mut scripts {
+                script.text = saved(&script.file).unwrap_or_default();
+            }
+            scripts
+        });
+        let scripts = scripts.unwrap_or_default();
+        let memories = self.store().memories(name);
+        let checked = memories.last().map(|(at, last)| (at, last.clone()));
         let mut log = self.store().read_log(name).map_err(said)?;
         log.reverse();
         Ok(Some(Listed {
@@ -626,6 +781,8 @@ impl Automations {
             next,
             log,
             drafted: self.store().draft(name).exists(),
+            scripts,
+            checked,
         }))
     }
 }
@@ -634,6 +791,63 @@ impl Automations {
 /// taken away.
 pub(crate) const SERVING: &str = "automations-service";
 const INSTALLING: &str = "automations-installing";
+
+/// A script as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    pub(crate) file: String,
+    pub(crate) text: String,
+    /// Absent while it was not approved.
+    pub(crate) runner: Option<Runner>,
+}
+
+/// The scripts of `automation`, of which some may be `approved`, and the others are `saved`.
+fn shown(
+    automation: &Automation,
+    approved: Option<&Scripts>,
+    saved: impl Fn(&str) -> Option<String>,
+) -> Vec<Shown> {
+    let scripts = automation.checks.iter().filter_map(Check::script);
+    let each = scripts.map(|Script { file, .. }| {
+        let approved = approved.and_then(|scripts| scripts.get(file));
+        Shown {
+            file: file.clone(),
+            text: approved.map_or_else(
+                || saved(file).unwrap_or_default(),
+                |script| script.text.clone(),
+            ),
+            runner: approved.map(|script| script.runner.clone()),
+        }
+    });
+    each.collect()
+}
+
+/// What is different in the script `file`, which `was` approved, or is only `saved`.
+fn script_changes(
+    file: &str,
+    was: Option<&script::Approved>,
+    saved: Option<String>,
+    is: &script::Approved,
+) -> Vec<QuestionLine> {
+    let mut lines = Vec::new();
+    if let Some(before) = was.map(|was| &was.text).or(saved.as_ref()) {
+        let changed = changes(before, &is.text);
+        if !changed.is_empty() {
+            lines.push(note(file));
+            lines.extend(changed);
+        }
+    }
+    if let Some(was) = was.filter(|was| !script::is_same(&was.runner, &is.runner)) {
+        lines.push(note(match (was.runner.confined, is.runner.confined) {
+            (true, false) => format!("No sandbox holds {file} any more."),
+            _ => format!(
+                "What runs {file} changed. It is {} now.",
+                program(&is.runner)
+            ),
+        }));
+    }
+    lines
+}
 
 fn said(error: StateError) -> String {
     error.to_string()
@@ -656,20 +870,35 @@ fn spoken(at: &ZonedDateTime, now: &ZonedDateTime) -> String {
 
 /// When the last run was, for a list.
 pub(crate) fn last(listed: &Listed, now: &ZonedDateTime) -> Option<String> {
-    let line = listed.log.first()?;
+    let line = listed.last()?;
     Some(format!("{}, {}", line.outcome.as_str(), past(line.at, now)))
 }
 
 /// When it runs next, or why it does not.
 pub(crate) fn next(listed: &Listed, now: &ZonedDateTime) -> String {
     match &listed.standing {
-        Standing::On(_) => match listed.next.first() {
+        Standing::On(automation) => match listed.next.first() {
             Some(at) => time(at, now),
+            None if automation
+                .checks
+                .iter()
+                .any(|check| check.script().is_some()) =>
+            {
+                match listed.entry.check_at {
+                    Some(at) => format!("Checks at {}", clock(at, now)),
+                    None => "Checks in a moment".to_owned(),
+                }
+            }
+            None if !automation.checks.is_empty() => {
+                let checks: Vec<_> = automation.checks.iter().map(Check::short).collect();
+                checks.join("; ")
+            }
             None => "No other time".to_owned(),
         },
         Standing::Off(_, None) => "Off".to_owned(),
         Standing::Off(_, Some(why)) => format!("Off: {why}"),
-        Standing::Changed(_) => "Off: the file changed".to_owned(),
+        Standing::Changed(_, None) => "Off: the file changed".to_owned(),
+        Standing::Changed(_, Some(_)) => "Off: the script changed".to_owned(),
         Standing::Broken(_) => "Off: the file cannot be read".to_owned(),
     }
 }

@@ -1,11 +1,11 @@
 ---
 title: Automations
-description: "Have Servo start a task by itself at set times, see everything it may do before you turn it on, and keep its cost inside a daily limit."
+description: "Have Servo start a task by itself, at set times or when something new turns up, see everything it may do before you turn it on, and keep its cost inside a daily limit."
 order: 36
 ---
 
-An automation is a task that Servo starts by itself: every weekday morning, every two hours, or
-once at a time you choose. Each run is an ordinary session that nobody watches, so you decide
+An automation is a task that Servo starts by itself: every weekday morning, once at a time
+you choose, or when a branch gets new commits. Each run is an ordinary session that nobody watches, so you decide
 beforehand what it may do and what it may cost. This page assumes you have
 [started a session](/docs/first-session/) before.
 
@@ -77,6 +77,44 @@ your conversation: a run gets this text and the last answer of the run before it
 The [reference](/reference/built-in-plugins/automations/#the-file) lists every setting and every way
 to write a time.
 
+## Start when something turns up
+
+Times are not the only thing that can start a run. Say you want the docs checked whenever `main` moves:
+
+<Prompt>
+  whenever main has new commits, check whether the docs still match the code and tell me what is off
+</Prompt>
+
+In the file, that is a check in place of a time:
+
+```yaml
+on:
+  - git: { branch: main }
+```
+
+| You want a run when | Write |
+|---|---|
+| A branch has new commits | `git: { branch: main }` |
+| Files change | `files: { paths: ["docs/**"] }` |
+| One of your sessions in the folder ends | `session: { ends: true }` |
+| A script finds something | `check: watch-prices.py` |
+
+Servo looks every 5 minutes and tells the run what it found. What is there when you turn the automation
+on starts nothing. A run's own commits and files start nothing either, so an automation does not set
+itself off.
+
+To see what a check finds without starting anything:
+
+```sh
+servo automation test check-docs
+```
+
+For anything else that a program can look up, such as a price or a build, use a script. On a Mac you can
+ask the model to write it. You see the whole script before it runs, with the hosts, files, and secrets that
+it asks for, and a sandbox keeps it to those. The
+[reference](/reference/built-in-plugins/automations/#check-scripts) says what a script prints and what
+it can use.
+
 ## Change one
 
 Ask the model to change it, or edit the file in `~/.servo/automations/`.
@@ -145,6 +183,8 @@ more times runs once. Write `missed: skip` to leave those out.
 |---|---|
 | `STATE` is `changed` | The file is not the one you turned on. Run `servo automation enable <name>` to see the difference. |
 | `STATE` is `broken` | A setting cannot be read. `servo automation show <name>` says which one. |
+| `STATE` is `off` after a script failed 5 times in a row | `servo automation test <name>` shows what the script says. Fix it, then turn the automation on again. |
+| A check finds nothing | Run `servo automation test <name>`. `servo automation show <name>` says when it last looked, and what it found. |
 | Nothing starts at its time | Run `servo doctor`. Its `automations` line says whether the service runs. |
 | `systemctl daemon-reload did not work` | This Linux has no systemd session for you, as in many containers. Keep `servo automation serve` running yourself. |
 | macOS does not let `servo` read Documents, Desktop, or Downloads | Allow it in System Settings, under Privacy & Security, Files & Folders. |
@@ -152,6 +192,7 @@ more times runs once. Write `missed: skip` to leave those out.
 ## Recap
 
 - Ask for an automation in a session, or write one with `servo automation add`.
+- It starts at set times, or when a check finds something new.
 - Nothing starts by itself until you have seen all of it and turned it on.
 - Each run is a session that you can open, answer, and stop.
 - A question waits 24 hours, and then the answer is no.

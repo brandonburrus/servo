@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{RunItem, SessionId};
 
 use crate::state::{StateError, Store};
 
@@ -19,6 +19,9 @@ pub(crate) struct Line {
     /// When it began, or was passed over.
     pub(crate) at: Timestamp,
     pub(crate) by: By,
+    /// What it was for, when a check found something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) item: Option<RunItem>,
     pub(crate) outcome: Outcome,
     /// Why, when there is something to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,6 +44,8 @@ pub(crate) struct Line {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum By {
     Time,
+    /// Something that a check found.
+    Check,
     /// `servo automation run`, or the same in the terminal.
     Owner,
 }
@@ -53,6 +58,8 @@ pub(crate) enum Outcome {
     Failed,
     /// It did not start.
     Skipped,
+    /// What a check found was the work of an automation, so nothing was to start.
+    Ignored,
 }
 
 impl Outcome {
@@ -63,6 +70,7 @@ impl Outcome {
             Self::Stopped => "It was stopped",
             Self::Failed => "It failed",
             Self::Skipped => "It did not start",
+            Self::Ignored => "An automation did it",
         }
     }
 
@@ -72,6 +80,7 @@ impl Outcome {
             Self::Stopped => "stopped",
             Self::Failed => "failed",
             Self::Skipped => "skipped",
+            Self::Ignored => "ignored",
         }
     }
 }
@@ -82,6 +91,7 @@ impl Line {
         Self {
             at,
             by,
+            item: None,
             outcome,
             why: Some(why.into()),
             session: None,
@@ -90,6 +100,15 @@ impl Line {
             cost_micros: 0,
             tokens: 0,
         }
+    }
+
+    /// The same with what it was for. The log needs no more than how to find that again.
+    pub(crate) fn about(self, item: Option<&RunItem>) -> Self {
+        let item = item.cloned().map(|mut item| {
+            item.text = None;
+            item
+        });
+        Self { item, ..self }
     }
 }
 

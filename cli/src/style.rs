@@ -91,6 +91,11 @@ pub(crate) fn stdout_ink() -> Ink {
     words(stdout_color_on())
 }
 
+/// The same for what is said beside it.
+pub(crate) fn stderr_ink() -> Ink {
+    words(color_on())
+}
+
 fn words(colour: bool) -> Ink {
     Ink::new(&theme_of_words(THEME.get()), colour)
 }

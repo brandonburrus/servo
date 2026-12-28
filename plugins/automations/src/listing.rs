@@ -13,7 +13,9 @@ use crate::log::{Line, Outcome};
 use crate::manage::{Automations, Listed, last, next};
 use crate::schedule::spelled;
 use crate::state::Day;
-use crate::words::{ON, Paint, field, note, past, printed, sections, spelled_out, warning, when};
+use crate::words::{
+    ON, Paint, clock, field, note, past, printed, sections, spelled_out, warning, when,
+};
 
 /// How many runs `show` has.
 const LAST_RUNS: usize = 5;
@@ -77,9 +79,9 @@ impl Automations {
             let stands = match &listed.standing {
                 Standing::On(_) => Role::User,
                 Standing::Off(..) => Role::Dim,
-                Standing::Changed(_) | Standing::Broken(_) => Role::Warn,
+                Standing::Changed(..) | Standing::Broken(_) => Role::Warn,
             };
-            let ended = match listed.log.first().map(|line| line.outcome) {
+            let ended = match listed.last().map(|line| line.outcome) {
                 Some(Outcome::Failed | Outcome::Stopped) => Role::Alert,
                 _ => Role::Dim,
             };
@@ -114,6 +116,9 @@ impl Automations {
             let mut said = summary(&listed, now);
             if let Some(automation) = listed.standing.automation() {
                 said.extend(settings(automation));
+                let scripts = listed.scripts.iter();
+                let scripts = scripts.map(|script| (script.file.clone(), json!(script.text)));
+                said.insert("scripts".to_owned(), Value::Object(scripts.collect()));
             }
             let runs = listed.log.iter().take(LAST_RUNS).map(entry).collect();
             said.insert("last_runs".to_owned(), Value::Array(runs));
@@ -127,6 +132,7 @@ impl Automations {
             }
             parts.extend(sections(
                 automation,
+                &listed.scripts,
                 outlook.ok().as_ref(),
                 self.desk.host.user_home().as_deref(),
                 listed.entry.since.max(Timestamp::UNIX_EPOCH),
@@ -159,11 +165,16 @@ impl Automations {
             Standing::On(_) => field(ON.0, ON.1),
             Standing::Off(_, None) => field("State", "Off"),
             Standing::Off(_, Some(why)) => warning("State", format!("Off: {why}")),
-            Standing::Changed(_) => warning(
-                "State",
-                "Off, because the file is not the one you approved. Turn it on to see what is \
-                 different.",
-            ),
+            Standing::Changed(_, script) => {
+                let what = script.as_deref().unwrap_or("the file");
+                warning(
+                    "State",
+                    format!(
+                        "Off, because {what} is not the one you approved. Turn it on to see what \
+                         is different."
+                    ),
+                )
+            }
             Standing::Broken(why) => warning("State", format!("Off, because {why}")),
         };
         lines.push(stands);
@@ -181,6 +192,13 @@ impl Automations {
                 "Change",
                 "A change is saved, and is not on. Turn it on to see it.",
             ));
+        }
+        if let Some((at, last)) = &listed.checked {
+            let said = format!("{}, {}", clock(*at, now), last.words());
+            lines.push(match last.problem {
+                Some(_) => warning("Last check", said),
+                None => field("Last check", said),
+            });
         }
         let day = &listed.entry.day;
         let runs = match day.runs {
@@ -248,7 +266,7 @@ pub(crate) fn state(listed: &Listed) -> &'static str {
     match &listed.standing {
         Standing::On(_) => "on",
         Standing::Off(..) => "off",
-        Standing::Changed(_) => "changed",
+        Standing::Changed(..) => "changed",
         Standing::Broken(_) => "broken",
     }
 }
@@ -258,7 +276,7 @@ fn row(line: &Line, now: &ZonedDateTime) -> Vec<(Role, String)> {
     let said = line.why.as_ref().or(line.answer.as_ref());
     let ended = match line.outcome {
         Outcome::Completed => Role::User,
-        Outcome::Skipped => Role::Dim,
+        Outcome::Skipped | Outcome::Ignored => Role::Dim,
         Outcome::Stopped | Outcome::Failed => Role::Alert,
     };
     vec![
@@ -310,7 +328,7 @@ pub fn plain_table(table: Table) -> String {
     text
 }
 
-fn document(value: &Value) -> String {
+pub(crate) fn document(value: &Value) -> String {
     let text = serde_json::to_string_pretty(value).unwrap_or_default();
     text + "\n"
 }
@@ -333,7 +351,10 @@ fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
     let why = match &listed.standing {
         Standing::Off(_, why) => why.clone(),
         Standing::Broken(why) => Some(why.clone()),
-        Standing::Changed(_) => Some("its file is not the one that was approved".to_owned()),
+        Standing::Changed(_, script) => {
+            let what = script.as_deref().unwrap_or("its file");
+            Some(format!("{what} is not the one that was approved"))
+        }
         Standing::On(_) => None,
     };
     let next: Vec<_> = listed.next.iter().map(rfc3339).collect();
@@ -356,8 +377,17 @@ fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
         "why": why,
         "change_saved": listed.drafted,
         "next": next,
+        "check": listed.checked.as_ref().map(|(at, last)| {
+            json!({
+                "at": at,
+                "next": listed.entry.check_at,
+                "found": last.found,
+                "new": last.new,
+                "problem": last.problem,
+            })
+        }),
         "running": runs,
-        "last_run": listed.log.first().map(entry),
+        "last_run": listed.last().map(entry),
         "today": spent(&listed.entry.day.on(now.date())),
     });
     match said {
@@ -367,7 +397,7 @@ fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
 }
 
 /// The time with its offset, and without the name of its zone, which few readers know.
-fn rfc3339(at: &ZonedDateTime) -> String {
+pub(crate) fn rfc3339(at: &ZonedDateTime) -> String {
     at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
@@ -417,6 +447,7 @@ fn entry(line: &Line) -> Value {
     json!({
         "at": line.at,
         "by": line.by,
+        "item": line.item,
         "outcome": line.outcome.as_str(),
         "why": line.why,
         "answer": line.answer,

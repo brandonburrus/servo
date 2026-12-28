@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 
 use jiff::Timestamp;
 use jiff::civil::date;
@@ -14,6 +15,7 @@ const RUN: Spent = Spent {
 fn run() -> Run {
     Run {
         due: None,
+        item: None,
         started: Timestamp::UNIX_EPOCH,
         session: None,
         most: RUN,
@@ -39,7 +41,7 @@ fn runs_that_wait_keep_their_share_of_the_day() {
     let room = |state: &State| state.has_room("news", RUN, &limits, 25_000_000);
     for _ in 0..5 {
         room(&state).expect("there is room");
-        state.begin("news", run());
+        state.begin("news", run(), Path::new("/w"), false);
     }
     assert_eq!(room(&state), Err(Full::Own("day_cost")));
 
@@ -65,9 +67,9 @@ fn runs_that_wait_keep_their_share_of_the_day() {
     state.turn_to(date(2026, 12, 29));
     assert_eq!(state.automations["news"].day.spent, Spent::default());
     room(&state).expect("three wait");
-    state.begin("news", run());
+    state.begin("news", run(), Path::new("/w"), false);
     room(&state).expect("four wait");
-    state.begin("news", run());
+    state.begin("news", run(), Path::new("/w"), false);
     assert_eq!(room(&state), Err(Full::Own("day_cost")));
 }
 
@@ -75,7 +77,7 @@ fn runs_that_wait_keep_their_share_of_the_day() {
 fn what_a_run_spends_counts_once_and_on_its_day() {
     let mut state = State::default();
     state.turn_to(date(2026, 12, 28));
-    state.begin("news", run());
+    state.begin("news", run(), Path::new("/w"), false);
     state.count("news", |_| true, cost(700_000));
     state.count("news", |_| true, cost(700_000));
     assert_eq!(state.day.spent, cost(700_000));
@@ -101,7 +103,7 @@ fn each_limit_of_a_day_holds() {
         cost_micros: 0,
         tokens: 10,
     };
-    state.begin("news", Run { most, ..run() });
+    state.begin("news", Run { most, ..run() }, Path::new("/w"), false);
     assert_eq!(
         state.has_room("news", most, &limits, u64::MAX),
         Err(Full::Own("day_runs"))
@@ -115,7 +117,7 @@ fn each_limit_of_a_day_holds() {
         Err(Full::Own("day_tokens"))
     );
 
-    state.begin("other", run());
+    state.begin("other", run(), Path::new("/w"), false);
     assert_eq!(
         state.has_room("third", RUN, &Limits::default(), 3_000_000),
         Err(Full::All)
