@@ -691,10 +691,10 @@ impl Shown {
             .chain(grants.project.iter().map(|port| (*port, true)))
         {
             let scope = if project { "project" } else { "session" };
-            let row = BrowserRow::new(format!("port {port}"), BrowserCell::default(), vec![0])
+            let row = BrowserRow::new(format!("Port {port}"), BrowserCell::default(), vec![0])
                 .with_id(format!("grant {scope} {port}"))
                 .with_cells(vec![BrowserCell::new(
-                    format!("allowed for this {scope}"),
+                    format!("Allowed for this {scope}"),
                     Role::Dim,
                 )])
                 .with_actions(vec![PageAction::new(
