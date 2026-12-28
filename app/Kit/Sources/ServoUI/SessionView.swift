@@ -277,7 +277,8 @@ struct FieldGround: View {
         )
         .overlay { shape.subtracting(shape.offset(y: -1)).fill(rim) }
         .overlay { shape.subtracting(shape.offset(y: 1)).fill(Color(nsColor: Look.fieldLit)) }
-        .overlay { shape.strokeBorder(rim, lineWidth: 0.75) }
+        // `strokeBorder` loses the half covered row at the bottom.
+        .overlay { shape.subtracting(shape.inset(by: 0.75)).fill(rim) }
         .background {
             shape.inset(by: 12).fill(Color(nsColor: Look.fieldShade)).blur(radius: 14)
                 .offset(y: 10)
