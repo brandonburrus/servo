@@ -1997,7 +1997,7 @@ async fn another_protocol_can_only_stop_the_host() {
     assert!(welcome.running.turn, "what stopping it would interrupt");
     let refused = client.call(SendInput::new("hi")).await;
     assert!(
-        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 2")),
+        matches!(&refused, Err(Error::Other(why)) if why.contains("protocol 3")),
         "{refused:?}"
     );
     client
