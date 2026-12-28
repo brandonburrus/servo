@@ -1,221 +1,170 @@
 ---
 title: How Sandboxing and Trust Work
-description: "See why model commands are confined, how permission differs from the sandbox, what a project is allowed to change, and why trusting a repository is a separate decision."
+description: "See why permission and the sandbox are separate checks, what each one can and cannot see, and why trusting a repository is a decision of its own."
 order: 30
 ---
 
-Servo runs commands that the model writes. Those commands can touch your files,
-your network, and anything else your user account can. Sandboxing limits what
-they can reach, and trust decides whether a repository's own settings and
-extensions are allowed to run. They are two separate decisions, and this page
-explains how each one works, along with the permission check that can stop a
-command before either matters.
+Servo runs commands that a model writes, often in repositories that other people
+write. Those commands can touch your files, your network, and anything else your user
+account can. This page explains the checks that stand between them and your computer,
+and why there are several instead of one.
 
-## Permission comes first
+Each check answers a different question:
 
-Before a command starts, Servo can hold it against the entries you wrote for
-commands and files, and against the permission mode. The command runs, waits for
-your answer, or is refused. With no entries and the default mode `all`, nothing
-is held.
+| Check | Question | When |
+|---|---|---|
+| [Permission](/docs/use/permissions/) | May this command run? | Before it starts |
+| [Sandbox](/docs/use/sandbox/) | What can it reach? | While it runs |
+| [Trust](/docs/customize/configuration-and-trust/#trust-a-project) | May this repository's own settings and extensions take effect? | Before a session opens |
 
-In the `auto` mode, a second model judges the commands no entry decides. It can be
-wrong, so it takes the place of answering every question yourself and not of the
-sandbox or a `deny` entry. Neither depends on what it says.
+## Permission reads, the sandbox confines
 
-This check reads the line. It finds `git push` inside `cd api && git push`, and
-it cannot see what a script or a `make` target will do. The sandbox knows nothing
-about what a command is for, and it stops any program at the boundary, whoever
-started it.
+Permission looks at the text of a command. It knows what you meant to stop, because you
+named it: a push, a delete, a deploy. It finds `git push` inside
+`cd api && git push`. It cannot see what a script or a `make` target will do, because
+that is not in the line.
 
-Use permission for actions the sandbox would let through, such as a push to an
-allowed host. Rely on the sandbox for what no reading of the line can show.
-Allowing a command never widens what it can reach.
+The sandbox is the opposite. It knows nothing about what a command is for, and it stops
+any program at the boundary, whoever started it. A script five levels down that writes
+to your home folder is refused like a command that says so openly.
 
-File entries use both. Servo checks the paths written in a line before it runs,
-and the macOS sandbox blocks the same files while it runs.
-[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) shows how to write
-entries and answer questions.
+That is why neither replaces the other:
 
-## The executor draws the line
+- A push to a host you allowed is fine by the sandbox. Only a permission rule can stop
+  it or ask you first.
+- A script that quietly reads `~/.ssh` is invisible to permission. Only the sandbox can
+  stop it.
 
-Every command the model runs goes through an executor. The executor decides what
-the command can read, write, signal, and reach over the network. Sandboxing
-belongs to the executor, not to the `bash` tool, which is why a different
-sandbox is a different executor rather than a flag.
+It is also why allowing a command never widens what it can reach. Your yes to `make`
+says that you want the build to run. It says nothing about files you did not know the
+build would touch.
 
-On macOS the default `sandbox.mode` is `macos`. Commands run under the operating
-system's sandbox with a profile Servo builds for the session. On other platforms
-the default is `none`, which runs commands with your ordinary user permissions.
-`servo sandbox status` shows which executor a directory would use.
+Rules for files use both checks. Servo compares the paths written in a line before it
+runs, and the macOS sandbox blocks the same files while it runs.
 
-The same executor runs a command you type with `!`, so the boundary is the same
-for both. Your permission entries do not apply to a line you typed.
+## Why a reviewer is not a boundary
 
-## What the macOS sandbox allows
+In `auto` mode a second model [judges the commands](/docs/use/auto-review/) that your
+rules leave open. It understands more than a pattern can, and it can be wrong, or be
+talked around by text in a command. So it takes the place of answering every question
+yourself. A `deny` rule and the sandbox do not depend on what it says.
 
-The profile is built around the session:
+## Where the sandbox sits
 
-- Reads are allowed generally, except for protected paths such as `~/.ssh`,
-  `~/.gnupg`, and `~/Library/Keychains`, Servo's own configuration and home, and
-  the current config file. Protected paths are denied even when they do not
-  exist yet, so creating one later does not open it.
-- A further list, `sandbox.read_deny`, blocks reads of common credential files
-  and shell history.
-- Writes are allowed inside the workspace and the session's own private
-  temporary directory. A worktree kept in Servo's home is a workspace like any
-  other. Shared temporary space such as `/private/tmp` is not writable, and
-  everything else is denied.
-- A command inherits only the environment variables that `sandbox.env_allow`
-  names, so the rest of your shell's environment stays with you.
-- A command can read the command line and environment of only the processes it
-  started, so it cannot take a key from Servo or your other programs. Tools such
-  as `lsof` are limited the same way.
-- Git metadata inside the workspace is protected from writes, so a command
-  cannot rewrite hooks or configuration that would run later outside the
-  sandbox. Nested repositories and linked worktrees follow their own rules.
-- `.servo.json` is write-protected while a command runs, so a command cannot
-  change the project configuration under itself.
-- Outbound network access follows `sandbox.network`. The default is `off`.
-  `allowlist` sends traffic through a loopback proxy that permits listed hosts
-  and refuses the rest. `open` allows IP traffic and host lookups without a host
-  filter and is user-only.
+Every command the model runs goes through an executor, the part of Servo that starts
+processes. The sandbox belongs to the executor and not to the model's `bash` tool, so
+the model has no way to ask for a command outside it. A command you type with `!` goes
+through the same executor and gets the same limits. Your permission rules do not apply
+to it, because you wrote the line yourself.
 
-A project can narrow this policy but never widen it. It can switch `none` to a
-confined executor, lower the network mode, allow a destination already on your
-allowlist, add deny rules and `read_deny` paths, or allow fewer environment
-variables. Attempts to weaken a confined mode, raise the network mode, allow a
-new destination or variable, or remove your rules fail with a configuration
-error.
+On macOS the executor uses the operating system's own sandbox, so the limits hold for
+every program a command starts. This version has no sandbox for other platforms, where
+commands run with your ordinary user permissions.
 
-## When a command is refused
+### Why some places stay closed
 
-A refused command fails like any other failure, and the model sees the error.
-Servo can then ask you whether to rerun it once. The question offers a narrow
-choice, a whole-command choice, or Deny. Deny comes first so an accidental Enter
-keeps the boundary.
+The limits follow from what a command could do later, as well as what it could do now:
 
-A narrow choice never opens the network. Servo offers none when more than three
-paths or hosts are involved, or when a refusal is a protected path, a file read,
-git metadata, `.servo.json`, shared temporary space, a write-protected workspace
-path, a direct network connection, a deny rule, the terminal device, or another
-program's Unix socket.
+- **Credentials and shell history** cannot be read, because a key that reaches the
+  model's output has left your computer.
+- **Other programs' environments** cannot be read, because keys often sit there.
+- **Git hooks and `.servo.json`** cannot be written, even in your project. You or Servo
+  would run what they say afterwards, outside the sandbox.
+- **The network** is off by default, because a command that can read your code and
+  reach any address can send it there.
 
-A run with nobody to ask reruns nothing by default. Even when you allow it, a
-rerun must stay within the folders and hosts you listed in advance.
+Reads are otherwise allowed broadly, so the sandbox does not keep the rest of your home
+folder private.
+[Confinement](/reference/built-in-plugins/sandbox/#confinement) lists every path.
 
-An approved run kills its process group when it ends, so a background process
-does not keep the extra access. A process that detaches into a new session with
-`setsid` outlives that.
+### Why a refusal can become a question
 
-When the macOS refusal log cannot be read, Servo emits one warning and offers no
-rerun for file or direct network refusals while leaving commands confined.
-Reading that log has been verified for an administrator account only.
+Some refused commands are legitimate, such as a tool that writes a cache in your home
+folder. The model sees the failure like any other, and Servo can ask you to run the
+command once more with more access.
 
-## What trust is for
+You are asked for one run at a time, so a yes today does not become a standing hole.
+Servo offers a small addition when one would do, and never one that opens the network
+or a protected path. With nobody to ask, nothing is rerun unless you listed the folders
+and hosts in advance. [Reruns](/reference/built-in-plugins/sandbox/#reruns) has the
+rules.
 
-Your user config is yours. A repository's `.servo.json` is somebody else's text,
-so Servo lets it change only a small set of keys and asks you before it can do
-more.
+## Why trust is a separate decision
 
-A `.servo.json` may adjust presentation such as model, budgets, and verbosity,
-lower bash limits, narrow the sandbox, restrict commands and files, and tighten
-budgets. It may not set security-owned keys such as provider endpoints and keys,
-telemetry, logging, trust, `permissions.approval`, `bash.env_strip`, or the
-host-owned plugin `disabled` and `hook_timeout_s`. A project that sets one of
-those stops startup with an error naming the file and key.
+Your user config is yours. A repository's `.servo.json` is somebody else's text, and
+cloning a repository does not mean that you have read it. Servo sorts what a project
+file can do by what it could cost you:
 
-Some project features require a trust decision before they take effect:
+- **It can make things stricter without asking.** A project can narrow the sandbox,
+  restrict commands and files, and tighten budgets. The worst result is an extra
+  question.
+- **It can never loosen your protection.** A project cannot widen the sandbox, allow a
+  command, or point your provider at another address, trusted or not. Trying stops
+  Servo at startup with an error.
+- **It can add things that run, once you trust it.** Hooks and MCP servers start
+  programs on your computer, outside the sandbox. Skills and custom agents are
+  instructions that the model follows.
 
-- Project settings for plugins and built-in features such as `mcp.servers` and
-  `hooks.handlers`.
-- Project skills, which are instructions the model is told to follow.
-- Project [custom agents](/docs/customize/agents/), which are instructions an
-  agent follows.
-- Project MCP servers, which are programs that run on your machine.
-- Project hooks, which run commands or HTTP requests on your machine.
-- Extra request fields under `providers.<name>.extra_body`, which go to your
-  model provider.
+The sandbox cannot help with the last group, because those programs run outside it.
+Reading the project's `.servo.json` before you say yes is the check that matters there.
+[What a project can set](/docs/customize/configuration-and-trust/#what-a-project-can-set)
+lists the settings in each group.
 
-Several of those can run code with your rights, outside the sandbox, so read a
-project's `.servo.json` before granting trust. Trusting a project never unlocks
-the user-only keys above, and it never turns off the sandbox.
+### Why a change ends the trust
 
-MCP servers need one more step. Trust alone does not start a project's server:
-you approve each one in `/mcp` or with `servo mcp approve <name>`, for that exact
-definition. Changing the definition cancels the approval.
+Trust covers one project and the exact contents of its config, skill, and agent
+definition files. A skill's scripts count too, because the model runs them. Editing or
+pulling a change to any of them ends the grant, and Servo asks again. A yes therefore
+never carries over to text you have not had the chance to read.
 
-Context files such as `AGENTS.md` are the exception. They load without a
-trust decision because they are text the model could already read with `cat`.
-Trust gates configuration and code that runs, not content.
+A git worktree whose files match the main checkout's needs no second question, since you
+already reviewed them. A linked worktree kept inside the repository under `worktrees` or
+`.worktrees`, such as `.claude/worktrees/`, is checked on its own and is not part of the
+parent's grant. Worktrees anywhere else in the repository are. If you point
+`skills.project_dirs` at a `worktrees` directory, changes inside its worktrees do not
+end the grant.
 
-Trust covers one project root and the exact contents of its `.servo.json`, skill,
-and agent definition files. A skill's scripts and references count as its
-`SKILL.md` does, because the model runs and reads them. Editing, checking out, or
-pulling a change to any of them ends the grant, and Servo asks again. So a grant never carries over to text you have
-not had the chance to read.
+An MCP server needs one more yes, for its exact definition, because it is a program that
+runs on your computer with your rights. Changing the definition cancels it.
 
-A linked worktree kept inside the repository under a `worktrees` or `.worktrees`
-directory, such as `.claude/worktrees/`, has its files checked on their own, so
-they are not part of the parent's grant. Worktrees anywhere else in the
-repository still are. If you point `skills.project_dirs` at a `worktrees`
-directory, changes inside its worktrees do not end the grant.
+### Why context files need no trust
 
-A linked worktree is trusted without a grant of its own while the main checkout
-is trusted and each of those files it has matches that checkout's.
-You already reviewed those files, so there is nothing new to ask about.
+Files such as `AGENTS.md` load without a trust decision. They are text that the model
+could already read with `cat`, so a question would protect nothing. Trust gates
+configuration and code that runs.
 
-The decision is stored in `$SERVO_HOME/trust.json`, outside the repository, and
-a missing file trusts nothing. `servo trust status`, `grant`, and `revoke`
-manage it, and only a person can run them: the command is hidden from agent help
-and refused inside bash tool calls.
+### Why only a person can decide
 
-A headless run never prompts. On an untrusted project with gated keys it exits
-with status 2 and names what to run. Bare `servo` asks before opening the
-session, and declining either exits or starts with the project's config layers
-skipped, depending on `trust.deny_behavior`.
+The decision is stored outside the repository, so a project cannot grant it to itself.
+`servo trust`, which changes it, is refused in commands the model runs. `servo run`
+never asks: on an untrusted
+project whose settings need trust it stops and names what to run.
 
-You can already be typing when that question comes up. Neither answer is marked
-when it opens and text goes to the prompt, so the `Enter` that ends your line
-does not trust the project.
+## What runs outside
 
-## Where the sandbox stops
+Some things are not confined, by design:
 
-The sandbox confines commands the model starts through `bash` and commands you
-run with `!`. It does not confine:
+- MCP servers and hooks, which you approved as programs of their own.
+- Commands that plugins host, which run inside Servo's own process.
+- A command you approve to rerun without the sandbox, for that one run.
 
-- Servo's own hosted plugin commands, which run inside the session's own process.
-- MCP servers, which run on your host, either as a local program with your
-  rights or by making requests from your host.
-- A command you approve to rerun outside the sandbox, which runs once with the
-  extra access you granted.
-
-`sandbox.mode: "none"` turns confinement off entirely, though the environment
-filter still applies. That is the default on platforms other than macOS.
-
-The filter only shapes what a command starts with. Without a sandbox, a command
-can still read the environment of your other programs, Servo included.
+With `sandbox.mode` set to `none`, nothing is confined. Servo still filters the
+environment a command starts with, though a command can then read the environment of
+your other programs, Servo included.
 
 ## Recap
 
-- Permission decides whether a command runs, by reading the line. The sandbox
-  limits what it can reach once it runs.
-- An executor decides what a command can read, write, signal, and reach; on
-  macOS the default confines commands, elsewhere the default is `none`.
-- Protected paths are denied, writes stay inside the workspace and the
-  session's private temporary directory, and network follows `sandbox.network`,
-  off by default.
-- A refused command can be approved to rerun once, with a narrow grant when it
-  is safe to offer one.
-- A project can narrow the sandbox, restrict commands, and tighten budgets but
-  cannot weaken them or set security-owned keys.
-- Project skills, custom agents, MCP servers, hooks, and plugin settings wait
-  for a trust grant tied to the files' contents; context files load without one.
-- MCP servers, hosted plugin commands, and approved reruns run outside the
-  sandbox.
+- Permission reads a command before it starts. The sandbox limits what any program can
+  reach while it runs. Each stops things the other cannot see.
+- A reviewing model can be wrong, so a `deny` rule and the sandbox never depend on it.
+- The sandbox also protects what would run later, such as git hooks and `.servo.json`.
+- An approved rerun covers one run and no later command.
+- A project can tighten your limits freely, never loosen them, and add programs and
+  instructions only after you trust it.
+- Trust is tied to the contents of the files, so a change asks again.
 
 ## Next
 
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Configuration and Trust](/docs/customize/configuration-and-trust/)
-- [MCP Servers](/docs/customize/mcp/)
-- [Sandbox plugin reference](/reference/built-in-plugins/sandbox/)

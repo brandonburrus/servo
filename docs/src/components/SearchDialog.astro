@@ -1,9 +1,9 @@
 ---
 import Icon from './Icon.astro';
-import { allReleases, releaseLabel } from '../lib/versioning';
+import { allReleases, isPrerelease, releaseLabel } from '../lib/versioning';
 import { manifest } from '../lib/site';
 
-const releases = allReleases(manifest);
+const releases = allReleases(manifest).filter((release) => !isPrerelease(release.version));
 ---
 
 <div class="liquid-root liquid-root--search">

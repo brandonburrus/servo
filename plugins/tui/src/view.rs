@@ -3828,34 +3828,46 @@ fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
 }
 
 /// One choice as drawn, with the pointer on the row the arrows are on and, for a
-/// multi-select question, a checkbox that says whether it is picked.
-fn question_choice(view: &View<'_>, index: usize, inner: usize) -> (String, Role) {
+/// multi-select question, the mark of a Markdown task item that says whether it is
+/// picked. Each part keeps its own tone, and together they fit in `inner` cells.
+fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, Role)> {
     let Some(question) = view.question else {
-        return (String::new(), Role::Prose);
+        return Vec::new();
     };
     let picked = index == question.pick;
+    let checked = question.multiple && question.selected.get(index).copied().unwrap_or(false);
     let choice = question
         .choices
         .get(index)
         .map(|choice| servo_agent_sdk::without_escapes(choice))
         .unwrap_or_default();
-    let pointer = if picked { "\u{203a} " } else { "  " };
-    if question.multiple {
-        let checked = question.selected.get(index).copied().unwrap_or(false);
-        let box_ = if checked { "[x] " } else { "[ ] " };
-        let prefix = format!("{pointer}{box_}");
-        let room = inner.saturating_sub(cells(&prefix)).max(1);
-        let role = if picked || checked {
-            Role::Accent
-        } else {
-            Role::Prose
-        };
-        (format!("{prefix}{}", clamp(&choice, room)), role)
+    let role = if picked || checked {
+        Role::Accent
     } else {
-        let room = inner.saturating_sub(cells(pointer)).max(1);
-        let role = if picked { Role::Accent } else { Role::Prose };
-        (format!("{pointer}{}", clamp(&choice, room)), role)
+        Role::Prose
+    };
+    let mut parts = vec![(if picked { "\u{203a} " } else { "  " }, role)];
+    if question.multiple {
+        parts.push(if checked {
+            ("✓ ", Role::Accent)
+        } else {
+            ("○ ", Role::Dim)
+        });
     }
+    parts.push((&choice, role));
+    let mut room = inner;
+    parts
+        .into_iter()
+        .map_while(|(part, role)| {
+            // `clamp` marks what it cut, so a part with no room at all is left out.
+            if room == 0 {
+                return None;
+            }
+            let part = clamp(part, room);
+            room = room.saturating_sub(cells(&part));
+            Some((part, role))
+        })
+        .collect()
 }
 
 /// How many inner rows the owner-question box needs, within what the layout lends
@@ -3923,7 +3935,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let label = question_label(question);
     let q_lines = question_lines(view, inner);
     let choice = question.is_choice();
-    let choice_lines: Vec<(String, Role)> = (0..question.choices.len())
+    let choice_lines: Vec<Vec<(String, Role)>> = (0..question.choices.len())
         .map(|index| question_choice(view, index, inner))
         .collect();
     let answer = question_input(&question.answer, inner);
@@ -4030,11 +4042,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
             if choice {
                 if at < choice_rows {
                     let index = first_choice + at;
-                    if index < choice_lines.len() {
-                        let (line, role) = &choice_lines[index];
-                        let text = clamp(line, inner);
-                        text_width = cells(&text);
-                        spans.push(Span::styled(text, palette.style(*role)));
+                    for (text, role) in choice_lines.get(index).into_iter().flatten() {
+                        text_width += cells(text);
+                        spans.push(Span::styled(text.clone(), palette.style(*role)));
                     }
                 } else if alert_rows == 1 && at == choice_rows {
                     let line = clamp("Select at least one choice.", inner);

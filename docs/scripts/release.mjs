@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Advance or annotate the documentation manifest:
 //   release <new-version> [--date YYYY-MM-DD] [--crates-published]
+//   release <new-version>-rc.<n> ...  (adds the candidate; the current version stays)
 //   release <existing-version> --crates-published [--date YYYY-MM-DD]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -34,8 +35,10 @@ export function releaseVersion(root, version, { date, cratesPublished = false } 
     return { manifest, updated: existing, created: false };
   }
 
+  // The site stays on the latest stable release, so a candidate archives and replaces nothing.
+  const candidate = version.includes('-');
   const previous = manifest.releases.find((entry) => entry.version === manifest.current);
-  if (!previous?.archived) {
+  if (!candidate && !previous?.archived) {
     throw new Error(
       `previous current release ${manifest.current} is not archived; run ` +
         `\`task docs:archive\` (or node scripts/archive.mjs ${manifest.current}) first`,
@@ -51,7 +54,7 @@ export function releaseVersion(root, version, { date, cratesPublished = false } 
 
   const created = { version, released: releaseDate, archived: false, cratesPublished };
   manifest.releases.push(created);
-  manifest.current = version;
+  if (!candidate) manifest.current = version;
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return { manifest, updated: created, created: true };
 }
@@ -90,7 +93,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     });
     console.log(
       result.created
-        ? `released ${version} as the current documentation version`
+        ? version.includes('-')
+          ? `added release candidate ${version}; ${result.manifest.current} stays current`
+          : `released ${version} as the current documentation version`
         : `updated metadata for ${version}`,
     );
   } catch (error) {

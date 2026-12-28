@@ -93,6 +93,7 @@ flowchart LR
   - Compiled-in plugins are fully trusted.
   - MCP servers the `mcp` plugin starts run on the host, outside the executor and its sandbox. User config is the user's own; a project's server runs only when the project is trusted for its current content and that server's exact effective definition is approved in the trust store. Secret references starting `mcp/` are reserved for logins, and `SERVO_BASH` refuses `servo mcp add|rm|login|approve` ([ADR-0025](adr/0025-mcp-client.md), [MCP client](tech/mcp.md#containment)).
   - The `github` plugin runs `gh` on the host, with the owner's own login, to read an issue or PR that a typed `#<number>` names. That login is not readable by sandboxed commands, so this is a deliberate host-side use of it, only in a trusted project; the plugin reads only, and the text reaches the model as untrusted data ([GitHub references](tech/github.md)).
+  - The planned `auto_merge` plugin writes to GitHub from the host, with the owner's `gh` and Git logins, only for a pull request that the owner turned it on for. The model can neither merge nor turn it on ([auto-merge](tech/auto-merge.md)).
 
 ### Workspace and crates
 
@@ -120,7 +121,7 @@ flowchart LR
 | `plugins/worktree` | `servo-agent-plugin-worktree` | FSL | yes | `/worktree` and `/branch`, and the library the CLI calls to create a session's worktree and read branches ([F101](ROADMAP.md), [ADR-0028](adr/0028-worktree-plugin.md)) | sdk |
 | `plugins/hooks` | `servo-agent-plugin-hooks` | FSL | yes | User-configured command and HTTP handlers across 18 lifecycle events with block vetoes, permission decisions, and MCP elicitation ([F51](ROADMAP.md), [ADR-0040](adr/0040-user-hooks-and-mcp-elicitation.md)) | sdk |
 | `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | Empty placeholder that holds the name for the planned Agent Client Protocol adapter ([F73](ROADMAP.md)) | — |
-| `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Empty placeholder that holds the name for the planned auto-merge plugin ([F59](ROADMAP.md)) | — |
+| `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Empty placeholder that holds the name for the planned [auto-merge](tech/auto-merge.md) plugin ([F59](ROADMAP.md)) | — |
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Empty placeholder that holds the name for the planned [automations](tech/automations.md) plugin ([F100](ROADMAP.md)) | — |
 | `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Issues and pull requests that a prompt names with `#`, read through the owner's `gh` ([GitHub](tech/github.md)) | servo-agent-sdk |

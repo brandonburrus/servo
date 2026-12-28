@@ -49,7 +49,7 @@ These are the values you are most likely to want:
 | `{jobs}`, `{agents}` | `2 jobs`, `1 agent` |
 | `{hints}` | The keys that work now |
 
-The [`tui` reference](/reference/configuration/config-json/#title-line-and-status-line)
+The [`tui` reference](/reference/configuration/terminal/#title-line-and-status-line)
 lists all of them, with the limits.
 
 ## Use a script
@@ -93,7 +93,7 @@ Servo runs the script again when one of its values changes. `every_s` also runs 
 a timer, which a clock needs. To hand a whole line to one program, write `command` in
 place of the three lists.
 
-A script runs outside the [sandbox](/docs/use/sandbox-and-permissions/), as you. Only
+A script runs outside the [sandbox](/docs/use/sandbox/), as you. Only
 your own config can name one. A project's `.servo.json` can arrange templates and
 nothing else.
 
@@ -133,4 +133,4 @@ Commands, flags, and config keep using the ID, `work/qwen3-coder`.
 ## Next
 
 - [Themes](/docs/customize/themes/)
-- [`tui` settings](/reference/configuration/config-json/#tui)
+- [`tui` settings](/reference/configuration/terminal/#tui)

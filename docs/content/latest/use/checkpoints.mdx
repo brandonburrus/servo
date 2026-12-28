@@ -14,7 +14,7 @@ A checkpoint is a pair of snapshots of your checkout: how it looked just before
 a change and how it looked just after. Servo compares the files, so it does not
 depend on which command ran.
 
-One change is one checkpoint, labelled with what the command was for. If a turn
+One change is one checkpoint, labeled with what the command was for. If a turn
 edits a file, runs a formatter, and adds a test, that leaves three checkpoints.
 You can keep the first two and take back the third. A call that changes nothing
 leaves no checkpoint.
@@ -150,5 +150,6 @@ You can also run `servo plugin disable checkpoints`.
 ## Next
 
 - [Worktrees](/docs/use/worktrees/)
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Checkpoints reference](/reference/built-in-plugins/checkpoints/)

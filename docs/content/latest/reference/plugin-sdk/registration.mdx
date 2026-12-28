@@ -117,13 +117,13 @@ which plugins are enabled, including for a disabled plugin:
 - `ProjectOnly` marks a key that only a project may set, for a value that is true
   of one project. User config or a `-c` override that sets it is an error.
 
-Otherwise, user layers establish the effective base unchecked. Each project layer is
-compared against the effective value so far, so a nearer project file can only
-tighten what a farther one left. `-c` overrides are the person's own command
-line and are not narrowed. A refusal names the project file, the plugin id, and
-the key, and hints to remove the setting from the project file or set it in
-`~/.servo/config.json`. A `PluginConfig` built manually without layers has no
-layered scope to check.
+User layers establish the effective base unchecked. Each project layer is compared
+against the effective value so far, so a nearer project file can only tighten what a
+farther one left. `-c` overrides are the person's own command line and are not narrowed.
+
+A refusal names the project file, the plugin id, and the key, and hints to remove the
+setting from the project file or set it in `~/.servo/config.json`. A `PluginConfig`
+built manually without layers has no layered scope to check.
 
 ### Files that can be removed
 
@@ -173,10 +173,15 @@ must not leave behind a task or an I/O handle that a session needs later.
 | Method | Use |
 |---|---|
 | `settings()` | The raw settings object, merged across every configuration file. |
-| `extension::<T>()` | Metadata the host attached, found by its type, or `None`. `Vec<SettingsLayer>` holds each configuration file's own settings for the plugin, in the order the host read them: the user file first, then each project file down to the working directory, so the nearest is last. `None` means the host supplied no layers, which is not the same as the plugin having no settings. |
+| `extension::<T>()` | Metadata the host attached, found by its type, or `None`. The host attaches `Vec<SettingsLayer>`, described below. |
 | `parse::<T>()` | Deserialize the block into a `serde::Deserialize + Default` type. |
 | `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. Layers do not count as settings. |
 | `host()` | The `HostContext` the set is being built for. |
+
+`Vec<SettingsLayer>` holds each configuration file's own settings for the plugin, in the
+order the host read them: the user file first, then each project file down to the working
+directory, so the nearest is last. `None` means the host supplied no layers, which is not the
+same as the plugin having no settings.
 
 Core merges objects key by key, so two files that define the same entry under a
 plugin's block produce one entry that neither file wrote. A plugin that applies
@@ -212,14 +217,15 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root and its current content digest; register
 content from the project's own files only when it is true.
 
-The host also attaches per-entry approvals for the trusted project's current
-content: `approvals()` returns `ProjectApproval { root, plugin, entry,
-definition_sha256 }` values, and `approves(plugin, entry, definition_sha256)` checks
-exact plugin id, entry name, and digest. A different project root, an untrusted
-project, or a malformed trust store clears them. A plugin that starts host programs
-(such as `mcp`) compares a digest of its complete effective definition and refuses to
-load or start the entry unless `approves(...)` is true; a digest change therefore
-invalidates the approval.
+The host also attaches per-entry approvals for the trusted project's current content:
+`approvals()` returns `ProjectApproval { root, plugin, entry, definition_sha256 }`
+values, and `approves(plugin, entry, definition_sha256)` checks exact plugin id, entry
+name, and digest. A different project root, an untrusted project, or a malformed trust
+store clears them.
+
+A plugin that starts host programs (such as `mcp`) compares a digest of its complete
+effective definition and refuses to load or start the entry unless `approves(...)` is
+true; a digest change therefore invalidates the approval.
 
 A linked worktree that inherits its checkout's trust also gets the checkout's
 approvals. One whose definition differs by directory, such as a relative path,
@@ -319,20 +325,19 @@ names and aliases, frontend ids, secret stores, redactors, dictation sources, ex
 provider `api` ids, context-policy ids, and external-command names across
 plugins are refused when the set is frozen, naming both plugins.
 
-`prompt_adornment` adds a prompt adornment; its slot, ordering, and rendering
-are described in
-[Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments). A status id
-must have the shape of a command name and be unique within its plugin; two
-plugins may use the same status id, and the first non-empty status by plugin
-priority wins. See [Live statuses](/reference/plugin-sdk/statuses/).
-`dictation` adds a source of spoken text for the prompt field, described in
-[Dictation](/reference/plugin-sdk/dictation/). `slash_command_source` and
-`name_source` add commands and `@` names that a plugin learns of while a
-session runs, described in
-[Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go). `change_source` adds a
-source of changed files, described in [Changed files](/reference/plugin-sdk/changes/).
-`spending_source` adds a count of what sessions spend, described in
-[Spending](/reference/plugin-sdk/spending/).
+These methods are described on pages of their own:
+
+| Method | Adds | Described in |
+|---|---|---|
+| `prompt_adornment` | A prompt adornment, with a slot, ordering, and rendering. | [Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments) |
+| `dictation` | A source of spoken text for the prompt field. | [Dictation](/reference/plugin-sdk/dictation/) |
+| `slash_command_source`, `name_source` | Commands and `@` names that a plugin learns of while a session runs. | [Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go) |
+| `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
+| `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
+
+A status id must have the shape of a command name and be unique within its plugin. Two
+plugins may use the same status id, and the first non-empty status by plugin priority wins.
+See [Live statuses](/reference/plugin-sdk/statuses/).
 
 `Plugin::register` is called again on an explicit `/reload`, so it must be safe
 to repeat and must not rely on being called once per process. Within a session
@@ -599,7 +604,7 @@ For a redactor, `known` holds those resolved values:
 
 ## Related
 
-- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo SDK](/reference/plugin-sdk/)
 - [Commands](/reference/plugin-sdk/commands/)
 - [Configuration](/reference/configuration/)
 

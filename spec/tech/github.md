@@ -32,8 +32,8 @@ executor and the [command permissions](permissions.md) as any command is.
 - The loop is fixed. A reference resolves as a turn starts, before the message is recorded, where the
   session [reads the files a message names](sessions.md#names-in-a-message).
 - **Auth is used from the host.** It is the owner's [sign-in](#signing-in), and `gh`'s login where there is none, for which the
-  plugin runs `gh` from the host, outside the executor. No sandboxed command can read either one, so the plugin is the
-  one host-side path that uses them; an MCP server is the same kind of host-side program
+  plugin runs `gh` from the host, outside the executor. No sandboxed command can read either one, so the plugin,
+  and the planned [auto-merge](auto-merge.md#logins), are the host-side paths that use them; an MCP server is the same kind of host-side program
   ([executors](executors.md)).
 - **A trusted project only.** A remote is project content a clone controls, and it decides
   which repository is asked about with the owner's login. The plugin is active only in a project
@@ -123,7 +123,7 @@ plugin sends the same requests to `https://api.github.com` itself, with the same
 **How it works.**
 
 1. Servo is registered at GitHub as a [GitHub App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)
-   with three permissions, all read-only: metadata, pull requests, and issues. It has no webhook, and no private key or client secret is in
+   with read-only permissions: metadata, pull requests, and issues, and for [auto-merge](auto-merge.md#logins) checks, commit statuses, and Actions. It has no webhook, and no private key or client secret is in
    Servo. Its client ID is in the program and is no secret.
 2. Signing in is GitHub's [device
    flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token):
