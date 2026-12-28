@@ -880,6 +880,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   other dot. With 16 colours both are `FAINT`, and with no colour there is no mark.
 - **It is as tall as there is room for**, 24 rows at most and twice as many columns, and leaves the tip's row and one above it
   clear. With room for fewer than 12 rows it is not drawn: smaller than that it is a smear.
+- **`tui.logo` holds it `still` or turns it `off`**, and `moving` is the default. Still, it keeps the pose that it starts in,
+  swayed to one side so that its depth shows.
 
 ### Warnings and failures
 

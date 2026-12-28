@@ -1,6 +1,7 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::{Logo, Presentation};
 
 use super::*;
 use crate::app::App;
@@ -203,4 +204,24 @@ fn only_an_empty_conversation_on_a_terminal_has_it() {
     app.set_palette(Palette::none());
     assert!(!app.shows_logo());
     assert_eq!((0..EVERY * 2).filter(|_| app.spin()).count(), 0);
+}
+
+#[test]
+fn the_setting_holds_the_mark_still_or_leaves_it_out() {
+    let mut app = App::new("a/model".to_owned(), History::at(None));
+    app.set_palette(exact());
+    app.logo = true;
+    for (logo, shown, draws) in [
+        (Logo::Still, true, 0),
+        (Logo::Off, false, 0),
+        (Logo::Moving, true, 2),
+    ] {
+        app.present(&Presentation::default().with_logo(logo));
+        assert_eq!(app.shows_logo(), shown, "{logo:?}");
+        assert_eq!(
+            (0..EVERY * 2).filter(|_| app.spin()).count(),
+            draws,
+            "{logo:?}"
+        );
+    }
 }

@@ -300,6 +300,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `tui.diff_tint`: how a person reads changes is theirs alone
   - `tui.start`: where a person starts is theirs alone
   - `tui.notifications`: what appears on a person's screen is theirs alone
+  - `tui.logo`: what moves on a person's screen is theirs to say
   - `session.output_instructions`: how the model writes to a person is theirs to say, and a project has its `AGENTS.md`
   - `session.on_disconnect` and `session.on_ask_detached`: what becomes of a session and of its questions is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
@@ -338,6 +339,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `tui.max_width` | `120` | The most columns of the conversation and what is around it, 60 or more, or `"full"`. User-only |
   | `tui.thinking_verbosity` | `line` | `line` shows a running thought on one row, `block` shows its newest rows |
   | `tui.tips` | `true` | Whether an empty conversation shows a tip. User-only |
+  | `tui.logo` | `moving` | What an empty conversation has behind it: `moving`, `still`, or `off` ([the mark](../DESIGN.md#the-mark)). User-only, and [unreleased](#experimental-settings) |
   | `tui.key_names` | `auto` | How the terminal names keys: `auto` is `symbols` on macOS and `words` elsewhere. User-only |
   | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
   | `tui.components` | | The [title line and the status line](title-and-status-rows.md) |
