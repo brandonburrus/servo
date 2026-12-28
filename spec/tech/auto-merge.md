@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Auto-merge
 
-**Status**: The owner chose the settings, the command, and the merge choices on 2026-12-27. The [screens](#what-the-owner-sees) are in review as a mock. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-27, with the [screens](#what-the-owner-sees) in the terminal. Nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F59`) · **Decisions**: [ADR-0122](../adr/0122-servo-pushes-and-merges-for-the-owner.md)
 
 `/auto-merge` takes a session's pull request to a merge. Servo watches GitHub, has the session's model fix what the owner allowed, and
@@ -281,7 +281,7 @@ not from being finished.
 
 ## What the owner sees
 
-In review: [the mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the form, the choice of pull requests, the session's pull requests under the
+[The mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the form, the choice of pull requests, the session's pull requests under the
 prompt field, the progress page, and the question. The progress page shows what is in the way, each fix with its cause and changes, and the
 settings of that pull request, and it can change them, stop, continue, and merge.
 

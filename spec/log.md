@@ -10,7 +10,7 @@
 
 - [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
   set it, and merges never, after a question, or by itself. The owner chose the settings and the command, and that the model hears of what is left to them with their next message. `auto` still asks after Servo resolved a person's comment. It is built in
-  three parts, the first of which only shows how the pull requests stand. The screens are in review, and GitHub's sign-in also reads checks and logs.
+  three parts, the first of which only shows how the pull requests stand. The owner approved it with its mock. GitHub's sign-in also reads checks and logs.
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
   [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
   event log is version 11. The owner approved the feedback message that the terminal shows for each.
