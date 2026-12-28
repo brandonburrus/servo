@@ -869,6 +869,25 @@
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
     },
+    "AutomationRun": {
+      "description": "What a session is a run of, when an automation started it.",
+      "properties": {
+        "item": {
+          "description": "The `id` of the item that started it. Absent for one that a time or a person started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
@@ -894,6 +913,13 @@
           "description": "What the page says while it has no rows.",
           "items": {
             "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        },
+        "facts": {
+          "description": "What the top edge says at its right while no row is open.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
           },
           "type": "array"
         },
@@ -960,6 +986,10 @@
       "properties": {
         "name": {
           "type": "string"
+        },
+        "optional": {
+          "description": "Whether a table goes without it when there is no room for all of them.",
+          "type": "boolean"
         },
         "sorted": {
           "description": "What the rows are said to be when the person puts the highest\n[`BrowserCell::value`] of this column first, such as `Slowest`. They cannot when\nthere is none.",
@@ -1142,6 +1172,13 @@
         "other": {
           "description": "Whether a row says its [`BrowserRow::other`] text here.",
           "type": "boolean"
+        },
+        "table": {
+          "description": "What the text of the rows is under, when they are a table that has the whole page.\nThe cells then begin where their headings do, and what is behind a row takes the place\nof the table when the row is opened.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "within": {
           "description": "Whether it also lists the rows within other rows.",
@@ -2388,6 +2425,17 @@
             "api": {
               "description": "The encoder implementation serving `provider`.",
               "type": "string"
+            },
+            "automation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AutomationRun"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The automation that started this session. A fork of it was started by a person."
             },
             "cwd": {
               "type": "string"
@@ -4725,6 +4773,16 @@
               "default": false,
               "type": "boolean"
             },
+            "page": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/QuestionPage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "question": {
               "type": "string"
             },
@@ -4873,6 +4931,15 @@
               ],
               "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so."
             },
+            "ask_timeout_ms": {
+              "description": "How long a question waits before it is refused, also while somebody is there.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "from": {
               "description": "What started the run, in the words of whoever did.",
               "type": [
@@ -4883,6 +4950,15 @@
             "limits": {
               "$ref": "#/$defs/SpendLimits",
               "description": "What the session and everything below it may spend."
+            },
+            "max_active_ms": {
+              "description": "How long the run may work, without the time in which a question of it\nwaits for the owner. After a crash it starts over with the session.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "max_time_ms": {
               "description": "How long the run may take, counted from when it began.",
@@ -7288,6 +7364,50 @@
           "type": "object"
         },
         {
+          "description": "One of several things on a line, which the person goes through and takes. The command\nis told of it with a [`PageAct`](crate::PageAct) of `action` and `id`.",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "description": "What taking it does, in a word or two.",
+              "type": "string"
+            },
+            "mark": {
+              "$ref": "#/$defs/BrowserCell"
+            },
+            "name": {
+              "description": "What it is called, in a column of its own, such as when it was.",
+              "type": "string"
+            },
+            "text": {
+              "description": "What there is to say of it. This gives way when there is no room.",
+              "type": "string"
+            },
+            "type": {
+              "const": "entry",
+              "type": "string"
+            },
+            "value": {
+              "description": "What is said at the right of the line, such as what it cost.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mark",
+            "name",
+            "text",
+            "action",
+            "id",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One record of the log, for a surface to lay out or to show as it is stored.",
           "properties": {
             "clock": {
@@ -7448,6 +7568,17 @@
               "type": "null"
             }
           ]
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What has to be read first. The question is then this with its choices, the last of\nwhich changes nothing, and it uses none of the other fields."
         },
         "path": {
           "description": "The way to this step, such as `Permissions`, `Rules`, `Add a rule`.",
@@ -8570,6 +8701,117 @@
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
     },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change adds.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "added",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change takes away.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
       "oneOf": [
@@ -8589,6 +8831,34 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ],
+      "type": "object"
     },
     "QuestionReply": {
       "description": "The owner's reply to a pending question.\n\nCancellation and unavailability are errors to the waiting command, not an\nowner reply.",
@@ -8642,6 +8912,25 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
     },
     "QueueId": {
       "description": "Names one queued message, so it can be taken back.",
