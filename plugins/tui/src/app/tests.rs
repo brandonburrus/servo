@@ -10385,6 +10385,43 @@ fn a_wake_on_output_names_the_job() {
     );
 }
 
+/// One line says which hook had the model read what, and `/inspect` has the rest.
+#[test]
+fn a_hooks_text_is_one_dim_line_that_names_it() {
+    use servo_agent_sdk::HookPoint;
+
+    let told = |point: HookPoint, words: &str| {
+        event(CommittedPayload::HookContext {
+            msg_id: MsgId::from("msg_2"),
+            event: point,
+            handler: "command#0".to_owned(),
+            name: "check.sh".to_owned(),
+            content: format!(
+                "The hook check.sh, which ran.\n\n[k3 hook check.sh begins]\n{words}\n[k3 hook check.sh ends]"
+            ),
+        })
+    };
+    let mut app = app();
+    app.apply(told(HookPoint::PreTurnEnd, "The tests have not run."));
+    app.apply(told(HookPoint::SessionStart, "\nUse staging.\nAlways."));
+    app.apply(told(HookPoint::ToolAfter, &"é".repeat(200)));
+    let notes: Vec<(NoteKind, &str)> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Note { kind, text } => Some((*kind, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let long = format!("Hook check.sh told the model: {}…", "é".repeat(120));
+    let lines = [
+        "Hook check.sh kept the turn going: The tests have not run.",
+        "Hook check.sh told the model: Use staging.…",
+        &long,
+    ];
+    assert_eq!(notes, lines.map(|line| (NoteKind::Feedback, line)));
+}
+
 #[test]
 fn a_call_that_became_a_job_is_folded_as_a_job_that_was_started() {
     let mut app = app();

@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0102: A configured hook can give the model text and keep a turn going"
 description: Configured hooks may return text that the model reads as a named hook's, and a new pre_turn_end event may refuse the end of a turn up to five times.
 tags: [spec, adr, plugins, hooks]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
 # ADR-0102: A configured hook can give the model text and keep a turn going
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0040](0040-user-hooks-and-mcp-elicitation.md)

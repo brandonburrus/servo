@@ -157,6 +157,7 @@ pub(crate) fn cut(events: &[Event], asked: Option<u32>) -> Result<Cut, ForkRefus
             EventPayload::UserMessage { .. }
             | EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
+            | EventPayload::HookContext { .. }
             | EventPayload::TurnStarted { .. } => true,
             EventPayload::MessageQueued { queue_id, .. } => read.contains(queue_id),
             _ => false,
@@ -265,6 +266,7 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
             .collect(),
         EventPayload::DeveloperMessage { .. }
         | EventPayload::AgentReport { .. }
+        | EventPayload::HookContext { .. }
         | EventPayload::AgentDirected { .. }
         | EventPayload::AgentDirections { .. }
         | EventPayload::AgentQueued { .. }
