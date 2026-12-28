@@ -18,12 +18,13 @@ const DEFAULT_TIMEOUT_S: u64 = 30;
 const MAX_TIMEOUT_S: u64 = 600;
 
 /// The events a handler may name, as config spells them.
-const EVENTS: [(&str, HookPoint); 18] = [
+const EVENTS: [(&str, HookPoint); 19] = [
     ("headless", HookPoint::Headless),
     ("instructions_loaded", HookPoint::InstructionsLoaded),
     ("session_start", HookPoint::SessionStart),
     ("session_end", HookPoint::SessionEnd),
     ("user_message", HookPoint::UserMessage),
+    ("pre_turn_end", HookPoint::PreTurnEnd),
     ("turn_end", HookPoint::TurnEnd),
     ("interrupt", HookPoint::Interrupt),
     ("tool_before", HookPoint::ToolBefore),

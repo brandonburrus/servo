@@ -15,6 +15,7 @@ use servo_agent_sdk::{
     ConfiguredHook, HandlerCtx, HookOutcome, HookPayload, HookPoint, RegisteredHook,
 };
 
+use super::text::HookText;
 use super::{Verdict, can_block, can_stop, ordered, panic_message};
 use crate::RedactionBoundary;
 
@@ -97,6 +98,9 @@ pub(super) struct Answer {
     /// The outcome as the trace names it.
     pub(super) span: &'static str,
     pub(super) verdict: Verdict,
+    /// What the model is to read, at a point where a handler can say something to it. For
+    /// a block of the end of a turn, that is its reason.
+    pub(super) context: Option<HookText>,
 }
 
 /// Why one handler gave no answer that counts.
@@ -137,6 +141,7 @@ pub(super) async fn ask(
         }
     };
     let plugin = hook.handler_id();
+    let mut context = None;
     let (label, span, verdict) = match outcome {
         HookOutcome::Continue => ("continued", "continue", Verdict::Continue),
         HookOutcome::Stop { reason } if can_stop(point) => (
@@ -169,7 +174,20 @@ pub(super) async fn ask(
             ("asked", "ask", Verdict::Ask { plugin, reason })
         }
         HookOutcome::Block { reason } if can_block(point) => {
+            if point == HookPoint::PreTurnEnd {
+                let why = match reason.trim() {
+                    "" => "The hook gave no reason.",
+                    why => why,
+                };
+                context = HookText::new(point, hook, why);
+            }
             ("denied", "block", Verdict::Block { plugin, reason })
+        }
+        HookOutcome::Context { text } => {
+            if takes_context(point) {
+                context = HookText::new(point, hook, &text);
+            }
+            ("continued", "continue", Verdict::Continue)
         }
         other => {
             let message = format!("{other:?} is not an answer at {point}");
@@ -180,17 +198,27 @@ pub(super) async fn ask(
         label,
         span,
         verdict,
+        context,
     })
 }
 
-/// `outcome` with its reason as anybody may be told it. A verdict's reason is logged, shown,
-/// sent to other processes, and read by the model, so it is scrubbed before it is one.
+/// Whether the model reads what a handler at `point` gives it.
+fn takes_context(point: HookPoint) -> bool {
+    matches!(
+        point,
+        HookPoint::SessionStart | HookPoint::UserMessage | HookPoint::ToolAfter
+    )
+}
+
+/// `outcome` with its reason or text as anybody may be told it. That is logged, shown, sent
+/// to other processes, and read by the model, so it is scrubbed before it is one.
 fn scrubbed(mut outcome: HookOutcome, ctx: &HandlerCtx) -> HookOutcome {
     if let HookOutcome::Stop { reason }
     | HookOutcome::Deny { reason }
     | HookOutcome::Allow { reason }
     | HookOutcome::Ask { reason }
-    | HookOutcome::Block { reason } = &mut outcome
+    | HookOutcome::Block { reason }
+    | HookOutcome::Context { text: reason } = &mut outcome
     {
         *reason = ctx.redact(reason);
     }

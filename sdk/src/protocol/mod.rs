@@ -62,7 +62,7 @@ pub use event::{
     SessionId, Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload,
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
-pub use hook::{HookPoint, ModelRef, SessionView};
+pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
     AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,

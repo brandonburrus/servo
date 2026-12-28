@@ -390,3 +390,19 @@ fn only_the_home_folder_becomes_a_tilde() {
     }
     assert_eq!(tilde("/a", "/"), "/a");
 }
+
+#[test]
+fn what_a_hook_told_the_model_is_under_its_name() {
+    let page = Stored::new(&[
+        prompt("Go"),
+        json!({"type": "hook.context", "msg_id": "msg_2", "event": "user_message",
+            "handler": "command#0", "name": "facts.py",
+            "content": "The hook facts.py, which ran.\n\n[k3 hook facts.py begins]\nUse staging.\n[k3 hook facts.py ends]"}),
+    ])
+    .page();
+    assert!(
+        page.contains("## Hook facts.py\n\nUse staging.\n"),
+        "{page}"
+    );
+    assert!(!page.contains("k3"), "{page}");
+}
