@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Web search
 
-**Status**: Planned. The owner chose the default, the strategies, and the halt, and approved the [boxes](#the-boxes), on 2026-12-27. The new crate waits for approval · **Owner**: @brandonburrus
+**Status**: Planned. The owner chose the default, the strategies, and the halt, and approved the [boxes](#the-boxes) and the [new crate](#delivery), on 2026-12-27 · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F56`) · **Decisions**: [ADR-0129](../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)
 
 The `search` plugin gives the model one command, `search`, which returns web pages that match a query. It works without a
@@ -341,7 +341,7 @@ A surface that does not know `secret` must not show the question, since it would
 
 ## Delivery
 
-The plugin is a new crate, `servo-agent-plugin-search` in `plugins/search`, with the ID `search`. `plugins/web` is the placeholder of the
+The plugin is a new crate, `servo-agent-plugin-search` in `plugins/search`, with the ID `search`. The owner approved it. `plugins/web` is the placeholder of the
 [web interface](web.md). It depends on the SDK and on the workspace's HTTP client, and not on the `mcp` plugin.
 
 1. `S953`: ask Exa for its limit and for written permission, and repeat the limit's test from a second network. Its
