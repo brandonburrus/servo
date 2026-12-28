@@ -413,7 +413,7 @@ None of these is measured yet.
 | Notes | On an element, an area, and selected text; on a page, a panel, and the browser; a page that lies about its element; by keyboard and with VoiceOver |
 | Sites | Asked, allowed, denied, by `--site`, by config, by a project's config; a redirect to another site; a name that leads to a private address; Servo's own port; after the page is replaced; headless |
 | MCP Apps | The standard's own example servers; each message of the table, before the handshake too; tools for only one side; a call in each mode, denied, and with nobody there; more sites than before; a server that ends |
-| Plugin panels | A session started from one in `manual` with a default of `all`, and a message to a looser one; each power, and each without having asked for it; script in the data that is shown; a session in another project; a message to a running session; the 6th session; both scopes of data at their limits |
+| Plugin panels | A session started from one in `manual` with an owner's mode of `all`, and a message to a looser one; each power, and each without having asked for it; script in the data that is shown; a session in another project; a message to a running session; the 6th session; both scopes of data at their limits |
 | Surfaces | The panel closed by the owner; the front tab kept; two surfaces at once; a phone; a page that imitates a question; an app that runs without having the session open; none that runs |
 
 ## Decisions

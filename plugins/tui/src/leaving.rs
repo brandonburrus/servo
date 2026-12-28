@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::time::Instant;
 
 use crossterm::event::{KeyEvent, KeyEventKind};
-use servo_agent_sdk::{SessionId, StartupQuestion};
+use servo_agent_sdk::StartupQuestion;
 
 use crate::app::{SETTLE, Standing};
 use crate::keymap::{KeyAction, Keymap};
@@ -40,26 +40,15 @@ impl Going {
         }
     }
 
-    /// What is said of the session `id` in the one that took its place, when it stays as it
-    /// was. `resting` is one that has nothing left to do, and `named` one that the command
-    /// which opened the other has said already how to come back to.
-    pub(crate) fn left(
-        self,
-        id: &SessionId,
-        title: Option<&str>,
-        resting: bool,
-        named: bool,
-    ) -> Option<String> {
+    /// What is said of a session in the one that took its place, when it goes on. `resting` is
+    /// one that has nothing left to do, of which nothing is said, and `named` one that the
+    /// command which opened the other has said already how to come back to.
+    pub(crate) fn left(self, title: Option<&str>, resting: bool, named: bool) -> Option<String> {
         let name = title.unwrap_or("The previous session");
         let what = match self.counted() {
             Some(counted) => format!("{name} goes on: {counted}."),
             None if !resting => format!("{name} is not done yet."),
-            None if named => return None,
-            None => {
-                return Some(format!(
-                    "The previous session is {id}; /resume {id} opens it again."
-                ));
-            }
+            None => return None,
         };
         Some(match named {
             true => what,

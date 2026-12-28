@@ -8,6 +8,7 @@ mod everyday;
 mod files;
 #[cfg(unix)]
 mod git;
+mod harmful;
 #[cfg(unix)]
 mod plain;
 #[cfg(unix)]
@@ -28,6 +29,7 @@ fn entry(glob: &str, verdict: PermissionVerdict) -> CommandRule {
         glob: CommandGlob::parse(glob).expect("a glob"),
         verdict,
         source: Some("config.json".to_owned()),
+        from_project: false,
     }
 }
 

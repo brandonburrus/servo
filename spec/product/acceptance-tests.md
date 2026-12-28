@@ -138,7 +138,7 @@ that feature is delivered.
   - `plugins/tui/src/app/tests.rs::ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt`
 - "Slash commands:"
   - `testing/e2e/tests/tui.rs::help_lists_the_commands_this_build_has_and_writes_the_one_chosen`
-  - `testing/e2e/tests/tui.rs::clear_starts_over_and_names_the_session_it_leaves`
+  - `testing/e2e/tests/tui.rs::clear_starts_over_and_keeps_the_session_it_leaves`
   - `plugins/tui/src/commands/tests.rs::a_resumed_session_is_the_row_that_was_picked`
   - `testing/e2e/tests/tui.rs::copy_pipes_the_reply_as_it_was_written_to_the_clipboard_tool`
   - `plugins/tui/src/clipboard/tests.rs::a_copy_leaves_out_what_a_terminal_would_act_on`

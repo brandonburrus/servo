@@ -1022,9 +1022,15 @@ pub struct ModelRoles {
 pub struct ReviewerModel {
     pub model: ResolvedModel,
     /// What chose it: `model.permissions`, `model.decision`, `model.default`,
-    /// `--model`, or `$SERVO_MODEL`.
+    /// `--model`, `$SERVO_MODEL`, or [`CHOSEN_BY_SERVO`].
     pub chosen_by: String,
+    /// The model sessions start on, when Servo chose a small one of its provider in its
+    /// place. It reviews when that one cannot.
+    pub stands_in_for: Option<ResolvedModel>,
 }
+
+/// What chose the reviewer when the config names none.
+pub const CHOSEN_BY_SERVO: &str = "Servo";
 
 /// Which wire protocol carries OTLP trace export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1379,6 +1385,27 @@ pub struct ReviewPolicy {
     pub from_project: bool,
 }
 
+impl PermissionsConfig {
+    /// The mode of an owner who set none.
+    pub const DEFAULT_MODE: PermissionMode = PermissionMode::Auto;
+
+    /// Whether the mode is the one that holds when nobody sets one.
+    #[must_use]
+    pub fn mode_is_default(&self) -> bool {
+        self.mode_source == PermissionModeSource::Default
+    }
+
+    /// Run commands without a review when nobody set a mode and no enabled plugin can
+    /// review: whoever turned it off did not ask for questions in its place.
+    pub fn without_reviewer(&mut self) {
+        if self.mode_is_default() && self.mode == PermissionMode::Auto {
+            self.mode = PermissionMode::All;
+        }
+    }
+}
+
+/// What nothing is refused or asked about by. A config that was read and says nothing
+/// has [`DEFAULT_MODE`](PermissionsConfig::DEFAULT_MODE).
 impl Default for PermissionsConfig {
     fn default() -> Self {
         Self {
@@ -1403,6 +1430,8 @@ pub struct CommandRule {
     pub verdict: PermissionVerdict,
     /// The file that holds it, or `-c`. Absent for one the owner just added.
     pub source: Option<String>,
+    /// A project's file holds it, so it can only tighten.
+    pub from_project: bool,
 }
 
 /// One kind of access in a `permissions.files` entry.

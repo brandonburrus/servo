@@ -158,11 +158,15 @@ impl Ready {
         let prices = prepared.config.price_table();
         let setup = loaded.sandbox_setup();
         let (sandboxed, _) = sandbox::containment(loaded.sources(), &setup, &prepared.plugins)?;
-        let mode = mode(
-            run.permissions,
-            owners.permissions().mode,
-            loaded.permissions().mode,
-        );
+        let reviews = !prepared.plugins.contributions().reviewers().is_empty();
+        let of = |loaded: &LoadedConfig| {
+            let mut permissions = loaded.permissions();
+            if !reviews {
+                permissions.without_reviewer();
+            }
+            permissions.mode
+        };
+        let mode = mode(run.permissions, of(&owners), of(&loaded));
         let outlook = RunOutlook::new(mode, format!("{}/{}", model.provider, model.id))
             .with_priced(prices.get(&model.provider, &model.id).is_some())
             .with_sandboxed(sandboxed)

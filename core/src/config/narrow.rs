@@ -62,7 +62,7 @@ pub(super) fn narrow_project_permissions(
         .pointer("/permissions/mode")
         .and_then(Value::as_str)
         .and_then(PermissionMode::parse)
-        .unwrap_or_default();
+        .unwrap_or(PermissionsConfig::DEFAULT_MODE);
     if project.mode()? == Some(PermissionMode::Auto) {
         return Err(ConfigError::file(
             source,
@@ -96,7 +96,7 @@ pub(super) fn narrow_project_permissions(
              ~/.servo/config.json",
         ));
     }
-    let commands = project.commands()?.into_iter();
+    let commands = project.commands(true)?.into_iter();
     let files = project.files()?.into_iter();
     let allowed = commands
         .map(|(key, rule)| (key, rule.verdict))
