@@ -402,11 +402,17 @@ impl Preview {
         self.app.hands = before.hands;
         self.known = match (runs, &self.found) {
             (true, _) => Known::Runs,
-            (false, Some(found)) => {
-                self.app.aim_at(found.seq, found.words.clone());
+            (
+                false,
+                Some(Place {
+                    at: Some((seq, words)),
+                    ..
+                }),
+            ) => {
+                self.app.aim_at(*seq, words.clone());
                 Known::Around
             }
-            (false, None) => Known::Stored,
+            (false, _) => Known::Stored,
         };
         self.taking = false;
         self.arrange();

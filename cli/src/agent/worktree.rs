@@ -375,8 +375,8 @@ impl Ground {
                 let mut note = format!(
                     "The agent will run without {missing} not in git, so not in its worktree."
                 );
-                // Its own grant reaches a worktree only for the same files. What it takes
-                // from the main checkout covers fewer of them too.
+                // Its own grant reaches a worktree only for the same files, apart from its
+                // skills. What it takes from the main checkout covers fewer of them too.
                 if standing == Standing::Granted
                     && Checkout::detect(source).is_some_and(|checkout| checkout.is_linked())
                 {

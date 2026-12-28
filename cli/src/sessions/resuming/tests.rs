@@ -69,6 +69,46 @@ fn the_one_that_runs_here_comes_before_the_latest() {
 }
 
 #[test]
+fn another_worktree_is_looked_in_after_this_checkout() {
+    let root = tempfile::tempdir().expect("a folder");
+    let root = root.path().canonicalize().expect("a folder");
+    let (repo, fix, docs) = (root.join("repo"), root.join("fix"), root.join("docs"));
+    crate::worktree::testing::repository(&repo, false);
+    for tree in [&fix, &docs] {
+        let tree = tree.to_str().expect("text");
+        crate::worktree::testing::git_in(&repo, &["worktree", "add", "--quiet", tree]);
+    }
+    let store = stored(&root, &[(ONE, &repo), (TWO, &fix), (THREE, &docs)]);
+    let from = |cwd: &Path, hosts: &[(&str, HostState)]| {
+        let cwd = cwd.to_str().expect("text");
+        here(&store, cwd, &running(hosts), None)
+    };
+
+    // One that runs is opened from any checkout, unless one runs in that itself.
+    let fix_runs = (TWO, HostState::Working);
+    for cwd in [&repo, &docs, &fix] {
+        assert_eq!(from(cwd, &[fix_runs]).expect("it runs"), target(TWO));
+    }
+    let both = [fix_runs, (ONE, HostState::Idle)];
+    assert_eq!(from(&repo, &both).expect("it is here"), target(ONE));
+    let refused = from(&docs, &both).unwrap_err().to_string();
+    for part in ["2 sessions are running in other worktrees", "DIR", "/fix"] {
+        assert!(refused.contains(part), "{part}: {refused}");
+    }
+
+    // A saved one here comes before a newer one there, which is better than none.
+    assert_eq!(from(&repo, &[]).expect("saved"), ResumeTarget::Latest);
+    store
+        .remove(store.lock_only(&SessionId::new(ONE)).expect("free"))
+        .expect("removed");
+    let elsewhere = from(&repo, &[]).expect("saved there");
+    assert!(
+        [target(TWO), target(THREE)].contains(&elsewhere),
+        "{elsewhere:?}"
+    );
+}
+
+#[test]
 fn several_that_run_here_are_asked_about() {
     let root = tempfile::tempdir().expect("a folder");
     let root = root.path().canonicalize().expect("a folder");

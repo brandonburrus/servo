@@ -79,8 +79,8 @@ async fn a_match_opens_where_it_is_and_a_title_as_ever() {
     assert!(surface.frame(100, 24).contains("Open at match"));
     let chosen = surface.press(KeyCode::Enter).expect("it opens");
     let place = chosen.place.expect("it opens at the match");
-    assert_eq!((place.agent, place.seq), (None, 4));
-    assert_eq!(place.words, Words::parse("theme"));
+    assert_eq!(place.agent, None);
+    assert_eq!(place.at, Some((4, Words::parse("theme"))));
 }
 
 /// What an agent said is found in the session it works for, and opens at the agent.
@@ -165,7 +165,8 @@ async fn the_preview_of_a_match_shows_what_is_around_it() {
     assert!(frame.contains("Where do colors come from?"), "{frame}");
     assert!(did(&surface).contains(&"looked at old 4".to_owned()));
     let chosen = surface.press(KeyCode::Enter).expect("it opens");
-    assert_eq!(chosen.place.map(|place| place.seq), Some(4));
+    let place = chosen.place.expect("it opens at the match");
+    assert_eq!(place.at.map(|(seq, _)| seq), Some(4));
 }
 
 /// `/sessions search` starts with the words in the field.

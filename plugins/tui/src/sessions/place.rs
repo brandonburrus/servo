@@ -11,19 +11,29 @@ use crate::words::Words;
 pub(crate) struct Place {
     /// The session of the agent that it is in, unless it is in the session itself.
     pub(crate) agent: Option<SessionId>,
-    /// The number of its event.
-    pub(crate) seq: u64,
-    pub(crate) words: Words,
+    /// The number of its event, and the words to mark there. Without them it is the end.
+    pub(crate) at: Option<(u64, Words)>,
 }
 
 impl Place {
+    /// Where the agent whose session is `agent` is now.
+    pub(crate) fn of_agent(agent: SessionId) -> Self {
+        Self {
+            agent: Some(agent),
+            at: None,
+        }
+    }
+
     /// Go there in `app`, which shows the session.
     pub(crate) fn go(self, app: &mut App, starts: Vec<HelpEntry>) {
         match self.agent {
-            None => app.aim_at(self.seq, self.words),
+            None => {
+                if let Some((seq, words)) = self.at {
+                    app.aim_at(seq, words);
+                }
+            }
             Some(agent) => {
-                let screen = crate::agents::Screen::at(app, starts, agent, self.seq, self.words);
-                app.agents = Some(screen);
+                app.agents = Some(crate::agents::Screen::at(app, starts, agent, self.at));
             }
         }
     }

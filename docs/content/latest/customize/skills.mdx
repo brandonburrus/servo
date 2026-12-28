@@ -218,10 +218,14 @@ protection. Servo reads a project's skills only after you
 Until then the session starts, tells you how many project skills it left alone
 and how to trust the project, and never opens the files.
 
-Trust covers every file of the skill as it was, and not only its `SKILL.md`. When
-you pull a teammate's change to a script or a reference, Servo asks you again. See
-[what trust covers](/reference/commands/trust/#what-trust-covers) for the files
-that are left out.
+Your yes trusts each skill by its name. You can then edit a skill as often as you
+like, and Servo does not ask again. It asks when the project gets a skill with a new
+name.
+
+This also means that a teammate's change to a trusted skill reaches the model without a
+question when you pull it. Review changes to skills as you review code. See
+[Skills are trusted by name](/reference/commands/trust/#skills-are-trusted-by-name)
+for the details.
 
 Your own skills do not need that step, and a skill cannot reach outside its own
 directory. One whose `SKILL.md` links to a file elsewhere is skipped.

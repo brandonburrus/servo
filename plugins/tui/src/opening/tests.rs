@@ -84,6 +84,8 @@ pub(crate) struct Host {
     pub(crate) stored: Mutex<Vec<SessionMeta>>,
     /// The session the next one opened is, when it is not the one it has.
     pub(crate) other: Mutex<Option<Arc<FakeTree>>>,
+    /// The agent that was asked for, when the next session opened is the one it runs in.
+    agent: Mutex<Option<SessionId>>,
     adornments: Mutex<Option<Vec<Arc<dyn PromptAdornment>>>>,
     statuses: Mutex<Option<Vec<Arc<dyn StatusContribution>>>>,
     /// What closing a session comes to, when it takes until the test says so.
@@ -128,7 +130,8 @@ impl Host {
         self.open.ask().await?;
         let other = self.other.lock().expect("not poisoned").take();
         let session = other.unwrap_or_else(|| Arc::clone(self.session()));
-        Ok(Opened::new(session as Arc<dyn SessionHandle>))
+        let agent = self.agent.lock().expect("not poisoned").take();
+        Ok(Opened::new(session as Arc<dyn SessionHandle>).with_agent(agent))
     }
 }
 
@@ -1243,6 +1246,23 @@ async fn lines_sent_before_a_declined_answer_come_back_unsent() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
     assert_eq!(desk.shared.app().history.entries(), ["!make"]);
+}
+
+/// The lines were written for the agent, and the session it runs in is another one.
+#[tokio::test(start_paused = true)]
+async fn an_agent_is_shown_in_the_session_it_runs_in_which_takes_no_line_for_it() {
+    let desk = Desk::new();
+    desk.sends("look again");
+    let agent = SessionId::new("of agent 1");
+    *desk.host.agent.lock().expect("not poisoned") = Some(agent);
+    desk.host.goes_on();
+    desk.ready().await;
+
+    desk.draft_is("look again").await;
+    assert_eq!(desk.notices(), [unsent("the agent runs in this session")]);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(desk.host.took().is_empty(), "{:?}", desk.host.took());
+    assert!(desk.shared.app().agents.is_some(), "its screen is up");
 }
 
 /// What the command runs under the lines that wait behind it, and whether they go.

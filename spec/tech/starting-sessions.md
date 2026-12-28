@@ -29,7 +29,7 @@ servo session move ID DIR
 ```
 
 ```sh
-servo -r                                  # the latest session of this checkout
+servo -r                                  # a running session, or the latest one
 servo -r 01MAN5                           # one session, by the start of its ID
 servo -r "rate limiter" -m openai/gpt-5   # by its title, on another model
 servo run -r 01MAN5 "now run the tests"
@@ -78,15 +78,17 @@ the nearest folder that holds `.git`, looking up from the session's folder, is t
 Trust finds a project's root the same way.
 
 - **A linked worktree and a submodule are checkouts of their own**, also when they are inside this one.
-  Nothing continues in files the owner is not looking at. The pickers, `/resume` and
+  A run never continues in files the owner is not looking at. The pickers, `/resume` and
   [`/sessions`](sessions-screen.md), do show the other worktrees, because the owner sees the
   folder before choosing.
 - Outside Git it is this folder alone.
-- `servo session ls` covers the same folders, and lists agents' sessions too, which are never taken
-  without an ID.
+- `servo session ls` covers every worktree of the repository, with a `DIR` column when a session is in another
+  one, and lists agents' sessions too, which are never taken without an ID.
 - An [archived](session-library.md#archiving) session is passed over.
-- **A [running](detached-sessions.md#leaving-and-coming-back) session in this checkout comes first** in the
-  terminal, which asks when there are several. `servo run -r` never asks. It takes the latest, and is refused
+- **A [running](detached-sessions.md#leaving-and-coming-back) session comes first** in the terminal: one of this
+  checkout, or else one of another worktree, since Servo's own worktrees are where a detached session often works.
+  It asks when there are several. The latest saved one of another worktree is taken only when this checkout has
+  none. `servo run -r` never asks. It takes the latest, and is refused
   when that one is running, naming `servo session resume` and `servo session stop`.
 - The session runs in its own stored folder, not in the one the command was typed in.
 

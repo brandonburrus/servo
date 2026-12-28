@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+- Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
+  owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- A trusted project's skills are [trusted by name](tech/config.md) (`F204`, [ADR-0131](adr/0131-skills-are-trusted-by-name.md)), by owner decision: changing one does not ask
+  again, and a new name, `.servo.json`, or an agent definition does. Tuning a skill asked each time, and so did worktrees whose branch had another version of one.
+- `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
+  opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md)). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
+- `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.
 - An app can [read and change settings](tech/rpc.md#about-servo) over `servo rpc`, the owner's and a trusted project's, which then stays trusted
   ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)). It also reads the prompt history, usage, storage, the checks of `servo doctor`, and
   the changelog. `config.get` is dropped, because `config.list` says the same.
