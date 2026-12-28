@@ -1,0 +1,172 @@
+---
+title: Automations
+description: "The automations built-in plugin: the file of an automation, its times and limits, the automation command, the background service, and what is stored."
+order: 34
+---
+
+`automations` starts tasks at set times, each in a session of its own. It gives the model the
+`automation` command, and you [`/automation`](/reference/slash-commands/automation/) and
+[`servo automation`](/reference/commands/automation/). The
+[guide](/docs/use/automations/) shows how to make one.
+
+## The file
+
+Each automation is one Markdown file, `~/.servo/automations/<name>.md`. A name has 1 to 64 lowercase
+letters, digits, hyphens, and underscores, and does not start with a hyphen. A file has at most
+64 KiB. A project cannot bring automations.
+
+```markdown title="~/.servo/automations/new-issues.md"
+---
+description: Say which new issues need me
+cwd: ~/project
+on:
+  - cron: "0 9 * * 1-5"
+limits: { cost: 1 }
+---
+Read the issues that were opened since yesterday. Say which ones need me.
+```
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `description` | What it does, in one line | Required |
+| `cwd` | The folder a run works in, absolute or starting with `~/` | Required |
+| `on` | A list of [times](#times) | Required |
+| `goes_to` | `new`: each run is a new session | `new` |
+| `worktree` | `true` for a git worktree of its own for each run | `false` |
+| `on_ask` | What a question does: `wait`, `refuse`, or a time after which it is refused, such as `30m` | `24h` |
+| `model` | The model, as `provider/model` | Your default |
+| `effort` | The model's reasoning level | Your default |
+| `agent` | The [agent definition](/reference/built-in-plugins/agents/) a run works as | None |
+| `permissions` | `manual` or `all` | Your mode, with `manual` in place of `auto` |
+| `limits` | See [Limits](#limits) | See there |
+| `missed` | `once` or `skip`, for times at which the computer was off or asleep | `once` |
+| `tell` | `always`, `problems`, or `never`. A question always notifies you | `problems` |
+
+The text below the settings is the task. An unknown setting or a value that cannot be read turns the
+automation off, and `servo automation show` names it.
+
+## Times
+
+| Entry | Starts a run |
+|---|---|
+| `cron: "0 9 * * 1-5"` | At each time the line names: minute, hour, day of the month, month, and weekday |
+| `every: 2h` | Again and again after this time, counted from when it was turned on. At least `5m` |
+| `once: 2030-01-31T09:00` | One time |
+
+All are in the time zone of the computer. A `cron` line with both a day of the month and a weekday
+runs when either fits. An automation whose times are all over is turned off after its last run.
+
+## Limits
+
+```yaml
+limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
+```
+
+| Limit | Meaning | Default |
+|---|---|---|
+| `cost` | US dollars for one run, with its agents | `2` |
+| `day_cost` | US dollars for the automation in a day | `10` |
+| `tokens`, `day_tokens` | The same in tokens. Both are required for a model without a known price | None |
+| `day_runs` | Runs that start in a day | `20` |
+| `time` | How long a run may work, without the time it waits for you | `1h` |
+
+A run that reaches one stops, and its work stays. The limits of a day hold until midnight. A run sets
+its whole `cost` aside from the day when it starts, and gives back what it did not use when it ends, so
+several small runs can wait for one that has not ended.
+
+One run of an automation works at a time. Up to 10 others wait in line, and when one more comes, the
+oldest is dropped. A run that waits for your answer does not hold up the line, but while five of them
+wait, no other starts.
+
+## What a run gets
+
+- The task, as if you had typed it.
+- The last answer of the run before it, up to 4 KiB, marked as something you did not write.
+- What a session in that folder gets: its context files, skills, config, and hooks, as they are then.
+  A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
+- Your permission rules and sandbox. A project can make the mode stricter, never looser.
+- The environment of your login shell.
+
+When a run ends, the agents and jobs it started end too. A run cannot propose an automation.
+
+## What you approved
+
+Turning an automation on records its whole file and the agent definition it names. When either is
+different later, whoever changed it, the automation stops with the state `changed`. Turning it on
+again shows the difference.
+
+| State | Meaning |
+|---|---|
+| `on` | It runs at its times. |
+| `off` | You turned it off, or never turned it on. |
+| `changed` | It is not what you approved. |
+| `broken` | Its file cannot be read. |
+
+## The `automation` command
+
+The model has these in its `bash` tool:
+
+| Command | What it does |
+|---|---|
+| `automation propose <file>` | Shows you the automation in the file and waits for your answer. A file with the name of one that exists is a change to it. |
+| `automation ls [--json]` | Lists them. |
+| `automation show <name> [--json]` | Prints one with its settings, its task, and its last runs. |
+
+`propose` works in a session that you are in. It is refused in an agent, in a run of an automation, and
+where nobody can be asked. The question shows the whole file. `No` is selected, and the two other
+answers can be chosen once you have seen the end.
+
+| Exit | Meaning |
+|---|---|
+| `0` | It was saved, or listed. |
+| `1` | You said no, or it failed. |
+| `2` | Bad usage, or a file that is refused. The message says why. |
+
+## The service
+
+The first automation that is on installs a background service for your user: a LaunchAgent on macOS,
+and a systemd user unit on Linux. It runs `servo automation serve`, and goes with the last automation
+that is on. [`servo uninstall`](/reference/commands/uninstall/) removes it as well.
+
+It runs while you are logged in. The sessions it starts have processes of their own and go on when it
+stops. After an update of Servo it goes on with the new version.
+
+| System | File |
+|---|---|
+| macOS | `~/Library/LaunchAgents/dev.getservo.automations.plist` |
+| Linux | `~/.config/systemd/user/servo-automations.service` |
+
+With `SERVO_HOME` set to another folder, that home has a service of its own, with eight more characters
+in its name. [`servo doctor`](/reference/commands/doctor/) says whether the service runs.
+
+## Files
+
+| Path | Holds |
+|---|---|
+| `~/.servo/automations/<name>.md` | The automation |
+| `~/.servo/automations/<name>.new.md` | A change that is saved and not turned on |
+| `~/.servo/automations/state.json` | What you approved, what runs, and what today cost. Without it every automation is off |
+| `~/.servo/automations/log/<name>.jsonl` | The last 1,000 runs, and why others did not start |
+| `~/.servo/logs/automations.log` | Problems of the service, on macOS. On Linux they are in the journal |
+
+## Settings
+
+| Key | Type | Default | Set in | Meaning |
+|---|---|---|---|---|
+| `automations.day_cost` | number | `25` | Your config only, under [`experimental`](/reference/configuration/config-json/#experimental) | What all automations together may cost in a day, in US dollars. |
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": { "automations": { "day_cost": 40 } }
+}
+```
+
+Setting `automations.disabled` to `true` removes `automation`, `/automation`, and `servo automation`, and
+no run starts. The service stays until you remove it, so turn your automations off first.
+
+## Related
+
+- [Automations guide](/docs/use/automations/)
+- [`servo automation`](/reference/commands/automation/)
+- [`/automation`](/reference/slash-commands/automation/)
+- [Built-in Plugins](/reference/built-in-plugins/)

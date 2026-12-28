@@ -52,8 +52,7 @@ jobs:
     name: Build docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # A release candidate leaves the site alone: its pages describe the latest release.
-    if: github.event_name != 'schedule' && !github.event.release.prerelease
+    if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -61,6 +60,15 @@ jobs:
           # The sitemap dates each page by its last commit.
           fetch-depth: 0
           persist-credentials: false
+      # The pages keep describing the latest stable release, so a release candidate
+      # adds only its notes to the site of that release.
+      - name: Return to the stable site
+        if: contains(github.event.release.tag_name || inputs.ref, '-rc.')
+        run: |
+          candidate="$(git rev-parse HEAD)"
+          stable="$(jq -er .current docs/versions.json)"
+          git checkout "refs/tags/v$stable"
+          git checkout "$candidate" -- docs/versions.json docs/content/changelog
       - name: Install Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:

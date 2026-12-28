@@ -35,3 +35,17 @@ async fn it_adds_a_command_for_the_model_and_one_for_the_owner() {
     assert_eq!(made.commands().len(), 1);
     assert_eq!(made.slash_commands().len(), 1);
 }
+
+#[tokio::test]
+async fn without_a_home_a_session_starts_with_neither_command() {
+    let host = FakeHost {
+        homeless: true,
+        ..FakeHost::default()
+    };
+    let plugin = plugin(Arc::new(host));
+    let mut registry = Registry::new(PLUGIN_ID);
+    let config = PluginConfig::default();
+    let registered = plugin.register(&mut registry, &config);
+    registered.await.expect("registered");
+    assert!(registry.into_contributions().commands().is_empty());
+}

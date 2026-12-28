@@ -1,10 +1,10 @@
 ---
 title: Themes
-description: "The five built-in themes, how to choose one, how to write your own theme file, and what Servo draws on a terminal with 16 colours or none."
+description: "The five built-in themes, how to choose one, how to write your own theme file, and what Servo draws on a terminal with 16 colors or none."
 order: 45
 ---
 
-A theme is the set of colours Servo draws with. The terminal interface and the
+A theme is the set of colors Servo draws with. The terminal interface and the
 `servo run` stream use the same one, and so do the code blocks in a reply. Five
 themes are built in, and you can write your own by extending one of them.
 
@@ -16,11 +16,11 @@ themes are built in, and you can write your own by extending one of them.
 | `light` | `#fdf6e3` | The same roles re-derived for a light page, which `SERVO_THEME=light` selected before themes existed. |
 | `dark-high-contrast` | `#000000` | Pure black page. Text holds at least 7:1 contrast against the page, the band behind your turns, and the selected row. Faint metadata holds 4.5:1. |
 | `light-high-contrast` | `#ffffff` | Pure white page, with the same contrast floors. |
-| `ansi` | none | Never asks for an exact colour. Every colour is one of your terminal's 16, even on a 24-bit terminal, and ordinary text is the terminal's default colour, so your terminal's own colour scheme decides every hue. It never paints a page. |
+| `ansi` | none | Never asks for an exact color. Every color is one of your terminal's 16, even on a 24-bit terminal, and ordinary text is the terminal's default color, so your terminal's own color scheme decides every hue. It never paints a page. |
 
 The built-in names are reserved. `ansi` is the choice for a terminal you have
 already set up the way you want it. The other four paint a page, so on a 24-bit
-terminal Servo fills the whole screen with the theme's page colour instead of
+terminal Servo fills the whole screen with the theme's page color instead of
 using your terminal's background.
 
 ## Choose a theme
@@ -61,30 +61,30 @@ a theme file that cannot be read, is a configuration error that exits with
 status 2. The hint lists the themes that are available. Servo never falls back
 to `dark`.
 
-## Page and colour support
+## Page and color support
 
 How a theme is drawn depends on the terminal:
 
 | Terminal | What Servo draws |
 |---|---|
-| 24-bit colour (`COLORTERM` is `truecolor` or `24bit`) | The theme's exact colours, and its page when it has one. `ansi` is the exception: it always uses the 16 colours. |
-| 16 colours | Each role goes to the terminal colour it belongs to, listed below. No page is painted, so your terminal's own background shows. The turn band is not drawn, so a turn is marked by its `◆` alone, and the selected row is drawn reversed. |
-| `NO_COLOR` set to a non-empty value | No colour at all, and no page. Glyphs and text attributes carry the meaning, and the selected row is reversed. |
-| `servo run` on a stream that is not a terminal | No colour and no escape sequences, whatever the theme. |
+| 24-bit color (`COLORTERM` is `truecolor` or `24bit`) | The theme's exact colors, and its page when it has one. `ansi` is the exception: it always uses the 16 colors. |
+| 16 colors | Each role goes to the terminal color it belongs to, listed below. No page is painted, so your terminal's own background shows. The turn band is not drawn, so a turn is marked by its `◆` alone, and the selected row is drawn reversed. |
+| `NO_COLOR` set to a non-empty value | No color at all, and no page. Glyphs and text attributes carry the meaning, and the selected row is reversed. |
+| `servo run` on a stream that is not a terminal | No color and no escape sequences, whatever the theme. |
 
 `servo run` writes lines instead of filling cells, so it uses the theme's
-colours for its stream and never paints a page, band, or selected row. Its
+colors for its stream and never paints a page, band, or selected row. Its
 `Error:`, `Hint:`, and `warning:` lines take the same theme. Other commands, and
-errors raised before the config is read, use the 16 terminal colours.
+errors raised before the config is read, use the 16 terminal colors.
 
-Where a page is painted, text with no colour of its own is drawn in the theme's
-`prose` colour. A command's own colours are kept, except one that would be all
+Where a page is painted, text with no color of its own is drawn in the theme's
+`prose` color. A command's own colors are kept, except one that would be all
 but invisible on the page, such as black on a dark page: that text is drawn in
-the colour of the rest of the command's output.
+the color of the rest of the command's output.
 
-On 16 colours, the roles are:
+On 16 colors, the roles are:
 
-| Role | Terminal colour |
+| Role | Terminal color |
 |---|---|
 | Prose | bright white, black for `light` and `light-high-contrast`, your terminal's default for `ansi` |
 | Dim | gray |
@@ -98,12 +98,13 @@ On 16 colours, the roles are:
 | Heading | bright green |
 | Key | bright green |
 | Agent | magenta |
+| GitHub open, merged, closed | green, magenta, red |
 | Paste | bright magenta |
 | Shell | yellow |
 
 Code in a reply falls back the same way:
 
-| Group | Terminal colour | Group | Terminal colour |
+| Group | Terminal color | Group | Terminal color |
 |---|---|---|---|
 | `keyword` (italic) | magenta | `constant` | bright magenta |
 | `string` | red | `regex` | cyan |
@@ -113,8 +114,8 @@ Code in a reply falls back the same way:
 | `delimiter` | gray | `title` | bright green |
 | `type` | cyan | `normal` | bright white, black on a light theme, your terminal's default for `ansi` |
 
-Gray is the terminal's normal white (colour 7), dark gray its bright black
-(colour 8), and bright white its colour 15. Italic keywords are a text
+Gray is the terminal's normal white (color 7), dark gray its bright black
+(color 8), and bright white its color 15. Italic keywords are a text
 attribute, so they survive every palette.
 
 ## Write a theme
@@ -170,7 +171,7 @@ servo config set theme dusk
 
 The roles you can set:
 
-| Role | What it colours |
+| Role | What it colors |
 |---|---|
 | `prose` | The model's words, your words, the model's name. |
 | `dim` | A command, a state word, the verb in a key hint, a warning's or error's `Hint:` line, the prompt field's border outside shell mode. |
@@ -181,6 +182,9 @@ The roles you can set:
 | `steer` | The `→` that sends or steers, the `Steering Messages` dock, odd headings (H1, H3, H5), typed `@` mentions of files, and an `@` shortcut. |
 | `key` | Key caps on `/keybinds` and key chords in shortcuts. |
 | `agent` | The name of an agent, in the prompt, in lists, and in the transcript. |
+| `github_open` | The number of an issue or pull request that is open on GitHub. |
+| `github_merged` | The number of a merged pull request, and of an issue closed as done. |
+| `github_closed` | The number of a pull request that was closed without a merge. |
 | `paste` | Held paste placeholders in the prompt. |
 | `shell` | The prompt border and send control while a typed `!` makes a shell line, and a `!` shortcut. |
 | `alert` | A failure, including the `▲` and `Error:` label of an error block. |
@@ -191,7 +195,7 @@ The roles you can set:
 
 The code groups you can set:
 
-| Group | What it colours |
+| Group | What it colors |
 |---|---|
 | `keyword` | A control or storage word, drawn in italics. |
 | `string` | A string literal. |
@@ -206,15 +210,15 @@ The code groups you can set:
 | `preproc` | An annotation or decorator. |
 | `error` | Anything the grammar flags as wrong. |
 | `title` | A section name in a document. |
-| `normal` | A token with no colour of its own. |
+| `normal` | A token with no color of its own. |
 
 Some rules that apply to every theme file:
 
-- A colour is exactly `#rrggbb`: six hex digits behind a `#`. Shorthand such as
-  `#fff`, alpha values, and colour names are errors.
+- A color is exactly `#rrggbb`: six hex digits behind a `#`. Shorthand such as
+  `#fff`, alpha values, and color names are errors.
 - An unknown key at any level is an error naming the file and the key. The page
   is its own field, so `page` inside `roles` is an unknown key.
-- A tone you do not set is the base's, including the base's ink on a 16-colour
+- A tone you do not set is the base's, including the base's ink on a 16-color
   terminal. A theme that extends `light` keeps `light` 's black prose slot
   there.
 - A file named like a built-in theme, such as `dark.json`, is ignored. `/theme`
@@ -234,6 +238,6 @@ cannot be chosen.
 ## Related
 
 - [`/theme`](/reference/slash-commands/theme/)
-- [config.json](/reference/configuration/config-json/#theme)
+- [config.json](/reference/configuration/terminal/#theme)
 - [Environment Variables](/reference/configuration/environment-variables/)
 - [servo config](/reference/commands/config/)

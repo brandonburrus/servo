@@ -13,10 +13,11 @@ reply:
       body_not: '"role":"developer"'
     text: "read as a system message"
 actions:
+  # What a title used is a record too, which can move the seq below.
   - run: ["run", "--json", "as a developer"]
     write:
       .servo/config.json: |
-        { "providers": { "mock": { "capabilities": { "system_role": "developer" } } } }
+        { "session": { "auto_title": false }, "providers": { "mock": { "capabilities": { "system_role": "developer" } } } }
   # The config is replaced before the inspection: the record, not the config, says
   # what was sent.
   - run: ["session", "inspect", "request", "{session}", "4"]

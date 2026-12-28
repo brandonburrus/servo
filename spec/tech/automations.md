@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Automations
-description: "The planned automations: a file that says what starts a task and where it goes, checks that a model can write, dispatch between sessions, limits and permissions for runs nobody watches, and the small service that starts them."
+description: "Automations: a file that says what starts a task and where it goes, checks that a model can write, dispatch between sessions, limits and permissions for runs nobody watches, and the small service that starts them."
 tags: [spec, tech, automation, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28; the first of three parts is [built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../adr/0104-an-automation-can-use-auto.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the
@@ -20,6 +20,16 @@ Every run is an ordinary [detached session](detached-sessions.md). It can be ope
 stopped from any surface, and is in every list.
 
 The owner approved the file and its keys, the triggers, where a run goes, the limits, and the commands, as below.
+
+## What is built
+
+Automations that start at a time: the file, `cron`, `every`, and `once`, the page that turns one on, the limits, the line, the
+log, the service, `automation propose|ls|show`, `/automation`, and `servo automation` without `test` and `--item`. A file that
+uses a key of a later part is refused with the name of that key.
+
+Planned are the checks with `servo automation test` (`S732`, `S779`), `continue` and `dispatch` (`S733`), workflows, `auto`
+(`S850`), and what follows a [fix that fails](#when-a-fix-fails-too) (`S849`). With them come `RunHost::send`, `ask_model`, and
+`check`, `ReadScope`, and `SendInput::terms`.
 
 ## The file
 
@@ -283,8 +293,8 @@ not start.
 
 **In a conversation.** The owner asks for it, and the model writes the file and any script in the
 session's own temporary folder, tries the script there, and calls `automation propose <file>`.
-**Servo reads both once, and everything after that uses this copy**: the page, the digest, and what
-is saved. The model can change its own files and change nothing. A link, or a script named with a path, is refused.
+**Servo reads both once, and everything after that uses this copy**: the page, what was approved, and
+what is saved. The model can change its own files and change nothing. A link, or a script named with a path, is refused.
 
 **The same command changes one.** A file with the name of an automation that exists is a change to it.
 The page starts with what is different, and the version that was approved goes on until the owner
@@ -310,8 +320,9 @@ by hand.
 
 **By hand.** Any editor works, or `servo automation add <name>`, which opens one on a template.
 
-**What was approved is what runs.** Turning one on records a digest of the file, its script, the
-interpreter, and the definition that `agent` names. The service reads the script, checks it, and
+**What was approved is what runs.** Turning one on records the whole text of the file, which later shows
+what is different, and a digest of its script, the interpreter, and the definition that `agent` names.
+A change that was saved and not turned on waits in `<name>.new.md`. The service reads the script, checks it, and
 runs that copy. When any of them changes, by whoever, the automation stops, and its state says
 `changed`. `servo automation enable` shows the same page with what is different, and asks again.
 
@@ -325,7 +336,8 @@ servo automation enable | disable <name>
 servo automation run <name> [--item JSON]    one run now, inside the limits
 servo automation test <name> [--json]        run its check once and start nothing
 servo automation log <name> [--limit N] [--json]
-servo automation rm <name>
+servo automation rm <name> [--yes]
+servo automation serve                       the service itself, where none can be installed
 ```
 
 - **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
@@ -338,6 +350,7 @@ servo automation rm <name>
   it found and which of them are new. It starts no run and marks nothing as seen. It works while the
   automation is off, and one that was never approved, or has changed, asks first as `enable` does. For an
   automation that starts at a time it prints the next three.
+- **`enable`** has no `--yes`, and is refused where nobody can be asked. A script could turn one on otherwise.
 - **`rm`** removes the file and its script after a yes or no, and keeps the sessions.
 
 ## The service
@@ -356,8 +369,10 @@ Mac, and a systemd user unit on Linux. Both run only while the owner is logged i
   app](mac-app.md#carrying-servo) does, for the sessions it starts. A provider key in it is used by
   those and never by the service or a check. A dispatch question is asked by a process of its own
   that then ends.
+- **It is one small process that waits.** It looks every 5 seconds, and leaves the work to a process of its
+  own that ends with it, so nothing that a session needs stays in memory.
 - **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs, and
-  whether the `servo` that it was installed with is still there. Each Servo home has a service of its own.
+  whether the `servo` that it was installed with is still there, and is silent when no automation is on and no service is there. Each Servo home has a service of its own.
 - **A folder that macOS guards**, such as Documents, Desktop, or Downloads, may be closed to a program
   that launchd starts. `enable` has the service try to read `cwd`, and says what to allow when it cannot.
 - **`servo uninstall` removes it first**, before it stops the sessions.
@@ -399,17 +414,21 @@ on macOS 15 and 26. All of them work with this:
 
 ### Names in the SDK
 
-Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`, `ExecutorContext`, and `ExecutorFactory`, which gain what is named here.
+Approved by the owner on 2026-12-26. `send`, `ask_model`, `check`, `ReadScope`, and `SendInput::terms` are planned.
 
 **`RunHost`** is a trait that the CLI implements and hands to the plugin:
 
 | Method | What it does |
 |---|---|
+| `servo_home()`, `user_home()` | The two folders that names in a file start from |
+| `outlook(RunRequest)` | What a run would have, without starting it: its mode, its model and whether that has a price, and whether there is a sandbox |
 | `start(StartRun)` | Starts a new session |
 | `send(SessionId, SendInput)` | Sends an item to a session |
 | `status(SessionId)` | Gives a `RunStatus`: how the session stands, and what it cost |
+| `glance(SessionId)` | The same at a look, for the loop: working, waits for the owner, or over |
 | `stop(SessionId)` | Ends the run and everything it started |
 | `ask_model(ModelQuestion)` | Asks the [dispatch](#dispatch) question, with no commands |
+| `tell(title, line)` | Notifies the owner of something that belongs to no session |
 | `check(CheckScript)` | Runs a check script in its sandbox |
 | `install_service()`, `remove_service()` | Adds or removes [the service](#the-service) |
 
@@ -430,7 +449,7 @@ Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`
   name and the item's `id`. Lists show the name.
 - **Each automation has a log**, `~/.servo/automations/log/<name>.jsonl`: every item, where it went
   and why, the session, how it ended, and what it cost. It keeps the last 1,000 lines.
-- **`state.json`** in the same folder has the digests, the line, the items seen, what runs caused, their
+- **`state.json`** in the same folder has what was approved, the line, the items seen, what runs caused, their
   commits and the tries for each branch, and the day's totals. Only one process writes it, under a lock in
   [`locks`](executors.md). When it is missing or cannot be
   read, every automation is off until the owner turns it on again.

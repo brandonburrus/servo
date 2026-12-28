@@ -17,6 +17,8 @@ use crate::state::{Approved, Entry, State, Store};
 /// A host whose sessions do what a test says.
 #[derive(Default)]
 pub(crate) struct FakeHost {
+    /// Whether it does not know where Servo's home is.
+    pub(crate) homeless: bool,
     pub(crate) home: PathBuf,
     pub(crate) started: Mutex<Vec<StartRun>>,
     pub(crate) status: Mutex<BTreeMap<String, RunStatus>>,
@@ -50,7 +52,10 @@ impl FakeHost {
 #[async_trait]
 impl RunHost for FakeHost {
     fn servo_home(&self) -> Result<PathBuf> {
-        Ok(self.home.join(".servo"))
+        match self.homeless {
+            true => Err(Error::Invalid("the home folder is not known".to_owned())),
+            false => Ok(self.home.join(".servo")),
+        }
     }
 
     fn user_home(&self) -> Option<PathBuf> {

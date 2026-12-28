@@ -152,6 +152,8 @@ async fn attended<'a>(
         offers: Offers::default(),
         reading: super::super::Reading::default(),
         files: Asking::default(),
+        numbers: Asking::default(),
+        resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
         leaving: None,

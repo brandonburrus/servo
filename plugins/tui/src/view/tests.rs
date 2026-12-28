@@ -1523,11 +1523,43 @@ fn a_mention_lists_the_files_under_its_own_name() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "look at @src/m";
     open.cursor = open.prompt.len();
-    let menu = Menu::of(&[], &files, open.prompt, open.cursor).expect("a mention is open");
+    let menu = Menu::of(
+        &[],
+        &files,
+        &crate::numbers::Numbers::default(),
+        open.prompt,
+        open.cursor,
+    )
+    .expect("a mention is open");
     open.menu = Some(menu.of_at_most(8));
     let drawn = drawn_at(&open, 80, 16);
     assert!(drawn.contains("╭─ Files ─"), "{drawn}");
     assert!(drawn.contains("@src/main.rs"), "{drawn}");
+    insta::assert_snapshot!(drawn);
+}
+
+/// The issues of the project are listed as the files are, with what each is at the right.
+#[test]
+fn a_number_lists_the_issues_under_their_own_name() {
+    let rows = [
+        ("123", "Crash on startup", "issue"),
+        ("45", "Add retry", "PR"),
+        ("7", "Rename the flag", "closed PR"),
+    ];
+    let rows = rows.map(|(number, title, kind)| {
+        let label = format!("#{number}: {title}");
+        servo_agent_sdk::Completion::new(number, kind).with_label(label)
+    });
+    let mut numbers = crate::numbers::Numbers::default();
+    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    let mut open = view(&[], &Status::Idle);
+    open.prompt = "fix #";
+    open.cursor = open.prompt.len();
+    let files = crate::files::Files::default();
+    let menu = Menu::of(&[], &files, &numbers, open.prompt, open.cursor).expect("it is open");
+    open.menu = Some(menu.of_at_most(8));
+    let drawn = drawn_at(&open, 80, 16);
+    assert!(drawn.contains("╭─ Issues and PRs ─"), "{drawn}");
     insta::assert_snapshot!(drawn);
 }
 
@@ -1552,9 +1584,15 @@ fn the_completion_list_shares_the_fields_top_edge() {
     let mut open = view(&[], &Status::Idle);
     open.prompt = "/";
     open.cursor = 1;
-    let menu = Menu::of(&candidates, &crate::files::Files::default(), open.prompt, 1)
-        .expect("a command is being named")
-        .of_at_most(8);
+    let menu = Menu::of(
+        &candidates,
+        &crate::files::Files::default(),
+        &crate::numbers::Numbers::default(),
+        open.prompt,
+        1,
+    )
+    .expect("a command is being named")
+    .of_at_most(8);
     let height = menu.height();
     open.menu = Some(menu);
     let drawn = drawn_at(&open, 80, 16);
@@ -5708,6 +5746,12 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         files: vec![
             servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
             servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new("#123", 4)
+                .with_kind(MentionKind::Issue)
+                .with_title(Some("Crash on \u{202e}startup".to_owned())),
+            servo_agent_sdk::MentionedFile::new("#45", 0)
+                .with_kind(MentionKind::PullRequest)
+                .with_title(Some("Add a retry to every request that fails".to_owned())),
             servo_agent_sdk::MentionedFile::new(
                 "a/very/deep/directory/tree/that/goes/on/and/on/file.rs",
                 7,
@@ -5717,15 +5761,90 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         marks: Vec::new(),
         agents: Vec::new(),
     }];
-    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 14);
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 16);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
     assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
     assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
+    assert!(drawn.contains("Issue · #123 Crash on"), "{drawn}");
+    assert!(!drawn.contains('\u{202e}'), "{drawn}");
+    assert!(drawn.contains("PR · #45 Add a retry"), "{drawn}");
     assert!(
         drawn.contains("File · a/very/deep/di…nd/on/file.rs, 7 lines"),
         "{drawn}"
     );
     insta::assert_snapshot!(drawn);
+}
+
+/// An issue is marked in the color of how it stands, or as a file is until that is known, in a
+/// project that has some. Elsewhere it is plain text.
+#[test]
+fn an_issue_is_marked_where_there_are_issues() {
+    let draft = crate::input::Draft {
+        text: "fix #123 with @a.rs, #7, #0".to_owned(),
+        ..crate::input::Draft::default()
+    };
+    let file = (within(14, 20), Role::Steer);
+    let marks = |numbers: &crate::numbers::Numbers| {
+        let mut marks = prompt_marks(&draft, &[], &[], numbers);
+        marks.sort_by_key(|(range, _)| range.start);
+        marks
+    };
+    let mut numbers = crate::numbers::Numbers::default();
+    assert_eq!(marks(&numbers), std::slice::from_ref(&file));
+    let row = servo_agent_sdk::Completion::new("123", "merged PR");
+    let row = row.with_state(Some(GithubState::Merged));
+    numbers.offer("", servo_agent_sdk::Completions::new(vec![row]));
+    assert_eq!(
+        marks(&numbers),
+        [
+            (within(4, 8), Role::GithubMerged),
+            file,
+            (within(21, 23), Role::Steer)
+        ]
+    );
+}
+
+/// The number of an issue has the color of how it stood when it was sent, in the words of the
+/// turn and in its row. The rest of the row stays dim.
+#[test]
+fn a_sent_number_has_the_color_of_its_state() {
+    let file = |path: &str, state| {
+        servo_agent_sdk::MentionedFile::new(path, 1)
+            .with_kind(MentionKind::PullRequest)
+            .with_title(Some("Add retry".to_owned()))
+            .with_state(state)
+    };
+    let mut block = turn("see #45 and #7, not #8");
+    if let Block::User { files, .. } = &mut block {
+        files.push(file("#45", Some(GithubState::Merged)));
+        files.push(file("#7", Some(GithubState::Closed)));
+        files.push(file("#8", None));
+    }
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let ink = Ink::new(&palette);
+    let mut drawn = Vec::new();
+    block_lines(
+        &mut drawn,
+        &block,
+        60,
+        ink,
+        CommandLevel::default(),
+        0,
+        false,
+    );
+    let said = |role: Role| {
+        let tone = palette.style(role).fg;
+        let spans = drawn.iter().flat_map(|line| &line.spans);
+        let spans = spans.filter(|span| span.style.fg == tone);
+        spans.map(|span| span.content.as_ref()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(Role::GithubMerged), ["#45", "#45"]);
+    assert_eq!(said(Role::GithubClosed), ["#7", "#7"]);
+    let dim = said(Role::Dim);
+    assert!(
+        dim.contains(&"PR · ") && dim.contains(&" Add retry"),
+        "{dim:?}"
+    );
 }
 
 /// A byte range, spelled so that a list of one is not mistaken for a range of
@@ -5781,15 +5900,30 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         ..crate::input::Draft::default()
     };
     assert_eq!(
-        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[]),
+        prompt_marks(
+            &draft("/help jobs", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(0, 5), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[]),
+        prompt_marks(
+            &draft("read @src/main.rs now", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(5, 17), Role::Steer)]
     );
     assert_eq!(
-        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[]),
+        prompt_marks(
+            &draft("!rg @src", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(0, 1), Role::Shell)],
         "only the typed `!` is syntax; the `@` after it is a shell argument"
     );
@@ -5797,12 +5931,18 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         prompt_marks(
             &draft("@src /help", vec![within(0, 4), within(5, 10)]),
             &[],
-            &[]
+            &[],
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
     );
     assert_eq!(
-        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[]),
+        prompt_marks(
+            &draft("hi @src/x", vec![within(3, 9)]),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(3, 9), Role::Paste)]
     );
 }
@@ -5835,25 +5975,41 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
         },
     ];
     assert_eq!(
-        prompt_marks(&draft("Load the /okf asd", Vec::new()), &candidates, &[]),
+        prompt_marks(
+            &draft("Load the /okf asd", Vec::new()),
+            &candidates,
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(9, 13), Role::Accent)]
     );
     assert_eq!(
         prompt_marks(
             &draft("use /rev and /okf now", Vec::new()),
             &candidates,
-            &[]
+            &[],
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
         "a skill answers by alias too"
     );
     assert_eq!(
-        prompt_marks(&draft("open /tmp/okf or /ok", Vec::new()), &candidates, &[]),
+        prompt_marks(
+            &draft("open /tmp/okf or /ok", Vec::new()),
+            &candidates,
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         Vec::new(),
         "a path and an unfinished skill are plain text"
     );
     assert_eq!(
-        prompt_marks(&draft("Load /okf", vec![within(5, 10)]), &candidates, &[]),
+        prompt_marks(
+            &draft("Load /okf", vec![within(5, 10)]),
+            &candidates,
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(5, 10), Role::Paste)],
         "a pasted skill is text"
     );
@@ -7822,7 +7978,7 @@ fn a_keychain_wait_withholds_every_elapsed_readout() {
     assert!(restored.contains("2.0s"), "{restored}");
 }
 
-/// A single-choice question highlights only the picked row, has no checkbox,
+/// A single-choice question highlights only the picked row, has no mark,
 /// and teaches moving, choosing, and declining rather than typing a newline.
 #[test]
 fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
@@ -7838,8 +7994,8 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(drawn.contains("› Production"), "{drawn}");
     assert!(drawn.contains("Staging"), "{drawn}");
     assert!(
-        !drawn.contains('['),
-        "a single choice has no checkbox: {drawn}"
+        !drawn.contains(['✓', '○']),
+        "a single choice has no mark: {drawn}"
     );
     let (x, y) = frame.find("› Production");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
@@ -7854,8 +8010,8 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(!hints.contains("Toggle"), "{hints}");
 }
 
-/// A multi-select question numbers its checkboxes, marks the pointer apart
-/// from a check, requires a selection, and teaches Space and Submit.
+/// A multi-select question marks its choices like a Markdown task list, keeps the
+/// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
 fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     let blocks = Vec::new();
@@ -7868,15 +8024,16 @@ fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let drawn = drawn_at(&screen, 80, 24);
-    assert!(drawn.contains("› [x] Lint"), "{drawn}");
-    assert!(drawn.contains("  [ ] Docs"), "{drawn}");
-    assert!(drawn.contains("  [x] Format"), "{drawn}");
+    assert!(drawn.contains("› ✓ Lint"), "{drawn}");
+    assert!(drawn.contains("  ○ Docs"), "{drawn}");
+    assert!(drawn.contains("  ✓ Format"), "{drawn}");
     assert!(drawn.contains("Select at least one choice."), "{drawn}");
-    let (x, y) = frame.find("[x] Lint");
+    let (x, y) = frame.find("✓ Lint");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
-    let (x, y) = frame.find("[ ] Docs");
-    assert_eq!(frame.hue(x, y), hue(Role::Prose));
-    let (x, y) = frame.find("[x] Format");
+    let (x, y) = frame.find("○ Docs");
+    assert_eq!(frame.hue(x, y), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 2, y), hue(Role::Prose));
+    let (x, y) = frame.find("✓ Format");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
     let alert_row = (0..24)
         .find(|y| frame.row(*y).contains("Select at least one choice."))

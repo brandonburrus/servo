@@ -42,16 +42,67 @@ Checks always run in this fixed order:
 | Check | What it reports |
 |---|---|
 | `install` | The [version line](/reference/commands/#options), target triple, resolved executable path, size, and whether the executable can be read. When Servo has [looked for a newer version](/reference/commands/update/#the-daily-check), also what it found and when. Doctor makes no request itself. Fails when the running executable cannot be resolved or read. JSON data has `newest_version` and `newest_version_checked_at`, each `null` when there is none. |
-| `config` | Every candidate user and project config layer and whether it is `missing`, `loaded`, `skipped_untrusted`, or `invalid`; all collected parse and validation errors; trust-gated keys held back from an untrusted project; settings under [`experimental`](/reference/configuration/config-json/#experimental) that this version ignores, which JSON lists as `ignored_keys`; non-secret provider/role key sources; the resolved model when one exists; and the effective sandbox mode. An untrusted project source warns with the `servo trust grant` step. Malformed or invalid configuration fails. |
+| `config` | The config layers and what they resolve to. See [The `config` check](#the-config-check). An untrusted project source warns with the `servo trust grant` step. Malformed or invalid configuration fails. |
 | `plugins` | Each compiled-in plugin's id, version, enabled state, and diagnostic issues, plus plugin errors, warnings, and the registered secret store id. Validation registers contributions without starting a session or executor. Skips when configuration could not be loaded. |
-| `credentials` | Configured providers and model roles, and the key source for each role. An environment-backed key passes when the named variable is set and non-empty and fails when it is missing or empty. A keychain-backed key warns as unverified when a secret store is available, because doctor never reads the keychain. A keychain-backed key fails when the `secrets` plugin is disabled or absent, or when no secret store registered. Skips when configuration failed or no providers or roles are configured. |
+| `credentials` | Configured providers and model roles, and the key source for each role. See [The `credentials` check](#the-credentials-check). Skips when configuration failed or no providers or roles are configured. |
 | `trust` | The repository root and trust state. A trusted project passes, an untrusted project warns with the `servo trust grant` command to run in the root, and a malformed or unreadable trust store fails. Outside a Git repository, trust is skipped. |
-| `permissions` | The [permission](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. In `auto` mode it also names the [reviewer](/reference/configuration/config-json/#the-reviewer) and the setting that chose it, without sending it a request. The `credentials` check covers its key. Warns when the reviewer is an alias such as `jev-latest`, which can move to a version its cutoff does not fit. Warns when there are file entries and `sandbox.mode` is `none`, because they are then checked only in the words of a command. Skips when configuration could not be loaded. JSON data has `mode`, `command_entries`, `file_entries`, `files_enforced`, and `reviewer` (`model` and `chosen_by`, or `null`). |
+| `permissions` | The [permission](/docs/use/permissions/#ask-before-a-command-runs) mode a new session here starts in, and how many command and file entries apply, a project's included. See [The `permissions` check](#the-permissions-check). Skips when configuration could not be loaded. |
 | `terminal` | Read-only TTY state for stdin, stdout, and stderr; whether color is disabled by `NO_COLOR` or `TERM=dumb`; truecolor support from `COLORTERM`; and the terminal size when available. Piped output or missing capability is informational and never fails the check. Doctor does not enter raw mode or change terminal settings. |
 | `git` | `git --version` and the repository root from `git rev-parse --show-toplevel`, using bounded noninteractive probes. A working Git pass reports the version and says when the directory is not inside a repository. A missing or broken Git fails inside a repository and warns outside one; a repository that cannot be read fails. |
-| `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), the free space on their disk, and the memory that running sessions use. Warns when removing everything that may be removed would still leave them over the limit, when less than 1 GiB is free, or when `session.storage.trim` lists an unknown name. Skips when configuration could not be loaded. JSON data has `total_bytes`, `limit_bytes`, `free_bytes`, `least_bytes`, `running_sessions`, and `running_memory_bytes`, which is `null` when a session could not be measured. |
+| `storage` | What stored sessions take against [`session.storage.limit`](/reference/configuration/config-json/#session), the free space on their disk, and the memory that running sessions use. See [The `storage` check](#the-storage-check). Skips when configuration could not be loaded. |
 | `log` | The active diagnostic log path, current byte size (zero when the file is absent), and the next local-midnight rotation as an RFC 3339 UTC timestamp. It resolves `<servo_home>/logs/servo.log`, where `SERVO_HOME` overrides `~/.servo`. It fails only when the Servo home cannot be resolved. It never creates the directory or log file and never initializes the logger. |
+| `automations` | Whether the [background service](/reference/built-in-plugins/automations/#the-service) of your automations is installed and runs. The check is there only while an automation is on or the service is installed. |
 | `logout` | Only on Linux, and only as a warning: logging out ends the sessions you [leave running](/docs/use/detach/) from this terminal, because `KillUserProcesses` is on in systemd's `logind.conf` and applies to you. The hint says to set `KillUserProcesses=no`. There is no such row where the setting is off or cannot be read. JSON data has `kill_user_processes`. |
+
+### The `config` check
+
+It reports:
+
+- every candidate user and project config layer and whether it is `missing`, `loaded`,
+  `skipped_untrusted`, or `invalid`
+- all collected parse and validation errors
+- trust-gated keys held back from an untrusted project
+- settings under [`experimental`](/reference/configuration/config-json/#experimental) that
+  this version ignores, which JSON lists as `ignored_keys`
+- non-secret provider/role key sources
+- the resolved model when one exists
+- the effective sandbox mode
+
+### The `credentials` check
+
+| Key | Result |
+|---|---|
+| Environment-backed | Passes when the named variable is set and non-empty, and fails when it is missing or empty. |
+| Keychain-backed, with a secret store available | Warns as unverified, because doctor never reads the keychain. |
+| Keychain-backed, with the `secrets` plugin disabled or absent, or no secret store registered | Fails. |
+
+### The `permissions` check
+
+In `auto` mode it also names the
+[reviewer](/reference/configuration/models/#the-reviewer) and the setting that chose
+it, without sending it a request. The `credentials` check covers its key.
+
+It warns when:
+
+- the reviewer is an alias such as `jev-latest`, which can move to a version its cutoff does
+  not fit
+- there are file entries and `sandbox.mode` is `none`, because they are then checked only in
+  the words of a command
+
+JSON data has `mode`, `command_entries`, `file_entries`, `files_enforced`, and `reviewer`
+(`model` and `chosen_by`, or `null`).
+
+### The `storage` check
+
+It warns when:
+
+- removing everything that may be removed would still leave stored sessions over the limit
+- less than 1 GiB is free
+- `session.storage.trim` lists an unknown name
+
+JSON data has `total_bytes`, `limit_bytes`, `free_bytes`, `least_bytes`,
+`running_sessions`, and `running_memory_bytes`, which is `null` when a session could not be
+measured.
 
 ## Human output
 
@@ -64,7 +115,7 @@ Servo doctor: pass
 version: 0.9.0 (aarch64-apple-darwin)
 
 install      PASS  servo 0.9.0 (aarch64-apple-darwin) is readable at /usr/local/bin/servo
-config       PASS  configuration loaded; model openai/gpt-5-mini
+config       PASS  configuration loaded; model openai/gpt-6.2-sol
 plugins      PASS  14 plugins enabled
 credentials  PASS  the environment credential is set
 trust        PASS  project at /repo is trusted

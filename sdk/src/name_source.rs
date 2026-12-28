@@ -1,5 +1,5 @@
-//! What a message can name with `@` besides a file, such as an agent or a resource of an MCP
-//! server.
+//! What a message can name besides a file: with `@`, such as an agent or a resource of an MCP
+//! server, and with `#`, such as an issue.
 //!
 //! The session reads such a name where it reads the files a message names: when the turn
 //! that carries it starts. What it holds goes after the words of the message, so
@@ -15,15 +15,42 @@ use crate::Result;
 use crate::frontend::Completions;
 use crate::session::SessionOps;
 
+/// The sign that the names of a [`NameSource`] begin with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum NameSign {
+    /// `@`, which files have too.
+    #[default]
+    At,
+    /// `#` and a whole number, such as `#123`.
+    Hash,
+}
+
+impl NameSign {
+    /// The number that `written` names after its `#`: digits without a zero in front that
+    /// fit in a `u32`.
+    #[must_use]
+    pub fn number(written: &str) -> Option<u32> {
+        let digits = written.strip_prefix('#')?;
+        let plain = digits.bytes().all(|byte| byte.is_ascii_digit()) && !digits.starts_with('0');
+        digits.parse().ok().filter(|_| plain)
+    }
+}
+
 /// A plugin's names for things that are not files of the workspace.
 ///
 /// Register one with [`Registry::name_source`](crate::Registry::name_source).
-/// What it is given is what follows the `@`. Text that somebody else wrote is not named by
+/// What it is given is what follows the [sign](NameSign). Text that somebody else wrote is not named by
 /// the person, so nothing looks for a name in pasted text or in what a model writes.
 #[async_trait]
 pub trait NameSource: Send + Sync + 'static {
     /// What the source is called, such as `mcp`.
     fn id(&self) -> &str;
+
+    /// What its names begin with. One of [`NameSign::Hash`] is only asked about whole numbers.
+    fn sign(&self) -> NameSign {
+        NameSign::At
+    }
 
     /// Whether `name` is one of its names, as far as its spelling says. The first source
     /// that holds a name has it, and a name nobody holds is a file's. `quoted` says that
@@ -32,8 +59,12 @@ pub trait NameSource: Send + Sync + 'static {
     /// Asked for every name, so it only looks at what it has already.
     fn holds(&self, name: &str, quoted: bool) -> bool;
 
-    /// The names that finish `typed`, best first, for a list beside the files. A row says
-    /// what it is with its label and its detail.
+    /// The names that finish `typed`, best first, for a list beside the files, or for one of
+    /// their own after a `#`. A row says what it is with its label and its detail.
+    ///
+    /// After a `#`, a source that has nothing to name here says so with
+    /// [`absent`](Completions::absent), and one that cannot say what there is gives the
+    /// [`problem`](Completions::problem), in its own words.
     ///
     /// Asked with every key, so it answers from what it has, and says that it is still
     /// [reading](Completions::reading) when a later question can find more.
@@ -79,7 +110,7 @@ impl NamedLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LineName {
-    /// The name as the source holds it: without its `@`, and without the punctuation of the
+    /// The name as the source holds it: without its sign, and without the punctuation of the
     /// sentence it ends.
     pub name: String,
     /// Where the whole word is in the line, in bytes, with all of that.
@@ -136,3 +167,6 @@ impl Reference {
 
     with_fields!(with_body => body: Option<String>);
 }
+
+#[cfg(test)]
+mod tests;

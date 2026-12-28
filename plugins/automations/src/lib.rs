@@ -66,7 +66,11 @@ impl Plugin for AutomationsPlugin {
     }
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
-        let automations = automations(config, Arc::clone(&self.host))?;
+        let day_cost = settings::day_cost_micros(config)?;
+        // Where Servo has no home there are none, and a session can go on without them.
+        let Ok(automations) = Automations::new(Arc::clone(&self.host), day_cost) else {
+            return Ok(());
+        };
         registry.slash_command_with(
             Arc::new(slash::AutomationSlash::new(automations.clone())),
             SlashCommandOptions::new().topic(HelpTopic::Background),

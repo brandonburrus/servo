@@ -836,3 +836,24 @@ fn the_build_links_the_copilot_provider() {
         [servo_agent_plugin_copilot::API]
     );
 }
+
+/// The `github` plugin is linked in every build, so its settings are checked and `#123` is known
+/// wherever it is not turned off.
+#[test]
+fn the_build_links_the_github_plugin() {
+    assert!(
+        ids().contains(&servo_agent_plugin_github::ID),
+        "{:?}",
+        ids()
+    );
+}
+
+/// The `automations` plugin is linked in every build, because its service is the program itself.
+#[test]
+fn the_build_links_the_automations_plugin() {
+    let linked = ids();
+    assert!(
+        linked.contains(&servo_agent_plugin_automations::PLUGIN_ID),
+        "{linked:?}"
+    );
+}
