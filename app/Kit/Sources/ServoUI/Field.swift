@@ -57,8 +57,8 @@ final class FieldText: NSTextView {
         storage.setAttributes(plain, range: all)
         for part in parts {
             switch part.kind {
-            case .strong, .heading: add(.bold, to: part.range, of: storage)
-            case .emphasized: add(.italic, to: part.range, of: storage)
+            case .strong, .heading: add(bold: true, to: part.range, of: storage)
+            case .emphasized: add(italic: true, to: part.range, of: storage)
             case .struck:
                 storage.addAttribute(
                     .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: part.range)
@@ -84,14 +84,12 @@ final class FieldText: NSTextView {
     private var isStyled = false
 
     private func add(
-        _ trait: NSFontDescriptor.SymbolicTraits, to range: NSRange, of storage: NSTextStorage
+        bold: Bool = false, italic: Bool = false, to range: NSRange, of storage: NSTextStorage
     ) {
         storage.enumerateAttribute(.font, in: range) { font, part, _ in
             guard let font = font as? NSFont else { return }
-            let traits = font.fontDescriptor.symbolicTraits.union(trait)
-            let new = NSFont(
-                descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize)
-            if let new { storage.addAttribute(.font, value: new, range: part) }
+            storage.addAttribute(
+                .font, value: Look.styled(font, bold: bold, italic: italic), range: part)
         }
     }
 

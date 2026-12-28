@@ -21,11 +21,11 @@ struct AskCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(ask.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.servo(15, .semibold))
                     .textSelection(.enabled)
                 Spacer(minLength: 12)
                 if count > 1 {
-                    Text("1 of \(count)").font(.system(size: 13)).foregroundStyle(Color.dim)
+                    Text("1 of \(count)").font(.servo(13)).foregroundStyle(Color.dim)
                         .monospacedDigit()
                 }
                 if let question = ask.question {
@@ -33,7 +33,7 @@ struct AskCard: View {
                         guard gate.isReady() else { return }
                         conversation.decline(question)
                     }
-                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.dim)
+                    .buttonStyle(.plain).font(.servo(13)).foregroundStyle(Color.dim)
                     .focused(focus).disabled(!isReady)
                     .padding(.leading, count > 1 ? 8 : 0)
                     .help("Tell the model that you don't answer")
@@ -41,13 +41,13 @@ struct AskCard: View {
             }
             if !ask.reasons.isEmpty {
                 Text(ask.reasons.joined(separator: "\n"))
-                    .font(.system(size: 13)).lineSpacing(3).foregroundStyle(Color.dim)
+                    .font(.servo(13)).lineSpacing(3).foregroundStyle(Color.dim)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let warning = ask.warning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13)).foregroundStyle(Color.need)
+                    .font(.servo(13)).foregroundStyle(Color.need)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -110,7 +110,7 @@ struct AskCard: View {
                     button(choice).focused(focus)
                     if gate.isUnread {
                         Text("Read the command to its end to allow it")
-                            .font(.system(size: 12)).foregroundStyle(Color.dim)
+                            .font(.servo(12)).foregroundStyle(Color.dim)
                     }
                     Spacer(minLength: 8)
                 } else {
@@ -139,7 +139,7 @@ struct AskCard: View {
     @ViewBuilder private func choices(of question: Ask.Question) -> some View {
         if gate.isUnread {
             Text("Read it to its end to choose")
-                .font(.system(size: 12)).foregroundStyle(Color.dim)
+                .font(.servo(12)).foregroundStyle(Color.dim)
         }
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
@@ -167,7 +167,7 @@ struct AskCard: View {
                                 .foregroundStyle(Color.dim)
                         }
                     }
-                    .font(.system(size: 14))
+                    .font(.servo(14))
                     .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 8)
                     .frame(minHeight: 38).contentShape(.rect)
                 }
@@ -218,7 +218,7 @@ private struct RuleRow: View {
                 // All of a rule is in view, on as many lines as it takes.
                 TextField("What to allow", text: text, axis: .vertical)
                     .textFieldStyle(.plain).labelsHidden().lineLimit(1...)
-                    .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.ink)
+                    .font(.code(12.5)).foregroundStyle(Color.ink)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .frame(minWidth: 120, maxWidth: .infinity, minHeight: 30)
@@ -228,10 +228,10 @@ private struct RuleRow: View {
             }
             GridRow {
                 Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                verdict.font(.system(size: 12.5))
+                verdict.font(.servo(12.5))
             }
         }
-        .font(.system(size: 13)).foregroundStyle(Color.dim).padding(.horizontal, 4)
+        .font(.servo(13)).foregroundStyle(Color.dim).padding(.horizontal, 4)
         .task(id: edit.glob) { await check() }
     }
 
@@ -284,7 +284,7 @@ private struct CommandPaper: View {
                 Text(marked).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.system(size: 13, design: .monospaced)).lineSpacing(4)
+            .font(.code(13)).lineSpacing(4)
             .padding(.horizontal, 14).padding(.vertical, 11)
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -331,7 +331,7 @@ struct CardButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: isProminent ? .semibold : .medium))
+            .font(.servo(13, isProminent ? .semibold : .medium))
             .foregroundStyle(isProminent ? Color.onButton : .ink)
             .padding(.horizontal, isProminent ? 18 : 14)
             .frame(height: 32)
@@ -381,13 +381,13 @@ struct NeedCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 15, weight: .semibold))
-            Text(why).font(.system(size: 13)).lineSpacing(3).foregroundStyle(Color.dim)
+            Text(title).font(.servo(15, .semibold))
+            Text(why).font(.servo(13)).lineSpacing(3).foregroundStyle(Color.dim)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if !things.isEmpty {
                 ScrollView {
                     Text(things.joined(separator: "\n"))
-                        .font(.system(size: 13, design: .monospaced)).lineSpacing(4)
+                        .font(.code(13)).lineSpacing(4)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 11)

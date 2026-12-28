@@ -633,11 +633,7 @@ nonisolated struct Composer {
                             .kern, value: TextBox.chipGap, range: NSRange(location: at, length: 1))
                     }
                 } else if look.isStrong || look.isEmphasized {
-                    var traits = font.fontDescriptor.symbolicTraits
-                    if look.isStrong { traits.insert(.bold) }
-                    if look.isEmphasized { traits.insert(.italic) }
-                    let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
-                    own = NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+                    own = Look.styled(font, bold: look.isStrong, italic: look.isEmphasized)
                 }
                 text.addAttribute(.font, value: own, range: range)
                 if look.isStruck {

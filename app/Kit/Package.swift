@@ -26,7 +26,7 @@ let package = Package(
     package.targets += [
         .target(
             name: "ServoUI", dependencies: ["ServoKit"],
-            resources: [.copy("Highlight"), .copy("Logos")],
+            resources: [.copy("Highlight"), .copy("Logos"), .copy("Fonts")],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(name: "ServoUITests", dependencies: ["ServoUI"]),
     ]

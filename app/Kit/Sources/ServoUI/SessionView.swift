@@ -56,7 +56,7 @@ struct SessionView: View {
 
     private var heading: some View {
         Text("New session in \(desk.name(ofWorkspace: conversation.root))")
-            .font(.system(size: 24, weight: .semibold))
+            .font(.servo(24, .semibold))
             .lineLimit(2).multilineTextAlignment(.center)
             .padding(.bottom, 20)
     }
@@ -82,7 +82,7 @@ struct SessionView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
                     if place.reading.new > 0 {
-                        Text("\(place.reading.new) new").font(.system(size: 13)).monospacedDigit()
+                        Text("\(place.reading.new) new").font(.servo(13)).monospacedDigit()
                     }
                 }
                 .padding(.horizontal, 12).frame(height: 32)
@@ -154,7 +154,7 @@ struct SessionView: View {
             Spacer(minLength: 8)
             Button(act, action: action).buttonStyle(.plain).foregroundStyle(Color.dim)
         }
-        .font(.system(size: 13)).padding(.leading, 16).padding(.trailing, 6).frame(height: 24)
+        .font(.servo(13)).padding(.leading, 16).padding(.trailing, 6).frame(height: 24)
     }
 
     private var isEmpty: Bool {
@@ -280,7 +280,7 @@ struct NoticeLine: View {
             Spacer(minLength: 8)
             Button(act, action: close).buttonStyle(.plain).foregroundStyle(Color.dim)
         }
-        .font(.system(size: 13)).lineSpacing(2)
+        .font(.servo(13)).lineSpacing(2)
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Color.paper, in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)

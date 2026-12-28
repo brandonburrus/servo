@@ -73,20 +73,68 @@ nonisolated enum Look {
 
     // MARK: Type
 
-    static func mono(_ size: CGFloat, italic: Bool = false, bold: Bool = false) -> NSFont {
-        let font = NSFont.monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        guard italic else { return font }
-        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: size)
-            ?? font
+    /// The fonts that the app brings, as long as it runs. Whether they are there.
+    private static let hasFonts: Bool = {
+        let files = Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts")
+        guard let files, !files.isEmpty else { return false }
+        for file in files { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
+        return NSFont(name: "Figtree-Regular", size: 12) != nil
+            && NSFont(name: "JetBrainsMono-Regular", size: 12) != nil
+    }()
+
+    private static func font(_ name: String, _ size: CGFloat, _ feature: String, _ value: Int)
+        -> NSFont?
+    {
+        guard hasFonts, let font = NSFont(name: name, size: size) else { return nil }
+        let features: [[NSFontDescriptor.FeatureKey: Any]] = [
+            [
+                .init(rawValue: kCTFontOpenTypeFeatureTag as String): feature,
+                .init(rawValue: kCTFontOpenTypeFeatureValue as String): value,
+            ]
+        ]
+        let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: features])
+        return NSFont(descriptor: descriptor, size: size) ?? font
     }
 
-    static func text(_ size: CGFloat, weight: NSFont.Weight = .regular, italic: Bool = false)
-        -> NSFont
-    {
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
-        guard italic else { return font }
-        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: size)
-            ?? font
+    /// JetBrains Mono, for code and what programs print. Without ligatures, so that `->` looks
+    /// as it was typed.
+    static func mono(_ size: CGFloat, italic: Bool = false, bold: Bool = false) -> NSFont {
+        let style = (bold ? "SemiBold" : "") + (italic ? "Italic" : "")
+        return font("JetBrainsMono-\(style.isEmpty ? "Regular" : style)", size, "calt", 0)
+            ?? .monospacedSystemFont(ofSize: size, weight: bold ? .semibold : .regular)
+    }
+
+    /// Figtree, for everything else. Its digits are all as wide with `isEven`.
+    static func text(
+        _ size: CGFloat, weight: NSFont.Weight = .regular, italic: Bool = false,
+        isEven: Bool = false
+    ) -> NSFont {
+        var style =
+            switch weight {
+            case .bold: "Bold"
+            case .semibold: "SemiBold"
+            // It has no italics of its own here.
+            case .medium: italic ? "" : "Medium"
+            default: ""
+            }
+        if italic { style += "Italic" }
+        return font(
+            "Figtree-\(style.isEmpty ? "Regular" : style)", size, "tnum", isEven ? 1 : 0)
+            ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    /// `font`, one of the app's, and bold or italic too.
+    static func styled(_ font: NSFont, bold: Bool = false, italic: Bool = false) -> NSFont {
+        let name = font.fontName
+        let isItalic = italic || name.contains("Italic")
+        if name.hasPrefix("JetBrains") {
+            return mono(font.pointSize, italic: isItalic, bold: bold || name.contains("Bold"))
+        }
+        let isSemibold = name.contains("SemiBold")
+        let isBold = bold || !isSemibold && name.contains("Bold")
+        return text(
+            font.pointSize, weight: isBold ? .bold : isSemibold ? .semibold : .regular,
+            italic: isItalic)
     }
 
     /// Attributes for lines of `height`, with the text in their middle.
@@ -128,4 +176,14 @@ extension Color {
     static let hair = Color(nsColor: Look.hair)
     static let chip = Color(nsColor: Look.chip)
     static let over = Color(nsColor: Look.over)
+}
+
+extension Font {
+    /// The font of the interface.
+    static func servo(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font {
+        Font(Look.text(size, weight: weight) as CTFont)
+    }
+
+    /// The font of code.
+    static func code(_ size: CGFloat) -> Font { Font(Look.mono(size) as CTFont) }
 }

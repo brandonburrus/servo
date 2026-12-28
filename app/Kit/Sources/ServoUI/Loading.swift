@@ -9,7 +9,7 @@ struct LoadingView: View {
     var body: some View {
         VStack(spacing: 18) {
             WheelView().frame(width: 64, height: 64)
-            Text("Loading").font(.system(size: 14)).foregroundStyle(Color.dim)
+            Text("Loading").font(.servo(14)).foregroundStyle(Color.dim)
                 .opacity(isDim ? 0.4 : 1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

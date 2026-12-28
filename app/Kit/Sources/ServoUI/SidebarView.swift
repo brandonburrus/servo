@@ -38,13 +38,13 @@ struct SidebarView: View {
                     }
                     if group.items.isEmpty {
                         Text(empty(group)).foregroundStyle(Color.dim)
-                            .font(.system(size: 13)).padding(.leading, 25).selectionDisabled()
+                            .font(.servo(13)).padding(.leading, 25).selectionDisabled()
                     }
                     if group.more > 0 || desk.isWhole(group.id) && group.items.count > 10 {
                         Button(group.more > 0 ? "Show \(group.more) more" : "Show fewer") {
                             desk.toggleWhole(group.id)
                         }
-                        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.dim)
+                        .buttonStyle(.plain).font(.servo(13)).foregroundStyle(Color.dim)
                         .padding(.leading, 25).selectionDisabled()
                     }
                 }
@@ -76,7 +76,7 @@ struct SidebarView: View {
         }
         .overlay {
             if let problem = desk.problem, !desk.isListed {
-                Text(problem.message).font(.system(size: 13)).foregroundStyle(Color.dim).padding()
+                Text(problem.message).font(.servo(13)).foregroundStyle(Color.dim).padding()
             }
         }
     }
@@ -84,7 +84,7 @@ struct SidebarView: View {
     /// The name of a part, the first one with the menu for all of them.
     private func head(_ name: String, hasMenu: Bool) -> some View {
         HStack {
-            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
+            Text(name).font(.servo(12, .semibold)).foregroundStyle(Color.dim)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if hasMenu {
@@ -191,7 +191,7 @@ private struct GroupHead: View {
                     .help("New session")
             }
         }
-        .font(.system(size: 13))
+        .font(.servo(13))
         .frame(height: 24)
         .opacity(group.isMissing ? 0.6 : 1)
         .onHover { isOver = $0 }
@@ -213,13 +213,13 @@ private struct ItemRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1).truncationMode(.middle)
                 if item.mark == .needsYou, let line = item.line {
-                    Text(line).font(.system(size: 12)).foregroundStyle(Color.need).lineLimit(1)
+                    Text(line).font(.servo(12)).foregroundStyle(Color.need).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
             MarkView(mark: item.mark)
         }
-        .font(.system(size: 13))
+        .font(.servo(13))
         .padding(.leading, workspace == nil ? 25 : 0)
         .frame(minHeight: 24)
         .help(workspace.map { "\(item.name), in \($0)" } ?? item.name)

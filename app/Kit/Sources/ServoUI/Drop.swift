@@ -75,7 +75,7 @@ struct DropMenu: View {
                     Color.hair.frame(height: 1).padding(.horizontal, 10).padding(.vertical, 5)
                 }
                 if let head = choice.head {
-                    Text(head).font(.system(size: 11, weight: .semibold))
+                    Text(head).font(.servo(11, .semibold))
                         .foregroundStyle(Color.dim).frame(height: 16)
                         .padding(.top, index == 0 ? 4 : 10).padding(.bottom, 4)
                         .padding(.horizontal, 10).accessibilityAddTraits(.isHeader)
@@ -134,10 +134,10 @@ private struct ChoiceRow: View {
             // The icon and the mark are in the middle of the first line, however many follow.
             icon.frame(width: 16, height: 18).foregroundStyle(Color.dim).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text(choice.name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                Text(choice.name).font(.servo(13)).lineLimit(1).truncationMode(.middle)
                     .frame(height: 18)
                 if let about = choice.about {
-                    Text(about).font(.system(size: 12.5)).foregroundStyle(Color.dim)
+                    Text(about).font(.servo(12.5)).foregroundStyle(Color.dim)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }

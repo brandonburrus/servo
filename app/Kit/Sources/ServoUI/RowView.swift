@@ -164,7 +164,7 @@ final class RowView: NSView {
 
     /// A time, at the right of `rect`.
     private func write(_ time: String, _ rect: CGRect) {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let font = Look.text(12, isEven: true)
         let text = NSAttributedString(
             string: time, attributes: [.font: font, .foregroundColor: Look.dim])
         let size = text.size()

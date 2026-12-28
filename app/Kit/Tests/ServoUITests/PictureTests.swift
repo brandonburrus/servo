@@ -142,6 +142,35 @@ import XCTest
         }
     }
 
+    func testTheFontsAreItsOwn() {
+        XCTAssertEqual(Look.text(15).fontName, "Figtree-Regular")
+        XCTAssertEqual(Look.text(13, weight: .medium).fontName, "Figtree-Medium")
+        XCTAssertEqual(Look.mono(12.5).fontName, "JetBrainsMono-Regular")
+        XCTAssertEqual(Look.mono(12.5, italic: true).fontName, "JetBrainsMono-Italic")
+        let strong = Look.styled(Look.text(15), bold: true)
+        XCTAssertEqual(strong.fontName, "Figtree-Bold")
+        XCTAssertEqual(Look.styled(strong, italic: true).fontName, "Figtree-BoldItalic")
+        XCTAssertEqual(
+            Look.styled(Look.text(19, weight: .semibold), italic: true).fontName,
+            "Figtree-SemiBoldItalic")
+        func wide(_ text: String, _ font: NSFont) -> CGFloat {
+            NSAttributedString(string: text, attributes: [.font: font]).size().width
+        }
+        let even = Look.text(12, isEven: true)
+        XCTAssertEqual(wide("111", even), wide("888", even), accuracy: 0.01)
+        // What a font doesn't have comes from the system.
+        XCTAssertGreaterThan(wide("→ ✓ 日本", Look.text(15)), 40)
+        // An arrow in code is the two characters that were typed.
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(string: "->", attributes: [.font: Look.mono(12.5)]))
+        let run = (CTLineGetGlyphRuns(line) as! [CTRun])[0]
+        var glyphs = [CGGlyph](repeating: 0, count: 2)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: 2), &glyphs)
+        var plain = [CGGlyph](repeating: 0, count: 2)
+        CTFontGetGlyphsForCharacters(Look.mono(12.5) as CTFont, Array("->".utf16), &plain, 2)
+        XCTAssertEqual(glyphs, plain)
+    }
+
     /// `SERVO_PICTURES` names a folder to look at what is drawn.
     func testEveryKindOfRowIsDrawn() async throws {
         let rows = rows()

@@ -118,6 +118,7 @@ struct WindowView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: desk.isLoading)
+        .font(.servo(13))
         .foregroundStyle(Color.ink)
         .tint(.accent)
         .focusedSceneValue(\.place, place)
@@ -226,7 +227,7 @@ struct WindowView: View {
                         Image(systemName: "arrow.triangle.branch").font(.system(size: 12))
                         Text(branch).lineLimit(1).truncationMode(.middle)
                     }
-                    .font(.system(size: 13)).frame(maxWidth: 200).padding(.horizontal, 10)
+                    .font(.servo(13)).frame(maxWidth: 200).padding(.horizontal, 10)
                     .help("The branch it works on: \(branch)")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Branch \(branch)")
@@ -251,7 +252,7 @@ private struct Way: View {
                 .foregroundStyle(Color.dim)
             Text(name).fontWeight(.semibold).truncationMode(.middle)
         }
-        .font(.system(size: 13)).lineLimit(1).frame(maxWidth: 420, alignment: .leading)
+        .font(.servo(13)).lineLimit(1).frame(maxWidth: 420, alignment: .leading)
         .help(name)
         .navigationTitle(name)
         .toolbar(removing: .title)
@@ -270,9 +271,9 @@ private struct Page: View {
         VStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 34, weight: .light)).foregroundStyle(
                 Color.dim)
-            Text(title).font(.system(size: 20, weight: .semibold))
+            Text(title).font(.servo(20, .semibold))
             if let text {
-                Text(text).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Color.dim)
+                Text(text).font(.servo(14)).lineSpacing(3).foregroundStyle(Color.dim)
                     .multilineTextAlignment(.center).textSelection(.enabled)
             }
             Button(act, action: action).buttonStyle(CardButton(isProminent: true)).padding(.top, 6)
