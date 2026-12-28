@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 
 use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
 use servo_agent_sdk::{CallId, ContentPart, MsgId, PLUGIN_STATE_DIR, TransientPayload};
@@ -4245,6 +4245,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     let queued = CommittedPayload::MessageQueued {
+        reader: None,
         typed: None,
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),
         text: "first".to_owned(),
@@ -5412,4 +5413,29 @@ fn a_waiting_message_moves_with_its_session_and_not_with_a_fork() {
     assert_eq!(waiting(&forked.id), []);
     let fork = store.open(&forked.id).expect("its log has no gap");
     assert_eq!(fork.meta().cwd, "/elsewhere");
+}
+
+#[test]
+fn a_saved_output_is_opened_only_from_the_sessions_own_folder() {
+    let (home, store) = store();
+    let open = store.create(new_session("/work")).expect("it is made");
+    let outputs = open.outputs_dir();
+    std::fs::create_dir_all(&outputs).expect("a folder");
+    std::fs::write(outputs.join("bash-1.txt"), "all of it").expect("written");
+    std::fs::write(home.path().join("bash-2.txt"), "a secret").expect("written");
+    let read = |path: &Path| {
+        let mut text = String::new();
+        let file = open.open_output(&path.display().to_string());
+        file.map(|mut file| file.read_to_string(&mut text).map(|_| text))
+    };
+    let saved = read(&outputs.join("bash-1.txt")).expect("it was saved");
+    assert_eq!(saved.expect("text"), "all of it");
+    read(&home.path().join("bash-2.txt")).expect_err("it is somewhere else");
+    read(&outputs.join("..")).expect_err("no file");
+    #[cfg(unix)]
+    {
+        let link = outputs.join("bash-3.txt");
+        std::os::unix::fs::symlink(home.path().join("bash-2.txt"), &link).expect("a link");
+        read(&link).expect_err("it leads elsewhere");
+    }
 }

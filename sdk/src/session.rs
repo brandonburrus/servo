@@ -30,6 +30,7 @@ use crate::protocol::{
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
 
+use crate::view::{BlockPage, BlocksFrom, ViewChange, ViewMoment};
 use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -763,6 +764,13 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot read its history".to_owned(),
         ))
     }
+    /// The conversation as blocks that a surface can draw as they are: about `limit` of the
+    /// newest, and what changes after that.
+    async fn view(&self, _limit: usize) -> Result<Viewed> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot give its conversation as blocks".to_owned(),
+        ))
+    }
     /// Take back a message that is queued and not yet read, or unsent, with its files.
     ///
     /// [`Moment::queue`], [`Moment::unsent`], and the `queue.changed` event name what can
@@ -936,6 +944,27 @@ pub trait SessionDriver: SessionOps {
     /// shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
         Ok(self.context().await?.in_use())
+    }
+
+    /// What the command that ended with the event `seq` printed, from byte `offset` on and
+    /// at most `limit` bytes, from the file that all of it was saved in. It answers while a
+    /// turn runs. An error when none was saved, or storage limits have removed it.
+    async fn read_output(
+        &self,
+        _seq: u64,
+        _offset: u64,
+        _limit: Option<usize>,
+    ) -> Result<crate::protocol::connection::OutputPart> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a saved output".to_owned(),
+        ))
+    }
+
+    /// The bytes of a file that was sent with a message. It answers while a turn runs.
+    async fn read_blob(&self, _blob: &crate::BlobRef) -> Result<Vec<u8>> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a stored file".to_owned(),
+        ))
     }
 
     /// How the file at index `file` of `set` differs, as it was when the set was made.
@@ -1384,6 +1413,64 @@ impl fmt::Debug for Watched {
         f.debug_struct("Watched")
             .field("moment", &self.moment)
             .finish_non_exhaustive()
+    }
+}
+
+/// A conversation as blocks, from [`SessionHandle::view`].
+#[non_exhaustive]
+pub struct Viewed {
+    pub moment: ViewMoment,
+    /// Every change after that moment.
+    pub changes: ViewStream,
+    pub pages: Arc<dyn ViewPages>,
+}
+
+impl Viewed {
+    #[must_use]
+    pub fn new(moment: ViewMoment, changes: ViewStream, pages: Arc<dyn ViewPages>) -> Self {
+        Self {
+            moment,
+            changes,
+            pages,
+        }
+    }
+}
+
+impl fmt::Debug for Viewed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Viewed")
+            .field("moment", &self.moment)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The other blocks of a conversation that is [viewed](Viewed).
+pub trait ViewPages: Send + Sync {
+    /// About `limit` blocks, as of the last change that was taken from
+    /// [`changes`](Viewed::changes). It may read the log.
+    fn page(&self, from: BlocksFrom, limit: usize) -> BlockPage;
+}
+
+/// The changes of a conversation. It ends when the session does.
+pub type ViewStream = BoxStream<'static, ViewItem>;
+
+/// One change of a conversation.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ViewItem {
+    pub change: ViewChange,
+    /// When the session made what it comes from, in microseconds since the Unix epoch. `None`
+    /// for what is told again because the reader fell behind.
+    pub made_at_unix_us: Option<u64>,
+}
+
+impl ViewItem {
+    #[must_use]
+    pub fn new(change: ViewChange, made_at_unix_us: Option<u64>) -> Self {
+        Self {
+            change,
+            made_at_unix_us,
+        }
     }
 }
 

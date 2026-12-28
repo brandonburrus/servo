@@ -167,6 +167,37 @@ impl CommandSpec {
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     }
 
+    /// Whether `name` is one that a part of an Agent Plugin has: the name of the plugin and
+    /// that of the part, with those of the folders between them, as in `demo:db:migrate`.
+    ///
+    /// Each is at most 64 lower-case letters, digits, dots, hyphens, and underscores, and does
+    /// not begin with a dot or a hyphen.
+    #[must_use]
+    pub fn is_valid_packaged_spelling(name: &str) -> bool {
+        name.contains(':')
+            && name.split(':').all(|part| {
+                (1..=64).contains(&part.len())
+                    && !part.starts_with(['-', '.'])
+                    && part
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c))
+            })
+    }
+
+    /// Whether `name` is the command of an MCP server in an Agent Plugin, `mcp-` with the
+    /// names of both. It is a command like any other, and longer than one is otherwise,
+    /// because the owner did not choose those names.
+    #[must_use]
+    pub fn is_valid_packaged_name(name: &str) -> bool {
+        name.len() <= 64
+            && name.strip_prefix("mcp-").is_some_and(|rest| {
+                !rest.is_empty()
+                    && rest
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            })
+    }
+
     /// Whether `name` is a spelling that a command of a
     /// [`SlashCommandSource`](crate::SlashCommandSource) can answer to.
     #[must_use]

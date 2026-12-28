@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use crate::frontend::PromptAdornmentSlot;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::plugin::ConfigScope;
@@ -276,7 +277,9 @@ impl PluginRuntimeView {
 ///
 /// Ordered from soonest to latest, so the latest of several keys is their
 /// maximum.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ConfigApply {
     /// A running session picks it up on its next `/reload`.
@@ -330,7 +333,9 @@ impl ConfigEntry {
 }
 
 /// What the value of a [`ConfigSetting`] is, which is how a person is asked for one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ConfigSettingKind {
     /// One of these.
@@ -346,7 +351,8 @@ pub enum ConfigSettingKind {
 /// One setting a person can change, whether or not their config sets it.
 ///
 /// A map whose names the person chooses, such as `providers`, is one setting.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ConfigSetting {
     /// The key path as it is typed.
@@ -356,10 +362,13 @@ pub struct ConfigSetting {
     pub kind: ConfigSettingKind,
     /// What it is when nothing sets it. `None` when no one value says that, and `about`
     /// may then say it in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<serde_json::Value>,
     /// What the user config file sets it to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<serde_json::Value>,
     /// What wins over the user config file for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overridden: Option<ConfigOverridden>,
     /// When a change to it reaches a running `servo`.
     pub apply: ConfigApply,
@@ -393,7 +402,8 @@ impl ConfigSetting {
 }
 
 /// The value that is used in place of the user config file's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ConfigOverridden {
     pub value: serde_json::Value,
@@ -413,12 +423,14 @@ impl ConfigOverridden {
 }
 
 /// The result of setting or removing one user-config key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ConfigChange {
     /// The key path as it is typed.
     pub key: String,
     /// Where the user config was written, when a path is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_path: Option<String>,
     /// Whether the file changed (false when it already held that state).
     pub changed: bool,

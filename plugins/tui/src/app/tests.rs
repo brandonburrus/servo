@@ -1,8 +1,8 @@
 use super::*;
 use crossterm::event::Event as TerminalEvent;
 use servo_agent_sdk::{
-    BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId,
-    SessionId, Sha256Hex, StoppedBy, TurnId,
+    BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId,
+    ReportedAgent, ReqId, SessionId, Sha256Hex, StoppedBy, TurnId, skill_turns,
 };
 
 use crate::attach::Read;
@@ -2278,6 +2278,15 @@ fn a_call_the_thought_led_to_ends_the_thought() {
     assert!(app.thinking.is_none(), "the call closes the window");
     let thought = thought_of(&app).expect("the thought keeps its window");
     assert!(thought >= Duration::from_secs(12), "{thought:?}");
+}
+
+#[test]
+fn a_spinner_that_is_an_image_is_drawn_again_at_each_tick() {
+    let mut app = app();
+    app.spin();
+    assert!(!app.spin(), "nothing moves");
+    app.turning_images = true;
+    assert!(app.spin() && app.spin());
 }
 
 #[test]
@@ -10362,34 +10371,6 @@ fn what_agents_are_told_is_not_drawn_twice() {
     assert!(app.blocks.is_empty());
 }
 
-#[test]
-fn a_wake_whose_time_was_up_says_what_still_runs() {
-    let trigger = WakeTrigger::WakeTime { count: 2 };
-    assert_eq!(
-        wake_caption(&trigger),
-        "Servo activated with 2 background jobs still running"
-    );
-    assert_eq!(
-        ended_caption(&trigger).as_deref(),
-        Some("2 background jobs still running")
-    );
-}
-
-#[test]
-fn a_wake_on_output_names_the_job() {
-    let trigger = WakeTrigger::JobOutput {
-        job: "3".to_owned(),
-    };
-    assert_eq!(
-        wake_caption(&trigger),
-        "Servo activated from the output of background job 3"
-    );
-    assert_eq!(
-        ended_caption(&trigger).as_deref(),
-        Some("Background job 3 printed the text waited for")
-    );
-}
-
 /// One line says which hook had the model read what, and `/inspect` has the rest.
 #[test]
 fn a_hooks_text_is_one_dim_line_that_names_it() {
@@ -10530,5 +10511,32 @@ fn a_wedge_turns_while_github_is_asked() {
         app.numbers.offer(typed, Completions::default());
         assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
         assert!((0..WEDGE).all(|_| !app.spin()));
+    }
+}
+
+/// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.
+#[test]
+fn the_wedge_of_the_issue_list_can_be_an_arc() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+    use servo_agent_sdk::{Completions, Palette, Theme};
+    for typed in ["", "9"] {
+        let mut app = with_agents();
+        app.palette = Palette::new(Theme::dark(), true, false);
+        let reading = Completions::default().with_reading(true);
+        app.numbers.offer(typed, reading);
+        chars(&mut app, &format!("see #{typed}"));
+        let mut terminal = Terminal::new(TestBackend::new(80, 14)).expect("terminal");
+        let frame = terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &crate::view::View::from(&app));
+            })
+            .expect("draw");
+        let cells = &frame.buffer.content;
+        let at = cells.iter().position(|cell| cell.symbol() == "◜");
+        let at = at.expect("a wedge");
+        assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
+        assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
 }

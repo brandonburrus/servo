@@ -1470,6 +1470,10 @@ event_payload! {
         /// it as an `outside.message`.
         @serde(default, skip_serializing_if = "Option::is_none")
         from: Option<String>,
+        /// The turn that was to read it, when its sender chose the `queue_id`. A sender that
+        /// heard no answer asks again with the same one, also after the session was closed.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        reader: Option<TurnId>,
     },
     /// A queued message left the queue without being sent.
     MessageWithdrawn("message.withdrawn") {

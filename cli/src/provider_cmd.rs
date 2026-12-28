@@ -433,7 +433,7 @@ fn test(name: &str, paid: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Re
 }
 
 /// The model that stands in for a default when none is chosen. No session asks it.
-const NO_MODEL: &str = "no-model-chosen";
+pub(crate) const NO_MODEL: &str = "no-model-chosen";
 
 /// What it takes to ask the provider called `name`, which needs no default model.
 pub(crate) fn prepared_for(

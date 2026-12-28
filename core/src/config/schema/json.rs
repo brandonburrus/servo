@@ -152,6 +152,17 @@ fn object_schema(fields: &[Entry]) -> Value {
 
 fn form_schema(form: Form) -> Value {
     match form {
+        Form::Grant => {
+            let named = |key: &str| {
+                json!({
+                    "type": "object",
+                    "properties": { key: { "type": "string" } },
+                    "required": [key],
+                    "additionalProperties": false,
+                })
+            };
+            json!({ "anyOf": [{ "type": "string" }, named("secret"), named("env")] })
+        }
         Form::Token(values) => json!({ "type": "string", "enum": values }),
         Form::SignedInteger => json!({ "type": "integer" }),
         Form::Width => json!({

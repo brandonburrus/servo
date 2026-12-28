@@ -121,7 +121,7 @@ pub(super) enum Did {
     Open,
     Refuse(&'static str),
     Send {
-        input: servo_agent_sdk::Input,
+        input: Box<servo_agent_sdk::Input>,
         steer: bool,
         draft: Draft,
     },
@@ -337,7 +337,7 @@ impl Preview {
         Did::Send {
             // A file is attached only where the session is open, which can say what may be
             // read. What the line names is left to the session, which reads text.
-            input: self.app.wire(&line).0,
+            input: Box::new(self.app.wire(&line).0),
             steer,
             draft: Draft { files, ..draft },
         }

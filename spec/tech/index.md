@@ -19,7 +19,7 @@ the topic that owns the contract you are changing.
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: `servo run`, the TUI, and the session host.
 * [Plugin system](plugin-system.md) - Harness plugins and the `servo-agent-sdk` contract they are written against: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Agent Plugins](agent-plugins.md) - The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
+* [Agent Plugins](agent-plugins.md) - Support for Agent Plugins, built but for hooks, updates, and `/plugin`: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, their approval and updates, and how their skills, MCP servers, hooks, agents, and commands run.
 * [MCP client](mcp.md) - The mcp plugin: server configuration and scopes, the mcp-<server> commands, stdio, Streamable HTTP, and legacy SSE connections, OAuth, and the servo mcp and /mcp surfaces.
 * [GitHub references](github.md) - The github plugin on gh's login: composer #<number> references, the completion list of the repository's issues and PRs, the bounded reference text the model reads, and what the harness does without it. Signing in to GitHub and pull requests by branch are planned.
 * [Auto-merge](auto-merge.md) - The planned /auto-merge: its settings and defaults, which pull requests it follows, how fixes are made and pushed, whose comments count, and when a merge needs the owner's yes.
@@ -51,6 +51,7 @@ the topic that owns the contract you are changing.
 * [Browser canvas](browser.md) - The planned browser canvas: a part of the Mac app only, embedded Chromium that the model drives with one command, which sites it may open, what stays with the owner, taking over, how requests are held to that, and how Chromium is delivered.
 * [Linux app](linux-app.md) - The planned Linux app: the web interface's page in an Electron window that starts servo rpc by itself, notifications, a .deb package, and updates.
 * [Mac app](mac-app.md) - The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, and how it carries and updates Servo.
+* [Web search](web-search.md) - The planned search command: keyless Exa as a trial, the halt when its limit is reached, how the owner sets up Exa, Firecrawl, Tavily, or SearXNG, what the model is told, privacy, and failures.
 * [Voice input](voice.md) - The voice plugin: how speech becomes editable prompt text, its configuration, model download, privacy rules, and failure behavior.
 * [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session connection, and the external plugin protocol.
 * [Extension design notes](extensions.md) - How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API.

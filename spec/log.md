@@ -7,6 +7,35 @@
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
   `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
 
+- An app can [read and change settings](tech/rpc.md#about-servo) over `servo rpc`, the owner's and a trusted project's, which then stays trusted
+  ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)). It also reads the prompt history, usage, storage, the checks of `servo doctor`, and
+  the changelog. `config.get` is dropped, because `config.list` says the same.
+- An app can [list, write, and delete agent definitions](tech/rpc.md#about-agents). What the file says beyond the fields an app knows stays.
+- An app can [list, name, hide, and make projects](tech/rpc.md#about-workspaces) over `servo rpc`, and [read the files](tech/rpc.md#about-files) of one
+  without a session. Every folder on the way is opened by itself and through no link, and what the sandbox keeps from commands is `denied` here
+  too. The rows of sessions have `root`, the project that they are part of.
+- A session's connection can [read a command's full output and a sent file](tech/rpc.md#what-the-session-connection-gains), and a message with a
+  `send_id` is sent once, however often a client repeats it. `message.queued` keeps the turn that it was for as `reader`.
+- An app can [set up providers and choose the default model](tech/rpc.md#about-servo) over `servo rpc`. `providers.check` and `models.set_default` are new,
+  and an answer never repeats a key.
+- [Swift and TypeScript types](tech/rpc.md#messages) of `servo rpc` (`S721`) are generated from the schema into `clients/`, and CI compiles them and reads a
+  sample of each. Swift reads a page of 200 blocks in 5 ms, which settles that the protocol stays JSON.
+- A start of the terminal walks the project [once](tech/config.md) again, also for what it asks of the config before and just after the first
+  session opens. The [shadow repository](tech/plugin-system.md) of checkpoints is configured in one write, so the first message waits less.
+- [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
+  `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
+  record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
+- Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
+  pull request, so `S910` and `S911` are delivered, and with them `F193`.
+- [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
+  counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
+  owner is to be trusted by its name, so that an edit does not ask again.
+- Interoperability with other tools' files, by owner decision: [context files](tech/extensions.md) read the Servo home's `AGENTS.md` and `CONTEXT.md` ([ADR-0125](adr/0125-user-level-context-files.md), `F195`), config reads `~/.agents/servo.json` below `~/.servo/config.json` ([ADR-0126](adr/0126-shared-user-config.md), `F199`), and the project root's `.mcp.json` feeds MCP servers below Servo config ([ADR-0127](adr/0127-project-mcp-json-interoperability.md), `F196`). Servo never writes `.mcp.json`, skips what it cannot run there, and needs an exact-definition approval for each server. The sandbox protects `~/.agents/servo.json` as it does the Servo home's config.
+- Terminal and CLI feedback: human-facing paths show `~` while `--json` and model-facing text stay absolute (`F200`), the title row's branch is reread after a `!` shell line and while idle (`F201`), macOS key caps use Apple symbols in `/keybinds`, its messages, and the status hints (`F202`), the Mac app draws shortcuts as `⌘K` rather than `Cmd+K` (`S948`), and the prompt field is designed to highlight Markdown after a mock (`F203`). The first agent-mention note in a conversation preloads the `agent start` help (`F197`).
+- `agent run` is removed by owner decision ([ADR-0128](adr/0128-no-agent-run.md), `F198`): `agent start` is the only way the model starts an agent, and answers arrive as messages. The earlier decision to keep it is reversed.
+- [The conversation as blocks](tech/rpc.md#the-conversation-as-blocks) (part of `S718`) is built for apps: live with `session.view.open`, page by page with
+  `session.view.history`, and from the log with `sessions.read`. The spec now has the kinds `outside`, `hook`, and `agent`, the messages
+  `view.removed` and `view.queue`, and how an ID is made. The terminal still makes its own.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
@@ -19,6 +48,10 @@
 
 ## 2026-12-27
 
+- In kitty and Ghostty the [spinner](DESIGN.md) is a smooth drawn arc (`S939`), by owner decision. Other terminals keep `◜◝◞◟`.
+- [Web search](tech/web-search.md) (`F56`, planned) is designed: one `search` command with keyless Exa as a trial. When its limit is reached, the session halts until the
+  owner sets up a service with a key or continues without search, which the model is told as an error ([ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)),
+  by owner decision.
 - `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
   into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
   `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.

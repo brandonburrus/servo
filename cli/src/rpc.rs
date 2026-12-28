@@ -2,11 +2,21 @@
 //!
 //! The protocol is `spec/tech/rpc.md`. This process holds no session: each runs in its host,
 //! and what the app says to one is passed on unread (`passing.rs`). What this process answers
-//! itself is which sessions there are (`listing.rs`), and how one is opened (`opening.rs`).
+//! itself is which sessions there are (`listing.rs`), what a stored one says (`reading.rs`),
+//! how one is opened (`opening.rs`), which providers and models there are
+//! (`providing.rs`), and which projects there are (`workspaces.rs`) with their files
+//! (`files.rs`). The settings, and what Servo says about itself, are in `settings.rs`,
+//! and the definitions of agents in `agents.rs`.
 
+mod agents;
+mod files;
 mod listing;
 mod opening;
 mod passing;
+mod providing;
+mod reading;
+mod settings;
+mod workspaces;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,10 +34,14 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    Bye, CloseSession, Hello, IN_SESSION, InSession, ListSessions, OpenSession, PROTOCOL,
-    StopSession, WatchSessions, Welcome,
+    AddPrompt, AddProvider, Bye, CheckProvider, CloseSession, CreateWorkspace, DeleteAgent,
+    FindFiles, Hello, IN_SESSION, InSession, ListAgents, ListChoices, ListFiles, ListFolders,
+    ListModels, ListPrompts, ListProviders, ListSessions, ListSettings, ListWorkspaces, OpenFolder,
+    OpenSession, PROTOCOL, ReadAgent, ReadChangelog, ReadFile, ReadSession, ReadStorage, ReadUsage,
+    RemoveProvider, RunDoctor, SetDefaultModel, SetSetting, SetWorkspace, StopSession,
+    TestProvider, UnsetSetting, WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError};
+use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, TrimRequest};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::app::Given;
@@ -36,8 +50,11 @@ use crate::host::{self, Hosts, Library};
 use crate::projects::Projects;
 use crate::sessions::{self, stopping};
 use crate::version::VERSION as SERVO_VERSION;
+use files::Watching;
 use listing::Listing;
 use passing::{Joint, Link};
+use reading::Reading;
+use workspaces::Places;
 
 /// The most that one message from an app may hold, as for a host.
 const MESSAGE_MOST: usize = 64 * 1024 * 1024;
@@ -74,6 +91,9 @@ struct App {
     library: Library,
     projects: Projects,
     listing: Listing,
+    places: Arc<Places>,
+    watching: Watching,
+    reading: Reading,
     greeting: Mutex<Greeting>,
     open: Mutex<Open>,
     asked: Mutex<Asked>,
@@ -109,9 +129,13 @@ impl App {
         let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given);
         let previews = hosts.for_preview();
         let hosts = Arc::new(hosts);
+        let index = Arc::default();
         Self {
             library: Library::new(Arc::clone(&hosts), projects.clone()),
-            listing: Listing::new(home.clone()),
+            listing: Listing::new(home.clone(), Arc::clone(&index)),
+            places: Arc::new(Places::new(home.clone(), index, projects.clone())),
+            watching: Watching::default(),
+            reading: Reading::new(&home),
             home,
             out: Outbound::new(),
             hosts,
@@ -208,6 +232,9 @@ impl App {
             WatchSessions::METHOD => self.run(id, params, |app, _: WatchSessions| async move {
                 app.listing.watch(&app.out).await.map_err(refusal)
             }),
+            ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
+                app.reading.page(asked).await.map_err(refusal)
+            }),
             OpenSession::METHOD => match read::<OpenSession>(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),
                 Err(error) => self.refuse(id, &error),
@@ -227,6 +254,37 @@ impl App {
                 stopped.map_err(|fail| failure(&fail))?;
                 Ok(EmptyResult::new())
             }),
+            ListProviders::METHOD => self.run(id, params, providing::list),
+            ListChoices::METHOD => self.run(id, params, providing::choices),
+            CheckProvider::METHOD => self.run(id, params, providing::check),
+            AddProvider::METHOD => self.run(id, params, providing::add),
+            RemoveProvider::METHOD => self.run(id, params, providing::remove),
+            TestProvider::METHOD => self.run(id, params, providing::test),
+            ListModels::METHOD => self.run(id, params, providing::models),
+            SetDefaultModel::METHOD => self.run(id, params, providing::set_default),
+            ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
+            SetWorkspace::METHOD => self.run(id, params, workspaces::set),
+            CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
+            ListFolders::METHOD => self.run(id, params, workspaces::folders),
+            OpenFolder::METHOD => self.run(id, params, workspaces::open),
+            ListFiles::METHOD => self.run(id, params, files::list),
+            FindFiles::METHOD => self.run(id, params, files::find),
+            ReadFile::METHOD => self.run(id, params, files::read),
+            WatchFiles::METHOD => self.run(id, params, files::watch),
+            ListSettings::METHOD => self.run(id, params, settings::list),
+            SetSetting::METHOD => self.run(id, params, settings::set),
+            UnsetSetting::METHOD => self.run(id, params, settings::unset),
+            ListPrompts::METHOD => self.run(id, params, settings::prompts),
+            AddPrompt::METHOD => self.run(id, params, settings::add_prompt),
+            ReadUsage::METHOD => self.run(id, params, settings::used),
+            ReadStorage::METHOD => self.run(id, params, settings::stored),
+            TrimRequest::METHOD => self.run(id, params, settings::trim),
+            RunDoctor::METHOD => self.run(id, params, settings::examine),
+            ReadChangelog::METHOD => self.run(id, params, settings::changelog),
+            ListAgents::METHOD => self.run(id, params, agents::list),
+            ReadAgent::METHOD => self.run(id, params, agents::read),
+            WriteAgent::METHOD => self.run(id, params, agents::write),
+            DeleteAgent::METHOD => self.run(id, params, agents::delete),
             _ => {
                 let problem = format!("servo rpc has no method {method}");
                 self.refuse(id, &RpcError::with_code(UNKNOWN_METHOD, problem));
@@ -256,6 +314,11 @@ impl App {
     {
         match read(params) {
             Ok(asked) => self.begin(id, work(Arc::clone(self), asked)),
+            // What is wrong is said with the value that is, which can be the key.
+            Err(_) if providing::HOLD_A_KEY.contains(&C::METHOD) => {
+                let problem = "the provider to set up could not be read";
+                self.refuse(id, &RpcError::with_code(INVALID_PARAMS, problem));
+            }
             Err(error) => self.refuse(id, &error),
         }
     }

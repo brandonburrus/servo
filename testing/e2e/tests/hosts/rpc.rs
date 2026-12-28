@@ -269,7 +269,117 @@ fn an_app_opens_drives_leaves_and_ends_a_session() {
     assert!(home.nothing_runs());
 }
 
+/// An app that draws only what it is told shows what the log says, and what another process
+/// reads there.
+#[test]
+fn an_app_is_given_the_conversation_as_blocks() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("echo hello"), says("The first answer.")]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.open(json!({"new": {"cwd": home.path()}}));
+    let early = app.refused("session.view.history", within(&handle, json!({})));
+    assert_eq!(early["data"]["code"], "invalid", "{early}");
+    let empty = app.ask(&handle, "view.open", json!({}));
+    assert_eq!(empty["blocks"], json!([]), "{empty}");
+    app.ask(&handle, "send", json!({"text": "say something"}));
+
+    let mut shown = BTreeMap::new();
+    while !shown
+        .values()
+        .any(|block: &Value| block["kind"] == "turn_end")
+    {
+        let (method, change) = app.next("a change", |said| {
+            let method = said["method"].as_str()?.strip_prefix("session.view.")?;
+            Some((method.to_owned(), said["params"]["params"].clone()))
+        });
+        let order = |change: &Value| {
+            let id = change["id"].as_str().expect("an ID");
+            let (seq, place) = id.split_once('.').expect("two numbers");
+            let number = |text: &str| text.parse::<u64>().expect("a number");
+            (number(seq), number(place))
+        };
+        match &*method {
+            "block" => drop(shown.insert(order(&change), change)),
+            "removed" => drop(shown.remove(&order(&change))),
+            "text" => {
+                let block = shown.get_mut(&order(&change)).expect("it was told of");
+                let part = match change["part"].as_str().expect("a part") {
+                    "output" => &mut block["output"]["end"],
+                    part => &mut block[part],
+                };
+                let longer = part.as_str().expect("text").to_owned();
+                *part = (longer + change["add"].as_str().expect("text")).into();
+            }
+            _ => {}
+        }
+    }
+    let shown = Value::from_iter(shown.into_values());
+    let blocks = shown.as_array().expect("blocks").iter();
+    // This folder is no checkout, which a warning says.
+    let blocks: Vec<_> = blocks.filter(|block| block["kind"] != "warning").collect();
+    let kinds: Vec<_> = blocks.iter().map(|block| &block["kind"]).collect();
+    assert_eq!(kinds, ["user", "command", "reply", "turn_end"], "{shown}");
+    let command = blocks[1];
+    assert_eq!(command["output"]["end"], "hello\n", "{shown}");
+    assert_eq!(blocks[2]["markdown"], "The first answer.");
+
+    let page = app.ask(&handle, "view.history", json!({"limit": 1000}));
+    assert_eq!(page["blocks"], shown);
+    app.call("sessions.stop", json!({"id": id}));
+    let stored = app.call("sessions.read", json!({"id": id}));
+    assert_eq!(stored["blocks"], shown);
+    let around = json!({"id": id, "around": command["id"], "limit": 1});
+    let around = app.call("sessions.read", around);
+    assert_eq!(around["blocks"], json!([command]));
+    app.bye();
+}
+
 /// Nothing is answered before the greeting, and nothing after one of another protocol.
+#[test]
+fn an_app_reads_all_that_a_command_printed() {
+    let home = Home::new();
+    let prints = "seq 1 20000; printf 'the \\033[1mend\\033[0m'";
+    let mock = Mock::start(vec![calls(prints), says("That was long.")]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.open(json!({"new": {"cwd": home.path()}}));
+    app.ask(&handle, "view.open", json!({}));
+    let message = json!({"text": "count", "send_id": "mine-1"});
+    let sent = app.ask(&handle, "send", message.clone());
+    assert_eq!(app.ask(&handle, "send", message), sent, "it is sent once");
+    app.next("the end of the turn", |said| {
+        (said["params"]["params"]["kind"] == "turn_end").then_some(())
+    });
+    let page = app.ask(&handle, "view.history", json!({}));
+    let blocks = page["blocks"].as_array().expect("blocks");
+    let of = |kind: &str| -> Vec<&Value> {
+        blocks
+            .iter()
+            .filter(|block| block["kind"] == kind)
+            .collect()
+    };
+    assert_eq!(of("user").len(), 1, "{page}");
+    assert_eq!(of("user")[0]["queue_id"], "mine-1", "{page}");
+    let output = &of("command")[0]["output"];
+    assert_eq!(output["more"], true, "{output}");
+
+    let (mut all, mut offset, mut parts) = (String::new(), json!(0), 0);
+    while !offset.is_null() {
+        let asked = json!({"seq": output["saved"], "offset": offset, "limit": 50_000});
+        let part = app.ask(&handle, "output.read", asked);
+        assert_eq!(part["bytes"], output["bytes"], "{output}");
+        all.push_str(part["text"].as_str().expect("text"));
+        offset = part["next"].clone();
+        parts += 1;
+    }
+    let numbers: String = (1..=20_000).map(|n| format!("{n}\n")).collect();
+    assert!(all == numbers + "the end", "{} bytes", all.len());
+    assert_eq!(parts, 3);
+    let none = app.refused("session.output.read", within(&handle, json!({"seq": 1})));
+    assert_eq!(none["data"]["code"], "invalid", "{none}");
+    app.call("sessions.stop", json!({"id": id}));
+    app.bye();
+}
+
 #[test]
 fn an_app_says_hello_first_and_speaks_the_same_protocol() {
     let home = Home::new();

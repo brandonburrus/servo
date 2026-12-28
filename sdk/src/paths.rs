@@ -7,6 +7,8 @@
 pub const PROJECT_FILE: &str = ".servo.json";
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
+/// What the owner calls their projects.
+pub const WORKSPACES_FILE: &str = "workspaces.json";
 /// User configuration file in the servo home.
 pub const CONFIG_FILE: &str = "config.json";
 /// User keybind file in the servo home.
@@ -43,6 +45,10 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Installed Agent Plugins under the servo home, with the record of them.
+pub const PACKAGES_DIR: &str = "packages";
+/// What the programs of Agent Plugins write, under the servo home.
+pub const PACKAGES_DATA_DIR: &str = "packages-data";
 /// Locks under the servo home for what is kept somewhere else.
 pub const LOCKS_DIR: &str = "locks";
 
@@ -101,6 +107,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     CREDENTIALS_FILE,
     TRUST_FILE,
     GRANTS_FILE,
+    WORKSPACES_FILE,
     SESSIONS_DIR,
     DELETED_DIR,
     USAGE_DIR,
@@ -108,6 +115,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    PACKAGES_DATA_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command

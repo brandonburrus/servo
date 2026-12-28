@@ -58,8 +58,8 @@ impl Shared {
         *listed = Some(Instant::now());
     }
 
-    /// List the agents as a call left them, so that no client reads after its answer how
-    /// they were before it.
+    /// List the agents as they are now, for a call that changed them or whose client reads
+    /// the list next. No client reads after its answer how they were before it.
     pub(super) async fn list_agents_now(&self) {
         let listed = Arc::clone(&self.listed).lock_owned().await;
         self.list_agents(listed).await;
@@ -105,7 +105,9 @@ pub(super) async fn tell(
     let agent = host.agent(&id).await?;
     if !alone {
         return Err(Error::Invalid(
-            "a message to an agent carries no files, names none, and is your own words".to_owned(),
+            "a message to an agent carries no files, names none, has no send_id, and is your own \
+             words"
+                .to_owned(),
         ));
     }
     let sent = agent.send(&text).await?;

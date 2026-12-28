@@ -294,6 +294,14 @@ pub struct Input {
     /// skill's put its own words around it. Only this counts as something the owner
     /// asked for.
     pub typed: Option<String>,
+    /// What the sender calls this message, so that it can send it again without knowing if
+    /// it arrived. The session takes the first one of a name and answers each later one as
+    /// it answered that, also after it was closed and opened again.
+    ///
+    /// The message waits under this name, and the log keeps it as its `queue_id`. At most 64
+    /// letters, digits, `-`, and `_`, not starting with `queue_`, which the session's own
+    /// names do.
+    pub send_id: Option<crate::QueueId>,
 }
 
 impl Input {
@@ -307,6 +315,7 @@ impl Input {
             expand: Vec::new(),
             from: None,
             typed: None,
+            send_id: None,
         }
     }
 
@@ -328,6 +337,13 @@ impl Input {
     #[must_use]
     pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
         self.expand = expand;
+        self
+    }
+
+    /// The same message under a name of the sender's. See [`Input::send_id`].
+    #[must_use]
+    pub fn with_send_id(mut self, send_id: Option<crate::QueueId>) -> Self {
+        self.send_id = send_id;
         self
     }
 

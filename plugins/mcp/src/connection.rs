@@ -24,6 +24,7 @@ use crate::client::{Client, ElicitationBridge, Stale, StartError};
 use crate::config::{Entry, Resolved, ServerDef, Transport, ValueSource};
 use crate::error::{Kind, McpError};
 use crate::offers::{Offers, Shelf};
+use crate::packaged::Ready;
 use crate::pids;
 use crate::remote::{self, RemoteRequest};
 use crate::stdio::{self, StderrTail};
@@ -131,6 +132,50 @@ impl Starter for Transports {
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
         let name = def.name.as_str();
+        let remote = |url, headers, oauth| RemoteRequest {
+            server: name,
+            call_timeout: def.call_timeout(),
+            url,
+            headers,
+            oauth,
+            secrets,
+            project_root,
+            lock_dir,
+            stale: Arc::clone(&stale),
+            elicitation: Arc::clone(&elicitation),
+        };
+        if let Some(packaged) = &def.packaged {
+            let started = match packaged.ready(name, secrets).await.map_err(permanent)? {
+                Ready::Stdio {
+                    program,
+                    args,
+                    env,
+                    cwd,
+                } => {
+                    let start = stdio::Start {
+                        server: name,
+                        program: &program,
+                        args: &args,
+                        env: &env,
+                        only_base_env: true,
+                        cwd: &cwd,
+                        pid_dir,
+                    };
+                    stdio::start(start, project_root, stale, elicitation)
+                        .await
+                        .map(|(client, tail)| (client, Some(tail)))
+                }
+                Ready::Http { url, headers, sse } => {
+                    let request = remote(&url, headers, None);
+                    let client = match sse {
+                        true => remote::start_sse(request).await,
+                        false => remote::start_http(request).await,
+                    };
+                    client.map(|client| (client, None))
+                }
+            };
+            return started.map_err(|error| failed(name, error));
+        }
         let started = match &def.transport {
             Transport::Stdio {
                 command,
@@ -145,6 +190,7 @@ impl Starter for Transports {
                         program: command,
                         args,
                         env: &env,
+                        only_base_env: false,
                         cwd,
                         pid_dir,
                     },
@@ -162,20 +208,9 @@ impl Starter for Transports {
                 insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
-                remote::start_http(RemoteRequest {
-                    server: name,
-                    call_timeout: def.call_timeout(),
-                    url,
-                    headers,
-                    oauth: oauth.as_ref(),
-                    secrets,
-                    project_root,
-                    lock_dir,
-                    stale,
-                    elicitation: Arc::clone(&elicitation),
-                })
-                .await
-                .map(|client| (client, None))
+                remote::start_http(remote(url, headers, oauth.as_ref()))
+                    .await
+                    .map(|client| (client, None))
             }
             Transport::Sse {
                 url,
@@ -184,36 +219,29 @@ impl Starter for Transports {
                 insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
-                remote::start_sse(RemoteRequest {
-                    server: name,
-                    call_timeout: def.call_timeout(),
-                    url,
-                    headers,
-                    oauth: oauth.as_ref(),
-                    secrets,
-                    project_root,
-                    lock_dir,
-                    stale,
-                    elicitation,
-                })
-                .await
-                .map(|client| (client, None))
+                remote::start_sse(remote(url, headers, oauth.as_ref()))
+                    .await
+                    .map(|client| (client, None))
             }
         };
-        started.map_err(|error| match error {
-            StartError::AuthRequired => StartFailure {
-                error: McpError::needs_login(name),
-                retry: false,
-            },
-            StartError::Failed(detail) => StartFailure {
-                error: McpError::connect(name, detail),
-                retry: true,
-            },
-            StartError::Permanent(detail) => StartFailure {
-                error: McpError::connect(name, detail),
-                retry: false,
-            },
-        })
+        started.map_err(|error| failed(name, error))
+    }
+}
+
+fn failed(name: &str, error: StartError) -> StartFailure {
+    match error {
+        StartError::AuthRequired => StartFailure {
+            error: McpError::needs_login(name),
+            retry: false,
+        },
+        StartError::Failed(detail) => StartFailure {
+            error: McpError::connect(name, detail),
+            retry: true,
+        },
+        StartError::Permanent(detail) => StartFailure {
+            error: McpError::connect(name, detail),
+            retry: false,
+        },
     }
 }
 
@@ -224,9 +252,27 @@ fn permanent(error: McpError) -> StartFailure {
     }
 }
 
-/// The values a config entry names, with each secret reference read from the store.
+/// The secret stored under `name`, for the server called `server`.
 ///
 /// A keychain read can block (and prompt), so it runs off the async threads.
+pub(crate) async fn stored_secret(
+    server: &str,
+    name: &str,
+    secrets: &SecretsHandle,
+) -> Result<String, McpError> {
+    let store = secrets
+        .store()
+        .ok_or_else(|| McpError::no_secret_store(server, name))?;
+    let lookup = name.to_owned();
+    let found = tokio::task::spawn_blocking(move || store.get(&lookup))
+        .await
+        .map_err(|error| McpError::connect(server, error))?
+        .map_err(|error| McpError::connect(server, error))?;
+    let found = found.ok_or_else(|| McpError::missing_secret(server, name))?;
+    Ok(found.expose_secret().to_owned())
+}
+
+/// The values a config entry names, with each secret reference read from the store.
 pub(crate) async fn resolve(
     server: &str,
     sources: &BTreeMap<String, ValueSource>,
@@ -236,20 +282,7 @@ pub(crate) async fn resolve(
     for (key, source) in sources {
         let value = match source {
             ValueSource::Plain(value) => value.clone(),
-            ValueSource::Secret(name) => {
-                let store = secrets
-                    .store()
-                    .ok_or_else(|| McpError::no_secret_store(server, name))?;
-                let lookup = name.clone();
-                let found = tokio::task::spawn_blocking(move || store.get(&lookup))
-                    .await
-                    .map_err(|error| McpError::connect(server, error))?
-                    .map_err(|error| McpError::connect(server, error))?;
-                found
-                    .ok_or_else(|| McpError::missing_secret(server, name))?
-                    .expose_secret()
-                    .to_owned()
-            }
+            ValueSource::Secret(name) => stored_secret(server, name, secrets).await?,
         };
         resolved.push((key.clone(), value));
     }

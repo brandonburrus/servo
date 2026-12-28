@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_agent_sdk::packages::Package;
 use servo_agent_sdk::{ReasoningEffort, Sha256Hex, SpendLimits};
 use sha2::{Digest, Sha256};
 
@@ -16,7 +17,7 @@ use crate::limits;
 const NAME_MAX: usize = 64;
 
 /// What other tools call `limits.requests`.
-const TURN_LIMITS: [&str; 3] = ["maxTurns", "max_turns", "steps"];
+pub(crate) const TURN_LIMITS: [&str; 3] = ["maxTurns", "max_turns", "steps"];
 
 /// A kind of agent, as its file describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,11 +45,45 @@ pub(crate) struct Definition {
 ///
 /// The problem is a phrase that completes "this file is not a definition: ...".
 pub(crate) fn parse(text: &str, path: &Path) -> Result<Definition, String> {
+    read_as(text, path, None)
+}
+
+/// Read one of the Agent Plugin `package`, which is called `name` whatever the file says.
+///
+/// A skill that it names is that of its own package, when there is one.
+pub(crate) fn parse_packaged(
+    text: &str,
+    path: &Path,
+    name: &str,
+    package: &Package,
+) -> Result<Definition, String> {
+    let mut definition = read_as(text, path, Some(name))?;
+    for skill in &mut definition.skills {
+        let own = format!("{}:{skill}", package.name);
+        if package.skills.iter().any(|skill| skill.name == own) {
+            *skill = own;
+        }
+    }
+    let instructions = definition.instructions.as_mut();
+    if let Some(instructions) = instructions {
+        *instructions = package.fill_in(instructions, None);
+    }
+    Ok(definition)
+}
+
+fn read_as(text: &str, path: &Path, name: Option<&str>) -> Result<Definition, String> {
     let (yaml, body) = split(text)?;
     let mut front = frontmatter(yaml)?;
 
-    let name = text_field(&mut front, "name")?.unwrap_or_default();
-    check_name(&name)?;
+    let written = text_field(&mut front, "name");
+    let name = match name {
+        Some(name) => name.to_owned(),
+        None => {
+            let name = written?.unwrap_or_default();
+            check_name(&name)?;
+            name
+        }
+    };
     let description = text_field(&mut front, "description")?
         .filter(|description| !description.is_empty())
         .ok_or("description is missing or empty")?;
@@ -99,7 +134,7 @@ pub(crate) fn name_of(text: &str) -> Option<String> {
     text_field(&mut front, "name").ok()?
 }
 
-fn hash(text: &str) -> Sha256Hex {
+pub(crate) fn hash(text: &str) -> Sha256Hex {
     let digest = Sha256::digest(text.as_bytes());
     Sha256Hex::new(
         digest
@@ -197,7 +232,7 @@ fn names(value: Value) -> Result<Vec<String>, String> {
 }
 
 /// The text between the opening `---` line and the next one, and what follows.
-fn split(text: &str) -> Result<(&str, &str), String> {
+pub(crate) fn split(text: &str) -> Result<(&str, &str), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.split_inclusive('\n');
     let opening = lines.next().unwrap_or_default();
@@ -215,7 +250,7 @@ fn split(text: &str) -> Result<(&str, &str), String> {
     Err("the frontmatter is not closed by a --- line".to_owned())
 }
 
-fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
     read(yaml).or_else(|problem| {
         // An unquoted value with a colon in it is not YAML, and is how descriptions
         // are often written for more forgiving tools: "Use when: ...". Quoting the
@@ -228,7 +263,7 @@ fn frontmatter(yaml: &str) -> Result<Map<String, Value>, String> {
 }
 
 /// The frontmatter as a mapping. Nothing at all is an empty one.
-fn read(yaml: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn read(yaml: &str) -> Result<Map<String, Value>, String> {
     if yaml.trim().is_empty() {
         return Ok(Map::new());
     }

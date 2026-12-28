@@ -143,6 +143,21 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
             }
         }
     }
+    for package in &dirs.packages {
+        for agent in &package.agents {
+            let path = agent.file.clone();
+            let read = open(&path, None).and_then(|(_, text)| {
+                definition::parse_packaged(&text, &path, &agent.name, package)
+            });
+            match read {
+                Err(problem) => catalog.skipped.push(Skipped { path, problem }),
+                // Its name starts with that of its package, so no other file has it.
+                Ok(definition) => {
+                    by_name.insert(definition.name.clone(), definition);
+                }
+            }
+        }
+    }
     catalog.definitions = by_name.into_values().collect();
 
     if !dirs.project_trusted
@@ -168,7 +183,7 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
 
 /// The Markdown files of a searched directory by name. A directory that is not there
 /// is ordinary, since most are not; one that is there and cannot be read is reported.
-fn files(dir: &Path, skipped: &mut Vec<Skipped>) -> Vec<PathBuf> {
+pub(crate) fn files(dir: &Path, skipped: &mut Vec<Skipped>) -> Vec<PathBuf> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -193,7 +208,7 @@ fn files(dir: &Path, skipped: &mut Vec<Skipped>) -> Vec<PathBuf> {
 
 /// The text of the file at `path` and where it really is, which has to be below
 /// `within` when that is given.
-fn open(path: &Path, within: Option<&Path>) -> Result<(PathBuf, String), String> {
+pub(crate) fn open(path: &Path, within: Option<&Path>) -> Result<(PathBuf, String), String> {
     let unread = |error: std::io::Error| format!("it could not be read: {error}");
     let canonical = fs::canonicalize(path).map_err(unread)?;
     if within.is_some_and(|root| !canonical.starts_with(root)) {

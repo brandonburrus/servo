@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use servo_agent_sdk::packages::Package;
 
 use crate::settings::Dirs;
 use crate::skill;
@@ -23,6 +26,8 @@ pub(crate) enum Scope {
     Project,
     /// Found in the user's own directories.
     Global,
+    /// Brought by an Agent Plugin.
+    Package,
 }
 
 impl Scope {
@@ -30,6 +35,7 @@ impl Scope {
         match self {
             Self::Project => "project",
             Self::Global => "global",
+            Self::Package => "plugin",
         }
     }
 }
@@ -48,6 +54,8 @@ pub(crate) struct Skill {
     pub(crate) model_invocable: bool,
     /// Whether a person may run it as `/<name>`: false when `user-invocable` is false.
     pub(crate) user_invocable: bool,
+    /// The Agent Plugin it is part of, whose folders its text may name.
+    pub(crate) package: Option<Arc<Package>>,
 }
 
 impl Skill {
@@ -66,7 +74,20 @@ impl Skill {
             argument_hint: None,
             model_invocable: true,
             user_invocable: true,
+            package: None,
         }
+    }
+
+    /// Read its file again.
+    pub(crate) fn read(&self) -> Result<skill::Parsed, String> {
+        let text = read_skill_file(&self.dir)?;
+        let Some(package) = &self.package else {
+            let dir_name = self.dir.file_name().unwrap_or_default();
+            return skill::parse(&text, &dir_name.to_string_lossy());
+        };
+        let mut parsed = skill::parse_packaged(&self.name, &text)?;
+        parsed.body = package.fill_in(&parsed.body, Some(&self.dir));
+        Ok(parsed)
     }
 
     pub(crate) fn file(&self) -> PathBuf {
@@ -180,6 +201,26 @@ pub(crate) fn discover(dirs: &Dirs) -> Catalog {
                         );
                     }
                 },
+            }
+        }
+    }
+    for package in &dirs.packages {
+        for part in &package.skills {
+            let mut found = Skill::new(&part.name, "", Scope::Package, &part.dir);
+            found.package = Some(Arc::clone(package));
+            match found.read() {
+                Err(problem) => catalog.skipped.push(Skipped {
+                    dir: found.dir,
+                    problem,
+                }),
+                Ok(parsed) => {
+                    found.description = parsed.description;
+                    found.argument_hint = parsed.argument_hint;
+                    found.model_invocable = parsed.model_invocable;
+                    found.user_invocable = parsed.user_invocable;
+                    // Its name starts with that of its package, so no other skill has it.
+                    by_name.insert(part.name.clone(), found);
+                }
             }
         }
     }

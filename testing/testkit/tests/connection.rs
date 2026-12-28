@@ -26,6 +26,8 @@ mod names;
 mod permissions;
 #[path = "connection/placing.rs"]
 mod placing;
+#[path = "connection/repeating.rs"]
+mod repeating;
 #[path = "connection/spending.rs"]
 mod spending;
 #[path = "connection/surroundings.rs"]

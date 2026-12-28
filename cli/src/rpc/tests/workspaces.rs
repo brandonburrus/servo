@@ -1,0 +1,269 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use super::*;
+
+const LATER: &str = "01JR0000000000000000000009";
+
+fn git(dir: &Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    let git = git.arg("-C").arg(dir);
+    let git = git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]);
+    let git = git.args(args);
+    assert!(git.output().expect("git runs").status.success(), "{args:?}");
+}
+
+/// The roots of the projects that are listed.
+async fn roots(other: &mut Other) -> Vec<String> {
+    let listed = other.call("workspaces.list", json!({})).await;
+    let rows = listed["result"]["workspaces"].as_array().expect("rows");
+    let root = |row: &Value| row["root"].as_str().expect("a root").to_owned();
+    rows.iter().map(root).collect()
+}
+
+fn code(answer: &Value) -> &str {
+    answer["error"]["data"]["code"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{answer} is no refusal"))
+}
+
+#[test]
+fn a_project_is_named_hidden_and_shown_again() {
+    at_home(
+        "rpc::tests::workspaces::a_project_is_named_hidden_and_shown_again",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("project");
+            fs::create_dir_all(project.join("deep/.git")).expect("made");
+            store_session(&root, STORED, &project.to_string_lossy());
+            let mut other = Other::greeting(&app(&root)).await;
+            let listed = other.call("workspaces.list", json!({})).await;
+            let row = json!({"root": project, "name": "project"});
+            assert_eq!(listed["result"], json!({"workspaces": [row]}));
+
+            let set = json!({"root": project, "name": " Mine ", "icon": "leaf", "color": "teal"});
+            let set = other.call("workspaces.set", set).await;
+            assert_eq!(set["result"], json!({}), "{set}");
+            let told = other.hears().await.expect("something is told");
+            assert_eq!(told["method"], "workspaces.changed", "{told}");
+            let set = json!({"root": project, "color": ""});
+            other.call("workspaces.set", set).await;
+            let listed = other.call("workspaces.list", json!({})).await;
+            let row = json!({"root": project, "name": "Mine", "icon": "leaf"});
+            assert_eq!(listed["result"], json!({"workspaces": [row]}));
+
+            for wrong in [
+                json!({"root": project, "name": "two\nlines"}),
+                json!({"root": project, "icon": "a b"}),
+                json!({"root": project, "name": "a".repeat(81)}),
+                json!({"root": root, "name": "nobody worked here"}),
+            ] {
+                let refused = other.call("workspaces.set", wrong).await;
+                assert!(refused.get("error").is_some(), "{refused}");
+            }
+
+            let hide = json!({"root": project, "hidden": true});
+            other.call("workspaces.set", hide).await;
+            assert_eq!(roots(&mut other).await, Vec::<String>::new());
+            let sessions = other.call("sessions.list", json!({})).await;
+            assert_eq!(sessions["result"]["sessions"], json!([]), "{sessions}");
+            let there = json!({"cwd": project});
+            let sessions = other.call("sessions.list", there).await;
+            let session = &sessions["result"]["sessions"][0];
+            assert_eq!(session["root"], json!(project), "{sessions}");
+
+            // One that starts there shows it again.
+            let marks = root.join("home/.servo/workspaces.json");
+            let text = fs::read_to_string(&marks).expect("read");
+            let mut said: Value = serde_json::from_str(&text).expect("JSON");
+            said["workspaces"][project.to_str().expect("UTF-8")]["hidden_at"] = json!("2000");
+            fs::write(&marks, said.to_string()).expect("written");
+            store_session(&root, LATER, &project.to_string_lossy());
+            assert_eq!(roots(&mut other).await, [project.to_string_lossy()]);
+            let sessions = other.call("sessions.list", json!({})).await;
+            let sessions = sessions["result"]["sessions"].as_array().map(Vec::len);
+            assert_eq!(sessions, Some(2));
+
+            fs::write(&marks, "{").expect("written");
+            let listed = other.call("workspaces.list", json!({})).await;
+            let listed = &listed["result"];
+            assert_eq!(listed["workspaces"][0]["name"], "project", "{listed}");
+            assert!(listed["warnings"][0]["hint"].is_string(), "{listed}");
+        },
+    );
+}
+
+#[test]
+fn the_worktrees_of_a_repository_are_one_project() {
+    at_home(
+        "rpc::tests::workspaces::the_worktrees_of_a_repository_are_one_project",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("repository");
+            fs::create_dir_all(project.join("src")).expect("made");
+            git(&root, &["init", "-q", "repository"]);
+            fs::write(project.join("a"), "").expect("written");
+            git(&project, &["add", "a"]);
+            git(&project, &["commit", "-qm", "a"]);
+            git(&project, &["worktree", "add", "-q", "../beside"]);
+            let gone = project.join(".worktrees/gone");
+            for (id, dir) in [
+                (STORED, root.join("beside")),
+                (LATER, project.join("src")),
+                ("01JR0000000000000000000008", gone),
+            ] {
+                store_session(&root, id, &dir.to_string_lossy());
+            }
+            let mut other = Other::greeting(&app(&root)).await;
+            assert_eq!(roots(&mut other).await, [project.to_string_lossy()]);
+
+            let list = |root: &Path| json!({"root": root});
+            let beside = other.call("files.list", list(&root.join("beside"))).await;
+            let entries = beside["result"]["entries"].as_array().expect("entries");
+            assert!(entries.iter().any(|entry| entry["name"] == "a"), "{beside}");
+            // One that only claims to be a worktree of it is not.
+            let claims = root.join("claims");
+            fs::create_dir(&claims).expect("made");
+            fs::copy(root.join("beside/.git"), claims.join(".git")).expect("copied");
+            for foreign in [&claims, &root, &project.join("src")] {
+                let refused = other.call("files.list", list(foreign)).await;
+                assert_eq!(code(&refused), "denied", "{refused}");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_project_that_is_made_is_trusted_and_listed() {
+    at_home(
+        "rpc::tests::workspaces::a_project_that_is_made_is_trusted_and_listed",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let mut other = Other::greeting(&app(&root)).await;
+            let path = root.join("fresh");
+            let make = json!({"path": path, "name": "New", "git": true});
+            let made = other.call("workspaces.create", make.clone()).await;
+            assert_eq!(made["result"], json!({"root": path}), "{made}");
+            assert!(path.join(".git/HEAD").exists());
+            let listed = other.call("workspaces.list", json!({})).await;
+            let row = json!({"root": path, "name": "New", "trusted": true});
+            assert_eq!(listed["result"]["workspaces"], json!([row]));
+
+            let again = other.call("workspaces.create", make).await;
+            assert_eq!(code(&again), "exists");
+            let home = root.join("home/.servo");
+            for (path, git, said) in [
+                (root.join("none/here"), true, "not_found"),
+                (home.join("mine"), true, "denied"),
+                (home.join("sessions/mine"), true, "denied"),
+                (path.join("inside"), false, "invalid"),
+                ("here".into(), true, "invalid"),
+                (root.join("a/../b"), true, "invalid"),
+            ] {
+                fs::create_dir_all(home.join("sessions")).expect("made");
+                let make = json!({"path": path, "git": git});
+                let refused = other.call("workspaces.create", make).await;
+                assert!(refused.get("error").is_some(), "{refused}");
+                if said != "invalid" {
+                    assert_eq!(code(&refused), said, "{refused}");
+                }
+                assert!(!path.exists(), "{}", path.display());
+            }
+        },
+    );
+}
+
+#[test]
+fn an_app_reads_the_files_of_a_folder_that_was_chosen() {
+    at_home(
+        "rpc::tests::workspaces::an_app_reads_the_files_of_a_folder_that_was_chosen",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("chosen");
+            fs::create_dir_all(project.join("src")).expect("made");
+            let key = project.join("key.pem");
+            fs::write(&key, "s3cret").expect("written");
+            fs::write(project.join("src/main.rs"), "fn main() {}\n").expect("written");
+            let config = json!({"sandbox": {"read_deny": [key]}});
+            fs::write(project.join(".servo.json"), config.to_string()).expect("written");
+            let mut other = Other::greeting(&app(&root)).await;
+            let read = json!({"root": project, "path": "src/main.rs"});
+            let refused = other.call("files.read", read.clone()).await;
+            assert_eq!(code(&refused), "denied");
+
+            let folders = other.call("folders.list", json!({"path": root})).await;
+            let folders = folders["result"]["folders"].as_array().expect("folders");
+            assert!(folders.contains(&json!({"path": project})), "{folders:?}");
+            let start = other.call("folders.list", json!({})).await;
+            let home = &start["result"]["folders"][0]["path"];
+            assert!(home.as_str().expect("a path").ends_with("home"), "{start}");
+            let opened = other.call("folders.open", json!({"path": project})).await;
+            assert_eq!(opened["result"], json!({"root": project}), "{opened}");
+
+            let said = other.call("files.read", read).await;
+            assert_eq!(said["result"]["text"], "fn main() {}\n", "{said}");
+            let listed = other.call("files.list", json!({"root": project})).await;
+            let entries = &listed["result"]["entries"];
+            assert_eq!(entries[0], json!({"name": "src", "kind": "folder"}));
+            let denied = json!({"name": "key.pem", "kind": "file", "bytes": 6, "denied": true});
+            assert_eq!(entries[2], denied, "{listed}");
+            let read = json!({"root": project, "path": "key.pem"});
+            let refused = other.call("files.read", read).await;
+            assert_eq!(code(&refused), "denied");
+            assert!(!refused.to_string().contains("s3cret"));
+            let find = json!({"root": project, "text": "ma"});
+            let found = other.call("files.find", find).await;
+            assert_eq!(found["result"], json!({"paths": ["src/main.rs"]}));
+
+            let secrets = json!({"path": root.join("home/.ssh")});
+            fs::create_dir_all(root.join("home/.ssh")).expect("made");
+            for method in ["folders.open", "folders.list"] {
+                let refused = other.call(method, secrets.clone()).await;
+                assert_eq!(code(&refused), "denied", "{method}");
+            }
+        },
+    );
+}
+
+#[test]
+fn an_app_hears_of_the_files_it_watches() {
+    at_home(
+        "rpc::tests::workspaces::an_app_hears_of_the_files_it_watches",
+        |root| async move {
+            let root = root.canonicalize().expect("it is there");
+            let project = root.join("project");
+            fs::create_dir_all(project.join("src")).expect("made");
+            let mut other = Other::greeting(&app(&root)).await;
+            other.call("folders.open", json!({"path": project})).await;
+            let watch = |paths: Value| json!({"root": project, "paths": paths});
+            let first = watch(json!(["src", "notes"]));
+            let answer = other.call("files.watch", first).await;
+            assert_eq!(answer["result"], json!({}), "{answer}");
+            fs::write(project.join("notes"), "").expect("written");
+            let told = other.hears().await.expect("something is told");
+            let changed = json!({"root": project, "paths": ["notes"]});
+            assert_eq!(told["method"], "files.changed");
+            assert_eq!(told["params"], changed);
+
+            // The next one takes its place, also when both are asked at once.
+            other.ask("files.watch", watch(json!(["notes"]))).await;
+            other.call("files.watch", watch(json!(["src"]))).await;
+            fs::write(project.join("notes"), "more").expect("written");
+            fs::write(project.join("src/a"), "").expect("written");
+            let told = loop {
+                let told = other.hears().await.expect("something is told");
+                if told.get("method").is_some() {
+                    break told;
+                }
+            };
+            assert_eq!(told["params"]["paths"], json!(["src"]), "{told}");
+
+            let many = watch(json!(vec!["a"; 201]));
+            for wrong in [many, watch(json!(["../out"]))] {
+                let refused = other.call("files.watch", wrong).await;
+                assert!(refused.get("error").is_some(), "{refused}");
+            }
+        },
+    );
+}

@@ -73,5 +73,6 @@ mod usage;
 mod view;
 mod words;
 
-pub use history::forget;
+pub use changelog::release_notes;
+pub use history::{add_prompt, forget, prompts};
 pub use plugin::plugin;

@@ -177,12 +177,14 @@ the row under the completion cursor.
 
 **Key Characteristics:**
 
-- Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.
+- Terminal-native: monospace, one-cell grid, no fonts, no shadows. The one image the surface draws of its own is the
+  spinner's arc.
 - One role table for every surface, including `servo run`, read from the active theme.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Motion is one wedge that turns every 132 ms, four 33 ms ticks, and nothing else moves.
+- Motion is one spinner that turns, and nothing else moves: an arc in kitty and Ghostty, and elsewhere a wedge that
+  turns every 132 ms, four 33 ms ticks.
 
 ## Colors
 
@@ -347,7 +349,11 @@ Nothing is ever larger than one cell tall.
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
   a count, a key's verb, a file's kind and name.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
-  `Ctrl+Enter Queue` reads as a key and a job.
+  `Ctrl+Enter Queue` reads as a key and a job. Planned with `S947`: on macOS the
+  modifiers are drawn as Apple's symbols in Apple's order without `+` (`⌃`, `⌥`,
+  `⇧`; no terminal binding carries `⌘`), so `Ctrl+Shift+Up` is `⌃⇧Up`, and the
+  `/keybinds` screen, its messages, and the status-row hints use that form while
+  the search still matches the written spelling.
 
 ### Case
 
@@ -608,6 +614,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   through the path, or `AGENT` purple when it is the whole name of an agent, and a paste is `PASTE` lavender as shown or held. A pasted
   slash, `!` or `@` is plain `PROSE`, and a mid-prompt path or unfinished slash
   word is plain `PROSE`.
+- **Planned (`S949`): Markdown in the field.** As a line is typed, the field draws
+  Markdown syntax in the role and syntax colours a reply's Markdown uses:
+  headings, emphasis, inline code, fenced code blocks, links, lists, and
+  blockquotes. The line is still plain text and is sent as typed; the role colours
+  for a typed `/`, `!`, or `@` mention and for a paste keep precedence, and the
+  caret and vim mode behave as they do without it. A mock is approved before it is
+  built.
 - **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
   files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
@@ -795,6 +808,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   blank row separates it from the body so the two never read as one paragraph.
   A heading that is still running takes no blank row: the heading and the rows
   beneath it are one thing that has not finished arriving.
+- **In kitty and Ghostty the wedge is a drawn arc**, wherever the surface shows a spinner: a third of a circle in the
+  color the wedge would have, about as wide as the `●` and centred on its column, turning once in 693 ms over 21
+  frames. It takes the mark's cell and the blank after it, so no text moves. The `●` it rests as stays a character.
+  Where the terminal cannot show it (another terminal, tmux, screen, Zellij, `NO_COLOR`, a palette without 24-bit
+  color) the mark is the wedge `◜◝◞◟`. This file says wedge for either.
 - **It is the turn's state, not a command's.** A command block keeps its own
   narrow `◜` and its own clock, because a command's time is the command's and a
   turn's time is the readout's.
@@ -1727,7 +1745,7 @@ page's box and its rules hold here, with these of its own:
   background job or an agent, or call an MCP tool, background jobs counts successful
   `job start` invocations attached to those successes, agents started counts
   successful `agent start` invocations the same way, agents completed counts the
-  answers in the group and successful `agent run` invocations, questions counts the
+  answers in the group, questions counts the
   `question.requested` events attached to those successes, skills counts the ones
   loaded, by slash command or by the model's `skill <name>`, and MCP tools counts
   the successful tool calls of `mcp-<server>` commands attached to those

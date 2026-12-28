@@ -346,14 +346,8 @@ back one from the prompt, spell it as it is listed:
 
 ```text
 /permissions forget cargo test
-/permissions forget 5173
 /permissions forget --all
 ```
-
-`/permissions forget 5173` takes back a local port grant for this session and this
-project. `--all` clears this session's answers and session port grants, and leaves project
-grants in `~/.servo/grants.json` until each is removed. The `Network` part of `/sandbox`
-lists both and can take either back.
 
 Answers belong to the session. They hold for the [agents](#what-agents-may-run)
 it starts and are still in force after you quit and resume. A new session or a fork starts
@@ -565,7 +559,7 @@ listening there.
 Protected paths are denied for reading and writing. Your user home protects
 `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`. Your Servo home (defaulting to
 `~/.servo`) protects `config.json`, `keybinds.json`, `secrets.json`,
-`credentials.json`, `trust.json`, `grants.json`, `run`, `sessions` except the command's own
+`credentials.json`, `trust.json`, `run`, `sessions` except the command's own
 directory, `deleted`, `history`, `logs`, `locks`, and its `*.lock` files. The
 resolved config file and the `.lock` file beside it are protected wherever the
 path points. A protected path is denied even when it does not exist yet.
@@ -807,46 +801,6 @@ An HTTPS allow rule needs an explicit port, such as `api.github.com:443`. Be
 careful with `network.deny`: a rule there that names a host, not an IP address,
 makes Servo refuse every HTTPS connection, because it cannot check the hostname
 inside the encrypted tunnel.
-
-## Local servers
-
-Jobs can listen on a port of this computer when they name it, and you allow it:
-
-```text
-job start --port 5173 -- npm run dev
-```
-
-The first time, Servo asks in every permission mode whether to allow that port for once,
-for this session, or always in this project. `Yes, always in this project` is kept in
-`~/.servo/grants.json` by project root, which commands cannot read or write. To avoid the
-question, list the port in user configuration:
-
-```jsonc title="~/.servo/config.json"
-{
-  "experimental": {
-    "sandbox": { "network": { "listen": [5173] } }
-  }
-}
-```
-
-Ports under 1024, port 5470, and a port something else already listens on are refused. If
-the server listens on anything other than loopback, Servo ends the job about a second
-later and says why; it checks again after stopping it and tells you which program still
-holds the port. A command refused for listening gets a hint to start it as a job with
-`--port`.
-
-Commands may connect only to ports this computer lists in `sandbox.network.connect`, also
-user configuration only; Servo's own port is refused even there:
-
-```jsonc title="~/.servo/config.json"
-{
-  "experimental": {
-    "sandbox": { "network": { "connect": [5432] } }
-  }
-}
-```
-
-Both settings are experimental until their feature is released.
 
 In `allowlist` mode, each command gets a fresh proxy credential through
 `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and their lowercase forms. Direct

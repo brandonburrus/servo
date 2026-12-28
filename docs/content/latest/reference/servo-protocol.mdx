@@ -260,7 +260,7 @@ A session that opens in a terminal starts like this:
 | `aside.close` | `aside_id` | `{}` |
 | `data` | `source: "prompt"`, or `source: "request"` with `seq` | `source` with `report`, or with `request` `{seq, verified, body?, reason?, hint?}` |
 | `context.use` | None | `used?`, the input tokens of the last request, and `window?`, the model's context window in tokens. Each is left out when it is not known, and `used` also after an edit of the context. Answered while a turn runs. |
-| `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch` |
+| `changes.views` | None | `views`, the comparisons that can be shown now, in order: `{"kind":"turn"}`, `uncommitted`, `session`, `branch`. An agent that was not listed yet is in a `state` before the answer. |
 | `changes` | `view`, one of those, or `{"kind":"agent","id":"3"}` for an agent's own worktree | `view`, `about`, `files`, `notes?`. Answered while a turn runs. |
 | `changes.file` | `set`, what `changes` answered with only one of its `files` | `kind` (`hunks`, `binary`, `filtered`, or `too_large`), and `hunks` for the first |
 | `spending` | None | `report?`, what the session and those below it [spent](/reference/plugin-sdk/spending/), or nothing when no plugin keeps count. Answered while a turn runs. |
