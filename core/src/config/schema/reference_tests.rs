@@ -143,6 +143,7 @@ fn kind(node: &Node) -> String {
         Node::Integer => "integer".to_owned(),
         Node::Number => "number".to_owned(),
         Node::Bool => "boolean".to_owned(),
+        Node::Integers => "array of integers".to_owned(),
         Node::Strings | Node::StringsOf(_) => "array of strings".to_owned(),
         Node::Any(_) => "any".to_owned(),
         Node::OneOfOrObject(values, _) => format!("{} | object", kind(&Node::OneOf(values))),
@@ -389,11 +390,22 @@ fn every_key_carries_a_description() {
     assert_eq!(bare, Vec::<String>::new());
 }
 
+fn unreleased(path: &[&str]) -> bool {
+    crate::config::experimental::UNRELEASED
+        .iter()
+        .any(|pattern| {
+            pattern.len() == path.len() && pattern.iter().zip(path).all(|(want, got)| *want == *got)
+        })
+}
+
 #[test]
 fn every_json_default_loads_as_the_same_settings_as_leaving_it_out() {
     let bare = loaded(&base()).expect("the base config");
     let mut tried = 0;
     for (path, entry) in every_entry() {
+        if unreleased(&path) {
+            continue;
+        }
         let Default::Json(default) = entry.doc.default else {
             continue;
         };

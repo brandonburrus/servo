@@ -30,6 +30,8 @@ fn job(id: &str, status: JobStatus, exit_code: Option<i32>) -> Listed {
             exit_code,
             signal: None,
             unverified: None,
+            listen: Vec::new(),
+            reason: None,
         },
         log_bytes: 0,
         log: None,

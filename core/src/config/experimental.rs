@@ -24,7 +24,12 @@ pub(super) const ROOT: &str = "experimental";
 ///
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
-pub(super) const UNRELEASED: &[&[&str]] = &[&["packages"], &["update", "auto"]];
+pub(super) const UNRELEASED: &[&[&str]] = &[
+    &["packages"],
+    &["update", "auto"],
+    &["sandbox", "network", "listen"],
+    &["sandbox", "network", "connect"],
+];
 
 /// Whether the plugins of a build take the settings that core read from a config.
 ///

@@ -1346,14 +1346,15 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 ### `job` command
 
 ```text
-job start [--name N] [--wake | --exclude] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
+job start [--name N] [--wake | --exclude] [--port N]... -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
 
-Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
-the owner allowed it ([executors](executors.md#listening-on-this-computer)).
+`job start --port N`, up to 4 times, lets the job listen on that port of this computer once the owner allowed it
+([executors](executors.md#listening-on-this-computer)). It is model-only (a script cannot use it), and a command refused for listening
+gets the hint to start it this way.
 
 Waiting for a job is a command of core, [`wake`](wakes.md), which `job start --wake` arms as the job starts. `--exclude`
 [keeps a job out](wakes.md#which-jobs-a-wake-covers) of a wake for all or for any.

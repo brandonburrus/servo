@@ -15,7 +15,8 @@ use crate::settings::Settings;
 const SUMMARY: &str = "Run a command in the background, such as a server or a long build (use \
      this, not `nohup` or `&`), and list, read the log of, or kill background jobs.";
 
-const HELP: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
+const HELP: &str =
+    "usage: job start [--name NAME] [--wake | --exclude] [--port N]... -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
        job kill <id>
@@ -35,6 +36,8 @@ Options of start:
                  end your turn
   --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
                  it is stopped, such as a development server
+  --port N       let this job listen on port N of this computer; up to 4 times. The
+                 owner is asked the first time, unless sandbox.network.listen has it
 
 Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
 already running, and prefer it over `sleep`. To wait until a server is ready, use
@@ -64,7 +67,8 @@ A job's status is `running`, `exited N`, or `killed`. An agent's is `queued`, `r
 Exit codes: 0 on success, 2 for bad usage, 1 for an unknown id, a refusal, or any other
 failure.";
 
-const USAGE: &str = "usage: job start [--name NAME] [--wake | --exclude] -- <command...>
+const USAGE: &str =
+    "usage: job start [--name NAME] [--wake | --exclude] [--port N]... -- <command...>
        job list [--only agents|commands]
        job logs <id> [--tail LINES] [--from BYTE]
        job kill <id>";
@@ -97,6 +101,41 @@ impl Command for JobCommand {
             Ok(Request::Start { argv: inner, .. }) => Some(argv.len() - inner.len()),
             _ => None,
         }
+    }
+
+    fn model_only(&self, argv: &[Option<String>]) -> bool {
+        let Some(subcommand) = argv.first() else {
+            return false;
+        };
+        let Some(subcommand) = subcommand.as_deref() else {
+            return true;
+        };
+        if subcommand != "start" {
+            return false;
+        }
+        let mut at = 1;
+        while at < argv.len() {
+            match argv[at].as_deref() {
+                Some("--") => return false,
+                Some("--port") | Some("--wake") | Some("--exclude") => {
+                    if argv[at].as_deref() == Some("--port") {
+                        return true;
+                    }
+                    at += 1;
+                }
+                Some("--name") => at += 2,
+                Some(word) if word.starts_with("--port=") => return true,
+                Some(word) if word.starts_with("--name=") => at += 1,
+                Some(word) if word.starts_with('-') => at += 1,
+                Some(_) => at += 1,
+                None => return true,
+            }
+        }
+        false
+    }
+
+    fn has_model_only(&self) -> bool {
+        true
     }
 
     /// Only `start` runs something. The other verbs read or stop the session's
@@ -138,21 +177,44 @@ impl Command for JobCommand {
         let host = Host::for_session(session.as_ref());
         let redact = |text: &str| session.redact_text(text);
         let result = match request {
-            Request::Start { name, argv, waits } => {
-                match manager::start(
-                    &host,
-                    &argv,
-                    name.as_deref(),
-                    &invocation.cwd,
-                    Asked {
-                        origin: invocation.call_id.clone(),
-                        waits,
+            Request::Start {
+                name,
+                ports,
+                argv,
+                waits,
+            } => {
+                let listen = if ports.is_empty() {
+                    Ok(Vec::new())
+                } else {
+                    let shown = argv.join(" ");
+                    let _paused = invocation.pause_timeout();
+                    session
+                        .grant_listen(
+                            &ports,
+                            &shown,
+                            invocation.call_id.as_ref(),
+                            &invocation.cancel,
+                        )
+                        .await
+                };
+                match listen {
+                    Ok(listen) => match manager::start(
+                        &host,
+                        &argv,
+                        name.as_deref(),
+                        &invocation.cwd,
+                        Asked {
+                            origin: invocation.call_id.clone(),
+                            waits,
+                            listen,
+                        },
+                        self.settings.max_log_bytes,
+                    )
+                    .await
+                    {
+                        Ok(record) => Ok(format!("{}\n", session.redact_text(&record.id))),
+                        Err(error) => Err(error),
                     },
-                    self.settings.max_log_bytes,
-                )
-                .await
-                {
-                    Ok(record) => Ok(format!("{}\n", session.redact_text(&record.id))),
                     Err(error) => Err(error),
                 }
             }
@@ -213,6 +275,7 @@ impl Command for JobCommand {
 pub(crate) enum Request {
     Start {
         name: Option<String>,
+        ports: Vec<u16>,
         argv: Vec<String>,
         waits: Waits,
     },
@@ -336,6 +399,7 @@ fn take_only(
 
 fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
     let mut name = None;
+    let mut ports = Vec::new();
     let mut waits = Waits::default();
     let mut index = 0;
     let mut separated = false;
@@ -351,6 +415,28 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
             index += 1;
         } else if token == "--exclude" {
             waits.exclude = true;
+            index += 1;
+        } else if token == "--port" || token.starts_with("--port=") {
+            let value = if token == "--port" {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    return Err("--port needs a port from 1 to 65535".to_owned());
+                };
+                value.clone()
+            } else {
+                token["--port=".len()..].to_owned()
+            };
+            let port = parse_port(&value)?;
+            if ports.contains(&port) {
+                return Err(format!("--port {port} may be given only once"));
+            }
+            if ports.len() >= servo_agent_sdk::MAX_LISTEN_PORTS {
+                return Err(format!(
+                    "a job may listen on at most {} ports",
+                    servo_agent_sdk::MAX_LISTEN_PORTS
+                ));
+            }
+            ports.push(port);
             index += 1;
         } else if token == "--name" {
             if name.is_some() {
@@ -389,9 +475,23 @@ fn parse_start(args: &[String]) -> std::result::Result<Request, String> {
     }
     Ok(Request::Start {
         name,
+        ports,
         argv: argv.to_vec(),
         waits,
     })
+}
+
+fn parse_port(value: &str) -> std::result::Result<u16, String> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("--port needs a port from 1 to 65535".to_owned());
+    }
+    let port: u16 = value
+        .parse()
+        .map_err(|_| "--port needs a port from 1 to 65535".to_owned())?;
+    if port == 0 {
+        return Err("--port needs a port from 1 to 65535".to_owned());
+    }
+    Ok(port)
 }
 
 fn validate_name(name: &str) -> std::result::Result<String, String> {

@@ -130,6 +130,8 @@ pub(super) enum Node {
     Number,
     /// A JSON boolean.
     Bool,
+    /// An array of non-negative whole numbers.
+    Integers,
     /// An array of strings.
     Strings,
     /// An array of strings, each one of these. It is walked as any array of strings
@@ -1084,6 +1086,30 @@ const SANDBOX: Node = Node::Object(&[
                 ),
                 Node::Strings,
             ),
+            entry(
+                "listen",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Ports on this computer that a job may listen on without asking. Each is \
+                     a whole number from 1 to 65535; ports under 1024 and Servo's own port \
+                     stay refused when a job asks. User configuration only.",
+                ),
+                Node::Integers,
+            ),
+            entry(
+                "connect",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Ports on this computer that commands may connect to. Each is a whole \
+                     number from 1 to 65535; Servo's own port stays refused when it is listed. \
+                     User configuration only.",
+                ),
+                Node::Integers,
+            ),
         ]),
     ),
 ]);
@@ -1850,6 +1876,7 @@ fn locate_in(
         | Node::Integer
         | Node::Number
         | Node::Bool
+        | Node::Integers
         | Node::Strings
         | Node::StringsOf(_)
         | Node::Any(_) => {
@@ -2169,6 +2196,11 @@ fn walk(
             value
                 .as_f64()
                 .is_some_and(|number| number.is_finite() && number >= 0.0)
+        }),
+        Node::Integers => expect(value, path, source, "an array of whole numbers", |value| {
+            value
+                .as_array()
+                .is_some_and(|items| items.iter().all(|item| item.as_u64().is_some()))
         }),
         Node::Strings | Node::StringsOf(_) => {
             expect(value, path, source, "an array of strings", |value| {

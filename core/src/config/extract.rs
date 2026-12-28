@@ -1363,6 +1363,44 @@ pub(super) fn extract_sandbox(
                 destination.push(rule);
             }
         }
+        for (field, destination) in [
+            ("listen", &mut network.listen),
+            ("connect", &mut network.connect),
+        ] {
+            let path = key(&format!("sandbox.network.{field}"));
+            let Some(values) = block.get(field) else {
+                continue;
+            };
+            let Some(values) = values.as_array() else {
+                return Err(located(
+                    origins,
+                    &path,
+                    format!("sandbox.network.{field} is not an array"),
+                    "write each port as a whole number from 1 to 65535",
+                ));
+            };
+            for value in values {
+                let Some(port) = value.as_u64().and_then(|port| u16::try_from(port).ok()) else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!("sandbox.network.{field} contains {value}, which is not a port"),
+                        "write each port as a whole number from 1 to 65535",
+                    ));
+                };
+                if port == 0 {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!("sandbox.network.{field} contains 0, which is not a port"),
+                        "write each port as a whole number from 1 to 65535",
+                    ));
+                }
+                if !destination.contains(&port) {
+                    destination.push(port);
+                }
+            }
+        }
     }
     if network.mode == NetworkMode::Open && !network.deny.is_empty() {
         return Err(located(

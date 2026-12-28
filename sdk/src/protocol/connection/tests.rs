@@ -39,7 +39,7 @@ fn the_greeting_is_pinned() {
     called(
         &Hello::new(ClientKind::Surface, "0.12.0"),
         "hello",
-        json!({"protocol": 2, "version": "0.12.0", "client": "surface"}),
+        json!({"protocol": 3, "version": "0.12.0", "client": "surface"}),
     );
     shaped(
         &Welcome::new(
@@ -53,7 +53,7 @@ fn the_greeting_is_pinned() {
                 .with_slash(1),
         ),
         json!({
-            "protocol": 2,
+            "protocol": 3,
             "version": "0.12.0",
             "session_id": "s",
             "running": {"turn": true, "queued": 2, "jobs": 1, "agents": 3, "slash": 1},
@@ -358,6 +358,7 @@ fn a_state_says_what_decides_the_commands() {
         answers: vec![PermissionPattern::file("a.txt", PermissionAccess::Read)],
         read_only_commands: vec!["ls".to_owned()],
         files_enforced: true,
+        local_ports: Default::default(),
         reviewer: None,
     };
     shaped(

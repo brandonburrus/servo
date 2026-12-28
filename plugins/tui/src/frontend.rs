@@ -673,9 +673,12 @@ impl Attended<'_> {
     fn is_owed_an_ending(&mut self, idle: bool) -> bool {
         let owed = {
             let app = self.shared.app();
-            // Nothing is released while the person is leaving or a permission question is
-            // up, so there is nothing to judge.
-            idle && app.leaving.is_none() && app.permissions.is_empty() && app.waiting.unsaid()
+            // Nothing is released while the person is leaving, a grant request or a
+            // permission question is up, so there is nothing to judge.
+            idle && app.leaving.is_none()
+                && app.grants.is_empty()
+                && app.permissions.is_empty()
+                && app.waiting.unsaid()
         };
         if !owed {
             self.monitor.hearing = None;
@@ -1130,6 +1133,17 @@ impl Attended<'_> {
             }
             Action::ResolvePermission(id, answer) => {
                 self.answer_permission(id, answer);
+                self.dirty = true;
+            }
+            Action::ResolveGrant(id, decision) => {
+                // Refused only when the request is no longer pending, which the
+                // reader should know.
+                self.call(Kind::Ask, |session| async move {
+                    Came::Done {
+                        done: session.resolve_grant(&id, decision).await,
+                        hint: "the grant request is no longer pending; answer the prompt that is on screen",
+                    }
+                });
                 self.dirty = true;
             }
             Action::CyclePermissions => {

@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
+  `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
+  project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
+  `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
+
 - `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
 - [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
   [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),

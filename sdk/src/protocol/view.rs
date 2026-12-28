@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, ContentPart, Escalation, HookPoint, MsgId, PermissionDecision, PermissionId,
-    PermissionItem, QuestionId, QuestionOutcome, QueueId, QueuedInput, SessionId, StoppedBy,
-    TurnId, TurnReason, UnsentInput,
+    CallId, ContentPart, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint, MsgId,
+    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
+    QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 
 /// How many blocks a page has when nobody says.
@@ -268,6 +268,8 @@ pub enum BlockKind {
     Permission(PermissionBlock),
     /// A question about a command that the sandbox stopped.
     Sandbox(SandboxBlock),
+    /// A question whether a job may listen on a port of this computer.
+    Grant(GrantBlock),
     Note(NoteBlock),
     Warning(WarningBlock),
     Failure(FailureBlock),
@@ -725,6 +727,39 @@ impl SandboxBlock {
             approval_id,
             call_id,
             detail,
+            answer: None,
+            by: None,
+        }
+    }
+}
+
+/// What a [`BlockKind::Grant`] asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GrantBlock {
+    pub grant_id: GrantId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<CallId>,
+    pub request: GrantRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AskingAgent>,
+    /// Absent while it waits, and when it was dropped with its turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<GrantDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ApprovalBy>,
+}
+
+impl GrantBlock {
+    /// A question about `request` that nobody has answered.
+    #[must_use]
+    pub fn new(grant_id: GrantId, request: GrantRequest) -> Self {
+        Self {
+            grant_id,
+            call_id: None,
+            request,
+            agent: None,
             answer: None,
             by: None,
         }

@@ -21,6 +21,8 @@ fn record(status: JobStatus) -> Record {
         exit_code: None,
         signal: None,
         unverified: None,
+        listen: Vec::new(),
+        reason: None,
     }
 }
 

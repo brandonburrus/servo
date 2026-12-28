@@ -236,6 +236,7 @@ pub(crate) fn handle_connection(
         return reject(&mut client, 403, "Forbidden");
     }
     if is_connect
+        && !policy.connect_allows(&host, port)
         && !policy
             .allow
             .iter()
@@ -251,7 +252,7 @@ pub(crate) fn handle_connection(
         );
         return reject(&mut client, 403, "Forbidden");
     }
-    if is_connect && policy.has_hostname_deny() {
+    if is_connect && policy.has_hostname_deny() && !policy.connect_allows(&host, port) {
         remember(&host, port, PROXY_DENIED);
         audit.record(
             &host,

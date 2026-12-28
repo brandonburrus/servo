@@ -2726,6 +2726,17 @@ impl Session {
     fn redact_job_logs(&self) {
         if let Some(background) = self.shell.background() {
             background.set_redaction(self.redaction.clone());
+            let emitter = self.emitter.clone();
+            let redaction = self.redaction.clone();
+            background.set_warning_sink(Arc::new(move |warning: Warning| {
+                let message = redaction.redact_text(&warning.message);
+                let hint = redaction.redact_text(&warning.hint);
+                emitter.commit(CommittedPayload::Warning {
+                    code: "sandbox.listen".to_owned(),
+                    message,
+                    hint: Some(hint),
+                });
+            }));
         }
     }
 
@@ -5061,6 +5072,7 @@ impl Session {
         let Permitted {
             approved,
             commands,
+            model_only,
             hardened_git,
             allowed: _,
         } = permitted;
@@ -5075,6 +5087,7 @@ impl Session {
                 cancel,
                 clock.shared(),
                 commands,
+                model_only,
                 approved,
             )
         });
@@ -5120,6 +5133,7 @@ impl Session {
                     live: &tap,
                     clock: Some(clock.clock()),
                     named: args.shell.as_deref(),
+                    scope: scope.as_ref(),
                 },
             )
             .await;

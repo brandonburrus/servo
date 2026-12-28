@@ -651,6 +651,8 @@ extension Servo {
         /// the owner's config before it answers. One it cannot write is allowed for the
         /// session only, and a `WarnParams` says why.
         case answer(Answer)
+        /// The owner's answer to a grant request.
+        case decision(Decision)
         /// A form that is newer than this app, as it was sent.
         case newer(JSONValue)
 
@@ -711,10 +713,30 @@ extension Servo {
             }
         }
 
+        /// The owner's answer to a grant request.
+        public struct Decision: Codable, Hashable, Sendable {
+            public var decision: Servo.GrantDecision
+            public var grantId: Servo.GrantId
+
+            public init(
+                decision: Servo.GrantDecision,
+                grantId: Servo.GrantId
+            ) {
+                self.decision = decision
+                self.grantId = grantId
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case decision
+                case grantId = "grant_id"
+            }
+        }
+
         private enum CodingKeys: Swift.String, CodingKey {
             case approvalId = "approval_id"
             case questionId = "question_id"
             case answer
+            case decision
         }
 
         public init(from decoder: any Decoder) throws {
@@ -725,6 +747,8 @@ extension Servo {
                 self = .questionId(try QuestionId(from: decoder))
             } else if box.contains(.answer) {
                 self = .answer(try Answer(from: decoder))
+            } else if box.contains(.decision) {
+                self = .decision(try Decision(from: decoder))
             } else {
                 self = .newer(try JSONValue(from: decoder))
             }
@@ -737,6 +761,8 @@ extension Servo {
             case .questionId(let it):
                 try it.encode(to: encoder)
             case .answer(let it):
+                try it.encode(to: encoder)
+            case .decision(let it):
                 try it.encode(to: encoder)
             case .newer(let it):
                 try it.encode(to: encoder)
@@ -1344,6 +1370,8 @@ extension Servo {
             case permission(Servo.PermissionBlock)
             /// A question about a command that the sandbox stopped.
             case sandbox(Servo.SandboxBlock)
+            /// A question whether a job may listen on a port of this computer.
+            case grant(Servo.GrantBlock)
             case note(Servo.NoteBlock)
             case warning(Servo.WarningBlock)
             case failure(Servo.FailureBlock)
@@ -1372,6 +1400,7 @@ extension Servo {
                 case "question": self = .question(try Servo.QuestionBlock(from: decoder))
                 case "permission": self = .permission(try Servo.PermissionBlock(from: decoder))
                 case "sandbox": self = .sandbox(try Servo.SandboxBlock(from: decoder))
+                case "grant": self = .grant(try Servo.GrantBlock(from: decoder))
                 case "note": self = .note(try Servo.NoteBlock(from: decoder))
                 case "warning": self = .warning(try Servo.WarningBlock(from: decoder))
                 case "failure": self = .failure(try Servo.FailureBlock(from: decoder))
@@ -1430,6 +1459,10 @@ extension Servo {
                 case .sandbox(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("sandbox", forKey: .kind)
+                    try it.encode(to: encoder)
+                case .grant(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("grant", forKey: .kind)
                     try it.encode(to: encoder)
                 case .note(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
@@ -4853,6 +4886,9 @@ extension Servo {
             case permissionRemembered(PermissionRemembered)
             case permissionForgotten(PermissionForgotten)
             case permissionModeChanged(PermissionModeChanged)
+            case grantRequested(GrantRequested)
+            case grantResolved(GrantResolved)
+            case grantForgotten(GrantForgotten)
             case questionRequested(QuestionRequested)
             case questionResolved(QuestionResolved)
             case sessionWarning(SessionWarning)
@@ -5029,7 +5065,7 @@ extension Servo {
                     provider: Swift.String? = nil,
                     reasoningEffort: Servo.ReasoningEffort? = nil,
                     recoveredEvents: Swift.UInt64,
-                    schemaVersion: Swift.Int = 11,
+                    schemaVersion: Swift.Int = 12,
                     servoVersion: Swift.String,
                     systemPromptBlob: Servo.BlobRef,
                     systemPromptSha256: Servo.Sha256Hex
@@ -5064,7 +5100,7 @@ extension Servo {
                     provider = try box.decodeIfPresent(Swift.String.self, forKey: .provider)
                     reasoningEffort = try box.decodeIfPresent(Servo.ReasoningEffort.self, forKey: .reasoningEffort)
                     recoveredEvents = try box.decode(Swift.UInt64.self, forKey: .recoveredEvents)
-                    schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 11
+                    schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 12
                     servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
@@ -5077,7 +5113,7 @@ extension Servo {
                     try box.encodeIfPresent(provider, forKey: .provider)
                     try box.encodeIfPresent(reasoningEffort, forKey: .reasoningEffort)
                     try box.encode(recoveredEvents, forKey: .recoveredEvents)
-                    if schemaVersion != 11 { try box.encode(schemaVersion, forKey: .schemaVersion) }
+                    if schemaVersion != 12 { try box.encode(schemaVersion, forKey: .schemaVersion) }
                     try box.encode(servoVersion, forKey: .servoVersion)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
@@ -7117,6 +7153,72 @@ extension Servo {
                 }
             }
 
+            public struct GrantRequested: Codable, Hashable, Sendable {
+                /// The agent that asks, when it comes from one below the session that
+                /// records it.
+                public var agent: Servo.AskingAgent?
+                /// The call that asked, when a live model call did.
+                public var callId: Servo.CallId?
+                public var grantId: Servo.GrantId
+                public var request: Servo.GrantRequest
+
+                public init(
+                    agent: Servo.AskingAgent? = nil,
+                    callId: Servo.CallId? = nil,
+                    grantId: Servo.GrantId,
+                    request: Servo.GrantRequest
+                ) {
+                    self.agent = agent
+                    self.callId = callId
+                    self.grantId = grantId
+                    self.request = request
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case agent
+                    case callId = "call_id"
+                    case grantId = "grant_id"
+                    case request
+                }
+            }
+
+            public struct GrantResolved: Codable, Hashable, Sendable {
+                public var by: Servo.ApprovalBy
+                public var decision: Servo.GrantDecision
+                public var grantId: Servo.GrantId
+
+                public init(
+                    by: Servo.ApprovalBy,
+                    decision: Servo.GrantDecision,
+                    grantId: Servo.GrantId
+                ) {
+                    self.by = by
+                    self.decision = decision
+                    self.grantId = grantId
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case by
+                    case decision
+                    case grantId = "grant_id"
+                }
+            }
+
+            public struct GrantForgotten: Codable, Hashable, Sendable {
+                /// Absent when every session grant was taken back.
+                public var port: Swift.Int?
+
+                public init(
+                    port: Swift.Int? = nil
+                ) {
+                    self.port = port
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case port
+                }
+            }
+
             public struct QuestionRequested: Codable, Hashable, Sendable {
                 /// Whether a free-form answer may be empty or whitespace-only.
                 public var allowBlank: Swift.Bool
@@ -7644,6 +7746,9 @@ extension Servo {
                 case "permission.remembered": self = .permissionRemembered(try PermissionRemembered(from: decoder))
                 case "permission.forgotten": self = .permissionForgotten(try PermissionForgotten(from: decoder))
                 case "permission.mode_changed": self = .permissionModeChanged(try PermissionModeChanged(from: decoder))
+                case "grant.requested": self = .grantRequested(try GrantRequested(from: decoder))
+                case "grant.resolved": self = .grantResolved(try GrantResolved(from: decoder))
+                case "grant.forgotten": self = .grantForgotten(try GrantForgotten(from: decoder))
                 case "question.requested": self = .questionRequested(try QuestionRequested(from: decoder))
                 case "question.resolved": self = .questionResolved(try QuestionResolved(from: decoder))
                 case "session.warning": self = .sessionWarning(try SessionWarning(from: decoder))
@@ -7879,6 +7984,18 @@ extension Servo {
                 case .permissionModeChanged(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("permission.mode_changed", forKey: .type)
+                    try it.encode(to: encoder)
+                case .grantRequested(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("grant.requested", forKey: .type)
+                    try it.encode(to: encoder)
+                case .grantResolved(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("grant.resolved", forKey: .type)
+                    try it.encode(to: encoder)
+                case .grantForgotten(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("grant.forgotten", forKey: .type)
                     try it.encode(to: encoder)
                 case .questionRequested(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
@@ -8601,6 +8718,138 @@ extension Servo {
             case .completed: "completed"
             case .notPlanned: "not_planned"
             case .newer(let word): word
+            }
+        }
+    }
+
+    /// What a `BlockKind::Grant` asks for.
+    public struct GrantBlock: Codable, Hashable, Sendable {
+        public var agent: Servo.AskingAgent?
+        /// Absent while it waits, and when it was dropped with its turn.
+        public var answer: Servo.GrantDecision?
+        public var by: Servo.ApprovalBy?
+        public var callId: Servo.CallId?
+        public var grantId: Servo.GrantId
+        public var request: Servo.GrantRequest
+
+        public init(
+            agent: Servo.AskingAgent? = nil,
+            answer: Servo.GrantDecision? = nil,
+            by: Servo.ApprovalBy? = nil,
+            callId: Servo.CallId? = nil,
+            grantId: Servo.GrantId,
+            request: Servo.GrantRequest
+        ) {
+            self.agent = agent
+            self.answer = answer
+            self.by = by
+            self.callId = callId
+            self.grantId = grantId
+            self.request = request
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agent
+            case answer
+            case by
+            case callId = "call_id"
+            case grantId = "grant_id"
+            case request
+        }
+    }
+
+    /// What the owner answered about a grant request.
+    public enum GrantDecision: RawRepresentable, Codable, Hashable, Sendable {
+        /// No.
+        case deny
+        /// Yes, for this one use.
+        case once
+        /// Yes, for this session.
+        case session
+        /// Yes, and kept for this project.
+        case project
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "deny": self = .deny
+            case "once": self = .once
+            case "session": self = .session
+            case "project": self = .project
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .deny: "deny"
+            case .once: "once"
+            case .session: "session"
+            case .project: "project"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// Identifies one grant request, so an answer applies to that request and no
+    /// other.
+    public struct GrantId: RawRepresentable, Codable, Hashable, Sendable {
+        public var rawValue: Swift.String
+
+        public init(rawValue: Swift.String) {
+            self.rawValue = rawValue
+        }
+    }
+
+    /// What the owner is asked to grant.
+    public enum GrantRequest: Codable, Hashable, Sendable {
+        /// This job may listen on these ports of this computer.
+        case listen(Listen)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        /// This job may listen on these ports of this computer.
+        public struct Listen: Codable, Hashable, Sendable {
+            /// The job's command, as it is shown to the owner, already redacted.
+            public var command: Swift.String
+            /// The ports the job named, in order.
+            public var ports: [Swift.Int]
+
+            public init(
+                command: Swift.String,
+                ports: [Swift.Int]
+            ) {
+                self.command = command
+                self.ports = ports
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case command
+                case ports
+            }
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case type
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            switch try box.decode(Swift.String.self, forKey: .type) {
+            case "listen": self = .listen(try Listen(from: decoder))
+            default: self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .listen(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("listen", forKey: .type)
+                try it.encode(to: encoder)
+            case .newer(let it):
+                try it.encode(to: encoder)
             }
         }
     }
@@ -9435,6 +9684,39 @@ extension Servo {
         }
     }
 
+    /// Local ports the owner allowed jobs to listen on.
+    public struct LocalPortGrants: Codable, Hashable, Sendable {
+        /// Ports allowed for this project, from `grants.json`.
+        public var project: [Swift.Int]
+        /// Ports allowed for this session, in the order they were given.
+        public var session: [Swift.Int]
+
+        public init(
+            project: [Swift.Int] = [],
+            session: [Swift.Int] = []
+        ) {
+            self.project = project
+            self.session = session
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case project
+            case session
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            project = try box.decodeIfPresent([Swift.Int].self, forKey: .project) ?? []
+            session = try box.decodeIfPresent([Swift.Int].self, forKey: .session) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if project != [] { try box.encode(project, forKey: .project) }
+            if session != [] { try box.encode(session, forKey: .session) }
+        }
+    }
+
     /// What a `MentionedFile` is.
     public enum MentionKind: RawRepresentable, Codable, Hashable, Sendable {
         /// What a `MentionedFile` is.
@@ -9957,38 +10239,54 @@ extension Servo {
     public struct NetworkPolicy: Codable, Hashable, Sendable {
         /// Hosts allowed in `NetworkMode::Allowlist`.
         public var allow: [Servo.HostPort]
+        /// Ports on this computer that commands may connect to. User configuration
+        /// only.
+        public var connect: [Swift.Int]
         /// Hosts denied before the allowlist is consulted.
         public var deny: [Servo.HostPort]
+        /// Ports on this computer that jobs may listen on without asking. User
+        /// configuration only.
+        public var listen: [Swift.Int]
         /// The chosen mode.
         public var mode: Servo.NetworkMode
 
         public init(
             allow: [Servo.HostPort] = [],
+            connect: [Swift.Int] = [],
             deny: [Servo.HostPort] = [],
+            listen: [Swift.Int] = [],
             mode: Servo.NetworkMode = Servo.NetworkMode.off
         ) {
             self.allow = allow
+            self.connect = connect
             self.deny = deny
+            self.listen = listen
             self.mode = mode
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case allow
+            case connect
             case deny
+            case listen
             case mode
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             allow = try box.decodeIfPresent([Servo.HostPort].self, forKey: .allow) ?? []
+            connect = try box.decodeIfPresent([Swift.Int].self, forKey: .connect) ?? []
             deny = try box.decodeIfPresent([Servo.HostPort].self, forKey: .deny) ?? []
+            listen = try box.decodeIfPresent([Swift.Int].self, forKey: .listen) ?? []
             mode = try box.decodeIfPresent(Servo.NetworkMode.self, forKey: .mode) ?? Servo.NetworkMode.off
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if allow != [] { try box.encode(allow, forKey: .allow) }
+            if connect != [] { try box.encode(connect, forKey: .connect) }
             if deny != [] { try box.encode(deny, forKey: .deny) }
+            if listen != [] { try box.encode(listen, forKey: .listen) }
             if mode != Servo.NetworkMode.off { try box.encode(mode, forKey: .mode) }
         }
     }
@@ -12323,6 +12621,8 @@ extension Servo {
         /// Whether the sandbox also holds the file rules while a command runs.
         /// Without it they are checked only where a command names a path.
         public var filesEnforced: Swift.Bool
+        /// Local ports the owner allowed for this session or for this project.
+        public var localPorts: Servo.LocalPortGrants?
         public var mode: Servo.PermissionMode
         public var modeSource: Servo.PermissionModeSource
         /// The mode a project file asks for, when the owner chose another.
@@ -12337,6 +12637,7 @@ extension Servo {
             answers: [Servo.PermissionPattern] = [],
             entries: [Servo.PermissionEntry] = [],
             filesEnforced: Swift.Bool,
+            localPorts: Servo.LocalPortGrants? = nil,
             mode: Servo.PermissionMode,
             modeSource: Servo.PermissionModeSource,
             projectMode: Servo.ProjectMode? = nil,
@@ -12346,6 +12647,7 @@ extension Servo {
             self.answers = answers
             self.entries = entries
             self.filesEnforced = filesEnforced
+            self.localPorts = localPorts
             self.mode = mode
             self.modeSource = modeSource
             self.projectMode = projectMode
@@ -12357,6 +12659,7 @@ extension Servo {
             case answers
             case entries
             case filesEnforced = "files_enforced"
+            case localPorts = "local_ports"
             case mode
             case modeSource = "mode_source"
             case projectMode = "project_mode"
@@ -12369,6 +12672,7 @@ extension Servo {
             answers = try box.decodeIfPresent([Servo.PermissionPattern].self, forKey: .answers) ?? []
             entries = try box.decodeIfPresent([Servo.PermissionEntry].self, forKey: .entries) ?? []
             filesEnforced = try box.decode(Swift.Bool.self, forKey: .filesEnforced)
+            localPorts = try box.decodeIfPresent(Servo.LocalPortGrants.self, forKey: .localPorts)
             mode = try box.decode(Servo.PermissionMode.self, forKey: .mode)
             modeSource = try box.decode(Servo.PermissionModeSource.self, forKey: .modeSource)
             projectMode = try box.decodeIfPresent(Servo.ProjectMode.self, forKey: .projectMode)
@@ -12381,6 +12685,7 @@ extension Servo {
             if answers != [] { try box.encode(answers, forKey: .answers) }
             if entries != [] { try box.encode(entries, forKey: .entries) }
             try box.encode(filesEnforced, forKey: .filesEnforced)
+            try box.encodeIfPresent(localPorts, forKey: .localPorts)
             try box.encode(mode, forKey: .mode)
             try box.encode(modeSource, forKey: .modeSource)
             try box.encodeIfPresent(projectMode, forKey: .projectMode)

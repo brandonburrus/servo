@@ -2581,6 +2581,7 @@ async fn only_a_persons_own_command_invokes_without_the_agent_marker() {
         any_clock(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     let models = token_of(&model);
     assert_eq!(seen(&models, &[]).await, marked(&models), "a model's call");
@@ -3269,6 +3270,7 @@ async fn a_model_call_that_asks_records_the_question_and_fails_it_when_cancelled
         registration.shared(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     let asking = {
         let dispatcher = Arc::clone(&dispatcher);
@@ -3352,6 +3354,7 @@ async fn a_command_that_waits_can_hold_off_the_timeout_of_its_call() {
         &call_id,
         &cancel,
         registration.shared(),
+        Vec::new(),
         Vec::new(),
         Vec::new(),
     );
@@ -3633,6 +3636,7 @@ async fn only_a_running_persons_command_can_name_a_secret() {
         any_clock(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     refused(&token).await;
     refused(&token_of(&model)).await;
@@ -3810,6 +3814,7 @@ async fn a_call_that_became_a_job_keeps_its_commands_and_is_no_longer_interrupte
         &cancel,
         clock.shared(),
         settled.clone(),
+        Vec::new(),
         Vec::new(),
     );
     let token = dispatcher.token().to_owned();

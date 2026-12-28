@@ -98,19 +98,21 @@ gotcha there unless it spans files.
 - **A `!` line is a tool block with `person` set.** `as_tool_event` maps `shell.*`
   onto the `tool.*` arms, so a change to one must hold for both. It is busy with
   no turn behind it: do not start the turn monitor for it.
-- **Boxes are modal.** While the answer box, a permission or owner question, the
-  force-stop question or the one about leaving is up, `App::handle` gives it every key
-  and `App::paste` keeps pastes out of the prompt, so nothing but the box decides what
-  Ctrl+C does to the turn behind it. A new box needs
+- **Boxes are modal.** While the answer box, a grant request, a permission or owner
+  question, the force-stop question or the one about leaving is up, `App::handle` gives
+  it every key and `App::paste` keeps pastes out of the prompt, so nothing but the box
+  decides what Ctrl+C does to the turn behind it. A new box needs
   both, and a `fixed` key that closes it. It also decides what the wheel does, in
   `App::wheel_box`. What a command shows is routed in `app/modal.rs` instead.
-- **Four boxes can want the field's place, in a fixed order**: the sandbox approval,
-  the question about leaving, permission questions oldest first, then the owner
-  question. `App::handle`, `App::paste`, `App::wheel_box` and `View::from` each encode
-  that order and must agree, and any of the four hides the `/agents` screen. `/diff` is the other way round: it hides
+- **Five boxes can want the field's place, in a fixed order**: the sandbox approval,
+  the question about leaving, grant requests oldest first, permission questions oldest
+  first, then the owner question. `App::handle`, `App::paste`, `App::wheel_box` and
+  `View::from` each encode that order and must agree, and any of the five hides the
+  `/agents` screen. `/diff` is the other way round: it hides
   all of them but the leaving question, and says that one waits (`App::asks_behind`). Every path
-  that takes a box down restarts the wait of the next one (`stand_permission`,
-  `stand_leaving`), or the `Enter` that closed one box answers the next.
+  that takes a box down restarts the wait of the next one (`stand_grant`,
+  `stand_permission`, `stand_leaving`), or the `Enter` that closed one box answers the
+  next.
 - **A box takes nothing typed before it was on screen** but what refuses it. Each goes
   by its `Standing`, which `App::settle` and `App::caught_up` drive: `seen` for a key
   that moves or edits, `settled` for one that grants, answers or ends something. A new
@@ -233,6 +235,8 @@ one:
   and keys), `app/permission/glob.rs`, `app/permission/spell.rs`,
   `view/permission.rs` (the box) and `frontend/permission.rs` (answers, the mode).
   `/permissions` is in `plugins/commands/`. The contract is `spec/tech/permissions.md`.
+- `app/grant.rs`: the local-port grant request, its queue and keys. It is drawn as
+  the startup question, in `view.rs`.
 - `aside.rs`: the sidebar an answer is shown in. `adornments.rs`: the prompt's edge pieces.
 - `diff.rs`: the `/diff` screen. `diff/watch.rs` asks the session,
   `diff/comments.rs` keeps the comments on the lines of a file, and `diff/draw.rs` draws.
