@@ -179,13 +179,13 @@ pub(crate) fn prepare_with_policy(
 
 /// A workspace's config read once, for an operation that takes more than one
 /// thing from it, such as a child and its role's model. It goes with the
-/// operation: the next one reads the files again.
+/// operation: the next one reads the files again. The project is searched once for all of it.
 pub(crate) fn read_at(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
 ) -> Result<LoadedConfig, Fail> {
-    LoadedConfig::read(&sources_at(cwd, policy, overrides)?).map_err(fail_from)
+    LoadedConfig::read_reviewed(&mut sources_at(cwd, policy, overrides)?).map_err(fail_from)
 }
 
 /// The config and plugins startup loaded for one workspace, for the first session
@@ -211,7 +211,8 @@ pub(crate) fn prepare_opening(
             return prepare_from(&config, given, model, None, Some(plugins));
         }
     }
-    let loaded = LoadedConfig::read(wanted).map_err(fail_from)?;
+    // One search of the project for all that is decided from here on.
+    let loaded = LoadedConfig::read_reviewed(&mut wanted.clone()).map_err(fail_from)?;
     prepare_from(&loaded, given, model, None, None)
 }
 

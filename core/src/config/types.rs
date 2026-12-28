@@ -2394,11 +2394,12 @@ impl Sources {
     }
 
     /// Read these for the first session of a terminal or for one that an app opens, which may
-    /// look for the project's trust files where an earlier start found them ([ADR-0134]). The review a read leaves held can
-    /// then have a [`PendingSearch`], which is to be finished once the session is ready.
+    /// look for the project's trust files where an earlier start found them ([ADR-0134]). The
+    /// review a read leaves held can then have a [`PendingSearch`], which is to be finished once
+    /// the session is ready.
     ///
-    /// It counts for one review, and not when a config has a plugin look in other directories
-    /// of the project.
+    /// It counts for one review, and not when a config has a plugin look in directories of the
+    /// project that it does not look in by default.
     ///
     /// [ADR-0134]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0134-a-start-checks-the-files-it-knows-first.md
     #[must_use]
