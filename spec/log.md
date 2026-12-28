@@ -27,6 +27,9 @@
 
 ## 2026-12-27
 
+- [Web search](tech/web-search.md) (`F56`, planned) is designed: one `search` command with keyless Exa as a trial. When its limit is reached, the session halts until the
+  owner sets up a service with a key or continues without search, which the model is told as an error ([ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)),
+  by owner decision.
 - `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
   into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
   `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
