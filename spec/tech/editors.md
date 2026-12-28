@@ -88,8 +88,8 @@ A project's own configuration needs [trust](config.md) in an editor as in a term
 - **Only what the owner wrote counts as theirs.** The rest is marked as not typed, so a sentence in a file is no
   permission for the [reviewer](auto-permissions.md).
 - **Slash commands**: skills, prompts of MCP servers, and those commands that send a message or print text, such as `/compact`.
-  Those that open a page or a list, or that change to another session, are not offered. `/diff`, `/usage`, and `/new` are examples. A command that asks
-  for one all the same is told that there is none here.
+  Those that open a page or a list, change to another session, or act on the terminal itself are not offered. `/diff`, `/cost`, `/new`, and `/quit` are
+  examples. Who types one, or runs one that then asks for a page, such as `/goal` with nothing after it, is told to use it in a terminal.
 
 | How the prompt ended | Answer |
 |---|---|
@@ -115,7 +115,8 @@ A project's own configuration needs [trust](config.md) in an editor as in a term
   `checkpoints` plugin and a Git checkout, as `/diff` does. A file that is binary or too large is only named. Servo changes files with commands, so there is
   no diff to show before one runs, and the editor's buttons to accept or reject an edit have nothing to hold back.
 - **Text cannot be taken back in ACP.** When a reply breaks off and is asked for again, a line says so, and the new one follows.
-- **Menus**: the model, the effort, and the permission mode (`all`, `manual`, `auto`), under Servo's own names. A change made on another surface shows too.
+- **Menus**: the model, the effort, and the permission mode (`all`, `manual`, `auto`), under Servo's own names. A model that its provider lists as a
+  [decision model](auto-permissions.md#two-kinds-of-model) is left out, since it holds no conversation. A change made on another surface shows too.
 - **The title and how full the context is** follow the session.
 - **Output is cut** as in a block, to its first and last lines. The whole of it stays in the session.
 
@@ -209,7 +210,7 @@ tell them from the owner's, and the program runs outside the sandbox.
 | [`session.servers.give`](rpc.md#what-the-session-connection-gains) | The editor's servers for a session that runs, and what came of each of them |
 | `end` in [`sessions.close`](rpc.md#about-sessions), which ends the session when no other surface has it open and otherwise interrupts its turn | `session/close`. The host decides, so nobody can arrive in between |
 | The answer `unavailable` to `ask-user`, for a question that nobody can answer | An editor without forms |
-| `opens` of a slash command, for one that opens a page, a list, or another session | Which commands to offer |
+| `opens` of a slash command, for one that opens a page, a list, or another session, or acts on the terminal itself | Which commands to offer |
 | The view `one_turn` of [what changed](visibility.md#sdk-additions), by the turn's ID | A turn that starts before the changes of the last one were read |
 | `withdrawn` in the [queue](sessions.md) of a session's view | Which waiting messages were taken back before a turn read them |
 

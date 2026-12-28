@@ -4273,6 +4273,8 @@ export interface Now {
 export interface OfferedModel {
   /** The most tokens a conversation may hold. */
   context_window?: number | null;
+  /** Whether its provider lists it as a decision model, which holds no conversation. */
+  decides?: boolean;
   /** What a person calls it, when something says so. */
   display_name?: string | null;
   /** The level it would be asked for: the one last used with it, or its default. */
@@ -6868,8 +6870,8 @@ export interface SlashState {
   /** The name, without the slash. */
   name: string;
   /**
-   * Whether it opens a page or a list, or changes to another session, so that a surface
-   * without these has no use for it.
+   * Whether it opens a page or a list, changes to another session, or acts on the terminal
+   * itself, so that a surface without these has no use for it.
    */
   opens?: boolean;
   /** What it adds to `/help` besides itself. */

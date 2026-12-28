@@ -4,7 +4,8 @@
 
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
-  Trying it in Zed and in a JetBrains IDE is left (`S197`).
+  The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models, which OpenCode's
+  model list marks. Trying it in a JetBrains IDE is left (`S197`).
 - The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
   `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
   a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way

@@ -837,7 +837,7 @@ async fn a_command_that_takes_a_screen_names_the_terminal() {
     let mut talk = Talk::new("{}").await;
     talk.open().await;
     let id = talk.prompt("/sessions").await;
-    talk.chat("`/sessions` needs a screen of its own").await;
+    talk.chat("`/sessions` doesn't work in an editor").await;
     assert_eq!(stop_reason(&talk.editor.answer_to(id).await), "end_turn");
 }
 
@@ -911,6 +911,8 @@ async fn a_command_can_ask_for_a_line() {
             .to_string()
             .contains("use the terminal")
     );
+    // The owner is told too, and once.
+    talk.chat("`/say` doesn't work in an editor").await;
 }
 
 // ---- Menus ----

@@ -311,6 +311,7 @@ impl ConfiguredProviders {
             .with_effort(effort)
             .with_inputs(inputs)
             .with_unusable(unusable)
+            .with_decides(listed.decides)
     }
 }
 

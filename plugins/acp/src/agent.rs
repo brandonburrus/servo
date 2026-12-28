@@ -541,7 +541,10 @@ impl Agent {
                     agent.servo.answer(&id, answer);
                 });
             }
-            _ => {
+            unmet => {
+                if let (Some(id), None) = &unmet {
+                    self.with(id, |chat| chat.has_no_screen(self));
+                }
                 let problem = "an editor has no page, list, or question for this: use the terminal";
                 self.servo.answer(&id, refused(problem));
             }

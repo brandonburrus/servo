@@ -659,9 +659,7 @@ impl Chat {
         match command {
             Some(Ok(command)) => self.run(agent, number, &command),
             Some(Err(name)) => {
-                let name = text::code(&format!("/{name}"));
-                let line = format!("{name} needs a screen of its own. Use it in the terminal.");
-                self.line(agent, &line);
+                self.line(agent, &only_in_a_terminal(&format!("/{name}")));
                 self.finish(agent, number, Ok(StopReason::EndTurn));
             }
             None => {
@@ -740,6 +738,21 @@ impl Chat {
         agent.call_in(&handle, command, move |agent, ran| {
             agent.with(&id, |chat| chat.ran(agent, number, ran));
         });
+    }
+
+    /// The command that runs asked for a page or a list, which it does not get.
+    pub(crate) fn has_no_screen(&mut self, agent: &Agent) {
+        let mut prompts = self.prompts.iter_mut();
+        let asked = prompts.find_map(|prompt| match &mut prompt.stage {
+            Stage::Command { printed } if !*printed => {
+                *printed = true;
+                Some(prompt.typed.trim().to_owned())
+            }
+            _ => None,
+        });
+        if let Some(typed) = asked {
+            self.line(agent, &only_in_a_terminal(&typed));
+        }
     }
 
     /// A command is over. The prompt goes on when it sent a message.
@@ -1099,6 +1112,12 @@ impl Chat {
         let mut prompts = self.prompts.iter();
         prompts.any(|prompt| matches!(prompt.stage, Stage::Command { .. }))
     }
+}
+
+/// What is said of `typed`, a slash command that an editor has no place for.
+fn only_in_a_terminal(typed: &str) -> String {
+    let typed = text::code(typed);
+    format!("{typed} doesn't work in an editor. Use it in Servo in a terminal.")
 }
 
 /// Answer the prompt that the editor calls `id`.

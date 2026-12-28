@@ -2,7 +2,7 @@
 //! that Servo writes is held to the official schema of the protocol.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Child, ChildStdin};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -691,8 +691,18 @@ fn slash_commands_that_print_work_and_those_with_a_screen_are_not_offered() {
     });
     assert!(names.contains(&"\"compact\"".to_owned()), "{names:?}");
     assert!(names.contains(&"\"effort\"".to_owned()), "{names:?}");
-    for opens in ["config", "model", "permissions", "jobs", "btw", "undo"] {
-        assert!(!names.contains(&format!("{opens:?}")), "{names:?}");
+    // One that is new has to be put where it belongs.
+    let offered = names.iter().map(|name| name.trim_matches('"'));
+    let offered: BTreeSet<&str> = offered
+        .filter(|name| !name.starts_with("fixture-"))
+        .collect();
+    let wanted = ["compact", "effort", "goal", "reload", "rename", "update"];
+    assert_eq!(offered, BTreeSet::from(wanted));
+    for elsewhere in ["/cost", "/quit", "/goal"] {
+        let sent = editor.send(&id, elsewhere);
+        assert_eq!(editor.stopped(sent), "end_turn");
+        let said = text(&editor.updates());
+        assert!(said.contains("doesn't work in an editor"), "{said}");
     }
     let effort = editor.send(&id, "/effort");
     assert_eq!(editor.stopped(effort), "end_turn");
@@ -701,7 +711,7 @@ fn slash_commands_that_print_work_and_those_with_a_screen_are_not_offered() {
     let config = editor.send(&id, "/config");
     assert_eq!(editor.stopped(config), "end_turn");
     let said = text(&editor.updates());
-    assert!(said.contains("needs a screen"), "{said}");
+    assert!(said.contains("doesn't work in an editor"), "{said}");
     let compact = editor.send(&id, "/compact");
     assert_eq!(editor.stopped(compact), "end_turn");
     assert!(!text(&editor.updates()).is_empty());

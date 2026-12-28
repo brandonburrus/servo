@@ -1443,9 +1443,10 @@ pub trait SlashCommand: Send + Sync + 'static {
         false
     }
 
-    /// Whether the command opens a page or a list, starts an aside, or changes to another
-    /// session, at least when it is typed alone. A surface that has none of these, such as
-    /// an editor, does not offer it. Defaults to `false`: it prints, or sends a message.
+    /// Whether the command needs a terminal or an app of Servo's: it opens a page or a list,
+    /// starts an aside, changes to another session, or acts on the surface itself, as one that
+    /// quits does. A surface that has none of these, such as an editor, does not offer it.
+    /// Defaults to `false`: it prints, or sends a message, at least with something after it.
     fn opens(&self) -> bool {
         false
     }

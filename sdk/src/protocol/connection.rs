@@ -2078,8 +2078,8 @@ pub struct SlashState {
     pub cancellable: bool,
     /// Whether the typed line is shown in the conversation.
     pub echoed: bool,
-    /// Whether it opens a page or a list, or changes to another session, so that a surface
-    /// without these has no use for it.
+    /// Whether it opens a page or a list, changes to another session, or acts on the terminal
+    /// itself, so that a surface without these has no use for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens: bool,
 }
