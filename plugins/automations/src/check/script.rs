@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CheckScript, Checked, HostPort, RunItem, Runner, secret_variable};
+use servo_agent_sdk::{CheckScript, Checked, HostPort, RunItem, Runner, check_variable};
 
 use super::{Found, Known, Missed, Place, Source, TAKEN};
 use crate::file::folder;
@@ -108,20 +108,20 @@ pub(super) fn read(
         read.map_err(|why| said(why.replacen("cwd", "a path in reads", 1)))
     });
     let mut variables = BTreeSet::new();
-    for secret in &secrets {
-        let variable = secret_variable(secret);
+    for name in &secrets {
+        let variable = check_variable(name);
         let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
         let starts = variable.starts_with(|c: char| c.is_ascii_uppercase() || c == '_');
         if !starts || !variable.chars().all(plain) {
-            return Err(said(format!("{secret} cannot be the name of a secret")));
+            return Err(said(format!("{name} cannot be the name of a secret")));
         }
-        let taken = TAKEN_NAMES.iter().any(|name| match name.ends_with('_') {
-            true => variable.starts_with(name),
-            false => variable == *name || *name == "PYTHON" && variable.starts_with(name),
+        let taken = TAKEN_NAMES.iter().any(|taken| match taken.ends_with('_') {
+            true => variable.starts_with(taken),
+            false => variable == *taken || *taken == "PYTHON" && variable.starts_with(taken),
         });
         if taken || variable.ends_with("_PROXY") {
             return Err(said(format!(
-                "the secret {secret} would be the variable {variable}, which has a meaning of \
+                "the secret {name} would be the variable {variable}, which has a meaning of \
                  its own; store it under another name"
             )));
         }

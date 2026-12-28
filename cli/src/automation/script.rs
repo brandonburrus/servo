@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use servo_agent_core::{LocalExecutor, PluginSet, ProjectConfigPolicy, SandboxConfig};
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, CheckScript, Checked, Executor, ExecutorFactory, HostPort, NetworkMode,
-    NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, secret_variable,
+    NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, check_variable,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -171,7 +171,7 @@ impl Ready {
                 }));
             };
             let value = value.expose_secret().to_owned();
-            env.push((secret_variable(name), value.clone()));
+            env.push((check_variable(name), value.clone()));
             hidden.push(value);
         }
         let mut give = |name: &str, value: &Path| {

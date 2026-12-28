@@ -7,7 +7,7 @@ use std::path::Path;
 
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, Runner, secret_variable,
+    PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, Runner, check_variable,
 };
 
 use crate::check::Check;
@@ -149,7 +149,7 @@ fn reach(script: &Script, runner: Option<&Runner>, home: Option<&Path>) -> Vec<Q
     let mut lines = Vec::new();
     let secrets = script.secrets.iter();
     let secrets: Vec<_> = secrets
-        .map(|name| format!("{name}, as {}", secret_variable(name)))
+        .map(|name| format!("{name}, as {}", check_variable(name)))
         .collect();
     let secrets = match secrets.is_empty() {
         true => field("Secrets", "None"),

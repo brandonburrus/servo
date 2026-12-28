@@ -157,7 +157,7 @@ impl CheckScript {
 
 /// The variable in which a check script gets the stored secret `name`.
 #[must_use]
-pub fn secret_variable(name: &str) -> String {
+pub fn check_variable(name: &str) -> String {
     name.to_ascii_uppercase().replace('-', "_")
 }
 
