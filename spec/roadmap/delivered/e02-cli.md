@@ -52,6 +52,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [x] **F105 — Command surface conventions** (M13) (P2) (after `F89`) ([verb table and inventory test](../../../cli/src/verbs.rs), [E2E](../../../testing/e2e/scenarios/command-aliases.yaml), [TUI E2E](../../../testing/e2e/tests/tui.rs), `list_is_ls_on_the_slash_commands_that_list`)
   - [x] **S377** — Resolve conventional command aliases everywhere and list them in each surface’s help.
   - [x] **S378** — Test one command inventory covering every CLI verb and slash command, its aliases, and help line.
+  - [x] **S958** — Color help pages on a terminal, and give most flags a short form whose letter means the same in every command ([spec](../../tech/surfaces.md), [color](../../../cli/src/style/page.rs), `a_letter_is_short_for_the_same_flag_in_every_command`).
 - [x] **F90 — Environment diagnostics** (M12) (P3)
   - [x] **S288** — Add `servo doctor [--json]` checking install, configuration, credentials, trust, terminal, and Git.
   - [x] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.

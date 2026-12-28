@@ -163,9 +163,9 @@ servo storage trim --session 01K3TA --yes
 |---|---|
 | `<kind>...` | Remove only these kinds, in place of the ones in `session.storage.trim`, and leave temporary folders and whole sessions alone. The age and the limit still choose the sessions. |
 | `--dry-run` | List what would go, and remove nothing. |
-| `--yes` | Do not ask. Without a terminal to ask on, it is needed. |
+| `-y`, `--yes` | Do not ask. Without a terminal to ask on, it is needed. |
 | `--older-than <days>` | Trim every session unused for this many days, whatever the settings say about age and size. No whole session is deleted. |
-| `--session <id>` | Trim this session and its agents, however recent they are. Not with `--older-than`. |
+| `-s`, `--session <id>` | Trim this session and its agents, however recent they are. Not with `--older-than`. |
 
 What is removed cannot be brought back.
 

@@ -81,41 +81,41 @@ pub(crate) const ONLY_JSON: Takes = takes(&[], &[JSON]);
 pub(crate) const LISTS_SESSIONS: Takes = takes(
     &[],
     &[
-        switch(&["--all"]),
+        switch(&["--all", "-a"]),
         switch(&["--running"]),
         switch(&["--archived"]),
         switch(&["--unreadable"]),
         JSON,
-        always(&["--limit"], Value::Text),
+        always(&["--limit", "-l"], Value::Text),
     ],
 );
 
-pub(crate) const JSON: Flag = switch(&["--json"]);
+pub(crate) const JSON: Flag = switch(&["--json", "-j"]);
 pub(crate) const HELP: Flag = switch(&["--help", "-h"]);
 pub(crate) const CWD: Flag = always(&["--cwd"], Value::Dir);
 pub(crate) const MODEL: Flag = always(&["--model", "-m"], Value::Model);
-pub(crate) const EFFORT: Flag = always(&["--effort", "--thinking"], Value::Effort);
+pub(crate) const EFFORT: Flag = always(&["--effort", "-e", "--thinking"], Value::Effort);
 pub(crate) const RESUME: Flag = Flag {
     names: &["--resume", "-r"],
     value: Given::Optional(Value::Session),
 };
 pub(crate) const SESSIONS: Flag = switch(&["--sessions", "-s"]);
 pub(crate) const WORKTREE: Flag = Flag {
-    names: &["--worktree"],
+    names: &["--worktree", "-w"],
     value: Given::Attached(Value::Text),
 };
-pub(crate) const NO_WORKTREE: Flag = switch(&["--no-worktree"]);
-pub(crate) const BASE: Flag = always(&["--base"], Value::Text);
-pub(crate) const FORK: Flag = switch(&["--fork"]);
-pub(crate) const AGENT: Flag = always(&["--agent"], Value::Agent);
-pub(crate) const ATTACH: Flag = always(&["--attach"], Value::File);
-pub(crate) const NAME: Flag = always(&["--name"], Value::Text);
-pub(crate) const FROM: Flag = always(&["--from"], Value::Text);
-pub(crate) const READ_ONLY: Flag = switch(&["--read-only"]);
-pub(crate) const SIMPLE: Flag = switch(&["--simple"]);
-pub(crate) const PERMISSIONS: Flag = always(&["--permissions"], PERMISSION_MODE);
+pub(crate) const NO_WORKTREE: Flag = switch(&["--no-worktree", "-W"]);
+pub(crate) const BASE: Flag = always(&["--base", "-b"], Value::Text);
+pub(crate) const FORK: Flag = switch(&["--fork", "-f"]);
+pub(crate) const AGENT: Flag = always(&["--agent", "-A"], Value::Agent);
+pub(crate) const ATTACH: Flag = always(&["--attach", "-i"], Value::File);
+pub(crate) const NAME: Flag = always(&["--name", "-n"], Value::Text);
+pub(crate) const FROM: Flag = always(&["--from", "-F"], Value::Text);
+pub(crate) const READ_ONLY: Flag = switch(&["--read-only", "-R"]);
+pub(crate) const SIMPLE: Flag = switch(&["--simple", "-S"]);
+pub(crate) const PERMISSIONS: Flag = always(&["--permissions", "-P"], PERMISSION_MODE);
 pub(crate) const PROMPT: Flag = always(&["--prompt", "-p"], Value::Text);
-pub(crate) const SCOPE: Flag = always(&["--scope"], Value::OneOf(&["user", "project"]));
+pub(crate) const SCOPE: Flag = always(&["--scope", "-s"], Value::OneOf(&["user", "project"]));
 pub(crate) const APIS: Value = Value::OneOf(&[
     "chat_completions",
     "messages",

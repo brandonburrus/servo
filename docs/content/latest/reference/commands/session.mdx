@@ -34,11 +34,11 @@ Aliases: `list`. By default only sessions started
 
 | Option | Meaning |
 |---|---|
-| `--all` | List sessions from every directory. |
+| `-a`, `--all` | List sessions from every directory. |
 | `--running` | List only the sessions that are running, from every directory. |
 | `--archived` | List only the [archived](#servo-session-archive-id) sessions of the ones the other flags choose. The listing leaves them out otherwise. |
 | `--unreadable` | List only the sessions whose logs cannot be read, from every directory, with the reason for each. It cannot be used with `--running` or `--archived`. |
-| `--json` | Print one JSON object per session. |
+| `-j`, `--json` | Print one JSON object per session. |
 
 The table's `STATUS` column says what a session is doing, or how it ended:
 
@@ -164,10 +164,10 @@ marks a command. What the model replied has no mark.
 
 | Option | Meaning |
 |---|---|
-| `--here` | Search only this repository and its worktrees, or this directory outside git. |
-| `--since <date>` | Search only what was said on this UTC day or later, written `YYYY-MM-DD`. |
-| `--limit N` | Find at most `N` sessions. The default is 50. |
-| `--json` | Print one JSON object for each matching line, not only the newest three. |
+| `-H`, `--here` | Search only this repository and its worktrees, or this directory outside git. |
+| `-D`, `--since <date>` | Search only what was said on this UTC day or later, written `YYYY-MM-DD`. |
+| `-l`, `--limit N` | Find at most `N` sessions. The default is 50. |
+| `-j`, `--json` | Print one JSON object for each matching line, not only the newest three. |
 
 It exits `0` when nothing matches. A session whose log cannot be read is named on stderr, and the
 others are still searched.
@@ -271,13 +271,13 @@ These options also work with `servo -r`:
 | Option | Meaning |
 |---|---|
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
-| `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
-| `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
-| `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
-| `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
-| `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
-| `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
-| `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
+| `-e`, `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
+| `-P`, `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
+| `-f`, `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `-R`, `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
+| `-A`, `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `-i`, `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
+| `-S`, `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
@@ -355,8 +355,8 @@ current turn. One that is not running is started for it, in the folder it is sto
 | Option | Meaning |
 |---|---|
 | `--steer` | Give it to the turn that runs now, which reads it before its next request to the model. |
-| `--attach <path>` | Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeatable. |
-| `--from <name>` | Say where the message came from when it is not your own words. See [Text from somewhere else](#text-from-somewhere-else). |
+| `-i`, `--attach <path>` | Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeatable. |
+| `-F`, `--from <name>` | Say where the message came from when it is not your own words. See [Text from somewhere else](#text-from-somewhere-else). |
 | `--wait` | Then wait and print the answer, as [`servo session wait`](#servo-session-wait-id) does. |
 
 - The message is in the session's log when the command exits 0, so it is kept if the session
@@ -401,9 +401,9 @@ hold it up.
 
 | Option | Meaning |
 |---|---|
-| `--timeout <seconds>` | Give up after this many seconds, at least 1, and exit 124. The session goes on. |
+| `-t`, `--timeout <seconds>` | Give up after this many seconds, at least 1, and exit 124. The session goes on. |
 | `--progress` | Write to stderr what the session does from now on, as `servo run` does. |
-| `--json` | Print one JSON object in place of the answer. |
+| `-j`, `--json` | Print one JSON object in place of the answer. |
 
 While a question waits, stderr names it once, and the command goes on waiting:
 
@@ -572,7 +572,7 @@ Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
 
 | Option | Effect |
 |---|---|
-| `--yes` | Do not ask. Needed where there is no terminal to ask on. |
+| `-y`, `--yes` | Do not ask. Needed where there is no terminal to ask on. |
 | `--undo` | Reverse the last take that still stands. Its changes can be taken again. |
 
 - It takes what the fork committed and what it did not, from its whole checkout, also when
@@ -709,8 +709,8 @@ It can still hold secrets Servo doesn't know.
 
 | Option | Meaning |
 |---|---|
-| `--out <file>` | Write a new file that only you can read, instead of standard output. |
-| `--json` | Write the session's log instead, one event on each line. |
+| `-o`, `--out <file>` | Write a new file that only you can read, instead of standard output. |
+| `-j`, `--json` | Write the session's log instead, one event on each line. |
 | `--thinking` | Include what the model thought. `--json` always has it. |
 
 A file that exists is never overwritten. When a file cannot be written, the command exits 2 and

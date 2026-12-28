@@ -19,18 +19,18 @@ through the interactive terminal session surface.
 | `-r`, `--resume [<session>]` | With no command, open a session that is running or saved in the terminal instead of a new one. `<session>` is an id or words from a title, after a space or `=`; without it, the session running in this checkout, else the latest one you started there. The same operation as [`servo session resume`](/reference/commands/session/#servo-session-resume-session). |
 | `-s`, `--sessions` | With no command, open the list of sessions instead of a new one. Only `--cwd` and `-c` go with it. See [Open the list of sessions](#open-the-list-of-sessions). |
 | `-p`, `--prompt <text>` | With no command, open the terminal and send `<text>` as if you had typed it there. See [Open with a first message](#open-with-a-first-message). |
-| `--permissions <mode>` | With no command, start the interactive session in permission mode `all`, `auto`, or `manual`. See [permission modes](/docs/use/permissions/#choose-what-happens-to-everything-else). |
+| `-P`, `--permissions <mode>` | With no command, start the interactive session in permission mode `all`, `auto`, or `manual`. See [permission modes](/docs/use/permissions/#choose-what-happens-to-everything-else). |
 | `-m`, `--model <model>` | With no command, work on this model instead of the default one, or the session's own with `-r`. |
-| `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model is known not to take exits `2`. |
-| `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
-| `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
-| `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
-| `--fork` | With `-r`, open a copy of the session, up to its latest finished turn, in a worktree of its own, and leave the original as it is. |
-| `--agent <name>` | With no command, work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
-| `--attach <path>` | With no command, put a file in the prompt field. Repeatable. See [Open with files attached](#open-with-files-attached). |
-| `--name <title>` | With no command, name the new session. Refused with `-r`; use [`servo session rename`](/reference/commands/session/). |
-| `--read-only` | With no command, let no command write to the project. The session [stays read-only](/reference/commands/run/#keep-a-run-from-writing), and Servo warns where the sandbox cannot enforce it. |
-| `--simple` | With no command, [start without your setup](#start-without-your-setup). |
+| `-e`, `--effort <level>` | With no command, work at this reasoning level. `--thinking` is an alias. A level the model is known not to take exits `2`. |
+| `-w`, `--worktree[=<name>]` | With no command, open the session in a new git worktree. The same [naming and refusals](/reference/commands/run/#worktrees) as on `servo run`, and refused with `-r`. |
+| `-W`, `--no-worktree` | With no command, work in this directory even when `worktree.auto` is on. |
+| `-b`, `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. See [Worktrees](/reference/commands/run/#worktrees). |
+| `-f`, `--fork` | With `-r`, open a copy of the session, up to its latest finished turn, in a worktree of its own, and leave the original as it is. |
+| `-A`, `--agent <name>` | With no command, work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `-i`, `--attach <path>` | With no command, put a file in the prompt field. Repeatable. See [Open with files attached](#open-with-files-attached). |
+| `-n`, `--name <title>` | With no command, name the new session. Refused with `-r`; use [`servo session rename`](/reference/commands/session/). |
+| `-R`, `--read-only` | With no command, let no command write to the project. The session [stays read-only](/reference/commands/run/#keep-a-run-from-writing), and Servo warns where the sandbox cannot enforce it. |
+| `-S`, `--simple` | With no command, [start without your setup](#start-without-your-setup). |
 | `-h`, `--help` | Print the root help, or the help for the command it follows. |
 | `-V`, `--version` | Print the package version and the target triple (`SERVO_TARGET`, set by the build script and compiled in). |
 
@@ -38,6 +38,21 @@ through the interactive terminal session surface.
 opens, and `/new` goes back to the config. `--simple` holds until you leave Servo.
 Before a command they are a usage error, exit `2`; for a headless run, write them
 after `run`. `--name` is for the terminal only.
+
+## Short flags
+
+A short flag means the same in every command that has it: `-j` is always `--json`, and `-y`
+is always `--yes`. The exception is [`servo mcp`](/reference/commands/mcp/), whose letters
+follow `claude mcp add`. Flags without a value can share one dash, and the last flag in the
+group can take a value:
+
+```sh
+servo session ls -al 5
+```
+
+`-w` takes its name attached, as in `-wlogin` or `-w=login`.
+
+A flag that loosens what a run may do, such as `--allow` or `--trust`, has no short form.
 
 ## Other running sessions
 

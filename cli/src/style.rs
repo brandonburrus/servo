@@ -11,6 +11,8 @@
 //! text. The decision is per stream: stderr for failures and feedback, stdout for
 //! values and help a command prints.
 
+mod page;
+
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::io::{IsTerminal, Write as _};
@@ -56,6 +58,11 @@ pub(crate) fn hint(text: impl Display) -> String {
 /// Text written to stdout, with inline values coloured for stdout's terminal.
 pub(crate) fn stdout(text: impl Display) -> String {
     words(stdout_color_on()).values(text)
+}
+
+/// A help page written to stdout, coloured for its terminal.
+pub(crate) fn help(page: &str) -> String {
+    words(stdout_color_on()).page(page)
 }
 
 /// Feedback written to stderr, kept plain for stderr's terminal.

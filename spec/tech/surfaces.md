@@ -132,6 +132,19 @@ stdout. Warnings, errors, and hints are feedback and stay plain: backticks are d
 than parsed, every word keeps the line's tone, and no inline accent appears. JSON and event
 output are never rewritten.
 
+A help page takes its color from its layout (`style::help`), so no page carries any markup for it.
+Headings such as `Options:` are bold, the names of commands and flags have the accent role, which is cyan,
+and placeholders such as `<id>` and `[options]` have the dim role. A stream that takes no color gets the page
+as written, and a page the model reads is always plain, even on a terminal.
+
+**Short flags.** A flag has a short form where one letter is clear, and a letter means the same in every
+command. Four things bend that rule: `-s` is `--sessions` for bare `servo` and `--session` elsewhere, `-t` is any time limit
+(`--max-time`, `--timeout`), `-d` is `--detach` for `run` and `--diagnostic` for `doctor`, and `servo mcp`
+has the letters of `claude mcp add` (`-s`, `-e`, `-t`, `-H`), so that a line written for that works here. A flag that
+loosens what a run may do, deletes more, or costs money (`--allow`, `--approve`, `--trust`, `--no-session`,
+`uninstall --data`, `provider test --probe`) has none, and neither has [`--cwd`](starting-sessions.md). `--dry-run` has none
+because `-n` is `--name`.
+
 An output table that has a time or date column puts it first, ahead of names, identifiers, and
 the other columns.
 
