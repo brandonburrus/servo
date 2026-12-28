@@ -13,7 +13,12 @@ type Node = {
 
 /** Longest first-column term, in characters, that still fits beside its meaning. */
 const MAX_TERM_LENGTH = 24;
+/** Longest code, in characters, that stays in one piece in a table of three or more columns. */
+const MAX_UNBROKEN_CODE = 20;
 const PROBLEM_HEADER = /^(What you see|Message|Symptom)\b/;
+/** A table that opens with one of these and has a meaning column lists settings, one per row. */
+const SETTING_HEADER = /^(Key|Field)$/;
+const MEANING_HEADER = /^(Meaning|Notes)$/;
 const LINK_SECTIONS = new Set(['Next', 'Related', 'See also']);
 /** What may stand between two code spans that name the same thing. */
 const TERM_SEPARATOR = /^(?:\s|,|\/|\bor\b|\band\b)*$/;
@@ -76,6 +81,22 @@ function keepTableRoles(table: Node) {
   walk(table);
 }
 
+/** Lets a long name or address in a narrow column wrap after its separators, not in mid-word. */
+function breakLongCode(cell: Node) {
+  for (const code of find(cell, 'code')) {
+    code.children = (code.children ?? []).flatMap((child) => {
+      const value = child.type === 'text' ? (child.value ?? '') : '';
+      if (value.length <= MAX_UNBROKEN_CODE) return [child];
+      return value
+        .split(/(?<=[/_.,(]|::)(?=\w)/)
+        .flatMap((part, index) => [
+          ...(index > 0 ? [{ type: 'element', tagName: 'wbr', properties: {}, children: [] }] : []),
+          { type: 'text', value: part },
+        ]);
+    });
+  }
+}
+
 function shapeTable(table: Node) {
   const headers = find(table, 'th').map((header) => text(header).trim());
   const rows = find(table, 'tr')
@@ -87,21 +108,25 @@ function shapeTable(table: Node) {
   for (const cell of terms) if (isTerm(cell)) addClass(cell, 'is-term');
   const allTerms = terms.every(isTerm);
 
-  if (headers.length >= 5 && headers[0] === 'Key' && allTerms) {
+  const meaning = headers.findIndex((header) => MEANING_HEADER.test(header));
+  if (headers.length >= 4 && SETTING_HEADER.test(headers[0]) && meaning > 0 && allTerms) {
     addClass(table, 'table--settings');
     for (const cells of rows) {
       cells.forEach((cell, index) => {
         cell.properties = {
           ...cell.properties,
           'data-label': headers[index],
-          'data-col': headers[index].toLowerCase(),
+          'data-col': index === 0 ? 'key' : index === meaning ? 'meaning' : headers[index].toLowerCase(),
         };
       });
     }
     keepTableRoles(table);
     return;
   }
-  if (headers.length !== 2) return;
+  if (headers.length !== 2) {
+    for (const cells of rows) cells.forEach(breakLongCode);
+    return;
+  }
 
   const longest = Math.max(...terms.map((cell) => text(cell).trim().length));
   const longestCode = Math.max(...terms.flatMap((cell) => find(cell, 'code').map((code) => text(code).length)), 0);
@@ -110,6 +135,9 @@ function shapeTable(table: Node) {
     keepTableRoles(table);
   } else if (allTerms) {
     addClass(table, 'table--terms');
+    for (const cell of terms) {
+      if (text(cell).trim().length > MAX_TERM_LENGTH) addClass(cell, 'is-list');
+    }
     table.properties = { ...table.properties, style: `--term-length: ${longest}` };
   } else {
     addClass(table, 'table--pairs');
