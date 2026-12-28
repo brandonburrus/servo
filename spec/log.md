@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-28
+
+- [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
+  messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
+  `sessions.present`, and `attended` are still to come.
+
 ## 2026-12-27
 
 - [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
@@ -12,6 +18,8 @@
   `reflection.changes` limits it to some kinds of change, such as memory only.
   `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved both, with their screens. After a
   second review only the model's own line can use `memory`, and code settles what reflection may save unasked.
+- [Usage records](tech/usage-records.md) are built, except for deleted sessions (`F188`, [ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)):
+  `/btw`, titles, and requests that were cut off count, and a cache write that lasts an hour costs twice the input. The event log is version 11.
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
   [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
   event log is version 11. The owner approved the feedback message that the terminal shows for each.

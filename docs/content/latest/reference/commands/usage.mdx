@@ -123,15 +123,33 @@ Each note is one line, and appears only when it applies.
 |---|---|
 | `A turn that sent requests on more than one day or model is counted in each row, so TURNS adds up to more than the total.` | The rows add up to more turns than the `TOTAL` row. |
 | `1 request used a model with no known price; its cost is not counted` | The model has no price in your config and none in the catalog, or no catalog is cached, so its tokens are in the table and its cost is not. With several, `<n> requests used models with no known price; their cost is not counted`. |
-| `1 request recorded no token usage, so its tokens and cost are not counted` | The reply came back reporting zero tokens in and out, which an endpoint that does not report usage does. With several, `<n> requests recorded no token usage, so their tokens and cost are not counted`. A request that got no reply at all, because it failed or was interrupted before any text, is not one of these, and a reply cut short with some text is. |
+| `1 request recorded no token usage, so its tokens and cost are not counted` | The reply came back reporting zero tokens in and out, which an endpoint that does not report usage does. With several, `<n> requests recorded no token usage, so their tokens and cost are not counted`. A request that was cut off is not one of these. |
+| `14 requests were cut off. Their $0.3800 is an estimate.` | Part of the table is Servo's estimate, because a provider reports what a request used only when the reply ends. With an unknown price the note gives only the number. See [Requests that were cut off](#requests-that-were-cut-off). |
 | `1 session could not be read and is not counted: <id>` | A stored session's log could not be read (it is corrupt, or it is a symbolic link, which is not followed), so it is left out of every figure. With several, `<n> sessions could not be read and are not counted: <id>, <id>`, in id order. |
+
+### Requests that were cut off
+
+A request is cut off when you interrupt it, when its reply breaks off, or when it takes too
+long. The provider may bill it, and Servo has no count from it, so the table has an estimate:
+
+- **Input** is what the provider said when the reply began, if it did. If not, it is a
+  quarter of the bytes that were sent, corrected by how far that was off for the last
+  finished reply of the same model in the session.
+- **Output** is a quarter of the bytes that arrived. Thinking that the provider keeps to
+  itself is not in it, so the estimate can be low.
+
+A request that never reached the provider, or that it refused before it replied, such as with
+a rate limit, is not billed and has no estimate. When a request is tried again, every try that
+was cut off is in the note, and all the tries are one request under `REQUESTS`.
+
+If Servo itself is killed during a request, the estimate appears when the session is resumed.
 
 ## `--json`
 
 `--json` prints one JSON object on one line and no table or notes:
 
 ```json
-{"no_usage_requests":0,"rows":[{"cache_hit_rate":0.7804878048780488,"cache_write_tokens":null,"cached_tokens":6400,"cost_usd":0.00189,"day":"2026-12-17","input_tokens":8200,"model":"openai/gpt-5-mini","output_tokens":640,"requests":1,"turns":1},{"cache_hit_rate":null,"cache_write_tokens":null,"cached_tokens":null,"cost_usd":null,"day":"2026-12-18","input_tokens":7600,"model":"local/team-finetune","output_tokens":900,"requests":1,"turns":1},{"cache_hit_rate":0.7441860465116279,"cache_write_tokens":null,"cached_tokens":16000,"cost_usd":0.005295,"day":"2026-12-18","input_tokens":21500,"model":"openai/gpt-5-mini","output_tokens":1760,"requests":2,"turns":2}],"schema_version":1,"scope":{"kind":"all","session":null,"sessions":3,"since":null},"skipped_sessions":[],"total":{"cache_hit_rate":0.7542087542087542,"cache_write_tokens":null,"cached_tokens":22400,"cost_usd":0.007185,"input_tokens":37300,"output_tokens":3300,"requests":4,"turns":4},"unpriced_requests":1}
+{"estimated_cost_usd":0.0,"estimated_requests":0,"no_usage_requests":0,"rows":[{"cache_hit_rate":0.7804878048780488,"cache_write_tokens":null,"cached_tokens":6400,"cost_usd":0.00189,"day":"2026-12-17","input_tokens":8200,"model":"openai/gpt-5-mini","output_tokens":640,"requests":1,"turns":1},{"cache_hit_rate":null,"cache_write_tokens":null,"cached_tokens":null,"cost_usd":null,"day":"2026-12-18","input_tokens":7600,"model":"local/team-finetune","output_tokens":900,"requests":1,"turns":1},{"cache_hit_rate":0.7441860465116279,"cache_write_tokens":null,"cached_tokens":16000,"cost_usd":0.005295,"day":"2026-12-18","input_tokens":21500,"model":"openai/gpt-5-mini","output_tokens":1760,"requests":2,"turns":2}],"schema_version":1,"scope":{"kind":"all","session":null,"sessions":3,"since":null},"skipped_sessions":[],"total":{"cache_hit_rate":0.7542087542087542,"cache_write_tokens":null,"cached_tokens":22400,"cost_usd":0.007185,"input_tokens":37300,"output_tokens":3300,"requests":4,"turns":4},"unpriced_requests":1}
 ```
 
 | Key | Notes |
@@ -148,6 +166,8 @@ Each note is one line, and appears only when it applies.
 | `cache_hit_rate` | In a row and in `total`: a number from 0 to 1, the `cached_tokens` over the `input_tokens` of the requests that reported cache reads, or `null` when none did or that input is 0. |
 | `unpriced_requests` | Requests on models with no known price. |
 | `no_usage_requests` | Requests whose reply reported zero tokens in and out. Their tokens and cost are not in the figures. |
+| `estimated_requests` | How many times a [request was cut off](#requests-that-were-cut-off). |
+| `estimated_cost_usd` | What of `total.cost_usd` those are, or `null` when one of them has no known price. |
 | `skipped_sessions` | An array of `{ "id", "reason" }`, one for each stored session whose log could not be read, so it is not in the report. Empty when every session was read. |
 
 A skipped session reads like this, with the error that stopped it as the
@@ -157,7 +177,7 @@ A skipped session reads like this, with the error that stopped it as the
 {"id":"01KCQBBBBBBBBBBBBBBBBBBBBB","reason":"line 4: the request has no UTC timestamp"}
 ```
 
-The cache keys were added to `schema_version` 1 without changing it: a script
+The cache keys and the two `estimated` keys were added to `schema_version` 1 without changing it: a script
 that ignores keys it does not know keeps working.
 
 `skipped_sessions` is always present, in id order, and `scope.sessions` still
@@ -258,8 +278,9 @@ servo usage --json | jq '.total.requests'
   [Run through the model's bash tool](#run-through-the-models-bash-tool)).
 - It does not need the project to be trusted. An untrusted project's config is
   left out rather than refused, and the prices are yours alone either way.
-- A request that got no reply, because it failed or was interrupted before any
-  text, is counted as a request with no tokens.
+- A request that the provider refused is counted as a request with no tokens.
+- A session's title, the questions you ask with [`/btw`](/reference/slash-commands/btw/), and
+  permission reviews are in the tokens and the cost, and not under `REQUESTS`.
 
 ## Related
 

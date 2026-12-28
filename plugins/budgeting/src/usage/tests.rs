@@ -1417,6 +1417,7 @@ fn figures(turns: u64, requests: u64, input: u64, output: u64, cost: Option<f64>
         cache_hit_rate: None,
         cost_usd: cost,
         cost_units: cost.map(|usd| (usd * servo_agent_sdk::COST_UNITS_PER_USD) as u128),
+        estimated: Estimated::default(),
     }
 }
 
@@ -1835,6 +1836,8 @@ fn the_json_is_one_object_with_exactly_the_documented_keys() {
     assert_eq!(
         keys(&json),
         [
+            "estimated_cost_usd",
+            "estimated_requests",
             "no_usage_requests",
             "rows",
             "schema_version",
@@ -2123,4 +2126,62 @@ fn the_exact_cost_is_known_when_the_one_in_dollars_is() {
 
     let unpriced = report(&query, &PriceTable::new()).report;
     assert_eq!(unpriced.rows()[0].figures().cost_units(), None);
+}
+
+#[test]
+fn what_was_cut_off_is_in_the_total_and_named_as_an_estimate() {
+    let home = tempfile::tempdir().unwrap();
+    let cut_off = |req_id: &str, model: &str| {
+        json!({"type": "model.unfinished", "req_id": req_id, "provider": "openai",
+            "model": model, "usage": {"input_tokens": 1_000_000, "output_tokens": 0}})
+    };
+    let begun = Log::default()
+        .created()
+        .turn("turn_1")
+        .request("turn_1", "req_1", 1)
+        .push(cut_off("req_1", "gpt-5"))
+        .request("turn_1", "req_2", 2)
+        .reply("req_2", 1_000_000, 0);
+    let report = |log: &Log| {
+        let path = home.path().join("events.jsonl");
+        std::fs::write(&path, log.text()).unwrap();
+        let session = SessionSource {
+            id: "sess_1".to_owned(),
+            title: None,
+            log: path,
+        };
+        let query = Query {
+            scope: Scope::Session(session),
+            since: None,
+            cache_visible: true,
+        };
+        let price = Pricing::per_mtok(1.0, 1.0).unwrap();
+        let prices = PriceTable::new().with_model("openai", "gpt-5", price);
+        super::report(&query, &prices).report
+    };
+
+    let known = report(&begun);
+    let total = known.total();
+    assert_eq!((total.turns(), total.requests()), (1, 1));
+    assert_eq!(
+        (total.input_tokens(), total.cost_usd()),
+        (2_000_000, Some(2.0))
+    );
+    let text = known.render_text(draw);
+    let note = "1 request was cut off. Its $1.00 is an estimate.";
+    assert!(text.contains(note), "{text}");
+    let json = known.to_json();
+    assert_eq!(json["estimated_requests"], 1);
+    assert_eq!(json["estimated_cost_usd"], 1.0);
+
+    // The round is one request without a price, not two.
+    let unknown = report(
+        &begun
+            .push(request_record("turn_2", "req_3", 1, "openai", "secret"))
+            .push(cut_off("req_3", "secret")),
+    );
+    assert_eq!(unknown.unpriced_requests(), 1);
+    let text = unknown.render_text(draw);
+    assert!(text.contains("\n2 requests were cut off.\n"), "{text}");
+    assert_eq!(unknown.to_json()["estimated_cost_usd"], Value::Null);
 }

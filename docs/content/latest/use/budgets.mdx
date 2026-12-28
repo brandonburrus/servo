@@ -205,11 +205,11 @@ A budget stops a model doing its job. It cannot stop one working around it.
   are checked before each review. When one is reached, the command does not run and the
   turn stops.
 - A fork starts a fresh budget and is not charged for its copied history.
-- A failed or retried attempt that gave no reply records no tokens, so a retry
-  storm can leave `tokens` and `cost` below what the provider billed. The
-  request still counts.
-- Session titles and [`/btw`](/reference/slash-commands/btw/) questions are not
-  counted and a limit does not stop them.
+- An attempt that is interrupted, breaks off, or takes too long counts with
+  [an estimate](/reference/commands/usage/#requests-that-were-cut-off), because the provider
+  doesn't say what it used. What the provider bills can be more or less.
+- Session titles and [`/btw`](/reference/slash-commands/btw/) questions count toward tokens and
+  cost, and not toward requests. A limit does not stop them.
 - `cost` and `servo usage` price past use at current prices, so a catalog
   refresh can change what an old session reports.
 - A provider named like one in the catalog, such as `openai`, but pointed at

@@ -1,8 +1,8 @@
 //! What each step took and cost, and what they come to together.
 
 use servo_agent_sdk::{
-    COMPACTION_PURPOSE, COST_UNITS_PER_USD, EventPayload, InspectedStep, PriceTable,
-    REVIEW_PURPOSE, StepKind, StoredRecord, Usage, cost_of_reply,
+    COMPACTION_PURPOSE, COST_UNITS_PER_USD, CacheTtl, EventPayload, InspectedStep, PriceTable,
+    REVIEW_PURPOSE, ReqId, StepKind, StoredRecord, Usage, cost_of_reply,
 };
 
 /// Time and money.
@@ -37,6 +37,10 @@ pub(super) struct Spent {
     pub(super) cost: u128,
     /// The requests to a model with no known price, which `cost` leaves out.
     pub(super) unpriced: u64,
+    /// How often a request was cut off. What that used is an estimate.
+    pub(super) cut: u64,
+    /// The ones of these to a model with a known price.
+    priced_cut: u64,
 }
 
 impl Figures {
@@ -45,19 +49,51 @@ impl Figures {
     pub(super) fn of(step: &InspectedStep, first: bool, prices: &PriceTable) -> Self {
         let mut figures = Self::default();
         let mut asked = None;
+        // One that was cut off has its count in the record that says so.
+        let cut: Vec<&ReqId> = step
+            .events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::ModelUnfinished { req_id, .. } => Some(req_id),
+                _ => None,
+            })
+            .collect();
         let mut waits: Vec<Option<u64>> = Vec::new();
         for (event, record) in step.events.iter().zip(&step.records) {
             match &event.payload {
                 EventPayload::ModelRequest {
-                    provider, model, ..
-                } => asked = Some((provider, model)),
+                    provider,
+                    model,
+                    cache_ttl,
+                    ..
+                } => asked = Some((provider, model, *cache_ttl)),
                 EventPayload::ModelResponse {
-                    usage, latency_ms, ..
+                    req_id,
+                    usage,
+                    latency_ms,
+                    ..
                 } if first => {
                     figures.model_ms += latency_ms;
-                    if let Some((provider, model)) = asked {
-                        figures.model.bill(prices, provider, model, *usage);
+                    if cut.contains(&req_id) {
+                        figures.model.requests += 1;
+                    } else if let Some((provider, model, ttl)) = asked {
+                        figures.model.bill(prices, provider, model, *usage, ttl);
                     }
+                }
+                EventPayload::ModelUnfinished {
+                    purpose,
+                    provider,
+                    model,
+                    usage,
+                    cache_ttl,
+                    ..
+                } => {
+                    let spent = match purpose.as_deref() {
+                        Some(REVIEW_PURPOSE) => &mut figures.review,
+                        Some(COMPACTION_PURPOSE) => &mut figures.compact,
+                        _ => &mut figures.model,
+                    };
+                    spent.cut_off(prices, provider, model, *usage, *cache_ttl);
                 }
                 // How long it took is in the record of the review, with the tries that failed.
                 EventPayload::ModelSideRequest {
@@ -65,18 +101,24 @@ impl Figures {
                     provider,
                     model,
                     usage,
+                    cache_ttl,
                     ..
                 } if purpose == REVIEW_PURPOSE => {
-                    figures.review.bill(prices, provider, model, *usage);
+                    figures
+                        .review
+                        .bill(prices, provider, model, *usage, *cache_ttl);
                 }
                 EventPayload::ModelSideRequest {
                     purpose,
                     provider,
                     model,
                     usage,
+                    cache_ttl,
                     ..
                 } if purpose == COMPACTION_PURPOSE => {
-                    figures.compact.bill(prices, provider, model, *usage);
+                    figures
+                        .compact
+                        .bill(prices, provider, model, *usage, *cache_ttl);
                 }
                 EventPayload::PermissionReviewed { latency_ms, .. } => {
                     figures.review_ms += latency_ms;
@@ -86,10 +128,13 @@ impl Figures {
                     model,
                     usage,
                     latency_ms,
+                    cache_ttl,
                     ..
                 } => {
                     figures.model_ms += latency_ms;
-                    figures.model.bill(prices, provider, model, *usage);
+                    figures
+                        .model
+                        .bill(prices, provider, model, *usage, *cache_ttl);
                 }
                 EventPayload::ToolFinished { outcome, .. }
                 | EventPayload::ShellFinished { outcome, .. } => {
@@ -141,15 +186,48 @@ impl Figures {
 }
 
 impl Spent {
-    fn bill(&mut self, prices: &PriceTable, provider: &str, model: &str, usage: Usage) {
+    fn bill(
+        &mut self,
+        prices: &PriceTable,
+        provider: &str,
+        model: &str,
+        usage: Usage,
+        ttl: Option<CacheTtl>,
+    ) {
         self.requests += 1;
+        if !self.charge(prices, provider, model, usage, ttl) {
+            self.unpriced += 1;
+        }
+    }
+
+    /// Count a try that was cut off, which is no request of its own.
+    fn cut_off(
+        &mut self,
+        prices: &PriceTable,
+        provider: &str,
+        model: &str,
+        usage: Usage,
+        ttl: Option<CacheTtl>,
+    ) {
+        self.cut += 1;
+        self.priced_cut += u64::from(self.charge(prices, provider, model, usage, ttl));
+    }
+
+    /// Add what was used, and answer whether it has a price.
+    fn charge(
+        &mut self,
+        prices: &PriceTable,
+        provider: &str,
+        model: &str,
+        usage: Usage,
+        ttl: Option<CacheTtl>,
+    ) -> bool {
         self.input += usage.input_tokens;
         self.cached += usage.cached_tokens.unwrap_or(0);
         self.output += usage.output_tokens;
-        match cost_of_reply(usage, prices.get(provider, model).as_ref()) {
-            Some(cost) => self.cost += cost,
-            None => self.unpriced += 1,
-        }
+        let cost = cost_of_reply(usage, ttl, prices.get(provider, model).as_ref());
+        self.cost += cost.unwrap_or(0);
+        cost.is_some()
     }
 
     fn add(&mut self, other: &Self) {
@@ -159,11 +237,18 @@ impl Spent {
         self.output += other.output;
         self.cost += other.cost;
         self.unpriced += other.unpriced;
+        self.cut += other.cut;
+        self.priced_cut += other.priced_cut;
+    }
+
+    /// Whether nothing was asked.
+    pub(super) fn is_none(&self) -> bool {
+        self.requests == 0 && self.cut == 0
     }
 
     /// The cost, or nothing when no request of it has a price.
     pub(super) fn money(&self) -> Option<String> {
-        (self.requests > self.unpriced).then(|| money(self.cost))
+        (self.requests > self.unpriced || self.priced_cut > 0).then(|| money(self.cost))
     }
 
     /// How much of the input the provider had read before, as a share of it.

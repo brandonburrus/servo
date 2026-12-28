@@ -338,9 +338,7 @@ impl<D: Decoder> Events<D> {
     async fn next(&mut self) -> Option<Result<ModelDelta>> {
         loop {
             if let Some(item) = self.ready.pop_front() {
-                if item.is_ok() {
-                    self.started = true;
-                }
+                self.started |= is_said(&item);
                 return Some(item);
             }
             if self.done {
@@ -513,7 +511,7 @@ impl<D: Decoder> Events<D> {
     /// chunk that carried text. The retry wrapper decides by kind, so the queue
     /// counts as sent, or a retry would repeat what the screen already has.
     fn failure(&self, error: Error) -> Error {
-        if self.started || self.ready.iter().any(std::result::Result::is_ok) {
+        if self.started || self.ready.iter().any(is_said) {
             // The retry wrapper decides by kind, and a stream error is retryable
             // by kind because the first byte has not arrived. Here it has.
             Error::Other(format!("the reply broke off: {error}"))
@@ -521,6 +519,12 @@ impl<D: Decoder> Events<D> {
             error
         }
     }
+}
+
+/// Whether `item` is part of what the model said. What the request used so far is not,
+/// and does not keep it from being sent again.
+fn is_said(item: &Result<ModelDelta>) -> bool {
+    matches!(item, Ok(delta) if !matches!(delta, ModelDelta::Usage(_)))
 }
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
@@ -765,10 +769,11 @@ pub(super) fn transport(error: reqwest::Error, url: &str, secrets: &EndpointSecr
         redact_error_text(secrets, &error.to_string()),
         secrets.scrub(&servo_agent_sdk::redacted_url(url))
     );
-    if error.is_timeout() {
-        ProviderError::Timeout(text).into()
-    } else if error.is_connect() {
+    // First, because a connection that was not made in time is both, and nothing was sent.
+    if error.is_connect() {
         ProviderError::Connect(text).into()
+    } else if error.is_timeout() {
+        ProviderError::Timeout(text).into()
     } else if error.is_request() || error.is_body() || error.is_decode() {
         // The endpoint was reached. A connection that drops before the response headers
         // is a failed request, and one that drops after them is a failed body.

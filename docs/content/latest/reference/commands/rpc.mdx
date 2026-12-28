@@ -1,0 +1,82 @@
+---
+title: servo rpc
+description: "Serve an app over standard input and output: it lists, opens, drives, and stops sessions with JSON-RPC messages."
+order: 46
+---
+
+`servo rpc` is how one of Servo's own apps talks to Servo. The app starts it,
+writes requests to its standard input, and reads answers and events from its
+standard output.
+
+You do not need it in a script. Use [`servo run`](/reference/commands/run/) for one
+task and [`servo session send`](/reference/commands/session/) for a session that is
+running. The protocol belongs to Servo's own apps and can change with any version.
+
+## Synopsis
+
+```text
+servo rpc
+```
+
+It takes the [`-c`](/reference/commands/config/#one-run-overrides-with--c) before the
+command, for settings that apply to each session it starts.
+
+## Messages
+
+Each message is one line of JSON-RPC 2.0. The first is `hello`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":{"name":"example","version":"1.0"}}}
+```
+
+The answer has the protocol number and version of this Servo. After it, the app can
+call these:
+
+| Method | What it does |
+|---|---|
+| `sessions.list` | Lists stored sessions, newest first, a page at a time |
+| `sessions.watch` | Lists the sessions that are running, then reports each change |
+| `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
+| `session.*` | Passes a message to an open session, named by its handle |
+| `sessions.close` | Leaves a session, which goes on running |
+| `sessions.stop` | Stops a session |
+
+When a project is not trusted or no model is set up, `sessions.open` opens nothing
+and says what it needs. The app asks you, then opens the session again with your
+answer.
+
+## What happens to sessions
+
+Each session runs in a process of its own, so one can be open in an app and in a
+terminal at the same time. If `servo rpc` crashes, the sessions keep running.
+
+An app that sends `bye` before it closes the input leaves its sessions running, like
+[`/detach`](/reference/slash-commands/detach/). Without `bye`, each session treats it
+as a lost terminal and follows `session.on_disconnect`.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Sessions one app has open | 64 |
+| Calls to one session waiting for an answer | 16 |
+| One line | 1 MiB; a longer message is sent in pieces |
+
+A call past the first two is refused with `too_many`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The app closed the input |
+| `2` | A usage error, input that is not JSON-RPC, or no home folder to keep sessions in |
+
+## Agent access
+
+A command the model runs through its `bash` tool cannot use `servo rpc`, because an
+app that uses it can approve commands.
+
+## Related
+
+- [Commands](/reference/commands/)
+- [`servo session`](/reference/commands/session/)
