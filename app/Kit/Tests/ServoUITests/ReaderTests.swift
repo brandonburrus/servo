@@ -588,7 +588,7 @@ import XCTest
     }
 
     func testLoading() async throws {
-        try await picture("loading", CGSize(width: 480, height: 400), LoadingView())
+        try await picture("loading", CGSize(width: 1000, height: 700), LoadingView())
     }
 
     func testTheSidebar() async throws {

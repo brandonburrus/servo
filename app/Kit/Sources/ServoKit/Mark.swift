@@ -10,10 +10,9 @@ public struct Mark: Sendable {
 
     /// How many dots it has across and down.
     public static let dots = 96
-    /// How long one sway there and back takes, and one turn. The terminal takes four times as
-    /// long, but the app is ready before much of that would be seen.
-    static let swayTime = 4.0
-    static let turnTime = 15.0
+    /// How long one sway there and back takes, and one turn.
+    static let swayTime = 16.0
+    static let turnTime = 60.0
 
     private static let reach: Float = 354
     private static let halfStroke: Float = 22

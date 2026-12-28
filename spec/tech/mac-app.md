@@ -307,8 +307,7 @@ opens the session there. The arrows and
 
 **While the app starts**, the window shows Servo's logo in dots with a little depth, as
 [the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
-It sways once in 4 seconds and turns in 15, four times as fast as in the terminal, because the app is ready before
-more of that would be seen. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
+It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
 **The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step

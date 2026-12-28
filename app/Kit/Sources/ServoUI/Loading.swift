@@ -8,11 +8,12 @@ struct LoadingView: View {
     @Environment(\.accessibilityReduceMotion) private var isStill
 
     var body: some View {
-        VStack(spacing: 22) {
-            MarkView().frame(width: 192, height: 192)
+        VStack(spacing: 16) {
+            MarkView().frame(maxWidth: MarkCanvas.size, maxHeight: MarkCanvas.size)
             Text("Loading").font(.servo(14)).foregroundStyle(Color.dim)
                 .opacity(isDim ? 0.4 : 1)
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.base)
         .ignoresSafeArea()
@@ -39,7 +40,9 @@ private struct MarkView: NSViewRepresentable {
 
 /// Servo's mark in dots, which sways and turns under a light that stays where it is.
 final class MarkCanvas: NSView {
-    /// How long `Loading` takes to fade and come back, twice in a sway of the mark.
+    /// As high as the 24 rows that it has at most in a terminal.
+    static let size: CGFloat = 384
+    /// How long `Loading` takes to fade and come back.
     static let beat = 2.0
     /// A pixel for each dot, which the mask makes round.
     private let dots = CALayer()
@@ -81,7 +84,7 @@ final class MarkCanvas: NSView {
                     in: CGRect(
                         x: CGFloat(column) * step, y: CGFloat(row) * step, width: step,
                         height: step
-                    ).insetBy(dx: step * 0.12, dy: step * 0.12))
+                    ).insetBy(dx: step * 0.2, dy: step * 0.2))
             }
         }
         round.path = path
@@ -96,7 +99,7 @@ final class MarkCanvas: NSView {
         link = nil
         guard let window else { return }
         let link = displayLink(target: self, selector: #selector(tick))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 60, preferred: 30)
         link.add(to: .main, forMode: .common)
         link.isPaused = !moves
         self.link = link
@@ -118,6 +121,12 @@ final class MarkCanvas: NSView {
                 .map { [$0.redComponent, $0.greenComponent, $0.blueComponent] }
         }
         guard ends.count == 2 else { return }
+        // As far from the page as in the terminal.
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dots.opacity = isDark ? 0.18 : 0.31
+        CATransaction.commit()
         colors = (0..<(2 * Mark.dots)).map { at in
             let part = CGFloat(at) / CGFloat(2 * Mark.dots - 1)
             func color(_ opacity: CGFloat) -> UInt32 {

@@ -16,14 +16,14 @@ final class MarkTests: XCTestCase {
 
     func testItMovesAndComesBack() {
         let first = faces(at: 0)
-        XCTAssertNotEqual(first, faces(at: 0.2))
+        XCTAssertNotEqual(first, faces(at: 0.8))
         // One sway on, three quarters of the way are left of a turn.
         XCTAssertNotEqual(first, faces(at: Mark.swayTime))
         XCTAssertEqual(first, faces(at: Mark.swayTime * Mark.turnTime))
     }
 
     func testItFillsItsRoomAndHasDepth() {
-        for time in stride(from: 0.0, to: 8, by: 0.7) {
+        for time in stride(from: 0.0, to: 32, by: 2.8) {
             let faces = faces(at: time)
             let front = faces.joined().count { $0 == .front }
             let side = sides(faces, 0..<Mark.dots)
