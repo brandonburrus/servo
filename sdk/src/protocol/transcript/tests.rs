@@ -67,6 +67,8 @@ fn an_owner_question_is_held_without_its_direction_overrides() {
         multiple: false,
         allow_blank: false,
         own_words: false,
+        look: crate::protocol::QuestionLook::default(),
+        page: None,
     });
 
     let asked = &transcript.snapshot().questions[0];

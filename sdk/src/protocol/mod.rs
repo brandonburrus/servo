@@ -91,9 +91,12 @@ pub use plugin_host::{
     SubmitParams, WarnParams,
 };
 pub use prompt::PromptEnv;
-pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
+pub use question::{
+    QuestionId, QuestionLine, QuestionLook, QuestionOutcome, QuestionPage, QuestionRecord,
+    QuestionReply, QuestionRequest, QuestionSection,
+};
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
-pub use run::{OnAsk, RunTerms};
+pub use run::{AutomationRun, OnAsk, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkTake, ForkWorkspace, ForkedFiles, ForkedFrom, ModelRole,
     SessionMeta, SessionStatus,

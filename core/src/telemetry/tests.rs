@@ -120,6 +120,7 @@ fn session_created(id: &str) -> CommittedPayload {
         system_prompt_blob: blob(),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 

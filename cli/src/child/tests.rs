@@ -347,6 +347,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                 system_prompt_blob: blob,
                 reasoning_effort: None,
                 forked_from: None,
+                automation: None,
             });
             for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
                 emitter.commit(CommittedPayload::UserMessage {
@@ -601,6 +602,7 @@ fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> Committed
         system_prompt_blob: BlobRef::new("sha256:00"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 

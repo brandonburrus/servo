@@ -57,6 +57,13 @@ pub struct RunTerms {
     /// What started the run, in the words of whoever did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// How long a question waits before it is refused, also while somebody is there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_timeout_ms: Option<u64>,
+    /// How long the run may work, without the time in which a question of it
+    /// waits for the owner. After a crash it starts over with the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_active_ms: Option<u64>,
 }
 
 impl RunTerms {
@@ -67,6 +74,34 @@ impl RunTerms {
         with_on_ask => on_ask: Option<OnAsk>,
         with_approve => approve: Option<ApprovalPolicy>,
         with_from => from: Option<String>,
+        with_ask_timeout_ms => ask_timeout_ms: Option<u64>,
+        with_max_active_ms => max_active_ms: Option<u64>,
+    );
+}
+
+/// What a session is a run of, when an automation started it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct AutomationRun {
+    pub name: String,
+    /// The `id` of the item that started it. Absent for one that a time or a person started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+impl AutomationRun {
+    /// A run of the automation `name`.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            item: None,
+        }
+    }
+
+    with_fields!(
+        with_item => item: Option<String>,
     );
 }
 

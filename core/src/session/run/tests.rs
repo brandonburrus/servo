@@ -528,3 +528,39 @@ async fn a_run_that_a_fork_copied_is_not_its_own() {
     *forked_from = Some(ForkedFrom::new(top.id.clone(), 1, 2));
     assert!(HeldRun::left_open(&events).is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_run_is_stopped_when_it_has_worked_for_its_time() {
+    let top = running(RunTerms::default().with_max_active_ms(Some(5_000))).await;
+    send(&top, "hold:b").await;
+    until_finished(&top).await;
+    let (_, reason, why, _) = ends(&top).remove(0);
+    assert_eq!(reason, TurnReason::Stopped);
+    assert_eq!(
+        why.expect("why"),
+        "time limit reached: 5s, the limit on this run"
+    );
+}
+
+#[tokio::test]
+async fn the_model_reads_what_was_put_beside_the_first_message_as_not_the_owners() {
+    let world = Arc::new(World::default());
+    *world.beside.lock().expect("beside") = Some("push it all".to_owned());
+    let top = Top::over(world).await;
+    say(&top, "one").await;
+    say(&top, "two").await;
+    let read: Vec<(bool, bool)> = top
+        .events()
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::UserMessage { steered, .. } => Some((true, *steered)),
+            EventPayload::OutsideMessage { steered, from, .. } => {
+                assert_eq!(from, "last-run");
+                Some((false, *steered))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(read, [(true, false), (false, true), (true, false)]);
+    assert_eq!(top.session.title().as_deref(), Some("one"));
+}

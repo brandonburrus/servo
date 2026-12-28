@@ -512,6 +512,13 @@ export interface AttachedFile {
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
 
+/** What a session is a run of, when an automation started it. */
+export interface AutomationRun {
+  /** The `id` of the item that started it. Absent for one that a time or a person started. */
+  item?: string | null;
+  name: string;
+}
+
 /** A stretch of a file. */
 export interface BlobPart {
   /** How many bytes the whole file has. */
@@ -693,6 +700,8 @@ export interface Browser {
   columns?: BrowserColumn[];
   /** What the page says while it has no rows. */
   empty?: PagePart[];
+  /** What the top edge says at its right while no row is open. */
+  facts?: BrowserCell[];
   rows: BrowserRow[];
   /** The row the page opens on. */
   start?: number;
@@ -716,6 +725,8 @@ export interface BrowserCell {
 /** What one cell of each row is. */
 export interface BrowserColumn {
   name: string;
+  /** Whether a table goes without it when there is no room for all of them. */
+  optional?: boolean;
   /**
    * What the rows are said to be when the person puts the highest
    * `BrowserCell::value` of this column first, such as `Slowest`. They cannot when
@@ -805,6 +816,12 @@ export interface BrowserView {
   name: string;
   /** Whether a row says its `BrowserRow::other` text here. */
   other?: boolean;
+  /**
+   * What the text of the rows is under, when they are a table that has the whole page.
+   * The cells then begin where their headings do, and what is behind a row takes the place
+   * of the table when the row is opened.
+   */
+  table?: string | null;
   /** Whether it also lists the rows within other rows. */
   within?: boolean;
 }
@@ -1873,6 +1890,8 @@ export interface EventSessionCreated {
   type: "session.created";
   /** The encoder implementation serving `provider`. */
   api: string;
+  /** The automation that started this session. A fork of it was started by a person. */
+  automation?: AutomationRun | null;
   cwd: string;
   /** How many spawns separate this session from one a person started. */
   depth?: number;
@@ -2733,6 +2752,7 @@ export interface EventGrantForgotten {
   port?: number | null;
 }
 
+/** What a surface shows of a question beside its words. */
 export interface EventQuestionRequested {
   type: "question.requested";
   /** Whether a free-form answer may be empty or whitespace-only. */
@@ -2740,11 +2760,16 @@ export interface EventQuestionRequested {
   call_id: CallId;
   choices?: string[];
   multiple?: boolean;
+  /** Whether the choices are all there is to answer, so that no field offers more. */
+  only_choices?: boolean;
   /** Whether the owner may answer in their own words instead of with a choice. */
   own_words?: boolean;
+  page?: QuestionPage | null;
   question: string;
   question_id: QuestionId;
   title?: string | null;
+  /** One line on what is not as usual about it, which stands out. */
+  warning?: string | null;
 }
 
 export interface EventQuestionResolved {
@@ -2799,10 +2824,17 @@ export interface EventRunStarted {
    * said so.
    */
   approve?: ApprovalPolicy | null;
+  /** How long a question waits before it is refused, also while somebody is there. */
+  ask_timeout_ms?: number | null;
   /** What started the run, in the words of whoever did. */
   from?: string | null;
   /** What the session and everything below it may spend. */
   limits?: SpendLimits;
+  /**
+   * How long the run may work, without the time in which a question of it
+   * waits for the owner. After a crash it starts over with the session.
+   */
+  max_active_ms?: number | null;
   /** How long the run may take, counted from when it began. */
   max_time_ms?: number | null;
   /** What becomes of a question. Absent when whoever started the run did not say. */
@@ -3315,6 +3347,38 @@ export interface ForkedFrom {
    * before Servo recorded it, and for an agent that began as a copy of its parent.
    */
   workspace?: ForkWorkspace | null;
+}
+
+/** One thing to pick. */
+export interface FormItem {
+  /** What it is called for short, such as `#312`. */
+  name: BrowserCell;
+  /** What else there is to know, at the end of its line where there is room. */
+  note?: string;
+  picked?: boolean;
+  text: string;
+}
+
+/** One value of a setting that has several. */
+export interface FormLevel {
+  /** What is said after that while the switches at `while_on` are on. */
+  also?: string;
+  label: string;
+  /** What it means. */
+  note: string;
+  tone: Role;
+  while_on?: number[];
+}
+
+/** A setting that is on or off. */
+export interface FormSwitch {
+  label: string;
+  on?: boolean;
+  /**
+   * The switch before it that it is part of, by its place. It does nothing while that
+   * one is off.
+   */
+  under?: number | null;
 }
 
 /** Paths, from the root of the project on, the best match first. */
@@ -4331,10 +4395,16 @@ export interface PageAnswerTyped {
   typed: string;
 }
 
+/** What the form was left with. */
+export interface PageAnswerFilled {
+  filled: PageFilled;
+}
+
 /** The answer to a `PageQuestion`. */
 export type PageAnswer =
   | PageAnswerChosen
-  | PageAnswerTyped;
+  | PageAnswerTyped
+  | PageAnswerFilled;
 
 /** The answer to an `AskOnPage`. */
 export interface PageAnswered {
@@ -4357,6 +4427,34 @@ export interface PageField {
   secret?: boolean;
   /** What it holds to begin with. */
   text?: string;
+}
+
+/** What a `PageForm` was left with. */
+export interface PageFilled {
+  /** The value that is chosen, by its place. */
+  level?: number;
+  /** Whether each switch is on. One whose own switch is off is off. */
+  on?: boolean[];
+  /** The items that are picked, by their places. */
+  picked?: number[];
+}
+
+/**
+ * Things to pick, and settings: some to turn on or off, and one with several values.
+ *
+ * With both, the settings stand beside what is picked, or behind it where there is no room.
+ */
+export interface PageForm {
+  /** What can be picked, any number of them but one at least. Empty for settings alone. */
+  items?: FormItem[];
+  /** The value it opens on, by its place in `levels`. */
+  level?: number;
+  /** What the values of `levels` are of, such as `Merge`. */
+  level_name?: string;
+  levels?: FormLevel[];
+  /** What there is to know of the settings, when they are beside something to pick. */
+  note?: string;
+  switches?: FormSwitch[];
 }
 
 /** The letter itself, without `Ctrl`. */
@@ -4464,6 +4562,25 @@ export interface PagePartLink {
   text: string;
 }
 
+/**
+ * One of several things on a line, which the person goes through and takes. The command
+ * is told of it with a `PageAct` of `action` and `id`.
+ */
+export interface PagePartEntry {
+  type: "entry";
+  action: string;
+  id: string;
+  /** What taking it does, in a word or two. */
+  label: string;
+  mark: BrowserCell;
+  /** What it is called, in a column of its own, such as when it was. */
+  name: string;
+  /** What there is to say of it. This gives way when there is no room. */
+  text: string;
+  /** What is said at the right of the line, such as what it cost. */
+  value?: string;
+}
+
 /** One record of the log, for a surface to lay out or to show as it is stored. */
 export interface PagePartRecord {
   type: "record";
@@ -4526,6 +4643,7 @@ export type PagePart =
   | PagePartOutput
   | PagePartBar
   | PagePartLink
+  | PagePartEntry
   | PagePartRecord
   | PagePartFold
   | PagePartFile
@@ -4536,13 +4654,24 @@ export type PagePart =
  *
  * With no title it is a small list beside the row the person is on, with one it is a box
  * over the page, and with a `path` it has the whole page, as one step of
- * several. It has a field to type in, choices, or both, which answer it either way.
+ * several. It has a field to type in, choices, or both, which answer it either way. With
+ * a `form` it has that instead.
  */
 export interface PageQuestion {
   choices?: PageChoice[];
   /** Why the last answer was not taken. To refuse one is to ask again with this. */
   error?: string | null;
   field?: PageField | null;
+  /**
+   * Several things to set at once, which `PageAnswer::Filled` answers. It has the whole
+   * page, so the question has a `path`.
+   */
+  form?: PageForm | null;
+  /**
+   * What has to be read first. The question is then this with its choices, the last of
+   * which changes nothing, and it uses none of the other fields.
+   */
+  page?: QuestionPage | null;
   /** The way to this step, such as `Permissions`, `Rules`, `Add a rule`. */
   path?: string[];
   /** The choice it opens on. */
@@ -5058,10 +5187,22 @@ export type PromptAdornmentSlot =
  * characters to spaces so an adornment cannot draw outside the row it was given.
  */
 export interface PromptAdornmentSpan {
+  /**
+   * Whether it begins one of several things that the adornment lists. A surface that
+   * lacks the room for all of them can leave out the last ones and say how many.
+   */
+  item?: boolean;
+  /** The `https` address it leads to, for a surface that can open one. */
+  link?: string | null;
   /** The semantic palette role it is drawn in. */
   role: Role;
   /** What the span says. */
   text: string;
+  /**
+   * Whether it is the sign of something that goes on. A surface that has one draws its
+   * own turning sign in place of the text.
+   */
+  turning?: boolean;
 }
 
 /**
@@ -5269,17 +5410,73 @@ export interface QuestionBlock {
   call_id: CallId;
   choices?: string[];
   multiple?: boolean;
+  /** Whether the choices are all there is to answer, so that no field offers more. */
+  only_choices?: boolean;
   /** Absent while it waits. */
   outcome?: QuestionOutcome | null;
   /** Whether the owner may answer in their own words instead of with a choice. */
   own_words?: boolean;
+  /**
+   * What has to be read before it can be answered. The last of `choices` then changes
+   * nothing.
+   */
+  page?: QuestionPage | null;
   question: string;
   question_id: QuestionId;
   title?: string | null;
+  /** One line on what is not as usual about it, which stands out. */
+  warning?: string | null;
 }
 
 /** Identifies one question from the model, separate from an approval. */
 export type QuestionId = string;
+
+/** One thing and what it is. */
+export interface QuestionLineField {
+  type: "field";
+  name: string;
+  value: string;
+  /** Whether it deserves a second look. */
+  warns?: boolean;
+}
+
+/** Text exactly as it is, of any number of lines. */
+export interface QuestionLineText {
+  type: "text";
+  text: string;
+}
+
+/** Words of Servo's own about the rest. */
+export interface QuestionLineNote {
+  type: "note";
+  text: string;
+}
+
+/** A line that a change adds. */
+export interface QuestionLineAdded {
+  type: "added";
+  text: string;
+}
+
+/** A line that a change takes away. */
+export interface QuestionLineRemoved {
+  type: "removed";
+  text: string;
+}
+
+/** Something that this version does not know. */
+export interface QuestionLineUnknown {
+  type: "unknown";
+}
+
+/** What a `QuestionSection` says. */
+export type QuestionLine =
+  | QuestionLineField
+  | QuestionLineText
+  | QuestionLineNote
+  | QuestionLineAdded
+  | QuestionLineRemoved
+  | QuestionLineUnknown;
 
 /** How the owner answered a question. */
 export type QuestionOutcome =
@@ -5293,6 +5490,21 @@ export type QuestionOutcome =
   /** The turn, call, or surface ended before an answer was resolved. */
   | "cancelled"
   | NewerWord;
+
+/**
+ * The page of a question whose choices are only taken once it was read.
+ *
+ * The last choice is the one that changes nothing. It is selected when the page opens, and
+ * it can be taken at once. A surface takes the others only after the end of the page was on
+ * screen.
+ */
+export interface QuestionPage {
+  /** What it is about, on one line. */
+  about: string;
+  /** The way to it, such as `Proposed automation` and then its name. */
+  path: string[];
+  sections: QuestionSection[];
+}
 
 /** The owner's non-blank free-form answer, preserved exactly. */
 export interface QuestionReplyAnswered {
@@ -5322,6 +5534,12 @@ export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
   | "declined";
+
+/** A part of a `QuestionPage` under a title of its own. */
+export interface QuestionSection {
+  lines: QuestionLine[];
+  title: string;
+}
 
 /** Names one queued message, so it can be taken back. */
 export type QueueId = string;

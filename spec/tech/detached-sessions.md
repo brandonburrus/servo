@@ -52,7 +52,7 @@ Two words are used the same way everywhere below:
 - **Finished**: no turn, no queued message, no live agent, no armed wake, and every agent's result
   has been read. The planned [workflows](workflows.md#the-graph) (`F58`) add: no run that is at work or waits with an `ask` step. [Agents](subagents.md), `servo run`, and
   [notifications](visibility.md#notifications) use the same rule. A question that waits belongs to a
-  turn or an agent, so a session with one is not finished. The planned [auto-merge](auto-merge.md#merging) (`F59`) asks outside a turn, and that counts the same.
+  turn or an agent, so a session with one is not finished. [Auto-merge](auto-merge.md#merging) asks outside a turn, and that counts the same.
 - **Empty**: finished, and also no job, no `!` command, and no slash command at work. A development
   server running as a job keeps a session from being empty, not from being finished. A planned workflow
   run that waits for a repair, or that a limit or a restart stopped, keeps it from neither.
@@ -238,6 +238,7 @@ fixed wording of [notifications](visibility.md#notifications):
   `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session and how to open it:
   `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
+  A run of an [automation](automations.md#commands) gets none.
   Each terminal looks at the [host files](#finding-and-starting-a-host) every 5 seconds, and tells only
   what came after its first look.
 - **By hooks**, as always.

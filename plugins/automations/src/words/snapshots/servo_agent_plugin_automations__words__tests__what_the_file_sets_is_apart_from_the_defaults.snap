@@ -1,0 +1,31 @@
+---
+source: plugins/automations/src/words/tests.rs
+expression: "page(more, Some(&outlook))"
+---
+When
+  Runs       Monday to Friday at 09:00
+  Next       Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00
+  If missed  Waits for the next time
+
+Task
+  Read it.
+
+  Then tell me.
+
+What it may do
+  Folder    ~/news
+  Commands  Runs every command without asking, except where a rule says to ask. Refuses what would be asked, because nobody is there
+  Sandbox   None here, so its commands can reach everything that you can
+  Project   Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+
+What it can cost
+  One run  At most 5 tokens, then it stops
+  One day  At most 9 tokens, and at most 1 run
+  Time     At most 1 hour, without the time it waits for you
+
+Settings
+  Session    A new one for each run, in a worktree of its own
+  Model      other/model
+  Effort     high
+  Agent      reader. When its definition changes, the automation stops
+  Tells you  About each run, problems, and questions

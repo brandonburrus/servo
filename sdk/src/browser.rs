@@ -41,6 +41,9 @@ pub struct Browser {
     /// What the page says while it has no rows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub empty: Vec<PagePart>,
+    /// What the top edge says at its right while no row is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<BrowserCell>,
 }
 
 impl Browser {
@@ -58,6 +61,7 @@ impl Browser {
             view: 0,
             actions: Vec::new(),
             empty: Vec::new(),
+            facts: Vec::new(),
         }
     }
 
@@ -66,6 +70,7 @@ impl Browser {
         with_view => view: usize,
         with_actions => actions: Vec<PageAction>,
         with_empty => empty: Vec<PagePart>,
+        with_facts => facts: Vec<BrowserCell>,
     );
 }
 
@@ -82,6 +87,11 @@ pub struct BrowserView {
     /// Whether the columns stand under their names, each as wide as its widest cell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub headings: bool,
+    /// What the text of the rows is under, when they are a table that has the whole page.
+    /// The cells then begin where their headings do, and what is behind a row takes the place
+    /// of the table when the row is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
     /// Whether it also lists the rows within other rows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub within: bool,
@@ -98,6 +108,7 @@ impl BrowserView {
             name: name.into(),
             columns,
             headings: false,
+            table: None,
             within: false,
             other: false,
         }
@@ -105,6 +116,7 @@ impl BrowserView {
 
     with_fields!(
         with_headings => headings: bool,
+        with_table => table: Option<String>,
         with_within => within: bool,
         with_other => other: bool,
     );
@@ -121,6 +133,9 @@ pub struct BrowserColumn {
     /// there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sorted: Option<String>,
+    /// Whether a table goes without it when there is no room for all of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 impl BrowserColumn {
@@ -129,10 +144,14 @@ impl BrowserColumn {
         Self {
             name: name.into(),
             sorted: None,
+            optional: false,
         }
     }
 
-    with_fields!(with_sorted => sorted: Option<String>);
+    with_fields!(
+        with_sorted => sorted: Option<String>,
+        with_optional => optional: bool,
+    );
 }
 
 /// A few words in one colour.

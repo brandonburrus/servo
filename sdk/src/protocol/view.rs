@@ -14,8 +14,9 @@ use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
-    MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
-    QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
+    MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook,
+    QuestionOutcome, QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason,
+    UnsentInput,
 };
 
 /// How many blocks a page has when nobody says.
@@ -635,6 +636,12 @@ pub struct QuestionBlock {
     /// Whether the owner may answer in their own words instead of with a choice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_words: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+    /// What has to be read before it can be answered. The last of `choices` then changes
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<QuestionPage>,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -653,6 +660,8 @@ impl QuestionBlock {
             multiple: false,
             allow_blank: false,
             own_words: false,
+            look: QuestionLook::default(),
+            page: None,
             outcome: None,
         }
     }

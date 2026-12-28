@@ -43,6 +43,7 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
+use crate::browser::reading::ReadFirst;
 use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -63,7 +64,7 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
-use servo_agent_sdk::{GithubState, MentionKind, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
 use cache::{Changed, Settings, range};
@@ -131,6 +132,8 @@ pub(crate) struct View<'a> {
     pub(crate) dictating: bool,
     /// What stays on screen about how the surface was started.
     pub(crate) notice: Option<&'a str>,
+    /// What happened since the last start.
+    pub(crate) news: &'a [BrowserCell],
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
     /// How many agents wait for permission.
@@ -434,6 +437,7 @@ impl<'a> From<&'a App> for View<'a> {
             dictation: app.dictation_sign(),
             dictating: app.dictation.is_some(),
             notice: app.notice.as_deref(),
+            news: &app.news,
             effort: app.effort.as_deref(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -919,6 +923,22 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             ..band
         };
         crate::pager::draw(frame, band, open, view.palette);
+    }
+    if let Some(question) = view.question.filter(|_| questioning)
+        && view.permission.is_none()
+        && let Some(reading) = &question.reading
+    {
+        let band = Rect {
+            height: layout[7].y.saturating_sub(layout[1].y),
+            ..band
+        };
+        crate::browser::reading::draw(
+            frame,
+            band,
+            reading,
+            question.standing.settled(),
+            view.palette,
+        );
     }
     settled
 }
@@ -1531,6 +1551,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(question) = view.question
         && view.startup.is_none()
     {
+        if question.reading.is_some() {
+            let moves = ReadFirst::KEYS.map(|(keys, verb)| Hint {
+                keys: vec![keys.to_owned()],
+                verb: verb.into(),
+            });
+            let answers = [
+                hint(KeyAction::QuestionSubmit, "Answer"),
+                hint(KeyAction::QuestionDecline, "No"),
+            ];
+            return moves
+                .into_iter()
+                .chain(answers.into_iter().flatten())
+                .collect();
+        }
         if question.is_choice() {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
@@ -1551,7 +1585,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 keys: vec!["j".to_owned(), "k".to_owned()],
                 verb: "Move".into(),
             });
-            let context = Some(Hint {
+            let context = (!question.look.only_choices).then(|| Hint {
                 keys: vec!["Tab".to_owned()],
                 verb: "Context".into(),
             });
@@ -2547,6 +2581,12 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
 /// Prompt adornments for one slot, ordered by `order` with registration order
 /// breaking ties, rendered with the semantic styles of the palette.
 fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Piece> {
+    adornment_pieces_within(view, slot, usize::MAX)
+}
+
+/// [`prompt_adornment_pieces`] that together take `room` cells at most, if leaving out the
+/// last of the things that an adornment lists can do that. What is left out is counted.
+fn adornment_pieces_within(view: &View<'_>, slot: PromptAdornmentSlot, room: usize) -> Vec<Piece> {
     let env = PromptAdornmentEnv::new(view.cwd, view.model)
         .with_effort(view.effort)
         .with_busy(view.status.busy())
@@ -2566,20 +2606,48 @@ fn prompt_adornment_pieces(view: &View<'_>, slot: PromptAdornmentSlot) -> Vec<Pi
         .filter_map(|(_, adornment)| adornment.render(&env))
         .filter(|spans| !spans.is_empty())
         .map(|spans| {
-            spans
-                .into_iter()
-                .filter_map(|span| {
-                    let text: String = span
-                        .text
-                        .chars()
-                        .map(|ch| if ch.is_control() { ' ' } else { ch })
-                        .collect();
-                    (!text.is_empty()).then(|| Span::styled(text, view.palette.style(span.role)))
-                })
-                .collect::<Vec<_>>()
+            let drawn = spans.into_iter().map(|span| {
+                let text = match span.turning {
+                    true => spinner((view.adornment_ticks / WEDGE) as u8).to_string(),
+                    false => {
+                        let shown = |ch: char| if ch.is_control() { ' ' } else { ch };
+                        span.text.chars().map(shown).collect()
+                    }
+                };
+                let style = view.palette.style(span.role);
+                let link = span.link.as_deref().and_then(crate::links::tag);
+                let style = match link {
+                    Some(link) => style
+                        .add_modifier(Modifier::UNDERLINED)
+                        .underline_color(link),
+                    None => style,
+                };
+                (span.item, Span::styled(text, style))
+            });
+            fewer_items(drawn.collect(), room, view.palette.style(Role::Dim))
         })
         .filter(|spans| !spans.is_empty())
         .collect()
+}
+
+/// `spans`, each with whether it begins an item, without the last items that do not fit in
+/// `room` cells and with how many those are. The first item always stays.
+fn fewer_items(spans: Vec<(bool, Span<'static>)>, room: usize, more: Style) -> Piece {
+    let starts: Vec<usize> = (0..spans.len()).filter(|at| spans[*at].0).collect();
+    let mut spans: Piece = spans.into_iter().map(|(_, span)| span).collect();
+    let width = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
+    if width(&spans) > room {
+        for (left_out, start) in starts.iter().skip(1).rev().enumerate() {
+            spans.truncate(*start);
+            let said = format!(" +{}", left_out + 1);
+            if width(&spans) + cells(&said) <= room || *start == starts[1] {
+                spans.push(Span::styled(said, more));
+                break;
+            }
+        }
+    }
+    spans.retain(|span| !span.content.is_empty());
+    spans
 }
 
 /// What the surface is doing, in the sticky row directly above the prompt.
@@ -2766,8 +2834,14 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
     }
     left.extend(notice);
+    if !view.news.is_empty() {
+        let piece = |cell: &BrowserCell| Span::styled(cell.text.clone(), palette.style(cell.tone));
+        left.push(view.news.iter().map(piece).collect());
+    }
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));
-    let right = adorned(PromptAdornmentSlot::BelowRight);
+    let gap = if left.is_empty() { 0 } else { GAP };
+    let room = (area.width as usize).saturating_sub(pieces_width(&left, GAP) + gap);
+    let right = adornment_pieces_within(view, PromptAdornmentSlot::BelowRight, room);
     if left.is_empty() && right.is_empty() {
         return;
     }
@@ -3329,7 +3403,10 @@ pub(crate) fn draw_preview(
         layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
     } else {
         let whole = |ask| permission::fits(&view, ask, width, most);
-        view.permission.is_none_or(whole)
+        let paged = view
+            .question
+            .is_some_and(|question| question.reading.is_some());
+        view.permission.map_or(!paged, whole)
     };
     let rows = if !fits {
         2.min(most)
@@ -3900,13 +3977,23 @@ fn question_inner(width: usize) -> usize {
     width.saturating_sub(FIELD_INSET * 2).max(1)
 }
 
-/// The question's text, wrapped after stripping terminal instructions.
+/// The question's text, wrapped after stripping terminal instructions, and after it what is
+/// not as usual about it.
 fn question_lines(view: &View<'_>, inner: usize) -> Vec<String> {
     let Some(question) = view.question else {
         return vec![String::new()];
     };
     let text = servo_agent_sdk::without_escapes(&question.text);
-    prompt_lines(&text, inner)
+    let mut lines = prompt_lines(&text, inner);
+    lines.extend(question_warning(question, inner));
+    lines
+}
+
+/// The one line that stands out in the question's box, if it has one.
+fn question_warning(question: &Question, inner: usize) -> Option<String> {
+    let warning = question.look.warning.as_deref()?;
+    let warning = servo_agent_sdk::without_escapes(warning);
+    Some(one_line(&warning, inner))
 }
 
 /// One question input as it is drawn: terminal controls stripped, with the caret
@@ -3999,10 +4086,18 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     let q_rows = question_lines(view, inner).len();
     let body = if question.is_choice() {
         let context = question_input(&question.context, inner).lines.len().max(1);
-        question.choices.len() + usize::from(question.blank) + 1 + context
+        let context = match question.look.only_choices {
+            true => 0,
+            false => 1 + context,
+        };
+        question.choices.len() + usize::from(question.blank) + context
     } else {
         question_input(&question.answer, inner).lines.len().max(1)
     };
+    // Its page covers it.
+    if question.reading.is_some() {
+        return 1;
+    }
     let desired = q_rows.max(1) + 1 + body;
     desired.min(most.max(1)).max(1)
 }
@@ -4058,7 +4153,9 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         .map(|index| question_choice(view, index, inner))
         .collect();
     let answer = question_input(&question.answer, inner);
-    let context_input = choice.then(|| question_input(&question.context, inner));
+    let takes_context = choice && !question.look.only_choices;
+    let context_input = takes_context.then(|| question_input(&question.context, inner));
+    let warned = usize::from(question.look.warning.is_some());
     let mut cursor_col = answer.cursor_col;
     let placeholder = (!choice && answer.empty).then_some(match question.blank {
         true => ("Type a non-blank answer.", Role::Alert),
@@ -4071,7 +4168,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let context_focus = choice && question.context_focused;
 
     let rows = rows.max(1);
-    let context_gap = usize::from(choice);
+    let context_gap = usize::from(takes_context);
     let context_total = context_input
         .as_ref()
         .map_or(0, |input| input.lines.len().max(1));
@@ -4155,7 +4252,11 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         if y < q_rows {
             let line = question_drawn_line(&q_lines, y, q_rows, inner);
             text_width = cells(&line);
-            spans.push(Span::styled(line, palette.style(Role::Prose)));
+            let role = match y + warned >= q_lines.len() {
+                true => Role::Warn,
+                false => Role::Prose,
+            };
+            spans.push(Span::styled(line, palette.style(role)));
         } else if y >= body_start && y < body_start + body_rows {
             let at = y - body_start;
             if choice {

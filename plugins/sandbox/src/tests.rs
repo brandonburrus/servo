@@ -3161,6 +3161,15 @@ fn layout_separates_user_home_from_servo_home() {
         );
     }
     assert!(!layout.protected.contains(&home.join(".servo/config.json")));
+    // It is readable, and need not be there yet.
+    let agents = canonical(&home).join("Library/LaunchAgents");
+    assert!(
+        layout.write_denied.contains(&agents),
+        "{:?}",
+        layout.write_denied
+    );
+    assert!(layout.write_denied_entries.contains(&agents));
+    assert!(!layout.protected.contains(&agents));
     for path in [&workspace, &temp, &session.join("tmp")] {
         assert!(layout.writable.contains(&canonical(path)));
     }

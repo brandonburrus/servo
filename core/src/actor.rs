@@ -56,15 +56,17 @@ use crate::permissions::{Permissions, check_glob, check_permissions};
 use crate::queue::{Board, Described};
 use crate::session::Approvals;
 use crate::session::{
-    BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, Session,
+    BlobStore, Ids, LastReply, OffersAsked, Providers, RefreshedPermissions, RunTime, Session,
     SessionRefresher, SessionSettings, blocking, check_attachments, keep_attachments,
     stored_attachment,
 };
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
+mod own_work;
 
 pub use held::Held;
+pub(crate) use own_work::OwnWork;
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -114,6 +116,12 @@ enum Call {
     },
     /// A turn the session woke itself for after a background job settled.
     Wake { input: String, trigger: WakeTrigger },
+    /// A turn that a plugin has the session take, named already.
+    OwnTurn {
+        turn: TurnId,
+        input: String,
+        trigger: WakeTrigger,
+    },
     /// Agents this session started ended, and what they answered is in its mail.
     Mail,
     /// A command for the person, run outside any turn and named once it started.
@@ -573,7 +581,16 @@ pub(crate) fn launch(
         idle: Arc::clone(&idle),
     })));
     let queue = Queue::of(&mut session, &hosted);
+    session.begin_plugins_log();
+    let own = session.place().own.clone();
+    own.wire(
+        calls.downgrade(),
+        Arc::clone(&idle),
+        ids.clone(),
+        Arc::downgrade(&approvals),
+    );
     let watch = Watch {
+        own,
         attention: reach_owner(&session, &approvals),
         background: session.background(),
         agents: session.agents().clone(),
@@ -971,6 +988,10 @@ impl SessionOps for Driven {
         payload: servo_agent_sdk::HookPayload,
     ) -> servo_agent_sdk::HookOutcome {
         self.hosted.fire_hook(payload).await
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.hosted.plugin_ctx(plugin)
     }
 
     async fn elicit(
@@ -1958,9 +1979,9 @@ fn queued(
 }
 
 /// Queue a turn the harness has the session run, which is listed for nobody.
-fn enqueue_harness(input: String, source: TurnSource, ids: &Ids, queue: &Queue) {
+fn enqueue_harness(input: String, source: TurnSource, turn: TurnId, queue: &Queue) {
     let pending = Pending {
-        turn: TurnId::from(ids.next("turn")),
+        turn,
         message: Accepted::plain(Input::new(input)),
         source,
         answer: None,
@@ -1973,14 +1994,22 @@ fn enqueue_harness(input: String, source: TurnSource, ids: &Ids, queue: &Queue) 
 /// the call was sent, so it is not taken again here.
 fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &Queue) {
     let trigger = Some(trigger);
-    enqueue_harness(input, TurnSource::Developer { trigger }, ids, queue);
+    let turn = TurnId::from(ids.next("turn"));
+    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
+}
+
+/// Queue a turn that a plugin asked for, counted and named already.
+fn enqueue_own(turn: TurnId, input: String, trigger: WakeTrigger, queue: &Queue) {
+    let trigger = Some(trigger);
+    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
 }
 
 /// Queue a turn that reads the session's mail. Its idle count was taken when the
 /// mail arrived. By the time it is its turn the mail may have been read by the turn
 /// before it, and then it is not run.
 fn enqueue_mail(ids: &Ids, queue: &Queue) {
-    enqueue_harness(String::new(), TurnSource::Mail, ids, queue);
+    let turn = TurnId::from(ids.next("turn"));
+    enqueue_harness(String::new(), TurnSource::Mail, turn, queue);
 }
 
 /// Queue a turn that goes on with the newest one, if that failed. One that is refused is no
@@ -2449,7 +2478,7 @@ async fn turns(
             }
             let look_again =
                 still_at_work(watch, idle) || watch.run.get() || session.run_limits_stay();
-            let deadline = session.run_deadline();
+            let time = session.run_time();
             let interrupted = async {
                 match interrupt {
                     Some(token) => token.cancelled().await,
@@ -2467,7 +2496,7 @@ async fn turns(
                     };
                 }
                 call = mailbox.recv(queue) => call,
-                () = until(deadline) => {
+                () = until(time.as_ref()) => {
                     let at_work = watch.run.get();
                     session.run_out_of_time();
                     if at_work {
@@ -2562,10 +2591,10 @@ async fn turns(
     }
 }
 
-/// Wait until `deadline`, for good when there is none.
-async fn until(deadline: Option<tokio::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
+/// Wait until `time` is up, for good when there is none.
+async fn until(time: Option<&RunTime>) {
+    match time {
+        Some(time) => time.up().await,
         None => std::future::pending().await,
     }
 }
@@ -2639,7 +2668,7 @@ async fn run(
         &turn,
         matches!(source, TurnSource::User | TurnSource::Retry),
     );
-    let deadline = session.run_deadline();
+    let time = session.run_time();
 
     let mut left = false;
     let mut abandoned = false;
@@ -2700,7 +2729,7 @@ async fn run(
                     interrupted = true;
                     cancel.cancel();
                 }
-                () = until(deadline), if !out_of_time => {
+                () = until(time.as_ref()), if !out_of_time => {
                     out_of_time = true;
                     cancel.cancel();
                 }
@@ -2987,6 +3016,14 @@ fn serve_while_running(
         // idle count was taken when the wake arrived.
         Call::Wake { input, trigger } => {
             enqueue_wake(input, trigger, ids, queue);
+            None
+        }
+        Call::OwnTurn {
+            turn,
+            input,
+            trigger,
+        } => {
+            enqueue_own(turn, input, trigger, queue);
             None
         }
         Call::Mail => {
@@ -3387,6 +3424,14 @@ async fn serve(
         }
         Call::Wake { input, trigger } => {
             enqueue_wake(input, trigger, ids, queue);
+            Served::Continue
+        }
+        Call::OwnTurn {
+            turn,
+            input,
+            trigger,
+        } => {
+            enqueue_own(turn, input, trigger, queue);
             Served::Continue
         }
         Call::Mail => {

@@ -125,3 +125,16 @@ fn a_cell_keeps_its_role_when_it_is_cut() {
         "\x1b[37mTITLE\x1b[0m\n\x1b[36ma title tha\u{2026}\x1b[0m\n"
     );
 }
+
+#[test]
+fn below_a_heading_there_are_headers_only_in_blocks() {
+    let shown = |width| {
+        let (columns, rows) = sessions();
+        laid_out(columns, rows, width, false, &Ink::plain_text())
+    };
+    let whole = at(None);
+    let (headers, below) = whole.split_once('\n').expect("a line of headers");
+    assert_eq!(shown(None), below);
+    let first = headers.split("  ").next().expect("a header");
+    assert!(shown(Some(20)).starts_with(first));
+}

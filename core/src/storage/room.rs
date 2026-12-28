@@ -60,6 +60,16 @@ impl std::fmt::Debug for Room {
     }
 }
 
+/// Why nothing new is begun by itself on the disk that holds `path`, if that is so.
+#[must_use]
+pub fn full(path: &std::path::Path) -> Option<String> {
+    too_little(free_space(path).ok()?)
+}
+
+fn too_little(free: u64) -> Option<String> {
+    (free < KEEP_FREE).then(|| format!("the disk has less than {} free", readable_size(KEEP_FREE)))
+}
+
 impl Room {
     /// The room of the stored session `top`, which the caller has open.
     #[must_use]
@@ -96,9 +106,7 @@ impl Room {
 
     /// Why nothing that a session can do without is written now, if that is so.
     pub(crate) fn full(&self) -> Option<String> {
-        let free = (self.free)()?;
-        (free < KEEP_FREE)
-            .then(|| format!("the disk has less than {} free", readable_size(KEEP_FREE)))
+        too_little((self.free)()?)
     }
 
     /// What `plugin` may do about its own files. It looks at the disk, so it is not for

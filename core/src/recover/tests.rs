@@ -126,6 +126,7 @@ fn created() -> CommittedPayload {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 
@@ -139,6 +140,8 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         multiple: false,
         allow_blank: false,
         own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     }
 }
 
