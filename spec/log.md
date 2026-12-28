@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- Servo [refuses a few commands by itself](tech/permissions.md#commands-servo-always-refuses) in every mode, such as `sudo` and `rm -rf /`
+  (`F208`, [ADR-0140](adr/0140-servo-refuses-a-few-commands-by-itself.md)), by owner decision. An entry of the owner's that spells one out takes it back.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

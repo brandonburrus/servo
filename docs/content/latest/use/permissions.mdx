@@ -74,6 +74,43 @@ The strictest match wins: `deny`, then `ask`, then `allow`. The order in the fil
 does not matter, so `"git": "allow"` never cancels `"git push": "ask"`. To make an
 exception to a `deny`, narrow it: deny `npm publish` instead of `npm`.
 
+## What Servo always refuses
+
+Servo refuses a short list of commands in every mode, before your rules or a
+[reviewer](/docs/use/auto-review/) come into it. They are mistakes that you cannot
+take back, or that need a password nobody can type there:
+
+| Refused | Examples |
+|---|---|
+| Asking for administrator rights | `sudo`, `doas`, `su`, `pkexec` |
+| Deleting, moving, or changing the rights of `/`, your home folder, or a system folder | `rm -rf /`, `rm -rf ~/*`, `chmod -R 777 /etc` |
+| Erasing a disk | `mkfs.ext4 /dev/sda1`, `dd if=x.iso of=/dev/disk4` |
+| Turning off or restarting the computer | `shutdown -h now`, `reboot` |
+| Ending every program at once, or copying itself without end | `kill -9 -1`, `:(){ :\|:& };:` |
+
+What the command is aimed at decides, so `rm -rf build` and
+`rm -rf ~/code/app/node_modules` run as before. The model is told why and can give
+you the command to run in your own terminal.
+
+To allow one, or to be asked about it, spell it out in a rule of your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "sudo": "ask",
+      "rm -rf /usr/local": "allow"
+    }
+  }
+}
+```
+
+A wider rule does not count: `"rm": "allow"` says nothing about `rm -rf /`. A project
+cannot allow any of these.
+
+The list catches known mistakes in the line the model wrote. It does not see what a
+script does, so it is no replacement for the [sandbox](/docs/use/sandbox/).
+
 ## Choose what happens to everything else
 
 The permission mode decides a command that no rule names:
@@ -336,6 +373,8 @@ sandbox. It does not cover:
 
 ## Recap
 
+- Servo refuses `sudo`, `rm -rf /`, and a few others by itself, until a rule of yours
+  spells one out.
 - `permissions.commands` and `permissions.files` take `allow`, `ask`, or `deny`,
   and the strictest match wins.
 - `manual` asks about every command no rule names, and `auto` has a model review

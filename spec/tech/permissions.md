@@ -58,8 +58,8 @@ The owner approved the config keys, flags, commands, events, and SDK names below
 
 ## How a command is decided
 
-With the mode `all` and no `ask`, `deny`, or file entry, nothing can be refused or asked about, so
-the line is not read at all and a session that sets no permissions runs as it would without this.
+Every line is read, in the mode `all` without entries too, because of the [commands Servo always refuses](#commands-servo-always-refuses).
+There, a line that cannot be read, or whose reading breaks down, runs.
 
 The check runs on every `bash` call, after `tool_before` hooks, which may rewrite the
 command, and before anything starts. The line is parsed into a syntax tree and each simple
@@ -71,7 +71,7 @@ nothing about the file being removed. For a command, the first row that applies 
 
 | # | Condition | Result |
 |---|---|---|
-| 1 | A `deny` matches it | Refuse |
+| 1 | A `deny` matches it, or it is one that [Servo always refuses](#commands-servo-always-refuses) | Refuse |
 | 2 | An answer for this session covers it | Run |
 | 3 | An `ask` matches it | Ask |
 | 4 | An `allow` matches it | Run |
@@ -208,6 +208,31 @@ does not lead to the call's own shell is treated as a call that has ended.
 
 **`servo` with its `SERVO_` variables changed** is refused while permissions are in use: a line
 that sets, exports, or removes one before running `servo` would hide the session from it.
+
+## Commands Servo always refuses
+
+A short built-in list is refused in every mode, before an answer, an entry, or a review
+([ADR-0140](../adr/0140-servo-refuses-a-few-commands-by-itself.md)). It holds what nobody recovers from:
+
+- **Administrator rights**: `sudo`, `doas`, `su`, `pkexec`, and `run0`, whatever they start.
+- **A guarded folder, or everything in one**, deleted, moved, or given other rights with all it holds: the root, the owner's home, every folder that it is in,
+  and a fixed list of system folders. `rm -r`, `mv`, `chmod -R`, `chown -R`, `chgrp -R`, and `find` that deletes without a test that picks files.
+- **A disk** in `/dev` as what is written: `mkfs`, `dd of=`, `tee`, `cp`, a redirection, and similar, and the verbs of `diskutil` that erase.
+- **The computer turned off**, every process signalled with `kill -9 -1`, and a function that pipes itself into itself.
+
+The rules it follows:
+
+- **What a command is aimed at decides, never its name alone**, apart from the first and the last group. A false refusal of everyday work is a bug.
+  A path known only when the line runs is not refused, since `rm -rf "$DIR"` is everyday.
+- **It never makes a line unreadable.** Other parts of such a line are still held against it.
+- **The owner takes one back by naming it.** An `allow` or `ask` entry of theirs, or an answer, counts when it matches the command and its own words,
+  read as a command, have the same harm: `"sudo"`, or `"rm -rf /usr/local"`. `"rm"` and `"*"` do not. After that the table goes on as for any command.
+  `~` in an entry is not read as the home folder, as in every command entry. A pattern such as `/*` matches no entry, and so cannot be taken back.
+  For a redirection it takes a file entry that starts with `/dev/`. A function that copies itself cannot be taken back.
+- **A project cannot take one back**, and its `ask` does not count as the owner's (`CommandRule::from_project`).
+- `PermissionReport::always_refused` lists it for `/permissions`.
+
+It is a guardrail as [every rule here](#security) is. A script does all of this unseen.
 
 ## The read-only list
 
@@ -594,6 +619,7 @@ for `F38`.
 
 | Area | Cases |
 |---|---|
+| Always refused | Each kind in every mode; everyday lines that look alike; an entry that names the harm and one that does not; a project's entry; an answer; a redirection |
 | Deciding | Each row of the decision table; the strictest part of a line; nested, quoted, and substituted commands; wrappers; unreadable lines with and without rules |
 | Read-only list | Every entry with an accepted option and with a refused one; a redirection; an unknown word; an assignment; a program of the same name in the project; `git` with and without a sandbox, with each kind of helper as a script in the project, with an included configuration file there, and with Git LFS; a rule that overrides it; turned off |
 | Files | Reading and writing, before the run and from a script; rename, hard link, symbolic link, and a folder moved out; `dir` and `cd`; `rm x \|\| true`; a file made later; an answer about a command does not settle a file; an approved path is not asked about twice; a `deny` path is never offered; no sandbox |

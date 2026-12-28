@@ -38,7 +38,7 @@ the list alone, and `Enter` opens the details first.
 | Part | Shows |
 |---|---|
 | Mode | `All`, `Auto`, and `Manual`, with a dot at the one in use, and who set it. |
-| Rules | What is refused, what asks you first, what runs, and what you allowed for this session. |
+| Rules | What is refused, what asks you first, what runs, what you allowed for this session, and what Servo decides by itself. |
 | Reviews | The last 20 commands a model reviewed in `auto` mode, newest first. |
 | Sandbox | What commands can change, read, and reach once they run. |
 
@@ -145,6 +145,36 @@ name is a variable, or `curl ... | bash`. Servo asks about those once any `ask` 
 `deny` rule exists, and always in `manual` mode. The answers are to refuse the line
 or to run it once. In `auto` mode the model is first told to write the line more
 plainly.
+
+## Commands that are always refused
+
+These are refused in every mode, also in `servo run` and in agents. The Rules part of
+the page lists them under Built in.
+
+| Command | Refused when |
+|---|---|
+| `sudo`, `doas`, `su`, `pkexec`, `run0` | Always. |
+| `rm -r`; `chmod`, `chown`, and `chgrp` with `-R`; `mv` | It names a guarded folder, or everything in one, such as `~/*`. |
+| `find` with `-delete` or `-exec rm` | It starts at a guarded folder and has no test that picks files, such as `-name`. |
+| `mkfs`, `newfs`, `mke2fs`, `mkswap`, `shred`, `blkdiscard`, `wipefs -a`, `dd of=`, `tee`, `cp`, `>` | It writes to a disk in `/dev`. |
+| `diskutil` | It erases, partitions, or reformats, or deletes an APFS container or volume. |
+| `shutdown`, `reboot`, `halt`, `poweroff`, `systemctl reboot`, `init 0` | Always, except `shutdown -c` and `--help`. |
+| `kill -9 -1` | It signals every process. |
+| A function that pipes itself into itself | Always. |
+
+The guarded folders are `/`, your home folder, every folder that it is in, and system
+folders such as `/etc`, `/usr`, `/usr/local`, `/var`, `/Applications`, and `/System`.
+A folder inside one, such as `/usr/local/go`, is not guarded by itself.
+
+- An `allow` or `ask` rule in your own config takes over when its words name the harm:
+  `"sudo"`, `"sudo apt-get"`, `"rm -rf /usr/local"`, or `"dd * of=/dev/disk4"`. Write
+  the home folder as its full path.
+- `"rm"` or `"*"` allows none of them, and neither does a rule in a project's file.
+- `"sudo": "allow"` covers `sudo` alone. `sudo rm -rf /` is still refused.
+- For `>`, use a file rule that starts with `/dev/`, such as `"/dev/disk4": "allow"`.
+- A function that copies itself cannot be allowed.
+- A path known only when the line runs, as in `rm -rf "$DIR"`, is not refused.
+- Lines you type with `!` are not checked.
 
 ## Commands that only read
 

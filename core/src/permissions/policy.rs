@@ -101,6 +101,7 @@ impl Policy {
                     glob,
                     verdict: entry.verdict,
                     source: entry.source.clone(),
+                    from_project: entry.from_project,
                 }),
                 Allowed::File(pattern, access) => policy.files.push(GuardedFile {
                     rule: FileRule::new(pattern, access, entry.verdict),

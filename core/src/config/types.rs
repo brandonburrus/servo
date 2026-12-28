@@ -1361,6 +1361,8 @@ pub struct CommandRule {
     pub verdict: PermissionVerdict,
     /// The file that holds it, or `-c`. Absent for one the owner just added.
     pub source: Option<String>,
+    /// A project's file holds it, so it can only tighten.
+    pub from_project: bool,
 }
 
 /// One kind of access in a `permissions.files` entry.

@@ -357,6 +357,7 @@ fn a_state_says_what_decides_the_commands() {
         )],
         answers: vec![PermissionPattern::file("a.txt", PermissionAccess::Read)],
         read_only_commands: vec!["ls".to_owned()],
+        always_refused: vec!["sudo".to_owned()],
         files_enforced: true,
         local_ports: Default::default(),
         reviewer: None,
@@ -373,6 +374,7 @@ fn a_state_says_what_decides_the_commands() {
             }],
             "answers": [{"kind": "file", "pattern": "a.txt", "access": "read"}],
             "read_only_commands": ["ls"],
+            "always_refused": ["sudo"],
             "files_enforced": true,
         }}),
     );

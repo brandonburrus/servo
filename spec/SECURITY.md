@@ -72,6 +72,7 @@ Each of these is worth having, and none is a boundary. Never justify removing a 
 | Guardrail | What gets past it |
 |---|---|
 | Permission rules on commands | A script or a program that starts another. The rule reads the line, not what runs |
+| The commands that [Servo always refuses](tech/permissions.md#commands-servo-always-refuses), such as `sudo` and `rm -rf /` | The same. It catches known mistakes in the line as written |
 | The reviewing model in `auto` | It can be wrong, or be misled by text in the command |
 | Redaction of secrets | A secret that is encoded, split up, or not known to Servo yet |
 | Refusing the model some `servo` commands (`SERVO_BASH`) | A command that removes the variable |

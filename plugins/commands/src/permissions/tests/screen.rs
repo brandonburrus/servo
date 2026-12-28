@@ -117,6 +117,7 @@ pub(super) fn report() -> PermissionReport {
     ];
     report.answers = vec![PermissionPattern::command("npm ci")];
     report.read_only_commands = vec!["ls".to_owned(), "git status".to_owned()];
+    report.always_refused = vec!["Asking for administrator rights: sudo".to_owned()];
     report.files_enforced = true;
     let mut reviewer: ReviewerReport = serde_json::from_value(json!({
         "model": "anthropic/small",
@@ -385,6 +386,7 @@ async fn the_rules_are_listed_by_what_becomes_of_what_they_name() {
         "Allowed for this session",
         "✓ npm ci",
         "Built in",
+        "✗ Commands that are always refused",
         "✓ Commands that only read  2 commands",
     ]
     .map(at);

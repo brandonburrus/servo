@@ -184,6 +184,7 @@ pub(in crate::session) fn config(
                 glob: CommandGlob::parse(glob).expect("a glob"),
                 verdict: *verdict,
                 source: Some("config.json".to_owned()),
+                from_project: false,
             })
             .collect(),
         ..PermissionsConfig::default()

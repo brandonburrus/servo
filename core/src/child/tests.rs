@@ -2125,6 +2125,7 @@ async fn a_command_can_ask_whether_the_owner_allowed_a_call_by_name() {
             glob: servo_agent_sdk::CommandGlob::parse(glob).expect("a glob"),
             verdict: servo_agent_sdk::PermissionVerdict::Allow,
             source: None,
+            from_project: false,
         }],
         ..PermissionsConfig::default()
     };
