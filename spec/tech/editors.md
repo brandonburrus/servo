@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 # Editors
 
 **Status**: Approved by the owner on 2026-12-28, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F73`) · **Decisions**: [ADR-0130](../adr/0130-editors-reach-servo-through-a-translator.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F73`) · **Decisions**: [ADR-0132](../adr/0132-editors-reach-servo-through-a-translator.md)
 
 `servo acp` makes Servo an agent in every editor that speaks the [Agent Client
 Protocol](https://agentclientprotocol.com) (ACP), such as Zed and the JetBrains IDEs. The owner writes to Servo in the

@@ -137,4 +137,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0127 | [Read a project root .mcp.json for MCP interoperability](0127-project-mcp-json-interoperability.md) | Accepted, amends 0025 | 2026-12-28 |
 | 0128 | [Subagent answers arrive by message; agent run is removed](0128-no-agent-run.md) | Accepted | 2026-12-28 |
 | 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
-| 0130 | [Editors reach Servo through a translator that holds no session](0130-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
+| 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |

@@ -2,7 +2,7 @@
 
 ## 2026-12-28
 
-- [Editor support](tech/editors.md) (`F73`, [ADR-0130](adr/0130-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
+- [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
   Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
   quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that

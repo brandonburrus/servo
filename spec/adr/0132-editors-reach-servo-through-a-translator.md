@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0130: Editors reach Servo through a translator that holds no session"
+title: "ADR-0132: Editors reach Servo through a translator that holds no session"
 description: servo acp turns the Agent Client Protocol into the messages of servo rpc, so an editor's session is an ordinary one, only the owner trusts a project, and the MCP servers that an editor sends become commands for that session.
 tags: [spec, adr, surfaces, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0130: Editors reach Servo through a translator that holds no session
+# ADR-0132: Editors reach Servo through a translator that holds no session
 
 **Status**: Proposed
 **Date**: 2026-12-28
