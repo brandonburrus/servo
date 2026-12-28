@@ -305,11 +305,12 @@ impl<'a> Deleting<'a> {
     /// # Errors
     ///
     /// Another process has it open, or something of it cannot be removed. What was taken
-    /// out is removed by [`SessionStore::empty_deleted`] then.
-    pub fn take_out(&self, id: &SessionId) -> Result<(), StoreError> {
+    /// out is removed by [`SessionStore::empty_deleted`] then. The answer is what
+    /// [`SessionStore::remove`] says.
+    pub fn take_out(&self, id: &SessionId) -> Result<Option<StoreError>, StoreError> {
         match self.store.lock_now(id) {
             Ok(locked) => self.store.remove(locked),
-            Err(StoreError::NotFound(_)) => Ok(()),
+            Err(StoreError::NotFound(_)) => Ok(None),
             Err(error) => Err(error),
         }
     }

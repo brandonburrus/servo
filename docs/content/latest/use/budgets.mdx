@@ -210,6 +210,8 @@ A budget stops a model doing its job. It cannot stop one working around it.
   doesn't say what it used. What the provider bills can be more or less.
 - Session titles and [`/btw`](/reference/slash-commands/btw/) questions count toward tokens and
   cost, and not toward requests. A limit does not stop them.
+- Deleting a session doesn't take its cost out of
+  [`servo usage`](/reference/commands/usage/#deleted-sessions).
 - `cost` and `servo usage` price past use at current prices, so a catalog
   refresh can change what an old session reports.
 - A provider named like one in the catalog, such as `openai`, but pointed at

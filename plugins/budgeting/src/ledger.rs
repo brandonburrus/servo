@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use servo_agent_sdk::counts_as_request;
+use servo_agent_sdk::kept::KeptUsage;
 use servo_agent_sdk::protocol::{
     CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage,
 };
@@ -436,7 +437,7 @@ impl Parser {
                 let round = self.rounds.get(&req_id).copied();
                 let round = round.map(|round| &mut self.ledger.requests[round]);
                 let turn_id = round.and_then(|round| {
-                    round.usage = round.usage.filter(|usage| !says_nothing(usage));
+                    round.usage = round.usage.filter(|usage| !usage.says_nothing());
                     round.turn_id.clone()
                 });
                 self.cut.insert(req_id.clone());
@@ -459,7 +460,7 @@ impl Parser {
             }
             EventPayload::ModelResponse { req_id, usage, .. } => {
                 if let Some(round) = self.rounds.get(&req_id).copied() {
-                    let uncounted = self.cut.contains(&req_id) && says_nothing(&usage);
+                    let uncounted = self.cut.contains(&req_id) && usage.says_nothing();
                     self.ledger.requests[round].usage = (!uncounted).then_some(usage);
                     if self.missing_ts.get(round).copied().unwrap_or(false)
                         && let Some(day) = header_day.clone()
@@ -517,9 +518,20 @@ impl Parser {
     }
 }
 
-/// Whether a provider that ends with `usage` reported no tokens.
-pub(crate) fn says_nothing(usage: &Usage) -> bool {
-    usage.input_tokens == 0 && usage.output_tokens == 0
+/// The requests that are kept of a session that was deleted, as its log had them.
+pub(crate) fn kept(usage: &KeptUsage) -> impl Iterator<Item = RequestRecord> {
+    usage.requests.iter().map(|request| RequestRecord {
+        turn_id: request.turn.map(|turn| TurnId::from(turn.to_string())),
+        req_id: ReqId::from(request.round.unwrap_or_default().to_string()),
+        purpose: request.purpose.clone(),
+        provider: request.provider.clone(),
+        model: request.model.clone(),
+        at: None,
+        day: request.day.clone(),
+        usage: request.usage,
+        cache_ttl: request.cache_ttl,
+        estimated: request.estimated,
+    })
 }
 
 /// The top-level `"type"` string of a JSON object line, when it is one the reader

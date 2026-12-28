@@ -524,6 +524,8 @@ impl UsageRow {
 pub struct UsageReport {
     /// How many sessions were read.
     pub sessions: usize,
+    /// How many deleted sessions are counted beside them, from what was kept of each.
+    pub deleted: usize,
     /// By day, the earliest first, and then by model.
     pub rows: Vec<UsageRow>,
     /// The sessions whose log could not be read, which count for nothing.
@@ -544,6 +546,7 @@ impl UsageReport {
     }
 
     with_fields!(
+        with_deleted => deleted: usize,
         with_unread => unread: Vec<Skipped>,
         with_unplaced => unplaced: usize,
     );

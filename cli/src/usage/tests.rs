@@ -739,7 +739,7 @@ fn json_for_one_session_names_it_and_is_null_for_an_unpriced_model() {
         json["scope"],
         serde_json::json!({"kind": "session",
                 "session": {"id": "01AAA", "title": "task for 01AAA"},
-                "since": "2026-12-01", "sessions": 1})
+                "since": "2026-12-01", "sessions": 1, "deleted_sessions": 0})
     );
     assert_eq!(json["rows"][0]["cost_usd"], serde_json::Value::Null);
     assert_eq!(json["unpriced_requests"], 1);
@@ -1096,3 +1096,5 @@ fn a_surface_can_have_the_project_alone_and_how_many_have_none() {
     let report = last(streamed(&store, &priced(), None, false));
     assert_eq!((report.sessions, report.unplaced), (2, 0));
 }
+
+mod deleted;
