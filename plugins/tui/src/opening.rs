@@ -18,9 +18,9 @@ use futures::future::OptionFuture;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
-    PromptAdornment, ProviderAdmin, Result, ResumeTarget, SessionControl, SessionHandle, SessionId,
-    SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep, StatusContribution, TurnReason,
-    Warning,
+    PromptAdornment, ProviderAdmin, ProviderSetUp, Result, ResumeTarget, SessionControl,
+    SessionHandle, SessionId, SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep,
+    StatusContribution, TurnReason, Warning,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -471,7 +471,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         shared.app().activity = None;
                         setup = Some(Box::pin(async move {
                             let set_up = shared.set_up(&*admin, Purpose::First).await;
-                            let _ = done.send(set_up.map(|set_up| set_up.is_some()));
+                            let _ = done.send(set_up);
                         }))
                         .into();
                     }
@@ -658,7 +658,10 @@ enum News {
     /// The person has to be asked this first. It waits for the answer.
     Asked(StartupQuestion, oneshot::Sender<bool>),
     /// There is no model for a session to ask. It waits for whether there is one now.
-    Setup(Arc<dyn ProviderAdmin>, oneshot::Sender<Result<bool>>),
+    Setup(
+        Arc<dyn ProviderAdmin>,
+        oneshot::Sender<Result<Option<ProviderSetUp>>>,
+    ),
     /// What the project may bring is decided and loaded.
     Settled,
 }
@@ -823,6 +826,7 @@ async fn prepare(
     else {
         return Ok(None);
     };
+    let mut said = None;
     if let Some(providers) = &caps.providers
         && start.model.is_none()
         && start.resume.is_none()
@@ -833,11 +837,12 @@ async fn prepare(
         let _ = news.send(News::Setup(Arc::clone(providers), done));
         let there = match set_up.await {
             Ok(set_up) => set_up?,
-            Err(_) => false,
+            Err(_) => None,
         };
-        if !there || !still_awaited(&mut left) {
+        let Some(there) = there.filter(|_| still_awaited(&mut left)) else {
             return Ok(None);
-        }
+        };
+        said = there.said;
     }
     if start.setup {
         return Ok(None);
@@ -875,6 +880,9 @@ async fn prepare(
     // What the start asked for and did, such as the worktree it made.
     if !notes.is_empty() {
         ready.app.feedback(notes.join("\n"));
+    }
+    if let Some(said) = said {
+        ready.app.feedback(said);
     }
     let session = &ready.session;
     ready.commands = surfaces

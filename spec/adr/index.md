@@ -65,7 +65,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0051 | [Plugins tag a stop with a kind; CLI verbs stay built in](0051-stop-kind-and-plugin-cli-verbs.md) | Accepted, amends 0029, 0046 | 2026-12-22 |
 | 0052 | [The SDK contract is extensible, owned, serializable, and narrowed](0052-sdk-contract-shape.md) | Accepted, amends 0046, 0048 | 2026-12-22 |
 | 0053 | [Models, capabilities, and effort levels are discovered from the endpoint and the catalog](0053-discover-models-and-capabilities.md) | Accepted, amends 0041 | 2026-12-22 |
-| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064, 0098, 0140 | 2026-12-22 |
+| 0054 | [Commands are checked before they run, by rules over a parsed shell tree and one of three modes](0054-command-permissions.md) | Accepted, amends 0011, 0018, 0074, amended by 0062, 0064, 0098, 0140, 0143 | 2026-12-22 |
 | 0055 | [Voice input is a plugin that transcribes locally with Nemotron and never sends](0055-local-voice-input.md) | Accepted | 2026-12-22 |
 | 0056 | [A subagent is a background job backed by a child session, and budgets cover the whole tree](0056-subagents-are-background-jobs.md) | Accepted, amends 0015, 0029, 0036, 0043, amended by 0111 | 2026-12-22 |
 | 0057 | [Background job logs are redacted as they are written](0057-redact-job-logs-as-written.md) | Accepted, amends 0036 | 2026-12-22 |
@@ -75,7 +75,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0061 | [Old extras are trimmed to stay under a storage limit, and conversations are kept](0061-storage-is-trimmed-before-sessions.md) | Accepted, amends 0011, 0034 | 2026-12-22 |
 | 0062 | [An interactive session runs in a host of its own, and no service ever owns sessions](0062-a-session-has-its-own-host.md) | Accepted, amends 0005, 0036, 0050, 0054, 0092 | 2026-12-22 |
 | 0063 | [Four more provider APIs, with thinking sent back only while it is valid](0063-provider-apis-and-thinking.md) | Accepted, amends 0004, 0011, 0048, amended by 0064, 0089 | 2026-12-22 |
-| 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Accepted, amends 0034, 0054, 0063, amended by 0089 | 2026-12-22 |
+| 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Accepted, amends 0034, 0054, 0063, amended by 0089, 0143 | 2026-12-22 |
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
 | 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted, amended by 0137 | 2026-12-23 |
@@ -147,3 +147,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0137 | [Servo draws the mermaid kinds that the renderer does not](0137-servo-draws-the-kinds-the-renderer-does-not.md) | Accepted, amends 0070 | 2026-12-28 |
 | 0139 | [Menus look for a project's trust files where the last search found them](0139-menus-look-where-the-last-search-found-the-files.md) | Accepted, amends 0097 | 2026-12-28 |
 | 0140 | [Servo refuses a few commands by itself, in every mode](0140-servo-refuses-a-few-commands-by-itself.md) | Accepted, amends 0054 | 2026-12-28 |
+| 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |

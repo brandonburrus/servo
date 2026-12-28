@@ -60,6 +60,7 @@ The owner approved the config keys, flags, commands, events, and SDK names below
 
 Every line is read, in the mode `all` without entries too, because of the [commands Servo always refuses](#commands-servo-always-refuses).
 There, a line that cannot be read, or whose reading breaks down, runs.
+The default is [`auto`](auto-permissions.md).
 
 The check runs on every `bash` call, after `tool_before` hooks, which may rewrite the
 command, and before anything starts. The line is parsed into a syntax tree and each simple

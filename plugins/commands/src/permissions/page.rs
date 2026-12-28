@@ -824,10 +824,13 @@ pub(super) fn sees(context: ReviewContext) -> &'static str {
 
 /// Who reviews commands, and by what.
 fn goes_by(reviewer: &ReviewerReport) -> Vec<PagePart> {
-    let chosen = plain(&reviewer.chosen_by);
+    let from = match reviewer.chosen_by.as_str() {
+        "Servo" => "chosen by Servo".to_owned(),
+        set => format!("from {}", plain(set)),
+    };
     let mut parts = vec![PagePart::field(
         "Reviewer",
-        format!("{}, from {chosen}", plain(&reviewer.model)),
+        format!("{}, {from}", plain(&reviewer.model)),
     )];
     if let Some(problem) = &reviewer.problem {
         parts.push(PagePart::Field {

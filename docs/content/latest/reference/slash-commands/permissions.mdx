@@ -18,7 +18,7 @@ would happen to a command without running it.
 |---|---|
 | `/permissions`, `ls`, `list` | Open the page. |
 | `all` | Run every command no rule stops. |
-| `auto` | Have a [model review](/docs/use/auto-review/) a command no rule decides. |
+| `auto` | Have a [model review](/docs/use/auto-review/) a command no rule decides. The default. |
 | `manual` | Ask before a command no rule allows. |
 | `forget <glob>` | Take back one answer, spelled as the page shows it; a port takes back that local listen grant for the session and project. |
 | `forget --all` | Take back every session answer and session port grant; project grants stay. |
@@ -249,7 +249,8 @@ next mode.
 
 `auto` is refused, with the reason, when the reviewer could not work: no usable
 model or key, the `reviewer` plugin turned off, or a cost limit with no known price
-for the reviewer. `Ctrl+P` then goes on to `manual`.
+for the reviewer. `Ctrl+P` then goes on to `manual`. For the same reasons, a session of an
+owner who set no mode starts in `manual`.
 
 ## Forgetting an answer
 

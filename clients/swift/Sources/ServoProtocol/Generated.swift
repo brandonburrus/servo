@@ -106,6 +106,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -117,6 +119,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -126,6 +129,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -137,6 +141,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }
@@ -2682,6 +2687,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -2693,6 +2700,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -2702,6 +2710,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -2713,6 +2722,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }

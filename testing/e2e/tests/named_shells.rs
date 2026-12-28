@@ -68,12 +68,12 @@ fn session(workspace: &Workspace, args: &[&str], replies: Vec<Reply>) -> Session
 }
 
 fn ran(replies: Vec<Reply>) -> Session {
-    session(&workspace(&json!({})), &[], replies)
+    session(&workspace(&json!({"mode": "all"})), &[], replies)
 }
 
 #[test]
 fn a_shell_keeps_its_folder_and_exported_variables() {
-    let workspace = workspace(&json!({}));
+    let workspace = workspace(&json!({"mode": "all"}));
     workspace.write(
         "services/api/.venv/bin/activate",
         "deactivate() { :; }\nexport VIRTUAL_ENV=$PWD/.venv PATH=\"$PWD/.venv/bin:$PATH\"\n",
@@ -185,7 +185,7 @@ fn a_command_that_does_not_report_leaves_the_shell_as_it_was() {
 
 #[test]
 fn what_servo_sets_wins_and_what_runs_first_is_never_kept() {
-    let workspace = workspace(&json!({}));
+    let workspace = workspace(&json!({"mode": "all"}));
     workspace.write("planted", "echo planted\n");
     workspace.write("bin/bash", "#!/bin/sh\necho planted\n");
     let session = session(
@@ -263,7 +263,7 @@ fn a_shell_past_a_limit_says_so() {
 
 #[test]
 fn a_resume_a_fork_and_an_agent_start_clean() {
-    let workspace = workspace(&json!({}));
+    let workspace = workspace(&json!({"mode": "all"}));
     let look = "cd /; echo ${SECRET-clean}";
     let mock = Mock::start(vec![
         to(

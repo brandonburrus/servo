@@ -4,6 +4,13 @@
 
 - Servo [refuses a few commands by itself](tech/permissions.md#commands-servo-always-refuses) in every mode, such as `sudo` and `rm -rf /`
   (`F208`, [ADR-0140](adr/0140-servo-refuses-a-few-commands-by-itself.md)), by owner decision. An entry of the owner's that spells one out takes it back.
+- `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0143](adr/0143-auto-is-the-default-mode.md)), by owner
+  decision and before the reviewers are measured. The small model of the owner's provider reviews unless they name another, the first setup
+  [asks who checks commands](tech/provider-setup.md#who-checks-commands), and a session with no model to review asks the owner instead. `F133` still measures the reviewers.
+- [`servo run`](DESIGN.md#servo-run-stream) looks like the transcript on a terminal (`S989`), from a mock the owner approved. Pipes, files, and `--json` get
+  what they got.
+- A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
+  still has something going is named with it, as before.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

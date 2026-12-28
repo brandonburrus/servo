@@ -208,6 +208,7 @@ sent messages. It only gives ranges of the text as typed and never changes a cha
   `app/agent_steps.rs`: what an agent's events say of it, kept so a page can go in front.
   `app/modal.rs`: the list, question or page a command shows, and its keys.
   `view.rs`: draws a `View` of the app and decides nothing.
+  `view/run.rs`: draws `servo run` on a terminal, in rows that scroll away instead of a screen.
 - `commands.rs`: the slash commands that act on the terminal, and the order of every
   built-in one in completion (`LISTED`, `OFFERED`), the `commands`
   plugin's included. `commands/testing.rs`: stand-ins for those, since the crate

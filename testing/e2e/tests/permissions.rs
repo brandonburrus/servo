@@ -174,8 +174,11 @@ fn said(text: &str) -> Reply {
 }
 
 /// `permissions` in a config that runs commands with no sandbox, which is what
-/// every system can do.
-fn unconfined(permissions: Value) -> Value {
+/// every system can do. Only the entries decide where it names no mode.
+fn unconfined(mut permissions: Value) -> Value {
+    if permissions.get("mode").is_none() {
+        permissions["mode"] = json!("all");
+    }
     json!({"sandbox": {"mode": "none"}, "permissions": permissions})
 }
 
