@@ -172,6 +172,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         marks: Vec::new(),
         shell: false,
         notice: None,
+        news: &[],
         model: "claude-sonnet-5",
         on_backup: None,
         dictation: None,
@@ -3157,6 +3158,25 @@ fn the_attention_line_says_what_became_of_a_closed_side_question() {
     let frame = probe_at(&view, 80, 24);
     let x = column(frame.row(22), "/btw has your answer").expect("it is said");
     assert_eq!(frame.hue(x, 22), hue(Role::Steer));
+}
+
+/// What ran since the last start is dim, and only what went wrong is not.
+#[test]
+fn the_attention_line_says_what_happened_since_the_last_start() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let news = [
+        BrowserCell::new("4 automation runs, ", Role::Dim),
+        BrowserCell::new("1 did not finish", Role::Warn),
+    ];
+    let view = View {
+        news: &news,
+        ..queued_view(&blocks, &status, &[])
+    };
+    let frame = probe_at(&view, 80, 24);
+    let x = column(frame.row(22), "4 automation runs, 1 did not finish").expect("it is said");
+    assert_eq!(frame.hue(x, 22), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 20, 22), hue(Role::Warn));
 }
 
 /// The pending box has a spinner of its own that the tick turns, so the

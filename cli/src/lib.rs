@@ -777,6 +777,13 @@ fn surface(
     start.presentation = manager::presentation_of(&tui);
     style::adopt(&tui.theme);
     start.theme = tui.theme;
+    if chosen
+        .commands
+        .iter()
+        .any(|entry| entry.command().name() == "automation")
+    {
+        start.news = automation::news();
+    }
     // The commands go in before the surface can accept a typed line, so a
     // `/name` line always has somewhere to go.
     chosen.frontend.install(chosen.commands.clone());

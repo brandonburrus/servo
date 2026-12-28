@@ -15,7 +15,9 @@ use servo_agent_sdk::{
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
-use crate::state::{Approved, Entry, Full, LINE_MAX, Run, Spent, StateError, Store, Waiting};
+use crate::state::{
+    Approved, Entry, Full, LINE_MAX, Run, Spent, State, StateError, Store, Waiting,
+};
 
 /// How late a time may be looked at and still be on time.
 const LATE: SignedDuration = SignedDuration::from_secs(60);
@@ -235,7 +237,7 @@ impl Desk {
             return Ok(());
         };
         let due = first.due;
-        match self.start(automation, Some(due), now).await? {
+        match self.start(automation, Start::At(due), now).await? {
             Ok(_) => Ok(()),
             Err(kept) => {
                 let line = Line::skipped(due, By::Time, kept.outcome(), kept.to_string());
@@ -245,12 +247,11 @@ impl Desk {
         }
     }
 
-    /// Start a run of `automation`, for the time `due` or because the owner said so. The inner
-    /// error says why there is none.
+    /// Start a run of `automation`. The inner error says why there is none.
     pub(crate) async fn start(
         &self,
         automation: &Automation,
-        due: Option<Timestamp>,
+        start: Start,
         now: &ZonedDateTime,
     ) -> Result<Result<SessionId, Kept>, StateError> {
         let name = &automation.name;
@@ -277,13 +278,18 @@ impl Desk {
             if entry.is_some_and(Entry::is_full_of_waiting) {
                 return Err(Kept::TooManyWait);
             }
-            state
-                .has_room(name, most, &automation.limits, self.day_cost_micros)
-                .map_err(|full| Kept::Full(full, self.words(full, automation)))?;
+            if start != Start::PastLimits {
+                let room = state.has_room(name, most, &automation.limits, self.day_cost_micros);
+                room.map_err(|full| Kept::Full {
+                    full,
+                    why: self.words(full, automation),
+                    figures: self.figures(full, automation, state, most),
+                })?;
+            }
             state.begin(
                 name,
                 Run {
-                    due,
+                    due: start.due(),
                     started,
                     session: None,
                     most,
@@ -548,8 +554,10 @@ impl Desk {
         let news = self.store.change(|state| match kept {
             // They were told as it was turned off.
             Kept::Changed => false,
-            Kept::Full(Full::All, _) => state.told.replace(now.date()) != Some(now.date()),
-            Kept::Full(..) => match state.automations.get_mut(name) {
+            Kept::Full {
+                full: Full::All, ..
+            } => state.told.replace(now.date()) != Some(now.date()),
+            Kept::Full { .. } => match state.automations.get_mut(name) {
                 Some(entry) => entry.told.replace(now.date()) != Some(now.date()),
                 None => false,
             },
@@ -581,6 +589,67 @@ impl Desk {
         };
         format!("{what} for a day leaves no room for another run until midnight")
     }
+
+    /// The same in the numbers of today, for an owner who is about to go past the limit with
+    /// a run that can come to `most`.
+    fn figures(&self, full: Full, automation: &Automation, state: &State, most: Spent) -> String {
+        let (name, limits) = (&automation.name, &automation.limits);
+        let own = state
+            .automations
+            .get(name)
+            .map(Entry::taken)
+            .unwrap_or_default();
+        let tokens = |count: u64| format!("{count} tokens");
+        let (whose, day, today, run) = match full {
+            Full::Own("day_runs") => {
+                let times = match limits.day_runs {
+                    1 => "once".to_owned(),
+                    count => format!("{count} times"),
+                };
+                return format!("{name} can run {times} a day, and has today.");
+            }
+            Full::Own("day_tokens") => (
+                name.as_str(),
+                tokens(limits.day_tokens.unwrap_or_default()),
+                tokens(own.tokens),
+                tokens(most.tokens),
+            ),
+            Full::Own(_) => (
+                name.as_str(),
+                dollars(limits.day_cost_micros),
+                dollars(own.cost_micros),
+                dollars(most.cost_micros),
+            ),
+            Full::All => (
+                "All automations together",
+                dollars(self.day_cost_micros),
+                dollars(state.taken().cost_micros),
+                dollars(most.cost_micros),
+            ),
+        };
+        format!("{whose} can use {day} a day. Today it is at {today}, and a run can use {run}.")
+    }
+}
+
+/// What a run is started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The time at which it was due.
+    At(Timestamp),
+    /// The owner, inside the limits of the day.
+    ByOwner,
+    /// The owner, who was told that a limit of the day is reached. The limits of the run
+    /// itself still hold.
+    PastLimits,
+}
+
+impl Start {
+    fn due(self) -> Option<Timestamp> {
+        match self {
+            Self::At(due) => Some(due),
+            Self::ByOwner | Self::PastLimits => None,
+        }
+    }
 }
 
 /// How a run ended.
@@ -611,8 +680,12 @@ pub(crate) enum Kept {
     /// A run of it works already.
     Busy,
     TooManyWait,
-    /// A limit of the day, in words.
-    Full(Full, String),
+    /// A limit of the day, in words, and in the numbers of today.
+    Full {
+        full: Full,
+        why: String,
+        figures: String,
+    },
     /// Its session would not start, for this reason.
     Refused(String),
 }
@@ -634,7 +707,7 @@ impl std::fmt::Display for Kept {
             Self::Changed => f.write_str(Self::CHANGED),
             Self::Busy => f.write_str("a run of it is at work already"),
             Self::TooManyWait => f.write_str("5 runs of it already wait for you"),
-            Self::Full(_, why) | Self::Refused(why) => f.write_str(why),
+            Self::Full { why, .. } | Self::Refused(why) => f.write_str(why),
         }
     }
 }

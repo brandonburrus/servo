@@ -17,11 +17,11 @@ use tokio::time::MissedTickBehavior;
 use crate::desk::Standing;
 use crate::file::Automation;
 use crate::limits::dollars;
-use crate::listing::spelled_limits;
+use crate::listing::{Form, spelled_limits};
 use crate::log::Outcome;
-use crate::manage::{Automations, Listed, last, next};
+use crate::manage::{Automations, Listed, NotStarted, last, next};
 use crate::state::Day;
-use crate::words::{commands, field, folder, own, past, times, when};
+use crate::words::{commands, field, folder, own, past, times, uncolored, when};
 
 const SUMMARY: &str = "Show the tasks that start by themselves, and turn one on or off.";
 const DETAILS: &str = "Lists your automations: when each runs next, how its last run ended, and \
@@ -89,7 +89,11 @@ impl SlashCommand for AutomationSlash {
         };
         let Ok(page) = services.open_page(shown.page()).await else {
             // A surface without pages has them as text.
-            match self.automations.ls(&ZonedDateTime::now(), false).await {
+            match self
+                .automations
+                .ls(&ZonedDateTime::now(), Form::Text(&uncolored))
+                .await
+            {
                 Ok(text) => services.print(&format!("```\n{text}```")),
                 Err(why) => services.notice(NoticeKind::Feedback, &why),
             }
@@ -411,7 +415,8 @@ impl Up<'_> {
                 ON => self.turn_on(&name).await,
                 OFF => {
                     let off = self.automations.turn_off(&name).await;
-                    self.say(off.map(|_| format!("{name} is off")));
+                    let what = format!("{name} was not turned off");
+                    self.say(&what, off.map(|_| format!("{name} is off"))).await;
                 }
                 DELETE => self.delete(&name).await,
                 _ => {}
@@ -443,22 +448,54 @@ impl Up<'_> {
         }
     }
 
-    fn say(&self, said: std::result::Result<String, String>) {
-        let said = said.unwrap_or_else(|why| self.shown.redacted(&why));
-        self.page.say(&said);
+    /// Say that it is `done`, or why `what` did not work.
+    async fn say(&self, what: &str, done: std::result::Result<String, String>) {
+        match done {
+            Ok(done) => self.page.say(&done),
+            Err(why) => self.failed(what, &why).await,
+        }
     }
 
     async fn start(&mut self, name: &str) {
-        let started = self.automations.run(name, &ZonedDateTime::now()).await;
-        self.say(started.map(|_| format!("{name} has started")));
+        let now = ZonedDateTime::now();
+        let mut started = self.automations.run(name, false, &now).await;
+        if let Err(NotStarted::Full(why)) = &started {
+            let question = PageQuestion::new(format!("Run {name} anyway?"))
+                .with_text(vec![PagePart::text(why.clone())])
+                .with_choices(vec![PageChoice::new("Run anyway"), PageChoice::new("No")]);
+            if self.page.ask(question).await != Some(PageAnswer::Chosen(0)) {
+                return;
+            }
+            started = self
+                .automations
+                .run(name, true, &ZonedDateTime::now())
+                .await;
+        }
+        match started {
+            Ok(_) => self.page.say(&format!("{name} has started")),
+            Err(NotStarted::Full(why) | NotStarted::Kept(why)) => {
+                self.failed(&format!("{name} did not start"), &why).await;
+            }
+        }
+    }
+
+    /// Say that something did not work, and why, until the owner has read it. One line under
+    /// the list would cut it off, and go away with the next key.
+    async fn failed(&self, what: &str, why: &str) {
+        let why = sentence(&self.shown.redacted(why));
+        let question = PageQuestion::new(what)
+            .with_error(Some(why))
+            .with_choices(vec![PageChoice::new("Close")]);
+        self.page.ask(question).await;
     }
 
     /// Show all of it, and turn it on when the owner says so.
     async fn turn_on(&mut self, name: &str) {
+        let what = format!("{name} was not turned on");
         let proposal = self.automations.saved(name, &ZonedDateTime::now()).await;
         let proposal = match proposal {
             Ok(proposal) => proposal,
-            Err(why) => return self.say(Err(why)),
+            Err(why) => return self.failed(&what, &why).await,
         };
         let choices = vec![PageChoice::new("Turn on"), PageChoice::new("No")];
         let question = PageQuestion::new("")
@@ -469,7 +506,8 @@ impl Up<'_> {
         }
         let now = ZonedDateTime::now();
         let on = self.automations.turn_on(&proposal, &now).await;
-        self.say(on.map(|next| format!("{name} is on. It runs next {next}")));
+        let on = on.map(|next| format!("{name} is on. It runs next {next}"));
+        self.say(&what, on).await;
     }
 
     async fn delete(&mut self, name: &str) {
@@ -478,9 +516,21 @@ impl Up<'_> {
             .with_choices(vec![PageChoice::new("Keep it"), PageChoice::new("Delete")]);
         if self.page.ask(question).await == Some(PageAnswer::Chosen(1)) {
             let removed = self.automations.remove(name).await;
-            self.say(removed.map(|()| format!("{name} was deleted")));
+            let removed = removed.map(|()| format!("{name} was deleted"));
+            self.say(&format!("{name} was not deleted"), removed).await;
         }
     }
+}
+
+/// `why` as a sentence of its own.
+fn sentence(why: &str) -> String {
+    let mut chars = why.chars();
+    let first = chars.next().map(char::to_uppercase);
+    let mut said: String = first.into_iter().flatten().chain(chars).collect();
+    if !said.ends_with(['.', '!', '?']) {
+        said.push('.');
+    }
+    said
 }
 
 #[cfg(test)]

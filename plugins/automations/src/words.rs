@@ -6,12 +6,22 @@
 use std::path::Path;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::{PermissionMode, QuestionLine, QuestionSection, RunOutlook};
+use servo_agent_sdk::{PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook};
 
 use crate::desk::upcoming;
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
 use crate::schedule::spelled;
+
+/// Gives a text the color of a role. Nothing that is written to be read by a program or by the
+/// model has one.
+pub type Paint<'a> = &'a (dyn Fn(Role, &str) -> String + Send + Sync);
+
+/// The [`Paint`] of a text without color.
+#[must_use]
+pub fn uncolored(_: Role, text: &str) -> String {
+    text.to_owned()
+}
 
 /// How many of the next times are said.
 const TIMES: usize = 3;
@@ -370,13 +380,15 @@ fn between<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<(char, &'a str)> {
 }
 
 /// `sections` as plain text, for a terminal that shows no page and for the model.
-pub(crate) fn plain(sections: &[QuestionSection]) -> String {
+///
+/// `paint` gives each part its color, once it is known how wide everything is.
+pub(crate) fn printed(sections: &[QuestionSection], paint: Paint<'_>) -> String {
     let mut text = String::new();
     for section in sections {
         if !text.is_empty() {
             text.push('\n');
         }
-        text.push_str(&section.title);
+        text.push_str(&paint(Role::Heading, &section.title));
         text.push('\n');
         let names = section.lines.iter().filter_map(|line| match line {
             QuestionLine::Field { name, .. } => Some(name.chars().count()),
@@ -384,15 +396,31 @@ pub(crate) fn plain(sections: &[QuestionSection]) -> String {
         });
         let names = names.max().unwrap_or(0);
         for line in &section.lines {
-            let said = match line {
-                QuestionLine::Field { name, value, .. } => format!("{name:names$}  {value}"),
-                QuestionLine::Text { text } | QuestionLine::Note { text } => text.clone(),
-                QuestionLine::Added { text } => format!("+ {text}"),
-                QuestionLine::Removed { text } => format!("- {text}"),
+            let (name, role, said) = match line {
+                QuestionLine::Field { name, value, warns } => {
+                    let role = if *warns { Role::Warn } else { Role::Prose };
+                    (Some(name), role, value.clone())
+                }
+                QuestionLine::Text { text } => (None, Role::Prose, text.clone()),
+                QuestionLine::Note { text } => (None, Role::Dim, text.clone()),
+                QuestionLine::Added { text } => (None, Role::User, format!("+ {text}")),
+                QuestionLine::Removed { text } => (None, Role::Alert, format!("- {text}")),
                 _ => continue,
             };
-            for line in said.lines() {
-                text.push_str(format!("  {}", spelled_out(line)).trim_end());
+            let name = name.map(|name| format!("{}  ", spelled_out(&format!("{name:names$}"))));
+            for (at, line) in said.lines().enumerate() {
+                let name = name.as_deref().filter(|_| at == 0).unwrap_or_default();
+                let line = spelled_out(line);
+                let line = line.trim_end();
+                if !name.is_empty() || !line.is_empty() {
+                    text.push_str("  ");
+                }
+                if !name.is_empty() {
+                    text.push_str(&paint(Role::Dim, name));
+                }
+                if !line.is_empty() {
+                    text.push_str(&paint(role, line));
+                }
                 text.push('\n');
             }
         }

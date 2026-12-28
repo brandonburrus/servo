@@ -1,17 +1,19 @@
 //! The automations as text and as JSON, for `servo automation` and for the model.
 
+use std::fmt;
+
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{QuestionLine, QuestionSection};
+use servo_agent_sdk::{QuestionLine, QuestionSection, Role};
 
 use crate::desk::Standing;
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::{Limits, dollars};
-use crate::log::Line;
+use crate::log::{Line, Outcome};
 use crate::manage::{Automations, Listed, last, next};
 use crate::schedule::spelled;
 use crate::state::Day;
-use crate::words::{field, note, past, plain, sections, spelled_out, warning, when};
+use crate::words::{Paint, field, note, past, printed, sections, spelled_out, warning, when};
 
 /// How many runs `show` has.
 const LAST_RUNS: usize = 5;
@@ -19,34 +21,64 @@ const LAST_RUNS: usize = 5;
 /// How many entries of a log are listed unless more are asked for.
 pub const LOGGED: usize = 20;
 
+/// How automations are printed.
+#[derive(Clone, Copy)]
+pub enum Form<'a> {
+    /// For a program.
+    Json,
+    /// To be read, in the colors of the [`Paint`].
+    Text(Paint<'a>),
+}
+
+impl fmt::Debug for Form<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Json => "Json",
+            Self::Text(_) => "Text",
+        })
+    }
+}
+
+/// A part of a line, with its color.
+type Cell = (Role, String);
+
 impl Automations {
     /// All of them, one on each line, or as one JSON document.
     ///
     /// # Errors
     ///
     /// When what is kept of them cannot be read.
-    pub async fn ls(&self, now: &ZonedDateTime, json: bool) -> Result<String, String> {
+    pub async fn ls(&self, now: &ZonedDateTime, form: Form<'_>) -> Result<String, String> {
         let (all, day) = self.all(now).await?;
-        if json {
+        let Form::Text(paint) = form else {
             let each: Vec<_> = all.iter().map(|listed| summary(listed, now)).collect();
             let mut today = spent(&day);
             today.insert("day_cost_usd".to_owned(), usd(self.desk.day_cost_micros));
             return Ok(document(&json!({ "automations": each, "today": today })));
-        }
+        };
         if all.is_empty() {
             return Ok("no automations\n".to_owned());
         }
-        let mut rows = vec![["NAME", "STATE", "NEXT", "LAST RUN", "TODAY"].map(str::to_owned)];
+        let mut rows = vec![heads(["NAME", "STATE", "NEXT", "LAST RUN", "TODAY"])];
         rows.extend(all.iter().map(|listed| {
+            let stands = match &listed.standing {
+                Standing::On(_) => Role::User,
+                Standing::Off(..) => Role::Dim,
+                Standing::Changed(_) | Standing::Broken(_) => Role::Warn,
+            };
+            let ended = match listed.log.first().map(|line| line.outcome) {
+                Some(Outcome::Failed | Outcome::Stopped) => Role::Alert,
+                _ => Role::Dim,
+            };
             [
-                listed.name.clone(),
-                state(listed).to_owned(),
-                spelled_out(&next(listed, now)),
-                last(listed, now).unwrap_or_else(|| "-".to_owned()),
-                dollars(listed.entry.day.spent.cost_micros),
+                (Role::Accent, listed.name.clone()),
+                (stands, state(listed).to_owned()),
+                (Role::Prose, spelled_out(&next(listed, now))),
+                (ended, last(listed, now).unwrap_or_else(|| "-".to_owned())),
+                (Role::Prose, dollars(listed.entry.day.spent.cost_micros)),
             ]
         }));
-        Ok(table(&rows))
+        Ok(table(&rows, paint))
     }
 
     /// Everything about `name`, with its task whole.
@@ -58,10 +90,10 @@ impl Automations {
         &self,
         name: &str,
         now: &ZonedDateTime,
-        json: bool,
+        form: Form<'_>,
     ) -> Result<String, String> {
         let listed = self.one(name, now).await?;
-        if json {
+        let Form::Text(paint) = form else {
             let mut said = summary(&listed, now);
             if let Some(automation) = listed.standing.automation() {
                 said.extend(settings(automation));
@@ -69,7 +101,7 @@ impl Automations {
             let runs = listed.log.iter().take(LAST_RUNS).map(entry).collect();
             said.insert("last_runs".to_owned(), Value::Array(runs));
             return Ok(document(&Value::Object(said)));
-        }
+        };
         let mut parts = vec![QuestionSection::new(name, self.standing_of(&listed, now))];
         if let Some(automation) = listed.standing.automation() {
             let outlook = self.desk.outlook(automation).await;
@@ -86,15 +118,17 @@ impl Automations {
         }
         let mut runs: Vec<_> = listed.log.iter().take(LAST_RUNS).collect();
         runs.reverse();
-        let runs = match runs.is_empty() {
-            true => vec![note("None yet")],
-            false => {
-                let rows: Vec<_> = runs.iter().map(|line| row(line, now)).collect();
-                vec![QuestionLine::Text { text: table(&rows) }]
-            }
-        };
-        parts.push(QuestionSection::new("Last runs", runs));
-        Ok(plain(&parts))
+        if runs.is_empty() {
+            parts.push(QuestionSection::new("Last runs", vec![note("None yet")]));
+            return Ok(printed(&parts, paint));
+        }
+        let rows: Vec<_> = runs.iter().map(|line| row(line, now)).collect();
+        let mut text = printed(&parts, paint);
+        text.push_str(&format!("\n{}\n", paint(Role::Heading, "Last runs")));
+        for line in table(&rows, paint).lines() {
+            text.push_str(&format!("  {line}\n"));
+        }
+        Ok(text)
     }
 
     /// How it stands, in the first lines of what is shown of it.
@@ -152,22 +186,22 @@ impl Automations {
         name: &str,
         limit: usize,
         now: &ZonedDateTime,
-        json: bool,
+        form: Form<'_>,
     ) -> Result<String, String> {
         let listed = self.one(name, now).await?;
         let mut lines: Vec<_> = listed.log.iter().take(limit).collect();
         lines.reverse();
-        if json {
+        let Form::Text(paint) = form else {
             // One on each line, because the log only grows.
             let lines = lines.into_iter().map(|line| format!("{}\n", entry(line)));
             return Ok(lines.collect());
-        }
+        };
         if lines.is_empty() {
             return Ok(format!("{name} has not run yet\n"));
         }
-        let mut rows = vec![["WHEN", "OUTCOME", "COST", "SESSION", "NOTE"].map(str::to_owned)];
+        let mut rows = vec![heads(["WHEN", "OUTCOME", "COST", "SESSION", "NOTE"])];
         rows.extend(lines.into_iter().map(|line| row(line, now)));
-        Ok(table(&rows))
+        Ok(table(&rows, paint))
     }
 }
 
@@ -196,33 +230,48 @@ pub(crate) fn state(listed: &Listed) -> &'static str {
     }
 }
 
-fn row(line: &Line, now: &ZonedDateTime) -> [String; 5] {
+fn heads<const N: usize>(names: [&str; N]) -> [Cell; N] {
+    names.map(|name| (Role::Dim, name.to_owned()))
+}
+
+fn row(line: &Line, now: &ZonedDateTime) -> [Cell; 5] {
     let session = line.session.as_ref().map(ToString::to_string);
     let said = line.why.as_ref().or(line.answer.as_ref());
+    let ended = match line.outcome {
+        Outcome::Completed => Role::User,
+        Outcome::Skipped => Role::Dim,
+        Outcome::Stopped | Outcome::Failed => Role::Alert,
+    };
     [
-        past(line.at, now),
-        line.outcome.as_str().to_owned(),
-        dollars(line.cost_micros),
-        session.unwrap_or_else(|| "-".to_owned()),
-        said.map_or_else(String::new, |said| spelled_out(&said.replace('\n', " "))),
+        (Role::Prose, past(line.at, now)),
+        (ended, line.outcome.as_str().to_owned()),
+        (Role::Prose, dollars(line.cost_micros)),
+        (Role::Dim, session.unwrap_or_else(|| "-".to_owned())),
+        (
+            Role::Prose,
+            said.map_or_else(String::new, |said| spelled_out(&said.replace('\n', " "))),
+        ),
     ]
 }
 
 /// `rows` in columns, two spaces apart.
-fn table<const N: usize>(rows: &[[String; N]]) -> String {
-    let wide = |at: usize| {
-        let each = rows.iter().map(|row| row[at].chars().count());
+fn table<const N: usize>(rows: &[[Cell; N]], paint: Paint<'_>) -> String {
+    let wide: [usize; N] = std::array::from_fn(|at| {
+        let each = rows.iter().map(|row| row[at].1.chars().count());
         each.max().unwrap_or(0)
-    };
-    let wide: [usize; N] = std::array::from_fn(wide);
+    });
     let mut text = String::new();
     for row in rows {
-        let cells: Vec<_> = row
-            .iter()
-            .zip(wide)
-            .map(|(cell, wide)| format!("{cell:wide$}"))
-            .collect();
-        text.push_str(cells.join("  ").trim_end());
+        // The space is outside of the color, which has no width that could be counted.
+        let mut space = 0;
+        for ((role, cell), wide) in row.iter().zip(wide) {
+            if !cell.is_empty() {
+                text.push_str(&" ".repeat(space));
+                text.push_str(&paint(*role, cell));
+                space = 0;
+            }
+            space += wide - cell.chars().count() + 2;
+        }
         text.push('\n');
     }
     text

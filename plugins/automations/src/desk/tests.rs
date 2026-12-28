@@ -462,7 +462,13 @@ async fn a_person_starts_one_inside_the_limits() {
     let standing = office.desk.standing("news", Some(&entry)).expect("a file");
     let news = standing.automation().expect("it can be read");
     let now = clock("28 08:30");
-    let start = async || office.desk.start(news, None, &now).await.expect("a state");
+    let start = async || {
+        office
+            .desk
+            .start(news, super::Start::ByOwner, &now)
+            .await
+            .expect("a state")
+    };
     start().await.expect("a run");
     assert_eq!(start().await, Err(Kept::Busy));
     office.host.is(1, done("", 0));

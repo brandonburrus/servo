@@ -464,6 +464,7 @@ impl Host {
             line: None,
             agents: 0,
             surfaces: 0,
+            automation: self.started_by.is_some(),
             news: None,
         };
         let file = {

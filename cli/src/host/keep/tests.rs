@@ -171,6 +171,7 @@ fn record() -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        automation: false,
         news: None,
     }
 }

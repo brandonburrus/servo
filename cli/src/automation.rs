@@ -4,17 +4,18 @@
 use std::io::{self, IsTerminal as _};
 use std::sync::Arc;
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_core::{ConfigOverride, plugin_config};
-use servo_agent_plugin_automations::{self as automations, Automations};
+use servo_agent_plugin_automations::{self as automations, Automations, Form, NotStarted};
+use servo_agent_sdk::{BrowserCell, Role};
 
 use crate::app::{self, Given};
 use crate::args::{AutomationArgs, Fail};
 use crate::config::{editor, exit, open_editor};
 use crate::out::Out;
-use crate::sessions;
 use crate::verbs::{self, Verb};
 use crate::worktree_cmd::{Ask, on_terminal};
+use crate::{sessions, style};
 
 pub(crate) mod host;
 pub(crate) mod service;
@@ -39,17 +40,25 @@ pub(crate) fn run(
     };
     let mut out = Out::stdout();
     let runtime = crate::driving_runtime()?;
+    let form = |json| match json {
+        true => Form::Json,
+        false => Form::Text(&paint),
+    };
     match args {
         AutomationArgs::Ls { json } => {
-            out.text(runtime.block_on(all.ls(&now, json)).map_err(refused)?)?;
+            out.text(
+                runtime
+                    .block_on(all.ls(&now, form(json)))
+                    .map_err(refused)?,
+            )?;
         }
         AutomationArgs::Show { name, json } => {
-            let shown = runtime.block_on(all.show(&name, &now, json));
+            let shown = runtime.block_on(all.show(&name, &now, form(json)));
             out.text(shown.map_err(refused)?)?;
         }
         AutomationArgs::Log { name, limit, json } => {
             let limit = limit.unwrap_or(automations::LOGGED);
-            let log = runtime.block_on(all.log(&name, limit, &now, json));
+            let log = runtime.block_on(all.log(&name, limit, &now, form(json)));
             out.text(log.map_err(refused)?)?;
         }
         AutomationArgs::Add { name } => {
@@ -62,13 +71,12 @@ pub(crate) fn run(
         AutomationArgs::Disable { name } => {
             let was_on = runtime.block_on(all.turn_off(&name)).map_err(refused)?;
             out.line(match was_on {
-                true => format!("{name} is off."),
+                true => style::stdout(format!("`{name}` is off.")),
                 false => format!("{name} was off already."),
             })?;
         }
         AutomationArgs::Run { name } => {
-            let session = runtime.block_on(all.run(&name, &now)).map_err(refused)?;
-            out.line(session.as_str())?;
+            return runtime.block_on(start(&all, &name, ask, &mut out));
         }
         AutomationArgs::Rm { name, yes } => return rm(&all, &name, yes, ask, &mut out),
         AutomationArgs::Serve => {}
@@ -102,6 +110,28 @@ pub(crate) fn names() -> Result<Vec<String>, String> {
 pub(crate) fn any_on() -> Result<bool, String> {
     let all = Automations::new(Arc::new(host::Runs), 0);
     all.map_err(|error| error.to_string())?.any_on()
+}
+
+/// What ran since Servo was last started, for the terminal that starts now. What cannot be
+/// read is told by whatever is about the automations, and keeps nobody from starting.
+pub(crate) fn news() -> Vec<BrowserCell> {
+    let all = Automations::new(Arc::new(host::Runs), 0);
+    all.ok()
+        .and_then(|all| all.news(Timestamp::now()).ok())
+        .unwrap_or_default()
+}
+
+/// `text` in the color of `role`, on a terminal that has any.
+fn paint(role: Role, text: &str) -> String {
+    let ink = style::stdout_ink();
+    // A heading stands out without a color, so that the names under it have that to themselves.
+    if role == Role::Heading && ink.paint(Role::Accent, ".") != "." {
+        return format!("\x1b[1m{text}\x1b[0m");
+    }
+    match role {
+        Role::Heading | Role::Prose => text.to_owned(),
+        _ => ink.paint(role, text),
+    }
 }
 
 fn refused(why: String) -> Fail {
@@ -184,7 +214,7 @@ async fn enable(
         let fix = file.map(|file| format!("change {} and try again", file.display()));
         Fail::new(why, fix.unwrap_or_else(|| HINT.to_owned()))
     })?;
-    out.text(proposal.plain())?;
+    out.text(proposal.text(&paint))?;
     let Some(ask) = ask else {
         return Err(Fail::new(
             format!("{name} was not turned on, because nobody can be asked here"),
@@ -196,7 +226,34 @@ async fn enable(
         return Ok(1);
     }
     let next = all.turn_on(&proposal, &now).await.map_err(refused)?;
-    out.line(format!("{name} is on. It runs next {next}."))?;
+    out.line(style::stdout(format!(
+        "`{name}` is on. It runs next {next}."
+    )))?;
+    Ok(0)
+}
+
+/// Start a run of `name`. Whoever is there is asked whether to go past a limit of the day.
+async fn start(
+    all: &Automations,
+    name: &str,
+    ask: Option<Ask<'_>>,
+    out: &mut Out,
+) -> Result<u8, Fail> {
+    let mut started = all.run(name, false, &ZonedDateTime::now()).await;
+    if let (Err(NotStarted::Full(why)), Some(ask)) = (&started, ask) {
+        style::say(style::stderr(why));
+        if !yes(ask, &format!("Run {name} anyway? [y/N] "))? {
+            style::say(style::stderr(format!("{name} was not started.")));
+            return Ok(1);
+        }
+        started = all.run(name, true, &ZonedDateTime::now()).await;
+    }
+    let session = started.map_err(|kept| match kept {
+        NotStarted::Full(why) => Fail::new(why, "run it in a terminal to go past the limit"),
+        NotStarted::Kept(why) => refused(why),
+        _ => refused("the run did not start".to_owned()),
+    })?;
+    out.line(session.as_str())?;
     Ok(0)
 }
 

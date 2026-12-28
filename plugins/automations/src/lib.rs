@@ -26,8 +26,10 @@ use servo_agent_sdk::{
     SlashCommandOptions,
 };
 
+pub use listing::Form;
 pub use listing::LOGGED;
-pub use manage::{Automations, Proposal};
+pub use manage::{Automations, NotStarted, Proposal};
+pub use words::{Paint, uncolored};
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "automations";

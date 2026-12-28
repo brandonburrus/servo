@@ -14,13 +14,16 @@ use servo_agent_sdk::{
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::file::FILE_MAX;
-use crate::manage::Automations;
+use crate::listing::Form;
+use crate::manage::{Automations, Proposal};
+use crate::words::uncolored;
 
 /// Neutral on purpose: it says what the command does and never when to use it.
 const SUMMARY: &str = "Propose a task that starts by itself at set times, or look at the ones \
                        there are. The owner sees each proposal and decides.";
 
 const USAGE: &str = "usage: automation propose <file>
+       automation enable <name>
        automation ls [--json]
        automation show <name> [--json]";
 
@@ -28,10 +31,11 @@ const HELP: &str = "Run `automation <subcommand> --help` for one of them.
 
 An automation is one file: settings between two `---` lines, then the task. At each of
 its times a new session gets the task, with nobody there. `automation propose` shows
-the owner all of a file, and they save it, turn it on, or say no.
+the owner all of a file, and they save it, turn it on, or say no. `automation enable`
+asks them to turn on one that is saved.
 
 The owner's own commands are under `servo automation`, and in /automation. Only they
-can turn one on or off, run it, or remove it.
+can turn one off, run it, or remove it.
 
 Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
 other failure.";
@@ -73,11 +77,25 @@ Settings:
   missed       once (default) or skip, for times when the computer was off
   tell         always, problems (default), or never
 
+A time that the owner gave without AM or PM, such as \"at 5\": look at the time now with
+`date`, and take the reading that fits the task and their day. For one time that is the
+next 5 o'clock, unless that is in the night. When both readings make sense, ask with
+`ask-user` before you propose it.
+
 A run has no memory of this conversation, so the task says everything it needs. It gets
 the last answer of the run before it.
 
 Exit codes: 0 when it was saved, 1 when the owner said no or for another failure, 2 when
 the file is refused.";
+
+const ENABLE: &str = "usage: automation enable <name>
+
+Ask the owner to turn on an automation that is off or was changed, and wait for their
+answer. They see all of it first, or what is different since they approved it. Use this
+when they want one on: they answer here, and need no other command.
+
+Exit codes: 0 when it is on, 1 when the owner said no or for another failure, 2 when it
+cannot be turned on.";
 
 const LS: &str = "usage: automation ls [--json]
 
@@ -98,6 +116,9 @@ pub(crate) const ON: &str = "Save and turn on";
 pub(crate) const SAVE: &str = "Save";
 pub(crate) const NO: &str = "No";
 
+/// The choice under one that is saved already.
+pub(crate) const TURN_ON: &str = "Turn on";
+
 pub(crate) struct AutomationCommand {
     automations: Automations,
 }
@@ -112,11 +133,15 @@ impl AutomationCommand {
         let refused = Error::Invalid;
         match parse(&invocation.argv).map_err(refused)? {
             Request::Propose(file) => self.propose(file, invocation, io, &now).await,
-            Request::Ls { json } => self.automations.ls(&now, json).await.map_err(Error::Other),
+            Request::Enable(name) => self.enable(name, invocation, io, &now).await,
+            Request::Ls { json } => {
+                let list = self.automations.ls(&now, form(json)).await;
+                list.map_err(Error::Other)
+            }
             Request::Show { name, json } => {
                 self.automations.file(name).map_err(refused)?;
                 self.automations
-                    .show(name, &now, json)
+                    .show(name, &now, form(json))
                     .await
                     .map_err(refused)
             }
@@ -131,38 +156,16 @@ impl AutomationCommand {
         now: &ZonedDateTime,
     ) -> Result<String> {
         let refused = Error::Invalid;
-        let session = invocation.session.as_deref();
-        let session =
-            session.ok_or_else(|| refused("no session is hosting this command".into()))?;
-        if session.depth() > 0 {
-            return Err(refused(
-                "an agent cannot propose an automation; say in your answer what it should be"
-                    .to_owned(),
-            ));
-        }
-        if session.automation().is_some() {
-            return Err(refused(
-                "a run of an automation cannot propose another one".to_owned(),
-            ));
-        }
+        let session = attended(invocation).map_err(refused)?;
         // Read once. The page, what is saved, and what is approved are all this text.
         let path = invocation.cwd.join(file);
         let own = self.automations.scratch(&session.id());
         let (name, text) = read(&path, &own, session).map_err(refused)?;
         let proposal = self.automations.propose(&name, text, now).await;
         let proposal = proposal.map_err(refused)?;
-        let choices = [ON, SAVE, NO].map(str::to_owned);
-        let request = QuestionRequest::new(format!("Save the automation {name}?"))
-            .with_choices(choices.to_vec(), false)
-            .with_page(proposal.page().clone());
-        // The limit on the call is for a command that hangs, and not for a person who reads.
-        let paused = invocation.pause_timeout();
-        let reply = io.ask_question(&request).await?;
-        drop(paused);
-        let QuestionReply::AnsweredChoices { choices, .. } = reply else {
-            return Err(Error::Other(REFUSED.to_owned()));
-        };
-        match choices.first().map(String::as_str) {
+        let question = format!("Save the automation {name}?");
+        let chosen = ask(question, &[ON, SAVE, NO], &proposal, invocation, io).await?;
+        match chosen.as_deref() {
             Some(ON) => {
                 let now = ZonedDateTime::now();
                 let next = self.automations.turn_on(&proposal, &now).await;
@@ -174,13 +177,86 @@ impl AutomationCommand {
             Some(SAVE) => {
                 self.automations.save(&proposal).map_err(Error::Other)?;
                 Ok(format!(
-                    "The owner saved {name}, and did not turn it on. They can do that in \
-                     /automation.\n"
+                    "The owner saved {name}, and did not turn it on. When they want it on, \
+                     use automation enable {name}.\n"
                 ))
             }
             _ => Err(Error::Other(REFUSED.to_owned())),
         }
     }
+
+    async fn enable(
+        &self,
+        name: &str,
+        invocation: &Invocation,
+        io: &mut CommandIo,
+        now: &ZonedDateTime,
+    ) -> Result<String> {
+        attended(invocation).map_err(Error::Invalid)?;
+        let proposal = self.automations.saved(name, now).await;
+        let proposal = proposal.map_err(Error::Invalid)?;
+        let question = format!("Turn on the automation {name}?");
+        let chosen = ask(question, &[TURN_ON, NO], &proposal, invocation, io).await?;
+        if chosen.as_deref() != Some(TURN_ON) {
+            return Err(Error::Other(format!(
+                "the owner said no, so {name} was not turned on"
+            )));
+        }
+        let now = ZonedDateTime::now();
+        let next = self.automations.turn_on(&proposal, &now).await;
+        let next = next.map_err(Error::Other)?;
+        Ok(format!(
+            "The owner turned {name} on. It runs next {next}.\n"
+        ))
+    }
+}
+
+fn form(json: bool) -> Form<'static> {
+    match json {
+        true => Form::Json,
+        false => Form::Text(&uncolored),
+    }
+}
+
+/// The session of `invocation`, when it is one in which the owner can be asked to turn an
+/// automation on.
+fn attended(invocation: &Invocation) -> std::result::Result<&dyn SessionOps, String> {
+    let session = invocation.session.as_deref();
+    let session = session.ok_or("no session is hosting this command")?;
+    if session.depth() > 0 {
+        return Err(
+            "an agent cannot propose an automation or turn one on; say in your answer what \
+             it should be"
+                .to_owned(),
+        );
+    }
+    if session.automation().is_some() {
+        return Err("a run of an automation cannot propose another one or turn one on".to_owned());
+    }
+    Ok(session)
+}
+
+/// Show the owner all of `proposal`, and wait for which of `choices` they take. The last one
+/// changes nothing, as does no answer.
+async fn ask(
+    question: String,
+    choices: &[&str],
+    proposal: &Proposal,
+    invocation: &Invocation,
+    io: &mut CommandIo,
+) -> Result<Option<String>> {
+    let choices = choices.iter().map(ToString::to_string).collect();
+    let request = QuestionRequest::new(question)
+        .with_choices(choices, false)
+        .with_page(proposal.page().clone());
+    // The limit on the call is for a command that hangs, and not for a person who reads.
+    let paused = invocation.pause_timeout();
+    let reply = io.ask_question(&request).await?;
+    drop(paused);
+    Ok(match reply {
+        QuestionReply::AnsweredChoices { choices, .. } => choices.into_iter().next(),
+        _ => None,
+    })
 }
 
 const REFUSED: &str = "the owner said no, so nothing was saved; ask what should be different";
@@ -188,12 +264,17 @@ const REFUSED: &str = "the owner said no, so nothing was saved; ask what should 
 #[async_trait]
 impl Command for AutomationCommand {
     fn spec(&self) -> CommandSpec {
-        [("propose", PROPOSE), ("ls", LS), ("show", SHOW)]
-            .into_iter()
-            .fold(
-                CommandSpec::new("automation", SUMMARY, format!("{USAGE}\n\n{HELP}")),
-                |spec, (name, help)| spec.with_subcommand(name, help),
-            )
+        [
+            ("propose", PROPOSE),
+            ("enable", ENABLE),
+            ("ls", LS),
+            ("show", SHOW),
+        ]
+        .into_iter()
+        .fold(
+            CommandSpec::new("automation", SUMMARY, format!("{USAGE}\n\n{HELP}")),
+            |spec, (name, help)| spec.with_subcommand(name, help),
+        )
     }
 
     /// What is proposed is the owner's to decide, and nothing changes before that.
@@ -282,6 +363,7 @@ fn read(
 #[derive(Debug, PartialEq, Eq)]
 enum Request<'a> {
     Propose(&'a str),
+    Enable(&'a str),
     Ls { json: bool },
     Show { name: &'a str, json: bool },
 }
@@ -290,13 +372,14 @@ fn parse(argv: &[String]) -> std::result::Result<Request<'_>, String> {
     let words: Vec<&str> = argv.iter().map(String::as_str).collect();
     match words[..] {
         ["propose", file] if !file.starts_with('-') => Ok(Request::Propose(file)),
+        ["enable", name] if !name.starts_with('-') => Ok(Request::Enable(name)),
         ["ls"] => Ok(Request::Ls { json: false }),
         ["ls", "--json"] => Ok(Request::Ls { json: true }),
         ["show", name] if !name.starts_with('-') => Ok(Request::Show { name, json: false }),
         ["show", name, "--json"] | ["show", "--json", name] => {
             Ok(Request::Show { name, json: true })
         }
-        ["propose" | "ls" | "show", ..] => Err(format!(
+        ["propose" | "enable" | "ls" | "show", ..] => Err(format!(
             "the arguments of {} could not be read\n{USAGE}",
             words[0]
         )),

@@ -17,7 +17,7 @@ fn page(more: &str, outlook: Option<&RunOutlook>) -> String {
     let home = PathBuf::from("/home/me");
     let automation = read(more, "Read it.\n\nThen tell me.");
     let parts = sections(&automation, outlook, Some(&home), now.timestamp(), &now);
-    plain(&parts)
+    printed(&parts, &uncolored)
 }
 
 fn outlook(mode: PermissionMode) -> RunOutlook {

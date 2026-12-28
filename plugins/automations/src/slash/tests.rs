@@ -217,7 +217,9 @@ async fn a_run_that_waits_comes_first_and_its_session_can_be_opened() {
         .write(&store.file("a-first"), &first)
         .expect("written");
     let all = automations(&office);
-    all.run("news", &ZonedDateTime::now()).await.expect("a run");
+    all.run("news", false, &ZonedDateTime::now())
+        .await
+        .expect("a run");
     office.host.is(1, RunStatus::new(RunState::NeedsYou));
     let script = page(&office, &[(OPEN, "sess_1")], &[]).await;
     let (browser, said) = last_page(&script, 0);
@@ -244,21 +246,48 @@ async fn it_can_be_run_and_turned_off_and_on_again() {
         (ON, "news"),
         (ON, "news"),
     ];
-    let script = page(&office, &acts, &[Some(1), Some(0)]).await;
+    let script = page(&office, &acts, &[None, Some(1), Some(0)]).await;
     assert_eq!(
         *script.said.lock().unwrap(),
         [
             "news has started",
-            "a run of it is at work already",
             "news is off",
             "news is on. It runs next on Jan 2 2090 at 09:00"
         ]
     );
     let asked = script.asked.lock().unwrap();
-    assert_eq!(asked.len(), 2);
-    let read_first = asked[0].page.as_ref().expect("a page to read");
-    assert_eq!(read_first.path, ["Proposed change", "news"]);
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[0].title, "news did not start");
+    assert_eq!(
+        asked[0].error.as_deref(),
+        Some("A run of it is at work already.")
+    );
+    assert_eq!(asked[0].choices, [PageChoice::new("Close")]);
+    let read_first = asked[1].page.as_ref().expect("a page to read");
+    assert_eq!(read_first.path, ["Turn on automation", "news"]);
     assert!(office.entry().on);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_past_a_limit_of_the_day_is_the_choice_of_the_owner() {
+    let office = Office::new();
+    office.write("once: 2090-01-02T09:00", "limits: { day_runs: 1 }\n");
+    let now = ZonedDateTime::now();
+    let all = automations(&office);
+    let saved = all.saved("news", &now).await.expect("it");
+    all.turn_on(&saved, &now).await.expect("on");
+    all.run("news", false, &now).await.expect("the first");
+    office.host.is(1, RunStatus::new(RunState::Completed(None)));
+    all.tick(&now).await.expect("a look");
+
+    let acts = [(RUN, "news"), (RUN, "news")];
+    let script = page(&office, &acts, &[Some(1), Some(0)]).await;
+    let asked = script.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0].title, "Run news anyway?");
+    assert!(format!("{:?}", asked[0].text).contains("can run once a day"));
+    // The first answer was no.
+    assert_eq!(*script.said.lock().unwrap(), ["news has started"]);
 }
 
 #[tokio::test(start_paused = true)]

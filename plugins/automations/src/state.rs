@@ -37,6 +37,9 @@ pub(crate) struct State {
     pub(crate) day: Day,
     /// The day on which the owner was told that the limit of all of them is reached.
     pub(crate) told: Option<Date>,
+    /// When the owner last started Servo, and was told what ran before that.
+    #[serde(default)]
+    pub(crate) greeted: Option<Timestamp>,
 }
 
 impl Default for State {
@@ -46,6 +49,7 @@ impl Default for State {
             automations: BTreeMap::new(),
             day: Day::default(),
             told: None,
+            greeted: None,
         }
     }
 }
@@ -170,6 +174,13 @@ impl Entry {
         aside
     }
 
+    /// What it spent today, and what its runs that have not ended may still.
+    pub(crate) fn taken(&self) -> Spent {
+        let mut taken = self.day.spent;
+        taken.add(self.aside());
+        taken
+    }
+
     /// Whether a run of it works now, and not only waits for the owner.
     pub(crate) fn works(&self) -> bool {
         self.runs.iter().any(|run| !run.needs_you)
@@ -197,13 +208,11 @@ impl State {
         limits: &Limits,
         all: u64,
     ) -> Result<(), Full> {
-        let nothing = Entry::default();
-        let entry = self.automations.get(name).unwrap_or(&nothing);
-        if entry.day.runs >= limits.day_runs {
+        let entry = self.automations.get(name);
+        if entry.is_some_and(|entry| entry.day.runs >= limits.day_runs) {
             return Err(Full::Own("day_runs"));
         }
-        let mut own = entry.day.spent;
-        own.add(entry.aside());
+        let mut own = entry.map(Entry::taken).unwrap_or_default();
         own.add(most);
         if own.cost_micros > limits.day_cost_micros {
             return Err(Full::Own("day_cost"));
@@ -211,15 +220,21 @@ impl State {
         if limits.day_tokens.is_some_and(|day| own.tokens > day) {
             return Err(Full::Own("day_tokens"));
         }
-        let mut every = self.day.spent;
-        for entry in self.automations.values() {
-            every.add(entry.aside());
-        }
+        let mut every = self.taken();
         every.add(most);
         if every.cost_micros > all {
             return Err(Full::All);
         }
         Ok(())
+    }
+
+    /// What all automations spent today, and what their runs that have not ended may still.
+    pub(crate) fn taken(&self) -> Spent {
+        let mut taken = self.day.spent;
+        for entry in self.automations.values() {
+            taken.add(entry.aside());
+        }
+        taken
     }
 
     /// Set the share of a run of `name` aside, from now on.

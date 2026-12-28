@@ -5,17 +5,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    QuestionLine, QuestionPage, QuestionSection, RunHost, RunOutlook, SESSION_TMP_DIR,
-    SESSIONS_DIR, SessionId,
+    BrowserCell, QuestionLine, QuestionPage, QuestionSection, Role, RunHost, RunOutlook,
+    SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
 };
 
-use crate::desk::{Desk, Standing, upcoming};
+use crate::desk::{Desk, Kept, Standing, Start, upcoming};
 use crate::file::{Automation, check_name};
-use crate::log::Line;
+use crate::log::{By, Line, Outcome};
 use crate::state::{Approved, Day, Entry, State, StateError, Store};
-use crate::words::{changes, note, past, plain, sections, time};
+use crate::words::{Paint, changes, note, past, printed, sections, time};
 
 /// What the page says to an owner whose first automation it is.
 const FIRST: &str = "Turning it on also installs a small background service, which goes again \
@@ -65,15 +65,32 @@ impl Proposal {
         &self.page
     }
 
-    /// The same as plain text.
+    /// The same as text, in the colors of `paint`.
     #[must_use]
-    pub fn plain(&self) -> String {
+    pub fn text(&self, paint: Paint<'_>) -> String {
         format!(
             "{}\n{}\n\n{}",
-            self.page.path.join(" › "),
-            self.page.about,
-            plain(&self.page.sections)
+            paint(Role::Heading, &self.page.path.join(" › ")),
+            paint(Role::Dim, &self.page.about),
+            printed(&self.page.sections, paint)
         )
+    }
+}
+
+/// Why a run that the owner asked for did not start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NotStarted {
+    /// A limit of the day is reached, which the owner can go past. This says which one, and
+    /// what still holds.
+    Full(String),
+    /// Anything else.
+    Kept(String),
+}
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self {
+        Self::Kept(why)
     }
 }
 
@@ -205,6 +222,11 @@ impl Automations {
         if let Some(name) = automation.agent.as_ref().filter(|_| agent) {
             different.push(note(format!("The definition of the agent {name} changed.")));
         }
+        let what = match before {
+            None => "Proposed automation",
+            Some(_) if different.is_empty() => "Turn on automation",
+            Some(_) => "Proposed change",
+        };
         if !different.is_empty() {
             if let Some(entry) = entry.filter(|_| runs_on) {
                 let on = entry.since.to_zoned_datetime(now.time_zone().clone());
@@ -235,10 +257,6 @@ impl Automations {
             ];
             parts.push(QuestionSection::new("", said));
         }
-        let what = match before {
-            Some(_) => "Proposed change",
-            None => "Proposed automation",
-        };
         let path = vec![what.to_owned(), name.to_owned()];
         Ok(Proposal {
             name: name.to_owned(),
@@ -380,35 +398,96 @@ impl Automations {
         self.rest().await
     }
 
-    /// Start a run of `name` now, inside its limits.
+    /// How many runs ended since this was last asked, for the owner who starts Servo now, as
+    /// the pieces of one line. There is nothing to say when none did.
+    ///
+    /// # Errors
+    ///
+    /// When what is kept of the automations cannot be read or written.
+    pub fn news(&self, now: Timestamp) -> Result<Vec<BrowserCell>, String> {
+        let store = &self.desk.store;
+        // Whoever has none gets no file, and no wait for one.
+        if store.read().map_err(said)?.automations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let greeted = |state: &mut State| {
+            let names: Vec<_> = state.automations.keys().cloned().collect();
+            (state.greeted.replace(now), names)
+        };
+        let (before, names) = store.change(greeted).map_err(said)?;
+        let (mut ran, mut unfinished) = (0_usize, 0_usize);
+        for name in names {
+            for line in store.read_log(&name).map_err(said)? {
+                let is_new = line.ended.is_some_and(|ended| before < Some(ended));
+                if is_new && line.by == By::Time && line.outcome != Outcome::Skipped {
+                    ran += 1;
+                    unfinished += usize::from(line.outcome != Outcome::Completed);
+                }
+            }
+        }
+        let dim = |text: String| BrowserCell::new(text, Role::Dim);
+        let mut news = match ran {
+            0 => return Ok(Vec::new()),
+            1 => vec![dim("1 automation ran since last time".to_owned())],
+            ran => vec![dim(format!("{ran} automation runs since last time"))],
+        };
+        if unfinished > 0 {
+            let failed = match ran {
+                1 => "it did not finish".to_owned(),
+                _ => format!("{unfinished} did not finish"),
+            };
+            news.push(dim(", ".to_owned()));
+            news.push(BrowserCell::new(failed, Role::Warn));
+        }
+        news.push(dim(" · /automation".to_owned()));
+        Ok(news)
+    }
+
+    /// Start a run of `name` now, because the owner says so. `past_limits` is for one who was
+    /// asked whether to go past a [`NotStarted::Full`] day. The run's own limits always hold.
     ///
     /// # Errors
     ///
     /// When it is not what the owner approved, or something keeps it from starting.
-    pub async fn run(&self, name: &str, now: &ZonedDateTime) -> Result<SessionId, String> {
+    pub async fn run(
+        &self,
+        name: &str,
+        past_limits: bool,
+        now: &ZonedDateTime,
+    ) -> Result<SessionId, NotStarted> {
+        let automation = self.approved(name, now).await?;
+        let start = match past_limits {
+            true => Start::PastLimits,
+            false => Start::ByOwner,
+        };
+        let started = self.desk.start(&automation, start, now).await;
+        started.map_err(said)?.map_err(|kept| match kept {
+            Kept::Full { figures, .. } => NotStarted::Full(format!(
+                "{figures} This run stops at its own limits, and counts toward today."
+            )),
+            kept => NotStarted::Kept(kept.to_string()),
+        })
+    }
+
+    /// The automation `name`, if it is what the owner approved.
+    async fn approved(&self, name: &str, now: &ZonedDateTime) -> Result<Box<Automation>, String> {
         self.known(name)?;
         self.desk.settle(now).await.map_err(said)?;
         let state = self.state()?;
         let entry = state.automations.get(name);
         let approved = entry.is_some_and(|entry| entry.approved.is_some());
-        let automation = match self.desk.standing(name, entry) {
-            Some(Standing::On(automation)) => automation,
-            Some(Standing::Off(automation, _)) if approved => automation,
-            Some(Standing::Broken(why)) => return Err(why),
-            Some(Standing::Changed(_)) => {
-                return Err(format!(
-                    "the file of {name} is not the one you approved; turn it on to see what is \
-                     different"
-                ));
-            }
-            _ => {
-                return Err(format!(
-                    "{name} was never turned on, so you have not approved what it does"
-                ));
-            }
-        };
-        let started = self.desk.start(&automation, None, now).await;
-        started.map_err(said)?.map_err(|kept| kept.to_string())
+        match self.desk.standing(name, entry) {
+            Some(Standing::On(automation)) => Ok(automation),
+            Some(Standing::Off(automation, _)) if approved => Ok(automation),
+            Some(Standing::Broken(why)) => Err(why),
+            Some(Standing::Changed(_)) => Err(format!(
+                "the file of {name} is not the one you approved; turn it on to see what is \
+                 different"
+            )),
+            _ => Err(format!(
+                "{name} was never turned on, so you have not approved what it does"
+            )),
+        }
     }
 
     /// What the service does each time something is to be done.

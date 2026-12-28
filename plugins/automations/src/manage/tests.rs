@@ -1,5 +1,6 @@
 use super::*;
 use crate::desk::tests::{Office, clock};
+use crate::words::uncolored;
 use servo_agent_sdk::{RunState, RunStatus};
 
 const NOW: &str = "2026-12-28T08:00";
@@ -52,7 +53,7 @@ impl Owner {
 async fn the_first_one_brings_the_service_and_the_last_takes_it_away() {
     let owner = Owner::new();
     let proposal = owner.propose(file("0 9 * * *", "Read it.")).await;
-    let page = proposal.plain();
+    let page = proposal.text(&uncolored);
     assert!(
         page.starts_with("Proposed automation › news\nRead the news\n"),
         "{page}"
@@ -68,8 +69,15 @@ async fn the_first_one_brings_the_service_and_the_last_takes_it_away() {
     assert!(!owner.has_service());
     assert_eq!(owner.automations.turn_off("news").await, Ok(false));
     let saved = owner.automations.saved("news", &clock(NOW)).await;
-    let page = saved.expect("it can be turned on again").plain();
+    let page = saved.expect("it can be turned on again").text(&uncolored);
     assert!(page.contains("\n  Turning it on also installs"), "{page}");
+}
+
+fn why(run: Result<SessionId, NotStarted>) -> String {
+    match run.expect_err("no run") {
+        NotStarted::Kept(why) => why,
+        NotStarted::Full(why) => panic!("a limit: {why}"),
+    }
 }
 
 /// The service is needed until a run that is at work was counted.
@@ -77,10 +85,10 @@ async fn the_first_one_brings_the_service_and_the_last_takes_it_away() {
 async fn the_service_stays_until_the_last_run_has_ended() {
     let owner = Owner::new();
     owner.turn_on(file("0 9 * * *", "Read it.")).await;
-    let run = owner.automations.run("news", &clock(NOW)).await;
+    let run = owner.automations.run("news", false, &clock(NOW)).await;
     assert_eq!(run.expect("it runs").as_str(), "sess_1");
-    let again = owner.automations.run("news", &clock(NOW)).await;
-    assert_eq!(again.unwrap_err(), "a run of it is at work already");
+    let again = owner.automations.run("news", false, &clock(NOW)).await;
+    assert_eq!(why(again), "a run of it is at work already");
     owner.automations.turn_off("news").await.expect("off");
     assert!(owner.has_service());
 
@@ -100,7 +108,7 @@ async fn a_change_waits_beside_the_version_that_is_on() {
     assert!(again.unwrap_err().contains("is on already"));
 
     let change = owner.propose(file("30 7 * * *", "Read it.")).await;
-    let page = change.plain();
+    let page = change.text(&uncolored);
     assert!(page.starts_with("Proposed change › news"), "{page}");
     assert!(
         page.contains("- - cron: \"0 9") || page.contains("-   - cron: \"0 9"),
@@ -125,8 +133,8 @@ async fn one_that_is_saved_is_off_and_was_not_approved() {
     let proposal = owner.propose(file("0 9 * * *", "Read it.")).await;
     owner.automations.save(&proposal).expect("saved");
     assert!(matches!(owner.stands().await, Standing::Off(_, None)));
-    let run = owner.automations.run("news", &clock(NOW)).await;
-    assert!(run.unwrap_err().contains("never turned on"));
+    let run = owner.automations.run("news", false, &clock(NOW)).await;
+    assert!(why(run).contains("never turned on"));
 }
 
 #[tokio::test]
@@ -136,10 +144,10 @@ async fn a_changed_file_runs_nothing_until_it_is_turned_on_again() {
     let changed = file("0 9 * * *", "Delete it.");
     let path = owner.automations.file("news").expect("a path");
     fs::write(path, &changed).expect("written");
-    let run = owner.automations.run("news", &clock(NOW)).await;
-    assert!(run.unwrap_err().contains("not the one you approved"));
+    let run = owner.automations.run("news", false, &clock(NOW)).await;
+    assert!(why(run).contains("not the one you approved"));
     let saved = owner.automations.saved("news", &clock(NOW)).await;
-    let page = saved.expect("the page").plain();
+    let page = saved.expect("the page").text(&uncolored);
     assert!(page.contains("- Read it.\n  + Delete it."), "{page}");
     // It is off, whatever is kept, so nothing is said to go on.
     assert!(!page.contains("runs until you turn"), "{page}");
@@ -154,7 +162,7 @@ async fn an_agent_that_changed_is_what_is_different() {
     let text = file("0 9 * * *", "Read it.").replace("---\nRead", "agent: reader\n---\nRead");
     owner.turn_on(text.clone()).await;
     agent("two");
-    let page = owner.propose(text).await.plain();
+    let page = owner.propose(text).await.text(&uncolored);
     assert!(
         page.contains("definition of the agent reader changed"),
         "{page}"
@@ -177,7 +185,7 @@ async fn it_is_off_when_there_is_no_service() {
     // The owner approved it, so it runs by hand.
     owner
         .automations
-        .run("news", &clock(NOW))
+        .run("news", false, &clock(NOW))
         .await
         .expect("it runs");
 }
@@ -188,7 +196,7 @@ async fn removing_one_leaves_nothing_of_it() {
     owner.turn_on(file("0 9 * * *", "Read it.")).await;
     owner
         .automations
-        .run("news", &clock(NOW))
+        .run("news", false, &clock(NOW))
         .await
         .expect("it runs");
     owner.automations.remove("news").await.expect("removed");
@@ -239,4 +247,90 @@ fn only_one_service_serves() {
     let first = owner.automations.serve_alone().expect("a lock");
     assert!(first.is_some());
     assert!(owner.automations.serve_alone().expect("a lock").is_none());
+}
+
+/// Each limit of the day that the owner can go past says how much of it is used.
+#[tokio::test]
+async fn a_full_day_is_told_in_numbers_and_the_owner_can_go_past_it() {
+    let limits = [
+        ("{ day_runs: 1 }", "news can run once a day, and has today."),
+        (
+            "{ cost: 1.00, day_cost: 1.50 }",
+            "news can use $1.50 a day. Today it is at $0.75, and a run can use $1.00.",
+        ),
+        (
+            "{ tokens: 1000, day_tokens: 1500 }",
+            "news can use 1500 tokens a day. Today it is at 900 tokens, and a run can use 1000 \
+             tokens.",
+        ),
+    ];
+    for (limits, told) in limits {
+        let owner = Owner::new();
+        let text =
+            file("0 9 * * *", "Read it.").replacen("---\n", &format!("---\nlimits: {limits}\n"), 1);
+        owner.turn_on(text).await;
+        let run = async |past| owner.automations.run("news", past, &clock(NOW)).await;
+        run(false).await.expect("the first");
+        let done = RunStatus::new(RunState::Completed(None))
+            .with_cost_micros(750_000)
+            .with_tokens(900);
+        owner.office.host.is(1, done);
+        owner.automations.tick(&clock(NOW)).await.expect("a look");
+
+        let Err(NotStarted::Full(told_now)) = run(false).await else {
+            panic!("{limits} is not reached");
+        };
+        assert!(told_now.starts_with(told), "{told_now}");
+        assert!(told_now.ends_with("counts toward today."), "{told_now}");
+        run(true).await.expect("past the limit");
+        // What is no limit of the day keeps even that from starting.
+        assert_eq!(why(run(true).await), "a run of it is at work already");
+    }
+}
+
+#[tokio::test]
+async fn whoever_starts_servo_is_told_once_what_ran_since_the_last_start() {
+    let owner = Owner::new();
+    let at = |time: &str| clock(time).timestamp();
+    let told = |time| {
+        let news = owner.automations.news(at(time)).expect("the news");
+        news.into_iter().map(|cell| cell.text).collect::<String>()
+    };
+    assert_eq!(told("2026-12-27T07:00"), "");
+    let store = &owner.office.desk.store;
+    assert!(
+        !store.dir().exists(),
+        "nothing is written for whoever has none"
+    );
+
+    owner.turn_on(file("0 9 * * *", "Read it.")).await;
+    let log = |ended: &str, by, outcome| {
+        let line = Line {
+            ended: Some(at(ended)),
+            ..Line::skipped(at(ended), by, outcome, "")
+        };
+        store.log("news", &line).expect("a line");
+    };
+    log("2026-12-27T08:00", By::Time, Outcome::Completed);
+    assert_eq!(
+        told("2026-12-27T09:00"),
+        "1 automation ran since last time · /automation"
+    );
+    assert_eq!(told("2026-12-27T09:01"), "");
+
+    log("2026-12-27T10:00", By::Time, Outcome::Failed);
+    assert_eq!(
+        told("2026-12-27T11:00"),
+        "1 automation ran since last time, it did not finish · /automation"
+    );
+    // One that was started by hand was no news, and one that was skipped did not run.
+    log("2026-12-27T12:00", By::Owner, Outcome::Completed);
+    log("2026-12-27T12:01", By::Time, Outcome::Skipped);
+    assert_eq!(told("2026-12-27T13:00"), "");
+    log("2026-12-27T14:00", By::Time, Outcome::Completed);
+    log("2026-12-27T14:10", By::Time, Outcome::Stopped);
+    assert_eq!(
+        told("2026-12-27T15:00"),
+        "2 automation runs since last time, 1 did not finish · /automation"
+    );
 }

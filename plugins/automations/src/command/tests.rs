@@ -241,7 +241,8 @@ async fn a_file_in_the_sessions_own_temporary_folder_can_be_proposed() {
 async fn what_only_the_owner_can_do_is_refused() {
     let desk = Desk::new(Some(ON));
     for line in [
-        "enable news",
+        "disable news",
+        "enable",
         "",
         "ls --all",
         "propose",
@@ -251,7 +252,7 @@ async fn what_only_the_owner_can_do_is_refused() {
         let (code, said) = desk.run(line).await;
         assert_eq!(code, 2, "{line}: {said}");
     }
-    let (_, said) = desk.run("enable news").await;
+    let (_, said) = desk.run("disable news").await;
     assert!(said.contains("only the owner can"), "{said}");
 }
 
@@ -266,5 +267,51 @@ async fn it_only_acts_through_the_owner() {
     for name in ["propose", "ls", "show"] {
         let line = [name.to_owned(), "--help".to_owned()];
         assert!(help.subcommand_help(&line).is_some(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_is_asked_to_turn_on_what_is_saved() {
+    let desk = Desk::new(Some(TURN_ON));
+    let (code, said) = desk.run("enable news").await;
+    assert_eq!(code, 2, "{said}");
+    assert_eq!(desk.asked(), 0);
+    let file = desk.office.desk.store.file("news");
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+    std::fs::write(&file, FILE).expect("written");
+    let (code, said) = desk.run("enable news").await;
+    assert_eq!(code, 0, "{said}");
+    assert!(said.starts_with("The owner turned news on."), "{said}");
+    assert!(desk.office.entry().on);
+    let asked = desk.owner.asked.lock().expect("asked")[0].clone();
+    let asked = asked.validate().expect("a question that can be asked");
+    assert_eq!(asked.choices, [TURN_ON, NO]);
+    assert_eq!(
+        asked.page.expect("a page").path,
+        ["Turn on automation", "news"]
+    );
+
+    let (code, said) = desk.run("enable news").await;
+    assert_eq!((code, said.contains("is on already")), (2, true), "{said}");
+    assert_eq!(desk.asked(), 1);
+}
+
+#[tokio::test]
+async fn it_stays_off_when_the_owner_says_no_or_cannot_be_asked() {
+    for (says, depth, automation, code) in [
+        (Some(NO), 0, false, 1),
+        (None, 0, false, 1),
+        (Some(TURN_ON), 1, false, 2),
+        (Some(TURN_ON), 0, true, 2),
+    ] {
+        let mut desk = Desk::new(says);
+        (desk.depth, desk.automation) = (depth, automation);
+        let file = desk.office.desk.store.file("news");
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        std::fs::write(&file, FILE).expect("written");
+        let (got, said) = desk.run("enable news").await;
+        assert_eq!(got, code, "{said}");
+        let state = desk.office.state();
+        assert!(!state.automations.get("news").is_some_and(|entry| entry.on));
     }
 }

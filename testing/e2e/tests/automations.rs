@@ -76,12 +76,15 @@ impl Place {
     /// Save an automation called `hello` that never comes up by itself during a test, and
     /// turn it on as its owner does.
     fn hello(&self) {
+        self.hello_with("");
+    }
+
+    /// The same with `more` lines in its file.
+    fn hello_with(&self, more: &str) {
         fs::create_dir_all(self.file("")).expect("a folder");
-        fs::write(
-            self.file("hello.md"),
-            self.text("every: 2h", "Greet the owner."),
-        )
-        .expect("a file");
+        let text = self.text("every: 2h", "Greet the owner.");
+        let text = text.replacen("---\n", &format!("---\n{more}"), 1);
+        fs::write(self.file("hello.md"), text).expect("a file");
         let mut terminal = Terminal::start(&self.command(&["automation", "enable", "hello"]));
         terminal.wait_for("Turn hello on? [y/N]");
         assert!(terminal.text().contains("Greet the owner."));
@@ -107,6 +110,14 @@ impl Place {
         let mut command = self.command(&["automation", "serve"]);
         command.stdout(Stdio::null()).stderr(Stdio::null());
         Service(command.spawn().expect("it starts"))
+    }
+
+    /// Take in how a run went, which the service does when it is there.
+    fn settle(&self) {
+        let mut once = self.command(&["automation", "serve"]);
+        let once = once.env("SERVO_AUTOMATIONS_PART", "once").output();
+        let once = once.expect("it runs");
+        assert!(once.status.success(), "{once:?}");
     }
 
     /// The last thing that was asked is to stop the service.
@@ -164,6 +175,18 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
     // The times it missed are made up for once.
     assert_eq!(place.mock.received(), 1);
 
+    // The next start says so, once.
+    let mut terminal = Terminal::start(&place.command(&[]));
+    terminal.wait_for("1 automation ran since last time · /automation");
+    terminal.enter("thanks");
+    terminal.wait_for("Working");
+    assert!(!terminal.text().contains("since last time"));
+    terminal.kill();
+    let terminal = Terminal::start(&place.command(&[]));
+    terminal.wait_for("mock/scenario");
+    assert!(!terminal.text().contains("since last time"));
+    terminal.kill();
+
     let doctor = place.command(&["doctor"]).output().expect("it runs");
     let doctor = String::from_utf8_lossy(&doctor.stdout).into_owned();
     assert!(doctor.contains("automations  PASS"), "{doctor}");
@@ -183,18 +206,37 @@ fn its_owner_starts_one_when_they_like() {
         let id = place.servo(&["automation", "run", "hello"]);
         let waited = place.servo(&["session", "wait", id.trim()]);
         assert!(waited.contains(answer), "{waited}");
-        // The service takes in how a run went, and is not there now.
-        let once = place
-            .command(&["automation", "serve"])
-            .env("SERVO_AUTOMATIONS_PART", "once")
-            .output()
-            .expect("it runs");
-        assert!(once.status.success(), "{once:?}");
+        place.settle();
         assert_eq!(place.log().len(), count + 1);
     }
     let requests = place.mock.requests();
     let last = messages(&requests[1]).last().expect("a message");
     assert!(text(last).contains("First."), "it has the answer before it");
+}
+
+#[test]
+fn past_a_limit_of_the_day_its_owner_is_asked() {
+    let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
+    place.hello_with("limits: { day_runs: 1 }\n");
+    let id = place.servo(&["automation", "run", "hello"]);
+    place.servo(&["session", "wait", id.trim()]);
+    place.settle();
+
+    // Where nobody can be asked the limit holds.
+    let refused = place.command(&["automation", "run", "hello"]).output();
+    let refused = refused.expect("it runs");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(said.contains("can run once a day"), "{said}");
+
+    let run = place.command(&["automation", "run", "hello"]);
+    for (answer, started) in [("\r", 1), ("y\r", 2)] {
+        let mut terminal = Terminal::start(&run);
+        terminal.wait_for("Run hello anyway? [y/N]");
+        terminal.press(answer);
+        terminal.wait_to_end();
+        wait_until("the model is asked", || place.mock.received() == started);
+    }
 }
 
 #[test]
@@ -261,6 +303,42 @@ fn a_proposal_shows_all_of_it_and_its_owner_turns_it_on() {
     assert!(!services(&place.work.home).is_empty());
     let all = place.servo(&["automation", "ls"]);
     assert!(all.contains("stretch"), "{all}");
+}
+
+/// The owner answers a question in the terminal, and needs no command for it.
+#[test]
+fn the_model_asks_its_owner_to_turn_on_one_that_is_saved() {
+    const TASK: &str = "turn on the stretch reminder";
+    let mock = Mock::start(vec![
+        to(TASK, runs("automation enable stretch")),
+        to(TASK, says("The reminder is on.")),
+    ]);
+    let place = Place::new(mock);
+    let file = place.text("every: 2h", "Tell me to stretch.");
+    fs::create_dir_all(place.file("")).expect("a folder");
+    fs::write(place.file("stretch.md"), file).expect("a file");
+    let state = || place.servo(&["automation", "ls"]);
+    assert!(state().contains("off"), "{}", state());
+
+    let mut terminal = Terminal::start(&place.command(&[]));
+    terminal.wait_for("mock/scenario");
+    terminal.enter(TASK);
+    terminal.wait_for("Turn on automation");
+    wait_until("the end of the page", || {
+        terminal.press(" ");
+        std::thread::sleep(Duration::from_millis(50));
+        !terminal.text().contains("Read to the end first")
+    });
+    assert!(state().contains("off"), "nobody said yes: {}", state());
+    terminal.press("\x1b[D");
+    // What is pressed in its first moment is not taken as an answer.
+    wait_until("it is on", || {
+        terminal.press("\r");
+        std::thread::sleep(Duration::from_millis(100));
+        !state().contains("off")
+    });
+    terminal.wait_for("The reminder is on.");
+    assert!(!services(&place.work.home).is_empty());
 }
 
 #[test]

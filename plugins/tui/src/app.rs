@@ -14,8 +14,8 @@ use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
 use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
 use servo_agent_sdk::{
-    ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
-    EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
+    ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
+    Event, EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
     QuestionId, QuestionReply, ReapOutcome, StartupQuestion, ToolCallDelta, TransientPayload,
     TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
@@ -1630,6 +1630,8 @@ pub(crate) struct App {
     expand: Vec<Range<usize>>,
     /// What stays on screen about this start of the surface, whichever session is shown.
     pub(crate) notice: Option<String>,
+    /// What happened since the last start, until a line is sent.
+    pub(crate) news: Vec<BrowserCell>,
     /// The draft a walk through the history was begun from, with what was pasted
     /// into it, for the walk back to it.
     unsent: Option<Draft>,
@@ -1807,6 +1809,7 @@ impl App {
             numbers: Numbers::default(),
             expand: Vec::new(),
             notice: None,
+            news: Vec::new(),
             unsent: None,
             sending: None,
             reads: Reads::default(),
@@ -1972,6 +1975,7 @@ impl App {
         self.sending = from.sending.take();
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
+        self.news = std::mem::take(&mut from.news);
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -3118,6 +3122,7 @@ impl App {
     /// Take what the session opened with off the screen as a line goes to it, once the
     /// person has had it in front of them, and the marks of what they searched for.
     fn put_startup_warnings_away(&mut self) {
+        self.news.clear();
         self.aim = None;
         if self.seen {
             self.clear_startup_warnings();

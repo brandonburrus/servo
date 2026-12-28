@@ -115,7 +115,8 @@ impl Denial {
                     "servo automation {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "run automation propose to ask the person; servo automation ls lists what there is",
+                "run automation propose or automation enable to ask the person; servo automation ls \
+                 lists what there is",
             ),
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",

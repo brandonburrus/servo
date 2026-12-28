@@ -158,6 +158,9 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// What happened since the last start, as pieces of one line that goes away with the
+    /// first line that is sent.
+    pub news: Vec<BrowserCell>,
     /// Whether to let the person choose among the sessions of
     /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
     /// and leaving opens none. A host sets it only when it has a library, and with nothing
@@ -177,6 +180,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
     );
 }
