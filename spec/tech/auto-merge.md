@@ -221,7 +221,7 @@ A pull request is ready when all of these hold for one commit:
 
 ## Merging
 
-**With `ask`, Servo asks the owner**, in as few words as it can: `Merge #312 into main?`, the title under it, and the answers `Show the 2 fixes`, `Merge`, `Not yet`, and
+**With `ask`, Servo asks the owner**, in as few words as it can: `Merge #312 into main?` without a mark before it, the title under it, and the answers `Show the 2 fixes`, `Merge`, `Not yet`, and
 `Stop Auto-Merge`. It comes only when the pull request is ready, so it does not list what is in order. What is not as usual has one line in `WARN`, such as a commit by somebody else.
 The first answer shows each fix with its cause and the commit that would be merged, or, without a fix, all the changes. It is selected first, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
 Servo asks again once the pull request has changed, and until then the progress page can merge.
