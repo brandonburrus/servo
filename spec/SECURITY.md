@@ -3,13 +3,13 @@ type: Security Model
 title: Servo security
 description: What Servo protects, from whom, and how far. When it may interrupt the owner, which promises hold on which platform, what counts as a vulnerability, and how to report one.
 tags: [spec, security, permissions, sandbox, trust]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
 # Servo security
 
-**Status**: Draft for review · **Owner**: @brandonburrus
+**Status**: Approved · **Owner**: @brandonburrus
 **Part of**: [Architecture](ARCHITECTURE.md) · **Contracts**: [Executors](tech/executors.md), [Permissions](tech/permissions.md), [Configuration](tech/config.md), [Quality](tech/quality.md#security)
 
 This is the position that security decisions are made from. The specs linked above say how each part works.
@@ -114,7 +114,8 @@ A new one is added here, with what it protects:
 ### Where this falls short today
 
 - **Trust asks too often.** Any change to a project's skills ends its trust, so each pull of an active repository can ask again
-  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). Planned: a user setting, off by default, that keeps trust when only skills change.
+  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). The owner has also been asked again when no skill had changed. Planned: with the sandbox on,
+  a change to skills keeps trust by default, because the sandbox and the owner's permissions still limit what a changed skill can make the model do.
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
 - **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from an edited skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
@@ -145,7 +146,8 @@ A finding that is left as it is gets a reason and a place where the owner accept
 
 ## Reporting one
 
-Report it through GitHub's [private vulnerability reporting](https://github.com/brandonburrus/servo/security/advisories/new), and not in a public issue.
+Report it as a private security advisory, through GitHub's [private vulnerability reporting](https://github.com/brandonburrus/servo/security/advisories/new),
+and not in a public issue. The [policy in the repository's root](../SECURITY.md) says the same in short.
 Say which version and platform, how to reproduce it, and which promise it breaks. A working exploit is not needed.
 
 - **Fixes go into the next release.** Before 1.0, only the latest release gets them.
