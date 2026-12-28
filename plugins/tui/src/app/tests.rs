@@ -2281,6 +2281,15 @@ fn a_call_the_thought_led_to_ends_the_thought() {
 }
 
 #[test]
+fn a_spinner_that_is_an_image_is_drawn_again_at_each_tick() {
+    let mut app = app();
+    app.spin();
+    assert!(!app.spin(), "nothing moves");
+    app.turning_images = true;
+    assert!(app.spin() && app.spin());
+}
+
+#[test]
 fn finishing_a_turn_leaves_the_turns_still_queued() {
     let mut app = app();
     app.sent(&"second".into());

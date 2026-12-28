@@ -8,6 +8,7 @@
 
 ## 2026-12-27
 
+- In kitty and Ghostty the [spinner](DESIGN.md) is a smooth drawn arc (`S939`), by owner decision. Other terminals keep `◜◝◞◟`.
 - [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
   (`F194`, [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
   itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every

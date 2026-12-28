@@ -5591,8 +5591,8 @@ fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
 /// The frames the running mark steps through: a wedge turning a quarter at a
 /// time, so what a running command shows is one object rotating rather than four
 /// pictures. Beside `running` it says which state the block is in; the word says
-/// what it is.
-const SPINNER: [char; 4] = ['◜', '◝', '◞', '◟'];
+/// what it is. kitty and Ghostty show a smooth arc instead (`pictures::spinner`).
+const SPINNER: [char; 4] = crate::pictures::spinner::WEDGES;
 
 /// Whether `row` is the row a turn's mark is on: the one whose second cell is a
 /// wedge or the dot it settles into. The mark's cell is the same for every turn, so
@@ -5607,7 +5607,9 @@ fn turning(row: &Line<'_>) -> bool {
                 .next()
                 .filter(|_| span.content.chars().count() == 1)
         })
-        .is_some_and(|mark| SPINNER.contains(&mark) || mark == FINISHED)
+        .is_some_and(|mark| {
+            SPINNER.contains(&mark) || mark == pictures::spinner::MARK || mark == FINISHED
+        })
 }
 
 /// The spinner's frame for a phase counter.
@@ -5615,6 +5617,9 @@ fn turning(row: &Line<'_>) -> bool {
 /// The counter is the surface's, not the view's: a tick every other frame is
 /// what makes one turn of the wedge take half a second.
 pub(crate) fn spinner(phase: u8) -> char {
+    if pictures::spinner::shown() {
+        return pictures::spinner::MARK;
+    }
     SPINNER[usize::from(phase) % SPINNER.len()]
 }
 

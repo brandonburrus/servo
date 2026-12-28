@@ -1751,6 +1751,9 @@ pub(crate) struct App {
     /// How many ticks the surface has seen, for prompt adornments; unlike the
     /// transcript's spinners, these advance while the session is idle.
     pub(crate) adornment_ticks: u64,
+    /// Whether the last frame showed a spinner that is an image, which has a new frame
+    /// every tick, where a wedge turns every fourth.
+    pub(crate) turning_images: bool,
     /// Whether the pop-up asking to force-stop them is open.
     /// It is modal: it takes every key, so Ctrl+C closes it and interrupts nothing.
     pub(crate) force_stop: bool,
@@ -1933,6 +1936,7 @@ impl App {
             recall: None,
             ticks: 0,
             adornment_ticks: 0,
+            turning_images: false,
             force_stop: false,
             force_stop_standing: Standing::default(),
             answer_top: None,
@@ -2294,6 +2298,7 @@ impl App {
         }
         changed |= self.clock();
         changed |= self.expire_dictation_note();
+        changed |= self.turning_images;
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
