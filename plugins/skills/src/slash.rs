@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand};
 
+use crate::arguments::filled_in;
 use crate::catalog::Skill;
 use crate::skill::one_line;
 use crate::{command, load};
@@ -84,7 +85,7 @@ fn help_details(skill: &Skill) -> String {
 
 /// An `argument-hint` as `/help` has room for it: whole, or cut with `…` after the
 /// last character that fits.
-fn usage_of(hint: &str) -> String {
+pub(crate) fn usage_of(hint: &str) -> String {
     if hint.chars().count() <= USAGE_MAX {
         return hint.to_owned();
     }
@@ -110,8 +111,8 @@ fn turn(name: &str, loaded: &str, args: &str) -> String {
 /// it reads back from a stored session, so it can draw a line saying which skill
 /// instead of the whole of its text. The model reads it as the skill's own
 /// boundary, so the loaded text has its `skill` tags neutralised and cannot close
-/// or forge the block. A skill's name is lowercase letters, digits, and hyphens,
-/// so it needs no escaping.
+/// or forge the block. A name here is lowercase letters, digits, and `-_.:`, so
+/// it needs no escaping.
 pub(crate) fn wrapped(name: &str, loaded: &str) -> String {
     format!(
         "<skill name=\"{name}\">\n{}\n</skill>",
@@ -173,7 +174,12 @@ impl SlashCommand for SkillSlash {
     ) -> Result<()> {
         let loaded = command::render(&self.skill)
             .map_err(|failure| Error::Invalid(format!("{} ({})", failure.problem, failure.hint)))?;
-        services.submit(turn(&self.skill.name, &loaded, args))
+        // The text of an Agent Plugin can say where the arguments go.
+        let turn = match self.skill.package {
+            Some(_) => wrapped(&self.skill.name, &filled_in(&loaded, args)),
+            None => turn(&self.skill.name, &loaded, args),
+        };
+        services.submit(turn)
     }
 }
 
