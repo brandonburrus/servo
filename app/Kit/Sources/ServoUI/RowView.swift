@@ -22,6 +22,16 @@ final class RowView: NSView {
     private var spinner: Spinner?
     private var ticking: Timer?
     var press: ((RowLayout.Press) -> Void)?
+    /// The row that is shown.
+    var row: Row.ID?
+    /// Whether anything fades, which `Reduce motion` turns off.
+    var fades = true
+
+    /// What came last of a reply, from where it starts, and when.
+    private var arrivals: [(start: Int, at: Double)] = []
+    private var arrived: (row: Row.ID?, length: Int, arrives: Bool) = (nil, 0, false)
+    private var fading: Timer?
+    private var flashing: CALayer?
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -42,6 +52,7 @@ final class RowView: NSView {
 
     func show(_ layout: RowLayout) {
         laid = layout
+        follow(layout)
         if let old = over, !layout.buttons.contains(where: { $0.rect == old }) { over = nil }
         needsDisplay = true
         if layout.spinner != nil {
@@ -78,6 +89,124 @@ final class RowView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         tick()
+        if window == nil {
+            fading?.invalidate()
+            fading = nil
+            arrivals = []
+        }
+    }
+
+    // MARK: Fading
+
+    private static let fade = 0.25
+
+    /// Let what `layout` adds to a reply fade in.
+    private func follow(_ layout: RowLayout) {
+        let length = layout.length
+        let isSame = arrived.row == row
+        let before = isSame ? arrived.length : 0
+        let was = isSame && arrived.arrives
+        arrived = (row, length, layout.arrives)
+        // A long one that comes into view was there before.
+        guard fades, was || (layout.arrives && length < 80) else {
+            arrivals = []
+            return
+        }
+        arrivals.removeAll { $0.start >= length }
+        if length > before { arrivals.append((before, CACurrentMediaTime())) }
+        guard !arrivals.isEmpty, fading == nil else { return }
+        let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fadeOn() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fading = timer
+    }
+
+    private func fadeOn() {
+        let now = CACurrentMediaTime()
+        for (rects, _) in faded(now) {
+            for rect in rects { setNeedsDisplay(rect.offsetBy(dx: inset, dy: 0)) }
+        }
+        arrivals.removeAll { now - $0.at >= RowView.fade }
+        if arrivals.isEmpty {
+            fading?.invalidate()
+            fading = nil
+        }
+    }
+
+    /// What is not all there yet, and how much of it is missing.
+    private func faded(_ now: Double) -> [(rects: [CGRect], missing: CGFloat)] {
+        guard let laid else { return [] }
+        return arrivals.enumerated().map { index, arrival in
+            let end = index + 1 < arrivals.count ? arrivals[index + 1].start : laid.length
+            let part = NSRange(location: arrival.start, length: max(end - arrival.start, 0))
+            let age = min(max((now - arrival.at) / RowView.fade, 0), 1)
+            var rects: [CGRect] = []
+            for piece in laid.pieces {
+                let own = NSRange(location: piece.start, length: piece.box.length)
+                let common = NSIntersectionRange(own, part)
+                guard common.length > 0 else { continue }
+                let inside = NSRange(
+                    location: common.location - own.location, length: common.length)
+                rects += piece.box.rects(of: inside, selecting: false).map {
+                    $0.offsetBy(dx: piece.origin.x, dy: piece.origin.y)
+                }
+            }
+            return (rects, 0.88 * (1 - age))
+        }
+    }
+
+    /// Fade in what changed, from what was drawn before.
+    func fadeIn(isNew: Bool) {
+        guard fades, let layer else { return }
+        if isNew {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.2
+            layer.add(fade, forKey: "come")
+        } else {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            layer.add(fade, forKey: "change")
+        }
+    }
+
+    /// Light up what was copied for a moment.
+    private func flash(_ rect: CGRect) {
+        flashing?.removeFromSuperlayer()
+        guard fades, let layer else { return }
+        let light = CALayer()
+        light.frame = rect.offsetBy(dx: inset, dy: 0)
+        light.cornerRadius = 10
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            light.backgroundColor = Look.accent.cgColor
+        }
+        light.opacity = 0
+        layer.addSublayer(light)
+        flashing = light
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.38
+        fade.toValue = 0
+        fade.duration = 0.5
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        light.add(fade, forKey: "flash")
+    }
+
+    /// The place of what `text` was copied from.
+    private func ground(of text: String) -> CGRect? {
+        guard let laid, let button = laid.buttons.first(where: { $0.press == .copy(text) }) else {
+            return nil
+        }
+        for shape in laid.shapes {
+            // Code has a ground of its own.
+            if case .ground(let rect, _, _) = shape, rect.contains(button.rect) { return rect }
+        }
+        // The buttons of a message are below it.
+        let words = laid.pieces.map { CGRect(origin: $0.origin, size: $0.box.size) }
+        guard let first = words.first else { return nil }
+        return words.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -10, dy: -7)
     }
 
     override func layout() {
@@ -104,6 +233,15 @@ final class RowView: NSView {
         if let button = layout.buttons.first(where: { $0.rect == over }) { light(button) }
         for mark in layout.marks { mark.box.draw(at: mark.origin, in: context, dirty: dirty) }
         for piece in layout.pieces { draw(piece, context, dirty) }
+        if !arrivals.isEmpty {
+            context.saveGState()
+            context.setBlendMode(.destinationOut)
+            for (rects, missing) in faded(CACurrentMediaTime()) {
+                context.setFillColor(CGColor(gray: 0, alpha: missing))
+                for rect in rects { context.fill(rect) }
+            }
+            context.restoreGState()
+        }
         if let clock = layout.clock {
             write(Words.clock(Int(Date.now.timeIntervalSince(clock.since))), clock.rect)
         }
@@ -238,6 +376,7 @@ final class RowView: NSView {
     func shows(copied text: String) {
         copied = text
         needsDisplay = true
+        if let ground = ground(of: text) { flash(ground) }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.2))
             self?.copied = nil

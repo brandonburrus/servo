@@ -9,6 +9,8 @@ nonisolated struct RowInput: Sendable {
     var cost: String?
     /// What can be done about the failure that it shows.
     var remedies: [Failed.Remedy] = []
+    /// When the owner left, if this is the first row that came since.
+    var since: String?
 }
 
 /// Everything in a row, with its place.
@@ -63,6 +65,8 @@ nonisolated final class RowLayout: @unchecked Sendable {
     var slabs: [(slab: Slab, boxes: [TextBox])] = []
     /// Whether the last of them was still growing.
     var grows = false
+    /// Whether it is a reply whose text still comes.
+    var arrives = false
     /// The code in it, with the colors it has so far.
     var codes: [NSAttributedString] = []
     /// Text that is not selected with the rest, such as the markers of a list.
@@ -152,15 +156,19 @@ nonisolated struct Composer {
         let layout = RowLayout()
         layout.width = width
         var pen = Pen(layout: layout, width: width, old: old?.width == width ? old : nil)
+        if let since = input.since { pen.since(since) }
         switch input.row.content {
         case .fold(let fold):
-            pen.y = 5
+            pen.y += 5
             pen.line(fold.line, isOpen: fold.isOpen, took: fold.tookMs)
             pen.y += 5
         case .block(let block, let isOpen, let isInside):
             let isWork = isInside || input.row.id.isFold
-            pen.y = isWork ? 5 : 11
+            pen.y += isWork ? 5 : 11
             if isInside { pen.x = 18 }
+            pen.thought = input.row.line
+            // It is finished, and stays for a moment so that it can be read.
+            pen.isHeld = !isWork && block.folds && block.state != .live
             pen.draw(block, isOpen: isOpen, cost: input.cost, remedies: input.remedies)
             pen.y += isWork ? 5 : 11
         }
@@ -179,6 +187,9 @@ nonisolated struct Composer {
         var bars: [Int] = []
         /// Whether text is still added to its end.
         var grows = false
+        /// What a thought that goes on is at.
+        var thought: String?
+        var isHeld = false
         var left: CGFloat { width - x }
 
         // MARK: Blocks
@@ -195,6 +206,7 @@ nonisolated struct Composer {
                 note(block.text, "arrow.down.message", Look.dim)
                 if isOpen { markdown(it.message, dim: true) }
             case .reply(let it):
+                layout.arrives = isLive
                 markdown(it.markdown)
                 if let cut = it.cut, !isLive {
                     if !it.markdown.isEmpty { y += 8 }
@@ -210,13 +222,18 @@ nonisolated struct Composer {
                 }
             case .thought(let it):
                 if isLive {
-                    running("Thinking", since: since)
+                    running("Thinking", since: since, then: isOpen ? nil : thought)
+                    if block.opens {
+                        let whole = CGRect(x: x, y: y - 20, width: left, height: 20)
+                        layout.buttons.append(
+                            .init(rect: whole, press: .toggle, name: isOpen ? "Close" : "Open"))
+                    }
                 } else {
                     line(
                         it.tookMs.map { "Thought for \(Words.took($0))" } ?? "Thought",
                         isOpen: block.opens ? isOpen : nil, took: nil)
                 }
-                if isOpen || isLive, !it.markdown.isEmpty {
+                if isOpen, !it.markdown.isEmpty {
                     y += 6
                     // Under the words of its line.
                     let inset: CGFloat = isLive ? 24 : 18
@@ -299,21 +316,12 @@ nonisolated struct Composer {
             let command = Seen.spelled(it.command)
             if isLive, it.ran != .job {
                 running(name, since: since)
-                if !command.isEmpty, !isOpen {
-                    y += 3
-                    let dim = Look.attributes(
-                        Look.mono(12), Look.dim, height: 18, breaking: .byTruncatingTail)
-                    let first = command.prefix { $0 != "\n" }
-                    let box = TextBox(
-                        NSAttributedString(string: String(first), attributes: dim), width: left - 24
-                    )
-                    layout.add(.init(box: box, origin: CGPoint(x: x + 24, y: y), gap: "\n"))
-                    y += box.size.height
-                }
+                if !isOpen { first(of: command, at: 24) }
             } else {
                 line(
                     name, isOpen: isOpen, took: it.tookMs,
                     bad: it.ran == .failed || it.ran == .refused)
+                if isHeld, !isOpen { first(of: command, at: 18) }
             }
             guard isOpen else { return }
             y += 6
@@ -416,12 +424,53 @@ nonisolated struct Composer {
             y += box.size.height
         }
 
+        /// The first line of `command`, below what it is for.
+        private mutating func first(of command: String, at inset: CGFloat) {
+            guard !command.isEmpty else { return }
+            y += 3
+            let dim = Look.attributes(
+                Look.mono(12), Look.dim, height: 18, breaking: .byTruncatingTail)
+            let first = command.prefix { $0 != "\n" }
+            let box = TextBox(
+                NSAttributedString(string: String(first), attributes: dim), width: left - inset)
+            layout.add(.init(box: box, origin: CGPoint(x: x + inset, y: y), gap: "\n"))
+            y += box.size.height
+        }
+
+        /// Where what is new begins.
+        mutating func since(_ time: String) {
+            let accent = Look.attributes(Look.text(12), Look.accent, height: 18)
+            let box = TextBox(
+                NSAttributedString(string: "New since \(time)", attributes: accent), width: width)
+            let start = ((width - box.size.width) / 2).rounded()
+            layout.marks.append((box, CGPoint(x: start, y: 10)))
+            let line = Look.accent.withAlphaComponent(0.5)
+            for (from, to) in [(0, start - 12), (start + box.size.width + 12, width)]
+            where to > from {
+                layout.shapes.append(
+                    .ground(
+                        CGRect(x: from, y: 19, width: to - from, height: 1), radius: 0, line))
+            }
+            y = 34
+        }
+
         /// What goes on now.
-        private mutating func running(_ text: String, since: Date?) {
+        private mutating func running(_ text: String, since: Date?, then: String? = nil) {
             layout.spinner = CGRect(x: x, y: y + 3, width: 14, height: 14)
             let ink = Look.attributes(Look.text(14), Look.ink, height: 20)
             let box = TextBox(NSAttributedString(string: text, attributes: ink), width: left - 94)
             layout.add(.init(box: box, origin: CGPoint(x: x + 24, y: y)))
+            if let then {
+                let dim = Look.attributes(
+                    Look.text(13), Look.dim, height: 20, breaking: .byTruncatingTail)
+                let at = 24 + box.size.width.rounded(.up) + 10
+                layout.add(
+                    .init(
+                        box: TextBox(
+                            NSAttributedString(string: then, attributes: dim),
+                            width: max(left - at - 80, 40)),
+                        origin: CGPoint(x: x + at, y: y), gap: " "))
+            }
             if let since {
                 layout.clock = (since, CGRect(x: width - 70, y: y, width: 70, height: 20))
             }

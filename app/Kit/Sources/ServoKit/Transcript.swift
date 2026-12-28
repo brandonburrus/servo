@@ -28,6 +28,19 @@ public enum RowsChange: Equatable, Sendable {
     private var open: Set<Row.ID> = []
     private var watchers: [ObjectIdentifier: Watcher] = [:]
 
+    /// Whether quick commands and the lines of a thought stay long enough to be read.
+    public var holds = false
+    /// Whether the text of a reply comes evenly.
+    public var isEven = false
+    var now: () -> Double = {
+        ContinuousClock.now.duration(to: Transcript.began) / .seconds(-1)
+    }
+    private static let began = ContinuousClock.now
+    private var commands = Pace.Commands()
+    private var thought: Pace.Thought?
+    private var text: Pace.Text?
+    private var waiter: (due: Double, task: Task<Void, Never>)?
+
     private struct Watcher {
         weak var it: (any TranscriptWatcher)?
     }
@@ -49,6 +62,8 @@ public enum RowsChange: Equatable, Sendable {
     // MARK: Reading
 
     public var isEmpty: Bool { blocks.isEmpty }
+    /// Where the newest block stands.
+    public var newest: UInt64? { blocks.last?.block.order }
     /// The oldest block there is, which older ones are asked for by.
     public var oldest: Servo.BlockId? { blocks.first?.block.id }
 
@@ -75,9 +90,10 @@ public enum RowsChange: Equatable, Sendable {
     /// Show `page` in place of all there is. What was opened stays open.
     func show(_ page: [Servo.Block], older: Bool) {
         asking = []
+        (commands, thought, text) = (.init(), nil, nil)
         blocks = page.map(held).sorted { $0.block.order < $1.block.order }
         hasOlder = older
-        rows = Rows.of(blocks, open: open)
+        rows = Rows.of(blocks, open: open, commands)
         tell(.all)
     }
 
@@ -92,7 +108,11 @@ public enum RowsChange: Equatable, Sendable {
     }
 
     func put(_ block: Servo.Block) {
-        if let at = place(of: block.order) {
+        defer { wait() }
+        let place = place(of: block.order)
+        if text?.order == block.order { text = nil }
+        if pace(block, isNew: place == nil), place != nil { lay() }
+        if let at = place {
             blocks[at] = held(block)
             redraw(at)
             return
@@ -107,13 +127,99 @@ public enum RowsChange: Equatable, Sendable {
     func grow(_ text: Servo.ViewText) {
         guard let order = text.id.order, let at = place(of: order) else { return }
         blocks[at].block.grow(text)
+        defer { wait() }
+        let block = blocks[at].block
+        switch block.content {
+        case .thought(let it) where block.state == .live:
+            let isOpen = open.contains(Row.ID(order: order, isFold: false))
+            // Only its line shows.
+            guard think(order, it.markdown, at) || isOpen else { return }
+        case .reply where isEven && block.state == .live && text.part == .markdown:
+            if self.text?.order != order { self.text = Pace.Text(order) }
+            self.text?.come(text.add.count, now())
+            let isMore = self.text?.pass(now()) == true
+            blocks[at].behind = self.text?.behind ?? 0
+            guard isMore else { return }
+        default: break
+        }
+        touch(at)
+        if pace(block, isNew: false) { lay() } else { redraw(at) }
+    }
+
+    // MARK: Pace
+
+    private func touch(_ at: Int) {
         revision += 1
         blocks[at].revision = revision
-        redraw(at)
+    }
+
+    /// Follow what comes with the commands that are held. Returns whether that changes rows.
+    private func pace(_ block: Servo.Block, isNew: Bool) -> Bool {
+        guard holds else { return false }
+        switch block.content {
+        case .command, .shell:
+            if isNew, block.folds, block.order > newest ?? 0 { commands.come(block.order, now()) }
+            return false
+        case .thought: return false
+        // It is read now, or it is something to answer.
+        default: return block.folds || !(block.isShown || block.waits) ? false : commands.end()
+        }
+    }
+
+    /// Bring the line of a thought up to date. Returns whether another one shows.
+    private func think(_ order: UInt64, _ markdown: String, _ at: Int) -> Bool {
+        if thought?.order != order { thought = Pace.Thought(order) }
+        let line = Pace.Thought.newest(of: markdown)
+        // Without a hold each is shown as it comes.
+        guard thought?.come(line, holds ? now() : .infinity) == true else { return false }
+        blocks[at].line = thought?.line?.text
+        return true
+    }
+
+    /// Go on with what was held long enough.
+    func pass() {
+        let now = now()
+        defer { wait() }
+        if thought?.pass(now) == true, let order = thought?.order, let at = place(of: order) {
+            blocks[at].line = thought?.line?.text
+            touch(at)
+            redraw(at)
+        }
+        if text?.pass(now) == true, let text, let at = place(of: text.order) {
+            blocks[at].behind = text.behind
+            touch(at)
+            redraw(at)
+        }
+        if commands.pass(now) { lay() }
+    }
+
+    /// When something is held no longer.
+    var due: Double? { [commands.due, thought?.due, text?.due].compactMap(\.self).min() }
+
+    private func wait() {
+        guard let due else {
+            waiter?.task.cancel()
+            waiter = nil
+            return
+        }
+        if let waiter, waiter.due == due { return }
+        waiter?.task.cancel()
+        let pause = max(due - now(), 0)
+        waiter = (
+            due,
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(pause))
+                guard !Task.isCancelled else { return }
+                self?.waiter = nil
+                self?.pass()
+            }
+        )
     }
 
     func remove(_ id: Servo.BlockId) {
         guard let order = id.order, let at = place(of: order) else { return }
+        if text?.order == order { text = nil }
+        if thought?.order == order { thought = nil }
         blocks.remove(at: at)
         asking.remove(order)
         lay()
@@ -145,15 +251,24 @@ public enum RowsChange: Equatable, Sendable {
     private func held(_ block: Servo.Block) -> Held {
         revision += 1
         if block.waits { asking.insert(block.order) } else { asking.remove(block.order) }
-        return Held(block: block, revision: revision)
+        var held = Held(block: block, revision: revision)
+        if block.state == .live, case .thought(let it) = block.content {
+            if thought?.order != block.order { thought = Pace.Thought(block.order) }
+            _ = thought?.come(Pace.Thought.newest(of: it.markdown), holds ? now() : .infinity)
+            held.line = thought?.line?.text
+        } else if thought?.order == block.order {
+            thought = nil
+        }
+        return held
     }
 
     /// Bring the row of the block `at` up to date, without going through all when it stays alone.
     private func redraw(_ at: Int) {
         let held = blocks[at]
         let id = Row.ID(order: held.block.order, isFold: false)
+        let isFolded = held.block.isFolded && commands.shown != held.block.order
         guard held.block.isShown, let row = rows.lastIndex(where: { $0.id == id }),
-            rows[row].isInside == held.block.isFolded, !held.block.isFolded
+            !rows[row].isInside, !isFolded
         else { return lay() }
         rows[row] = Rows.row(held, open, isInside: false)
         tell(.row(row))
@@ -161,7 +276,7 @@ public enum RowsChange: Equatable, Sendable {
 
     private func lay() {
         let old = rows
-        rows = Rows.of(blocks, open: open)
+        rows = Rows.of(blocks, open: open, commands)
         guard let change = Transcript.change(from: old, to: rows) else { return }
         tell(change)
     }

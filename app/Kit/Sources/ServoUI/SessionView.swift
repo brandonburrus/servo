@@ -258,6 +258,7 @@ struct SessionView: View {
         }
         // What is said into a turn that runs doesn't end what the owner reads further up.
         if !conversation.isWorking || !place.reading.isAway { place.reading.follow() }
+        place.reading.sent()
         conversation.send(way)
     }
 }

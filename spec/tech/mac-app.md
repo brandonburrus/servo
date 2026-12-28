@@ -302,7 +302,7 @@ opens the session there. The arrows and
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
-  can be interrupted, and none is longer than 280 ms, except for the logo while the app starts and the
+  can be interrupted, and none is longer than 280 ms, except for the logo while the app starts, the light on what was copied, and the
   [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
 **While the app starts**, the window shows Servo's logo in dots with a little depth, as
@@ -346,6 +346,15 @@ How these pages work:
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
   one folded thought opens to its text, without a second line that says how long it took.
+- **Quick work can be read before it folds.** A command that comes stays for 900 ms with its description and first line, even if
+  it is finished sooner. Then the newest one that came meanwhile takes its place and the others fold. When a reply or
+  anything else to read comes, all of them fold at once.
+- **A thought that goes on is one line**: `Thinking` and the start of its newest line, as in the terminal. Each line stays for at least a
+  second. A click shows all of the thought.
+- **The text of a reply comes evenly**, at most 132 ms late, and each part fades in over 250 ms. `Reduce motion` turns this off.
+- **`New since 14:02`**, in the accent with a line at each side, stands above the first block that came while the owner was in another
+  window. It goes with the next message, and is not there when nothing came.
+- **What a copy button took lights up** for half a second: the message, the reply, or the code.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
 - **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.

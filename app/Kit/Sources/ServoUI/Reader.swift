@@ -15,6 +15,8 @@ import SwiftUI
     init() {}
 
     func goToEnd() { reader?.goToEnd() }
+    /// The owner has seen what was new.
+    func sent() { reader?.seen() }
     /// Follow what comes, from where the owner made room for it, or else from the end.
     func follow() { reader?.follow() }
     func forward(_ event: NSEvent) { reader?.table.keyDown(with: event) }
@@ -46,6 +48,12 @@ final class Reader: NSObject {
     private var extras: [Row.ID: Int] = [:]
     private var costs: [Row.ID: String] = [:]
     private var failed: Failed?
+    /// When the owner went to another window, and the newest block then.
+    private var left: (at: Date, newest: UInt64)?
+    /// The first block that came since, and what is said above it.
+    private var since: (order: UInt64, time: String)?
+    private var sinceRow: Row.ID?
+    private var fades: Bool { !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     private var isMeasuring = false
     private var isScheduled = false
@@ -114,13 +122,47 @@ final class Reader: NSObject {
         center.addObserver(
             self, selector: #selector(resized), name: NSView.frameDidChangeNotification,
             object: scroll.contentView)
+        for name in [NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
+            center.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
+        }
+        conversation.transcript.holds = true
+        conversation.transcript.isEven = fades
         conversation.transcript.watch(self)
     }
 
     func leave() {
+        conversation.transcript.holds = false
+        conversation.transcript.isEven = false
         conversation.transcript.unwatch(self)
         NotificationCenter.default.removeObserver(self)
         dragging?.timer.invalidate()
+    }
+
+    // MARK: Away
+
+    @objc private func windowChanged(_ note: Notification) {
+        guard let window = table.window, note.object as? NSWindow === window else { return }
+        let isAway = note.name == NSWindow.didResignKeyNotification
+        left = isAway ? (.now, conversation.transcript.newest ?? 0) : nil
+    }
+
+    fileprivate func seen() {
+        since = nil
+        markSince()
+    }
+
+    /// Say above the first row that came while the owner was away when that was.
+    private func markSince() {
+        if let left, let new = shown.first(where: { $0.id.order > left.newest }) {
+            since = (new.id.order, left.at.formatted(date: .omitted, time: .shortened))
+            self.left = nil
+        }
+        let at = since.flatMap { since in shown.firstIndex { $0.id.order >= since.order } }
+        let now = at.map { shown[$0].id }
+        guard now != sinceRow else { return }
+        let old = sinceRow
+        sinceRow = now
+        for id in [old, now].compactMap(\.self) { if let at = index(of: id) { again(at) } }
     }
 
     // MARK: Changes
@@ -213,11 +255,18 @@ final class Reader: NSObject {
 
     private func apply(_ change: RowsChange, _ rows: [Row]) {
         let before = shown.count
+        var changes: String?
+        if case .row(let at) = change, let old = shown[at].line, let new = rows[at].line,
+            !new.hasPrefix(old)
+        {
+            changes = new
+        }
         keepingPlace(onlyUp: true) {
             shown = rows
             switch change {
             case .all: table.reloadData()
             case .row(let at):
+                if changes != nil { fade(at, isNew: false) }
                 redraw(at)
                 table.noteHeightOfRows(withIndexesChanged: [at])
             case .replaced(let at, let removed, let added):
@@ -230,9 +279,25 @@ final class Reader: NSObject {
                 }
             }
         }
+        if case .replaced(let at, _, let added) = change, added < 4 {
+            for at in at..<(at + added) where comes(rows[at]) { fade(at, isNew: true) }
+        }
+        markSince()
         costsChanged()
         failedChanged()
         look()
+    }
+
+    /// Whether it is work that came just now, and not what a fold gave way to.
+    private func comes(_ row: Row) -> Bool {
+        guard case .block(let block, false, false) = row.content else { return false }
+        return !row.id.isFold && block.folds
+    }
+
+    private func fade(_ at: Int, isNew: Bool) {
+        guard let view = view(at) else { return }
+        view.fades = fades
+        view.fadeIn(isNew: isNew)
     }
 
     /// Lay the row `at` out again, because something beside it changed.
@@ -248,6 +313,8 @@ final class Reader: NSObject {
 
     private func redraw(_ at: Int) {
         guard let view = view(at) else { return }
+        view.row = shown[at].id
+        view.fades = fades
         view.show(layout(of: shown[at]))
         view.selected = selected(at)
     }
@@ -263,6 +330,7 @@ final class Reader: NSObject {
         if !row.id.isFold, let failed, failed.id == row.id.order {
             input.remedies = failed.remedies
         }
+        if row.id == sinceRow { input.since = since?.time }
         return input
     }
 
@@ -799,6 +867,8 @@ extension Reader: NSTableViewDataSource, NSTableViewDelegate {
             tableView.makeView(withIdentifier: RowView.name, owner: nil) as? RowView ?? RowView()
         view.identifier = RowView.name
         view.isUnderPointer = false
+        view.row = shown[row].id
+        view.fades = fades
         view.show(layout(of: shown[row]))
         view.selected = selected(row)
         let id = shown[row].id

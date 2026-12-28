@@ -80,6 +80,9 @@ import XCTest
                 6, .failure(.init(hint: "Check the key in the settings.", retryable: true)),
                 text: "The provider refused the key"),
             block(7, .command(live), state: .live),
+            block(
+                8, .thought(.init(markdown: "**The limiter** refills too early.\n\nSo I look.")),
+                folds: true, state: .live),
         ])
         transcript.toggle(1)
         transcript.toggle(3)
@@ -100,8 +103,10 @@ import XCTest
         page.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         var y: CGFloat = 10
         for row in rows {
+            // What is new begins with the failure.
+            let since = row.id.order == rows.dropLast(2).last?.id.order ? "14:02" : nil
             let layout = composer.lay(
-                .init(row: row, cost: "$0.40", remedies: remedies))
+                .init(row: row, cost: "$0.40", remedies: remedies, since: since))
             let view = RowView(frame: CGRect(x: 0, y: y, width: width, height: layout.height))
             view.show(layout)
             view.isUnderPointer = true

@@ -18,6 +18,8 @@ public struct Row: Identifiable, Equatable, Sendable {
     /// Changes with everything that is drawn.
     public var revision: Int
     public var content: Content
+    /// What a thought that goes on is at.
+    public var line: String?
 
     public static func == (one: Self, other: Self) -> Bool {
         one.id == other.id && one.revision == other.revision
@@ -36,6 +38,19 @@ public struct Fold: Equatable, Sendable {
 struct Held {
     var block: Servo.Block
     var revision: Int
+    /// How many characters at its end are not shown yet.
+    var behind = 0
+    /// What a thought that goes on is at.
+    var line: String?
+
+    /// The block as it is shown.
+    var shown: Servo.Block {
+        guard behind > 0, case .reply(var it) = block.content else { return block }
+        it.markdown.removeLast(min(behind, it.markdown.count))
+        var shown = block
+        shown.content = .reply(it)
+        return shown
+    }
 }
 
 extension Servo.BlockId {
@@ -137,12 +152,15 @@ extension Servo.MemoryCounts {
 
 enum Rows {
     /// The rows for `blocks`, oldest first. `open` has what the owner opened.
-    static func of(_ blocks: [Held], open: Set<Row.ID>) -> [Row] {
+    static func of(_ blocks: [Held], open: Set<Row.ID>, _ commands: Pace.Commands = .init())
+        -> [Row]
+    {
         var rows: [Row] = []
         rows.reserveCapacity(blocks.count)
         var run: [Held] = []
         for held in blocks where held.block.isShown {
-            if held.block.isFolded {
+            if commands.waiting.contains(held.block.order) { continue }
+            if held.block.isFolded, held.block.order != commands.shown {
                 run.append(held)
                 continue
             }
@@ -162,7 +180,7 @@ enum Rows {
         Row(
             id: Row.ID(order: held.block.order, isFold: false),
             revision: held.revision * 4 + (isOpen ? 1 : 0) + (isInside ? 2 : 0),
-            content: .block(held.block, isOpen: isOpen, isInside: isInside))
+            content: .block(held.shown, isOpen: isOpen, isInside: isInside), line: held.line)
     }
 
     private static func close(_ run: inout [Held], into rows: inout [Row], _ open: Set<Row.ID>) {

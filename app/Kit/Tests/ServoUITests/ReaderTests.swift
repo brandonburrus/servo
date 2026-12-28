@@ -112,6 +112,32 @@ import XCTest
         }
     }
 
+    func testItSaysWhereWhatIsNewBegins() async throws {
+        let stage = try await stage((1...10).map { block($0) })
+        func marked() -> [Int] {
+            (0..<stage.reader.table.numberOfRows).filter { at in
+                let view = stage.reader.table.view(atColumn: 0, row: at, makeIfNecessary: true)
+                return (view as? RowView)?.laid?.marks.contains {
+                    $0.box.string.hasPrefix("New since")
+                } == true
+            }
+        }
+        let center = NotificationCenter.default
+        center.post(name: NSWindow.didResignKeyNotification, object: stage.window)
+        center.post(name: NSWindow.didBecomeKeyNotification, object: stage.window)
+        stage.conversation.transcript.put(block(11))
+        try await settle(stage)
+        XCTAssertEqual(marked(), [])
+        center.post(name: NSWindow.didResignKeyNotification, object: stage.window)
+        for order: UInt64 in 12...14 { stage.conversation.transcript.put(block(order)) }
+        try await settle(stage)
+        center.post(name: NSWindow.didBecomeKeyNotification, object: stage.window)
+        XCTAssertEqual(marked(), [11])
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+        stage.reading.sent()
+        XCTAssertEqual(marked(), [])
+    }
+
     func testAShortConversationIsAtTheTopAndHasNoWayToItsEnd() async throws {
         let stage = try await stage([block(1), block(2)])
         XCTAssertEqual(stage.clip.bounds.minY, -50, accuracy: 1)
