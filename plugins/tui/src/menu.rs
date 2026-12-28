@@ -21,8 +21,8 @@ use crate::list;
 use crate::mention::number_end;
 use crate::numbers::Numbers;
 use crate::palette_style::PaletteStyle;
-use servo_agent_sdk::NameSign;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{GithubState, NameSign};
 
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +113,8 @@ pub(crate) struct Candidate {
     /// What the row shows in place of its name, for an argument whose value is
     /// not what a person reads.
     pub(crate) label: Option<String>,
+    /// How an issue or a pull request stands, which is the color of its number.
+    pub(crate) state: Option<GithubState>,
 }
 
 /// What a command offered for the text after its name, the newest answer in.
@@ -499,17 +501,37 @@ impl Menu {
     }
 
     /// The issues and pull requests, where the project has some.
+    ///
+    /// It stays when the number is whole, for `Enter` to take it: a number is most often typed
+    /// to its end, and the key would send a message that goes on. Until the session has said
+    /// whether there is such a one, it is a row as it was typed.
     fn numbers(numbers: &Numbers, text: &str, cursor: usize) -> Option<Self> {
         let named = number_at(text, cursor).filter(|_| numbers.are_named())?;
+        let mut rows = numbers.matching(&named.query);
+        let scanning = numbers.reading(&named.query);
+        let whole = rows.iter().position(|row| row.name == named.query);
+        let typed = Candidate {
+            name: named.query.clone(),
+            label: Some(format!("#{}", named.query)),
+            summary: "reading".to_owned(),
+            kind: Kind::Number,
+            state: numbers.state(&named.query),
+            ..Candidate::default()
+        };
+        let first = match whole {
+            Some(at) => Some(rows.remove(at)),
+            None => (scanning && !named.query.is_empty()).then_some(typed),
+        };
+        rows.splice(0..0, first);
         Some(Self {
-            rows: unfinished(numbers.matching(&named.query), &named.query)?,
+            rows,
             typed: named.query,
             picked: 0,
             marked: true,
             first: 0,
             most: 0,
             source: Source::Numbers,
-            scanning: numbers.reading(),
+            scanning,
             problem: numbers.problem().map(str::to_owned),
             range: named.range,
         })
@@ -806,7 +828,8 @@ fn line(
     };
     let tone = match row.kind {
         Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
-        Kind::File | Kind::Dir | Kind::Number => Role::Steer,
+        Kind::File | Kind::Dir => Role::Steer,
+        Kind::Number => number_role(row.state),
         Kind::Agent => Role::Agent,
     };
     let role = palette.style(tone);
@@ -819,8 +842,15 @@ fn line(
             role.add_modifier(Modifier::BOLD),
         ));
     }
-    if !tail.is_empty() {
-        left.push(Span::styled(tail.to_owned(), role));
+    // Only the number has its color, and a title is words to read.
+    let (tail, title) = match row.kind {
+        Kind::Number => tail.split_at((row.name.len() + 1).saturating_sub(to).min(tail.len())),
+        _ => (tail, ""),
+    };
+    for (said, style) in [(tail, role), (title, palette.style(Role::Prose))] {
+        if !said.is_empty() {
+            left.push(Span::styled(said.to_owned(), style));
+        }
     }
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
     let right = vec![Span::styled(
@@ -828,6 +858,11 @@ fn line(
         palette.style(Role::Dim),
     )];
     list::row(width, left, right, selected, palette)
+}
+
+/// The role of a number, which is that of any mention until it is known how it stands.
+pub(crate) fn number_role(state: Option<GithubState>) -> Role {
+    state.map_or(Role::Steer, GithubState::role)
 }
 
 #[cfg(test)]

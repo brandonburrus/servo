@@ -25,6 +25,7 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
+use crate::mention::GithubState;
 use crate::page_actions::OpenPage;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
@@ -1170,6 +1171,9 @@ pub struct Completion {
     /// What it is, when it is not what the list is of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<CompletionKind>,
+    /// How the issue or the pull request it names stands, for the color of its number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<GithubState>,
 }
 
 /// What a [`Completion`] names among the files.
@@ -1191,10 +1195,14 @@ impl Completion {
             label: None,
             detail: detail.into(),
             kind: None,
+            state: None,
         }
     }
 
-    with_fields!(with_kind => kind: Option<CompletionKind>);
+    with_fields!(
+        with_kind => kind: Option<CompletionKind>,
+        with_state => state: Option<GithubState>,
+    );
 
     /// The same row showing `label` in place of its value.
     #[must_use]

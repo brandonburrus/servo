@@ -111,7 +111,7 @@ impl Looking {
         let typed = app.wants_numbers();
         let ask = |typed| crate::numbers::ask(session, typed);
         let offered = self.numbers.follow(typed.as_deref(), ask);
-        offered.is_some_and(|offered| app.numbers.offer(offered)) || files
+        offered.is_some_and(|offered| app.numbers.offer(self.numbers.typed(), offered)) || files
     }
 
     pub(super) fn runs(&self) -> bool {
@@ -191,7 +191,10 @@ impl Looking {
                 true
             }
             Look::Files(offered) => preview.app_mut().files.offer(self.files.typed(), offered),
-            Look::Numbers(offered) => preview.app_mut().numbers.offer(offered),
+            Look::Numbers(offered) => preview
+                .app_mut()
+                .numbers
+                .offer(self.numbers.typed(), offered),
         }
     }
 }

@@ -2264,8 +2264,8 @@ impl App {
     }
 
     /// What to ask the session of its project's issues: the digits that are being typed after
-    /// a `#`, or nothing at all when the line, or the one that was sent last, names one and it
-    /// is not known whether there are any.
+    /// a `#`, a number that the line names and nobody was asked about yet, or nothing at all
+    /// when the line that was sent last names one and it is not known whether there are any.
     pub(crate) fn wants_numbers(&self) -> Option<String> {
         if self.look.max_completions == 0 || self.input.text().starts_with(['/', '!']) {
             return None;
@@ -2273,12 +2273,18 @@ impl App {
         let named = crate::menu::number_at(self.input.text(), self.input.cursor());
         let typed = named.filter(|named| self.input.typed_at(named.range.start));
         typed.map(|named| named.query).or_else(|| {
+            let draft = self.input.draft();
+            let mut named = mention::numbers(&draft).into_iter();
+            let unknown = named.find_map(|at| {
+                let number = draft.text[at].trim_start_matches('#');
+                (!self.numbers.asked_about(number)).then(|| number.to_owned())
+            });
+            if unknown.is_some() && self.numbers.may_be_named() {
+                return unknown;
+            }
             // A line can be sent before there was an answer.
             let sent = self.queue.next_line();
-            let names = || {
-                !mention::numbers(&self.input.draft()).is_empty()
-                    || sent.is_some_and(|line| !mention::numbers(&line.draft).is_empty())
-            };
+            let names = || sent.is_some_and(|line| !mention::numbers(&line.draft).is_empty());
             (self.numbers.unasked() && names()).then(String::new)
         })
     }

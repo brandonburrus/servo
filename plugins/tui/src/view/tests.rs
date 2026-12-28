@@ -1551,7 +1551,7 @@ fn a_number_lists_the_issues_under_their_own_name() {
         servo_agent_sdk::Completion::new(number, kind).with_label(label)
     });
     let mut numbers = crate::numbers::Numbers::default();
-    numbers.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     let mut open = view(&[], &Status::Idle);
     open.prompt = "fix #";
     open.cursor = open.prompt.len();
@@ -5726,21 +5726,76 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
     insta::assert_snapshot!(drawn);
 }
 
-/// An issue is marked as a file is, in a project that has some, and is plain text elsewhere.
+/// An issue is marked in the color of how it stands, or as a file is until that is known, in a
+/// project that has some. Elsewhere it is plain text.
 #[test]
 fn an_issue_is_marked_where_there_are_issues() {
     let draft = crate::input::Draft {
-        text: "fix #123 with @a.rs, #0".to_owned(),
+        text: "fix #123 with @a.rs, #7, #0".to_owned(),
         ..crate::input::Draft::default()
     };
     let file = (within(14, 20), Role::Steer);
-    let marks = |has_issues| {
-        let mut marks = prompt_marks(&draft, &[], &[], has_issues);
+    let marks = |numbers: &crate::numbers::Numbers| {
+        let mut marks = prompt_marks(&draft, &[], &[], numbers);
         marks.sort_by_key(|(range, _)| range.start);
         marks
     };
-    assert_eq!(marks(true), [(within(4, 8), Role::Steer), file.clone()]);
-    assert_eq!(marks(false), [file]);
+    let mut numbers = crate::numbers::Numbers::default();
+    assert_eq!(marks(&numbers), std::slice::from_ref(&file));
+    let row = servo_agent_sdk::Completion::new("123", "merged PR");
+    let row = row.with_state(Some(GithubState::Merged));
+    numbers.offer("", servo_agent_sdk::Completions::new(vec![row]));
+    assert_eq!(
+        marks(&numbers),
+        [
+            (within(4, 8), Role::GithubMerged),
+            file,
+            (within(21, 23), Role::Steer)
+        ]
+    );
+}
+
+/// The number of an issue has the color of how it stood when it was sent, in the words of the
+/// turn and in its row. The rest of the row stays dim.
+#[test]
+fn a_sent_number_has_the_color_of_its_state() {
+    let file = |path: &str, state| {
+        servo_agent_sdk::MentionedFile::new(path, 1)
+            .with_kind(MentionKind::PullRequest)
+            .with_title(Some("Add retry".to_owned()))
+            .with_state(state)
+    };
+    let mut block = turn("see #45 and #7, not #8");
+    if let Block::User { files, .. } = &mut block {
+        files.push(file("#45", Some(GithubState::Merged)));
+        files.push(file("#7", Some(GithubState::Closed)));
+        files.push(file("#8", None));
+    }
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let ink = Ink::new(&palette);
+    let mut drawn = Vec::new();
+    block_lines(
+        &mut drawn,
+        &block,
+        60,
+        ink,
+        CommandLevel::default(),
+        0,
+        false,
+    );
+    let said = |role: Role| {
+        let tone = palette.style(role).fg;
+        let spans = drawn.iter().flat_map(|line| &line.spans);
+        let spans = spans.filter(|span| span.style.fg == tone);
+        spans.map(|span| span.content.as_ref()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(Role::GithubMerged), ["#45", "#45"]);
+    assert_eq!(said(Role::GithubClosed), ["#7", "#7"]);
+    let dim = said(Role::Dim);
+    assert!(
+        dim.contains(&"PR · ") && dim.contains(&" Add retry"),
+        "{dim:?}"
+    );
 }
 
 /// A byte range, spelled so that a list of one is not mistaken for a range of
@@ -5796,15 +5851,30 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
         ..crate::input::Draft::default()
     };
     assert_eq!(
-        prompt_marks(&draft("/help jobs", Vec::new()), &[], &[], false),
+        prompt_marks(
+            &draft("/help jobs", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(0, 5), Role::Accent)]
     );
     assert_eq!(
-        prompt_marks(&draft("read @src/main.rs now", Vec::new()), &[], &[], false),
+        prompt_marks(
+            &draft("read @src/main.rs now", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(5, 17), Role::Steer)]
     );
     assert_eq!(
-        prompt_marks(&draft("!rg @src", Vec::new()), &[], &[], false),
+        prompt_marks(
+            &draft("!rg @src", Vec::new()),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(0, 1), Role::Shell)],
         "only the typed `!` is syntax; the `@` after it is a shell argument"
     );
@@ -5813,12 +5883,17 @@ fn prompt_marks_follow_typed_syntax_and_treat_pastes_as_text() {
             &draft("@src /help", vec![within(0, 4), within(5, 10)]),
             &[],
             &[],
-            false
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(0, 4), Role::Paste), (within(5, 10), Role::Paste),]
     );
     assert_eq!(
-        prompt_marks(&draft("hi @src/x", vec![within(3, 9)]), &[], &[], false),
+        prompt_marks(
+            &draft("hi @src/x", vec![within(3, 9)]),
+            &[],
+            &[],
+            &crate::numbers::Numbers::default()
+        ),
         vec![(within(3, 9), Role::Paste)]
     );
 }
@@ -5855,7 +5930,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
             &draft("Load the /okf asd", Vec::new()),
             &candidates,
             &[],
-            false
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(9, 13), Role::Accent)]
     );
@@ -5864,7 +5939,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
             &draft("use /rev and /okf now", Vec::new()),
             &candidates,
             &[],
-            false
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(4, 8), Role::Accent), (within(13, 17), Role::Accent)],
         "a skill answers by alias too"
@@ -5874,7 +5949,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
             &draft("open /tmp/okf or /ok", Vec::new()),
             &candidates,
             &[],
-            false
+            &crate::numbers::Numbers::default()
         ),
         Vec::new(),
         "a path and an unfinished skill are plain text"
@@ -5884,7 +5959,7 @@ fn prompt_marks_colour_a_mid_prompt_skill() {
             &draft("Load /okf", vec![within(5, 10)]),
             &candidates,
             &[],
-            false
+            &crate::numbers::Numbers::default()
         ),
         vec![(within(5, 10), Role::Paste)],
         "a pasted skill is text"

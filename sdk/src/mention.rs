@@ -7,8 +7,11 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::name_source::Reference;
 use crate::protocol::transcript::{BLOCK_TAGS, neutralised, without_tags};
+use crate::theme::Role;
 
 /// The tags of the block a file is sent in.
 const OPEN: &str = "\n\n<file path=\"";
@@ -29,6 +32,63 @@ pub enum MentionKind {
     PullRequest,
 }
 
+/// How an issue or a pull request stands on GitHub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum GithubState {
+    Open,
+    /// A pull request that is not ready for review.
+    Draft,
+    Merged,
+    /// A pull request that was closed and not merged.
+    Closed,
+    /// An issue that was closed because it is done.
+    Completed,
+    /// An issue that was closed for another reason.
+    NotPlanned,
+}
+
+impl GithubState {
+    const ALL: [Self; 6] = [
+        Self::Open,
+        Self::Draft,
+        Self::Merged,
+        Self::Closed,
+        Self::Completed,
+        Self::NotPlanned,
+    ];
+
+    /// Its name, as the block of an issue says it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Draft => "draft",
+            Self::Merged => "merged",
+            Self::Closed => "closed",
+            Self::Completed => "completed",
+            Self::NotPlanned => "not_planned",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.name() == name)
+    }
+
+    /// The role its number is drawn in, which has the color that GitHub gives it.
+    #[must_use]
+    pub fn role(self) -> Role {
+        match self {
+            Self::Open => Role::GithubOpen,
+            Self::Draft | Self::NotPlanned => Role::Dim,
+            Self::Merged | Self::Completed => Role::GithubMerged,
+            Self::Closed => Role::GithubClosed,
+        }
+    }
+}
+
 /// Something that a message carried, as a transcript says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -41,6 +101,8 @@ pub struct MentionedFile {
     pub lines: usize,
     /// What a resource or an issue is called.
     pub title: Option<String>,
+    /// How an issue or a pull request stood when the message was sent.
+    pub state: Option<GithubState>,
 }
 
 impl MentionedFile {
@@ -52,10 +114,15 @@ impl MentionedFile {
             path: path.into(),
             lines,
             title: None,
+            state: None,
         }
     }
 
-    with_fields!(with_kind => kind: MentionKind, with_title => title: Option<String>);
+    with_fields!(
+        with_kind => kind: MentionKind,
+        with_title => title: Option<String>,
+        with_state => state: Option<GithubState>,
+    );
 }
 
 /// What follows the words of a message for the file at `path` that holds `body`.
@@ -135,7 +202,9 @@ fn carried(text: &str) -> Option<(MentionedFile, &str)> {
             _ => MentionKind::Issue,
         };
         let path = format!("#{}", said.get("number")?);
+        let state = said.get("state").and_then(|name| GithubState::named(name));
         let file = MentionedFile::new(path, lines).with_kind(kind);
+        let file = file.with_state(state);
         return Some((file.with_title(said.get("title").cloned()), after));
     }
     let (said, lines, after) = attributes(text.strip_prefix(&RESOURCE[2..])?, "\n</resource>")?;

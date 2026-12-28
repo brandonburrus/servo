@@ -540,7 +540,7 @@ fn issues() -> Numbers {
         servo_agent_sdk::Completion::new(number, kind).with_label(label)
     });
     let mut numbers = Numbers::default();
-    numbers.offer(servo_agent_sdk::Completions::new(rows.to_vec()));
+    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
     numbers
 }
 
@@ -585,10 +585,13 @@ fn a_hash_opens_the_issues_of_the_project() {
     let menu = open(&issues(), "fix #12").expect("two begin so");
     let found: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(found, ["12", "123"], "one that is typed whole is first");
-    assert!(
-        open(&issues(), "fix #45").is_none(),
-        "nothing is left to choose"
-    );
+    let whole = open(&issues(), "fix #45").expect("it is there for Enter to take");
+    assert_eq!(whole.rows.len(), 1);
+    let mut asking = issues();
+    asking.offer("1", servo_agent_sdk::Completions::new(Vec::new()));
+    let unread = open(&asking, "fix #12").expect("a row as it was typed");
+    let row = &unread.rows[0];
+    assert_eq!((row.name.as_str(), row.summary.as_str()), ("12", "reading"));
     assert!(
         open(&Numbers::default(), "fix #").is_none(),
         "nobody said that there are any"
@@ -598,26 +601,70 @@ fn a_hash_opens_the_issues_of_the_project() {
 
     let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
     let row = |numbers: &Numbers| {
-        let menu = open(numbers, "see #9").expect("a list with one row to say it on");
+        let menu = open(numbers, "see #").expect("a list with one row to say it on");
         nothing(70, &menu, &palette).to_string()
     };
-    let none = row(&issues());
+    let mut none = Numbers::default();
+    none.offer("", servo_agent_sdk::Completions::default());
+    let none = row(&none);
     assert!(none.contains("no issue or PR matches"), "{none}");
     assert!(none.contains("enter sends it as typed"), "{none}");
     let mut numbers = Numbers::default();
-    numbers.offer(servo_agent_sdk::Completions::default().with_reading(true));
+    numbers.offer(
+        "",
+        servo_agent_sdk::Completions::default().with_reading(true),
+    );
     assert!(row(&numbers).contains("reading issues and PRs"));
     let failed = Some("gh is not installed".to_owned());
-    numbers.offer(servo_agent_sdk::Completions::default().with_problem(failed));
+    numbers.offer(
+        "",
+        servo_agent_sdk::Completions::default().with_problem(failed),
+    );
     assert!(row(&numbers).contains("gh is not installed"));
+}
+
+/// Only the number has the color of how the issue stands, and its title is plain words.
+#[test]
+fn a_number_has_the_color_of_its_state() {
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    for (state, role) in [
+        (Some(GithubState::Open), Role::GithubOpen),
+        (Some(GithubState::Draft), Role::Dim),
+        (Some(GithubState::Merged), Role::GithubMerged),
+        (Some(GithubState::Closed), Role::GithubClosed),
+        (None, Role::Steer),
+    ] {
+        let row = Candidate {
+            name: "123".to_owned(),
+            label: Some("#123: Crash".to_owned()),
+            kind: Kind::Number,
+            state,
+            ..Candidate::default()
+        };
+        for typed in ["", "12", "123"] {
+            let drawn = line(40, &row, typed, false, &palette);
+            let of = |role: Role| {
+                let tone = palette.style(role).fg;
+                let spans = drawn.spans.iter().filter(|span| span.style.fg == tone);
+                spans.map(|span| span.content.as_ref()).collect::<String>()
+            };
+            assert!(of(role).contains("#123"), "{state:?} {typed}");
+            assert_eq!(of(Role::Prose), ": Crash", "{state:?} {typed}");
+        }
+    }
 }
 
 /// Taking a row writes its number, and a space where none follows.
 #[test]
 fn taking_an_issue_writes_its_number() {
     let files = Files::default();
+    let mut found = issues();
+    found.offer(
+        "1",
+        servo_agent_sdk::Completions::new(vec![servo_agent_sdk::Completion::new("123", "issue")]),
+    );
     let take = |text: &str, cursor: usize| {
-        let menu = Menu::of(&[], &files, &issues(), text, cursor).expect("open");
+        let menu = Menu::of(&[], &files, &found, text, cursor).expect("open");
         menu.completed(text).expect("a row")
     };
     let done = |range, text: &str| Completion {

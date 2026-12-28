@@ -533,7 +533,7 @@ impl Attended<'_> {
                     self.dirty |= self.shared.app().files.offer(self.files.typed(), offered);
                 }
                 offered = self.numbers.landed(), if self.numbers.is_waiting() => {
-                    self.dirty |= self.shared.app().numbers.offer(offered);
+                    self.dirty |= self.shared.app().numbers.offer(self.numbers.typed(), offered);
                 }
                 told = self.elsewhere.landed(), if self.elsewhere.is_waiting() => {
                     let mut app = self.shared.app();
@@ -727,7 +727,11 @@ impl Attended<'_> {
         let session = &self.session;
         let ask = |typed| crate::numbers::ask(session, typed);
         if let Some(offered) = self.numbers.follow(typed.as_deref(), ask) {
-            self.dirty |= self.shared.app().numbers.offer(offered);
+            self.dirty |= self
+                .shared
+                .app()
+                .numbers
+                .offer(self.numbers.typed(), offered);
         }
     }
 

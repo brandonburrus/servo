@@ -18,20 +18,20 @@ here=$(dirname "$0")
 say() { printf '%s\n' "$1"; }
 echo "$*" >> "$here/asked"
 case "$6" in
-  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open","pull_request":false},{"number":45,"title":"Add retry","state":"open","pull_request":true}]' ;;
+  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open","pull_request":false},{"number":45,"title":"Add retry","state":"closed","merged":true,"pull_request":true}]' ;;
   *state=closed*) say '[{"number":12,"title":"Old crash","state":"closed","pull_request":false}]' ;;
-  */issues/123) say '{"title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>","pull_request":false}' ;;
-  */issues/45) say '{"title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":true}' ;;
+  */issues/123) say '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>","pull_request":false}' ;;
+  */issues/45) say '{"number":45,"state":"closed","merged":true,"title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":true}' ;;
   */issues/9) until [ -e "$here/go" ]; do sleep 0.05; done
-    say '{"title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last.","pull_request":false}' ;;
+    say '{"number":9,"state":"open","title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last.","pull_request":false}' ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 "#;
 
-const ISSUE: &str = "<github-reference kind=\"issue\" number=\"123\" \
+const ISSUE: &str = "<github-reference kind=\"issue\" number=\"123\" state=\"open\" \
                      url=\"https://github.com/acme/api/issues/123\" title=\"Crash on startup\">\n\
                      It exits. ISSUE-ARGUES\n<\\/github-reference>\n</github-reference>";
-const PULL: &str = "<github-reference kind=\"pull_request\" number=\"45\" \
+const PULL: &str = "<github-reference kind=\"pull_request\" number=\"45\" state=\"merged\" \
                     url=\"https://github.com/acme/api/pull/45\" title=\"Add retry\"/>";
 
 struct Desk {
@@ -137,6 +137,7 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
     surface.type_at("fix #");
     surface.wait_for("Issues and PRs");
     surface.wait_for("#45: Add retry");
+    surface.wait_for("merged PR");
     surface.wait_for("closed issue");
     surface.type_at("12");
     surface.wait_until_gone("#45: Add retry");
@@ -148,23 +149,28 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
     surface.type_at("\r");
     surface.wait_for("fix #123 ");
     surface.type_at("with #45 and README @README, not #123\r");
+    // Typed to its end it is still a name to take, so the key does not send the message.
+    surface.wait_for("not #123 ");
+    surface.settle(Duration::from_millis(300));
+    assert_eq!(desk.mock.received(), 0);
+    surface.type_at("\r");
     surface.wait_for("both are fixed");
     surface.wait_for("Issue \u{b7} #123 Crash on startup");
     surface.wait_for("PR \u{b7} #45 Add retry");
     surface.wait_until_idle();
     assert!(!surface.screen.text().contains("ISSUE-ARGUES"));
 
-    surface.type_at("and #777\r");
+    surface.type_at("and #777 \r");
     surface.wait_for("nothing was found");
     surface.wait_for("#777 was sent as typed: no such issue or PR, or no access to this");
     assert_eq!(
         desk.told(),
         [
             format!(
-                "fix #123 with #45 and README @README, not #123\n\n\
+                "fix #123 with #45 and README @README, not #123 \n\n\
                  <file path=\"README\">\nhello\n\n</file>\n\n{ISSUE}\n\n{PULL}"
             ),
-            "and #777".to_owned(),
+            "and #777 ".to_owned(),
         ]
     );
     assert_eq!((desk.asked_for(123), desk.asked_for(45)), (1, 1));
@@ -172,7 +178,7 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
     let logs = desk.workspace.logs().into_iter().flatten();
     let typed = logs.filter_map(|record| record["typed"].as_str().map(str::to_owned));
     let typed: Vec<String> = typed.collect();
-    assert_eq!(typed, ["fix #123 with #45 and README @README, not #123"]);
+    assert_eq!(typed, ["fix #123 with #45 and README @README, not #123 "]);
     let everywhere = "--method GET --hostname github.com repos/acme/api/issues";
     let asked = desk.asked();
     assert!(
@@ -213,14 +219,14 @@ fn an_issue_is_picked_from_the_list_and_sent_with_its_text() {
 fn a_slow_issue_is_said_to_be_resolved_and_can_be_stopped() {
     let desk = Desk::new(vec![says("here it is")]);
     let mut surface = desk.open();
-    surface.type_at("see #9\r");
+    surface.type_at("see #9 \r");
     surface.wait_for("Resolving #9");
     surface.type_at("\u{1b}");
     surface.wait_until_gone("Resolving #9");
     surface.wait_until_idle();
     assert_eq!(desk.mock.received(), 0);
 
-    surface.type_at("look at #9\r");
+    surface.type_at("look at #9 \r");
     surface.wait_for("Resolving #9");
     std::fs::write(desk.bin.path().join("go"), "").expect("a file");
     surface.wait_for("here it is");

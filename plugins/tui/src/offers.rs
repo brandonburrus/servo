@@ -85,6 +85,7 @@ pub(crate) fn row(completion: Completion) -> Candidate {
         aliases: Vec::new(),
         kind: Kind::Argument,
         label: completion.label.as_deref().map(safe),
+        state: completion.state,
     }
 }
 

@@ -1914,6 +1914,17 @@
             "null"
           ]
         },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the issue or the pull request it names stands, for the color of its number."
+        },
         "value": {
           "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
           "type": "string"
@@ -5645,6 +5656,38 @@
       ],
       "type": "object"
     },
+    "GithubState": {
+      "description": "How an issue or a pull request stands on GitHub.",
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "merged"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "draft",
+          "description": "A pull request that is not ready for review.",
+          "type": "string"
+        },
+        {
+          "const": "closed",
+          "description": "A pull request that was closed and not merged.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "An issue that was closed because it is done.",
+          "type": "string"
+        },
+        {
+          "const": "not_planned",
+          "description": "An issue that was closed for another reason.",
+          "type": "string"
+        }
+      ]
+    },
     "GuardState": {
       "description": "What confines the session's commands, and who approves an exception.",
       "properties": {
@@ -9197,6 +9240,21 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "github_open",
+          "description": "What is open on GitHub: the number of an issue or a pull request.",
+          "type": "string"
+        },
+        {
+          "const": "github_merged",
+          "description": "What is merged on GitHub, or closed because it is done.",
+          "type": "string"
+        },
+        {
+          "const": "github_closed",
+          "description": "A pull request that was closed on GitHub and not merged.",
           "type": "string"
         },
         {

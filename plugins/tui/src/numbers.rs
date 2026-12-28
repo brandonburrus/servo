@@ -3,11 +3,12 @@
 //! They are asked for as the files are (`files.rs`), and a list of them opens only once the
 //! session has said that the project has some.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use servo_agent_sdk::{Completions, SessionHandle};
+use servo_agent_sdk::{Completions, GithubState, SessionHandle};
 
 use crate::menu::{Candidate, Kind};
 use crate::offers::row;
@@ -27,12 +28,16 @@ pub(crate) fn ask(
 }
 
 /// What the session last offered.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Numbers {
     rows: Vec<Candidate>,
     known: Known,
     /// Why nobody can say what there is.
     problem: Option<String>,
+    /// What was typed of the number that the rows are for.
+    typed: String,
+    /// How each number that was offered or asked about stands, as far as it is known.
+    states: HashMap<String, Option<GithubState>>,
 }
 
 /// What the session said of them.
@@ -50,8 +55,8 @@ enum Known {
 }
 
 impl Numbers {
-    /// Take in an answer. Says whether it changes what is shown.
-    pub(crate) fn offer(&mut self, offered: Completions) -> bool {
+    /// Take in the answer for `typed`. Says whether it changes what is shown.
+    pub(crate) fn offer(&mut self, typed: &str, offered: Completions) -> bool {
         let known = match (offered.absent, offered.reading) {
             (true, _) => Known::Absent,
             (false, true) => Known::Reading,
@@ -65,8 +70,20 @@ impl Numbers {
         let problem = offered
             .problem
             .map(|problem| servo_agent_sdk::display_safe(&problem).into_owned());
-        let changed = self.known != known || self.rows != rows || self.problem != problem;
-        (self.known, self.rows, self.problem) = (known, rows, problem);
+        let mut states = self.states.clone();
+        states.extend(rows.iter().map(|row| (row.name.clone(), row.state)));
+        if known == Known::Read && !typed.is_empty() {
+            states.entry(typed.to_owned()).or_default();
+        }
+        let next = Self {
+            rows,
+            known,
+            problem,
+            typed: typed.to_owned(),
+            states,
+        };
+        let changed = *self != next;
+        *self = next;
         changed
     }
 
@@ -90,8 +107,19 @@ impl Numbers {
         *self = Self::default();
     }
 
-    pub(crate) fn reading(&self) -> bool {
-        self.known == Known::Reading
+    /// Whether more may be offered for `typed` than there is.
+    pub(crate) fn reading(&self, typed: &str) -> bool {
+        self.known == Known::Reading || self.typed != typed
+    }
+
+    /// How `number` stands, if that is known.
+    pub(crate) fn state(&self, number: &str) -> Option<GithubState> {
+        self.states.get(number).copied().flatten()
+    }
+
+    /// Whether the session was asked how `number` stands, and said what it knows.
+    pub(crate) fn asked_about(&self, number: &str) -> bool {
+        self.states.contains_key(number)
     }
 
     pub(crate) fn problem(&self) -> Option<&str> {

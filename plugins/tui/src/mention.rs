@@ -55,7 +55,7 @@ pub(crate) fn ranges(draft: &Draft) -> Vec<Range<usize>> {
 /// Where `draft` names an issue or a pull request, in order: a `#` that begins a word and was
 /// typed, and the whole number after it.
 pub(crate) fn numbers(draft: &Draft) -> Vec<Range<usize>> {
-    if draft.text.starts_with(['/', '!']) {
+    if draft.text.starts_with(['/', '!']) || !draft.text.contains('#') {
         return Vec::new();
     }
     let text = draft.text.as_str();
