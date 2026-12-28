@@ -245,6 +245,23 @@ impl Activity {
     );
 }
 
+/// Whose work a session's running turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkOrigin {
+    /// The owner's, in a session that they started.
+    Owner,
+    /// An agent's, in a session that another session started.
+    Agent,
+    /// A `servo run` that a command of another session started.
+    Nested,
+    /// An automation's, in a run that a time started.
+    Automation,
+    /// Text from somewhere else, such as an issue, is part of the turn, or a plugin
+    /// started it.
+    Outside,
+}
+
 /// Read-only facts about a session.
 ///
 /// The handle a command is invoked with is the session that command is running
@@ -470,6 +487,10 @@ pub trait SessionOps: SessionRef {
     /// Whether this session has no write access to its project.
     fn read_only(&self) -> bool {
         false
+    }
+    /// Whose work the running turn is, or `None` for a handle that cannot say.
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        None
     }
     /// Whether an `allow` entry of the owner covers the command `argv` and spells out
     /// its name and its first argument, with no wildcard in either.

@@ -284,6 +284,11 @@ impl Permissions {
         state.project = project.map(Path::to_path_buf);
     }
 
+    /// Whether they come from a session that a command of started this one.
+    pub(crate) fn is_nested(&self) -> bool {
+        self.state().parent.is_some()
+    }
+
     /// The policy as it stands.
     pub(crate) fn policy(&self) -> Arc<Policy> {
         Arc::clone(&self.state().policy)

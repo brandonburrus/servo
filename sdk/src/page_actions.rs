@@ -35,6 +35,10 @@ pub struct PageAction {
     pub key: Option<PageKey>,
     /// What it does, in a word or two, such as `Stop`.
     pub label: String,
+    /// Whether it says yes to what the row's details say, so that the surface does it only
+    /// while the end of them is on screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_first: bool,
 }
 
 impl PageAction {
@@ -44,8 +48,11 @@ impl PageAction {
             id: id.into(),
             key,
             label: label.into(),
+            read_first: false,
         }
     }
+
+    with_fields!(with_read_first => read_first: bool);
 }
 
 /// A key that does a [`PageAction`].
@@ -335,7 +342,7 @@ impl PageFilled {
     }
 }
 
-/// A line to type in.
+/// A place to type in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -349,6 +356,9 @@ pub struct PageField {
     /// Whether what is typed is not to be shown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub secret: bool,
+    /// Whether it takes several lines. A terminal opens the person's own editor on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lines: bool,
     /// What to show under it as it is typed in.
     #[serde(skip)]
     pub preview: Option<PagePreview>,
@@ -367,6 +377,7 @@ impl PageField {
     with_fields!(
         with_hint => hint: String,
         with_secret => secret: bool,
+        with_lines => lines: bool,
         with_preview => preview: Option<PagePreview>,
     );
 }

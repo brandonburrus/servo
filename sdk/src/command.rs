@@ -283,7 +283,8 @@ pub trait Command: Send + Sync {
 
     /// Whether this command, with the arguments after its name, may only be used
     /// from the model's own `bash` line. `None` is a word known only when the line
-    /// runs. A line that names such a command is parsed in every mode.
+    /// runs. What it reads from standard input has to be written out there too, in a
+    /// here-document. A line that names such a command is parsed in every mode.
     fn model_only(&self, _argv: &[Option<String>]) -> bool {
         false
     }

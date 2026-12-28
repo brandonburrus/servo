@@ -20,10 +20,10 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    Dictation, Frontend, NameSource, Plugin, PluginConfig, PluginListing, PluginToggle, PriceTable,
-    PromptAdornment, PromptAdornmentSlot, Registered, RegisteredDictation,
-    RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus, Registry, Result,
-    SlashCommandEntry, SlashCommandSource, StatusContribution,
+    Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
+    PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
+    RegisteredDictation, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
+    Registry, Result, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -157,6 +157,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
+    plugins.push(servo_agent_plugin_memory::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
     plugins.push(servo_agent_plugin_auto_merge::plugin());
     plugins.push(servo_agent_plugin_mcp::plugin());
@@ -278,6 +279,12 @@ pub(crate) fn command_sources(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommandSo
 pub(crate) fn name_sources(plugins: &PluginSet) -> Vec<Arc<dyn NameSource>> {
     let sources = plugins.contributions().name_sources();
     sources.iter().map(Registered::item_arc).collect()
+}
+
+/// Every text a conversation starts with that the loaded plugins registered, in load order.
+pub(crate) fn opening_texts(plugins: &PluginSet) -> Vec<Arc<dyn OpeningText>> {
+    let texts = plugins.contributions().opening_texts();
+    texts.iter().map(Registered::item_arc).collect()
 }
 
 /// Every prompt adornment the loaded plugins registered, in load order.

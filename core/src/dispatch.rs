@@ -1790,7 +1790,7 @@ impl Server {
     /// may not run.
     async fn check(
         &self,
-        params: &InvokeParams,
+        (params, stdin): (&InvokeParams, &[u8]),
         caller: &Caller,
         call: Option<&Interrupt>,
         shutdown: &CancellationToken,
@@ -1807,8 +1807,12 @@ impl Server {
         let cancel = CancellationToken::new();
         let mut argv = vec![params.name.clone()];
         argv.extend(params.argv.iter().cloned());
-        let mut admitted =
-            std::pin::pin!(checkpoint.admit(caller, &argv, Path::new(&params.cwd), &cancel));
+        let mut admitted = std::pin::pin!(checkpoint.admit(
+            caller,
+            (&argv, stdin),
+            Path::new(&params.cwd),
+            &cancel
+        ));
         let interrupted = async {
             match call {
                 Some(call) => call.cancelled().await,
@@ -1883,7 +1887,7 @@ impl Server {
         let wants_help = wants_help(&params.argv);
         if let Err(refusal) = self
             .check(
-                params,
+                (params, stdin.as_deref().unwrap_or_default()),
                 caller,
                 call.as_ref(),
                 &tracked.cancel,

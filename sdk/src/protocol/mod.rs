@@ -27,6 +27,7 @@ mod event;
 mod grant;
 mod hook;
 mod log;
+mod memories;
 mod message;
 mod permission;
 mod pick;
@@ -66,10 +67,14 @@ pub use event::{
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
-pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
+pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};
 #[cfg(feature = "plugin")]
 pub(crate) use log::open_regular;
 pub use log::{LogReadError, visit_committed};
+pub use memories::{
+    MemoryCounts, MemoryDid, MemoryTouch, is_memory_alone, memory_annotation, memory_sentence,
+    memory_touches,
+};
 pub use message::{
     AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
     ModelReply, ModelRequest, ProviderOpaque, ReasoningBlock, ReasoningDelta, ReasoningEcho,

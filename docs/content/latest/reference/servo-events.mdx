@@ -682,6 +682,10 @@ recorded about a result. `plugin` is the plugin whose hook recorded the entry.
 }
 ```
 
+A call of `memory` records the kind `notes`. Its `data` is a list with one entry for each note it touched: `did`
+(`loaded`, `saved`, `changed`, or `removed`), `name`, `about`, and `true` in `everywhere` for a note of
+every project and in `waits` for a change that waits for your approval.
+
 Strings in `data` are redacted. One call records at most 16 KiB of annotations as JSON. An
 entry that does not fit is left out, with a `session.warning` under the plugin's ID.
 Annotations are never sent to a provider, and the field is absent when there are none.
@@ -1098,13 +1102,14 @@ The owner's words to those agents, for this session's model. They come right aft
 #### `hook.context`
 
 Text that a [configured hook](/reference/built-in-plugins/hooks/#context-for-the-model)
-gave the model, or its reason to keep the turn going.
+gave the model, or its reason to keep the turn going. A plugin's text for the
+[start of a conversation](/reference/plugin-sdk/registration/#text-at-the-start-of-a-conversation) is one too.
 
 | Field | Meaning |
 |---|---|
 | `msg_id` | The message. |
 | `event` | `session_start`, `user_message`, `tool_after`, or `pre_turn_end`. |
-| `handler`, `name` | The hook, and its script or host. |
+| `handler`, `name` | The hook, and its script or host. For the text of a plugin, both are its name, such as `memory`, without the `#` that a configured hook has. |
 | `content` | What the model reads: who the text is from, then the text between two lines with a token that the hook could not know. |
 
 #### `hook.completed`

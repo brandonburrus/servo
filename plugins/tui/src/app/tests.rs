@@ -1594,6 +1594,76 @@ fn a_group_counts_the_skills_loaded_apart_from_the_commands_run() {
     );
 }
 
+/// What a call did to memories is said in place of the call, and stays said when the rest of
+/// the line did something else.
+#[test]
+fn a_group_counts_the_memories_apart_from_the_commands_run() {
+    use servo_agent_sdk::{MemoryDid, MemoryTouch, memory_annotation};
+
+    let touched = |id: &str, command: &str, touch: &MemoryTouch| {
+        let mut said = memory_annotation(std::slice::from_ref(touch));
+        said.plugin = "memory".to_owned();
+        let mut done = finished_payload(id, Some(0), "ok\n");
+        if let CommittedPayload::ToolFinished { annotations, .. } = &mut done {
+            annotations.push(said);
+        }
+        let [start, _] = skill_load_run(id, command, 0);
+        [start, event(done)]
+    };
+    let loaded = MemoryTouch::new(MemoryDid::Loaded, "port", "Staging is on\u{1b} port 8443");
+    let saved = MemoryTouch::new(MemoryDid::Saved, "short", "Likes short replies");
+    let mut app = app();
+    for item in [
+        touched("c1", "memory show port", &loaded),
+        touched("c2", "memory save short 'Likes short replies'", &saved),
+        touched("c3", "ls && memory show port", &loaded),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        app.apply(item);
+    }
+    let stats = summary_stats(&app.blocks[..]).expect("something to say");
+    assert_eq!(
+        stats.memories.parts(),
+        ["loaded 2 memories", "saved 1 memory"]
+    );
+    assert_eq!(stats.commands, 1);
+    let said: Vec<Option<String>> = app
+        .blocks
+        .iter()
+        .map(|block| match block {
+            Block::Tool(tool) => tool.memory_sentence(),
+            _ => None,
+        })
+        .collect();
+    let first = said[0].as_deref().expect("a sentence");
+    assert!(
+        first.starts_with("Loaded 1 memory: Staging is on"),
+        "{first}"
+    );
+    assert!(!first.contains('\u{1b}'), "{first:?}");
+    assert_eq!(
+        said[1].as_deref(),
+        Some("Saved 1 memory: Likes short replies")
+    );
+    assert_eq!(said[2], None);
+}
+
+/// What a session starts with is not told of, whichever plugin added it.
+#[test]
+fn a_text_that_a_conversation_starts_with_shows_nothing() {
+    let mut app = app();
+    app.apply(event(CommittedPayload::HookContext {
+        msg_id: MsgId::from("msg_1"),
+        event: servo_agent_sdk::HookPoint::SessionStart,
+        handler: "memory".to_owned(),
+        name: "memory".to_owned(),
+        content: "[k3 hook memory begins]\nnotes\n[k3 hook memory ends]".to_owned(),
+    }));
+    assert!(app.blocks.is_empty());
+}
+
 fn warnings_in(app: &App) -> Vec<&str> {
     app.blocks
         .iter()
@@ -5540,6 +5610,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
     std::fs::write(&path, "line one\nline two\nline three\n").expect("write");
 
     let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5656,6 +5727,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
 #[test]
 fn ctrl_o_opens_the_command_the_transcript_is_showing() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5705,6 +5777,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
 #[test]
 fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -5789,6 +5862,7 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
 #[test]
 fn opening_a_reply_or_command_closes_the_other_one() {
     let tool = |id: &str| Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: call(id),
         description: "listing".to_owned(),
@@ -6189,6 +6263,7 @@ fn a_settled_tail_thought_folds_into_the_work_summary() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_576)),
             commands: 5,
             questions: 0,
@@ -6254,6 +6329,7 @@ fn questions_are_counted_apart_from_the_commands_that_asked_them() {
     assert_eq!(
         group_summary_stats(app.blocks.all(), app.status.busy(), app.turn_start, unit),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: Some(Duration::from_millis(6_600)),
             commands: 6,
             questions: 2,
@@ -6399,6 +6475,7 @@ fn replay_keeps_the_questions_a_settled_call_asked() {
     assert_eq!(
         summary_stats(&app.blocks),
         Some(Summary {
+            memories: servo_agent_sdk::MemoryCounts::default(),
             thought: None,
             commands: 0,
             questions: 1,

@@ -1007,6 +1007,23 @@
       },
       "type": "object"
     },
+    "memory": {
+      "additionalProperties": false,
+      "description": "Keeps short notes from one session to the next.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "model": {
       "additionalProperties": false,
       "description": "Which model each role uses.",

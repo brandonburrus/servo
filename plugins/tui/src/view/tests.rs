@@ -270,6 +270,7 @@ fn level() -> CommandLevel {
 
 fn finished(output: &str) -> Tool {
     Tool {
+        memories: Vec::new(),
         shell: None,
         call_id: CallId::new("call_1"),
         description: "run the tests".to_owned(),
@@ -4521,6 +4522,7 @@ fn a_fence_closed_above_the_window_is_not_put_back() {
 #[test]
 fn a_call_is_drawn_while_it_is_being_written() {
     let blocks = vec![Block::Tool(Tool {
+        memories: Vec::new(),
         shell: None,
         state: ToolState::Composing,
         job: None,
@@ -6910,6 +6912,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said = |thought: Option<u64>, commands, questions, skills| {
         summary_text(
             Summary {
+                memories: servo_agent_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -6952,6 +6955,7 @@ fn a_summary_names_only_the_halves_it_has() {
     let said_jobs = |thought: Option<u64>, commands, background_jobs, questions, skills| {
         summary_text(
             Summary {
+                memories: servo_agent_sdk::MemoryCounts::default(),
                 thought: thought.map(Duration::from_millis),
                 commands,
                 questions,
@@ -7213,6 +7217,53 @@ fn a_condensed_group_says_how_many_skills_were_loaded() {
     let drawn = drawn_at(&full, 80, 16);
     assert!(drawn.contains("Loaded 1 skill: fix"), "{drawn}");
     assert!(drawn.contains("Loaded 1 skill: review"), "{drawn}");
+}
+
+/// A group that did one thing to one memory says what the memory holds, and one that did
+/// more counts them after the commands.
+#[test]
+fn a_condensed_group_says_what_was_loaded_and_saved() {
+    use servo_agent_sdk::{MemoryDid, MemoryTouch};
+
+    let did = |did, everywhere| {
+        let mut tool = finished("ok\n");
+        tool.command = "memory show port".to_owned();
+        let mut touch = MemoryTouch::new(did, "port", "Staging is on port 8443");
+        touch.everywhere = everywhere;
+        tool.memories = vec![touch];
+        Block::Tool(tool)
+    };
+    let says = |blocks: Vec<Block>, transcript| {
+        let idle = Status::Idle;
+        let mut screen = view(&blocks, &idle);
+        screen.transcript = transcript;
+        drawn_at(&screen, 100, 16)
+    };
+    let condensed = TranscriptVerbosity::Condensed;
+    let one = says(vec![did(MemoryDid::Loaded, false)], condensed);
+    assert!(
+        one.contains("Loaded 1 memory: Staging is on port 8443"),
+        "{one}"
+    );
+    let everywhere = "Saved 1 memory for every project: Staging is on port 8443";
+    let one = says(vec![did(MemoryDid::Saved, true)], TranscriptVerbosity::Full);
+    assert!(one.contains(everywhere), "{one}");
+    let two = says(
+        vec![did(MemoryDid::Loaded, false), did(MemoryDid::Loaded, false)],
+        condensed,
+    );
+    assert!(two.contains("Loaded 2 memories"), "{two}");
+    let mut blocks = vec![pure_thought(4_200, "weigh the change")];
+    for _ in 0..3 {
+        blocks.push(Block::Tool(finished("ok\n")));
+    }
+    blocks.push(did(MemoryDid::Loaded, false));
+    blocks.push(did(MemoryDid::Saved, true));
+    let all = says(blocks, condensed);
+    assert!(
+        all.contains("Thought for 4.2s, ran 3 commands, loaded 1 memory, saved 1 memory"),
+        "{all}"
+    );
 }
 
 /// A prose reply's own closed thought folds into the work group above it, so

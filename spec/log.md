@@ -32,6 +32,11 @@
   the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
   agent is given. Only `/plugin` (`S846`) is left.
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
+- [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) is built: the model keeps notes with `memory`, a new session
+  starts with a line for each, and the owner has `/memory` and `servo memory`. By owner decision it works in a plain folder, the transcript also says when a
+  memory is loaded, and nothing is said of the list at a session's start. `memory.approve` is experimental until the release and takes `none` or `model`;
+  `MemoryStore` in the SDK moved to reflection (`S927`), its first user.
+
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to

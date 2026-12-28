@@ -38,7 +38,7 @@ impl HookText {
     }
 
     /// What the plugin `plugin` says at `event`.
-    pub(super) fn of_plugin(event: HookPoint, plugin: &str, text: &str) -> Option<Self> {
+    pub(crate) fn of_plugin(event: HookPoint, plugin: &str, text: &str) -> Option<Self> {
         let text = text.trim();
         (!text.is_empty()).then(|| Self {
             event,
