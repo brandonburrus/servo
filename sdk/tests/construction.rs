@@ -13,7 +13,7 @@ use servo_agent_sdk::{
     ModelRef, NetworkDenial, NetworkMode, NetworkPolicy, OpenOptions, PluginAdornmentListing,
     PluginApply, PluginContributionsListing, PluginError, PluginListing, PluginPromptListing,
     PluginRuntimeView, PluginStatusListing, PluginToggle, PluginWarning, Presentation,
-    PromptAdornmentEnv, PromptAdornmentSlot, ProviderEndpoint, ReasoningInfo, Redaction,
+    PromptAdornmentEnv, PromptAdornmentSlot, ProviderEndpoint, ReadScope, ReasoningInfo, Redaction,
     SecretEntry, SecretError, SessionView, SettingChange, SettingEdit, SettingEditReport,
     SettingsLayer, SpawnSpec, StartupAnswer, StreamRedaction, SubmitWhileRunning, Summary,
     ThemeEntry, ThemeList, WorktreeRemoved,
@@ -195,6 +195,9 @@ fn execution_types_are_built_from_their_required_fields() {
         .with_audit_path(Some(PathBuf::from("/a.jsonl")));
     assert_eq!(context.policy.mode, NetworkMode::Open);
     assert!(context.read_deny.is_empty() && context.audit.is_none());
+    assert_eq!(context.reads, ReadScope::Open);
+    let context = context.with_reads(ReadScope::Only(vec![PathBuf::from("/data")]));
+    assert_ne!(context.reads, ReadScope::Open);
 }
 
 #[test]

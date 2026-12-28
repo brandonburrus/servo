@@ -7,6 +7,10 @@
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.
 - What grows with a session is [faster](tech/quality.md#what-grows-with-a-session): the redaction before each request, `servo usage`, opening a long session,
   and commands that print a lot. What is redacted and what is shown did not change.
+- [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
+  [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
+  from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most
+  a day, scripts are Python or Node by the ending of their name, and what an automation did is in the log as `ignored`.
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
   [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has

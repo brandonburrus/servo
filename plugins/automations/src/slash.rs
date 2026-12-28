@@ -14,14 +14,17 @@ use servo_agent_sdk::{
 };
 use tokio::time::MissedTickBehavior;
 
+use crate::check::Check;
+use crate::check::script::language;
 use crate::desk::Standing;
 use crate::file::Automation;
 use crate::limits::dollars;
 use crate::listing::{Form, plain_table, spelled_limits};
 use crate::log::Outcome;
 use crate::manage::{Automations, Listed, NotStarted, last, next};
+use crate::schedule::Schedule;
 use crate::state::Day;
-use crate::words::{commands, field, own, past, times, uncolored, when};
+use crate::words::{clock, commands, field, own, past, times, uncolored};
 
 const SUMMARY: &str = "Show the tasks that start by themselves, and turn one on or off.";
 const DETAILS: &str = "Lists your automations: when each runs next, how its last run ended, and \
@@ -212,7 +215,7 @@ impl Shown {
             _ if waits => ("?", Role::Warn, "A run waits for you"),
             Standing::On(_) => ("●", Role::User, "On"),
             Standing::Off(..) => ("○", Role::Faint, "Off"),
-            Standing::Changed(_) => ("!", Role::Warn, "Off, changed"),
+            Standing::Changed(..) => ("!", Role::Warn, "Off, changed"),
             Standing::Broken(_) => ("!", Role::Warn, "Off, cannot be read"),
         };
         let next = match waits {
@@ -231,7 +234,7 @@ impl Shown {
                 (ON, "Look at the change and turn it on"),
                 (OFF, "Turn it off"),
             ],
-            Standing::Changed(_) => vec![(ON, "Look at the change and turn it on")],
+            Standing::Changed(..) => vec![(ON, "Look at the change and turn it on")],
             Standing::Off(..) => vec![(ON, "Turn it on")],
             Standing::Broken(_) => Vec::new(),
         };
@@ -273,10 +276,12 @@ impl Shown {
             tone: Role::Warn,
         };
         match &listed.standing {
-            Standing::Changed(_) => parts.push(warn(
-                "The file is not the one you approved. Turn it on to see what is different."
-                    .to_owned(),
-            )),
+            Standing::Changed(_, script) => {
+                let what = script.as_deref().unwrap_or("The file");
+                parts.push(warn(format!(
+                    "{what} is not the one you approved. Turn it on to see what is different."
+                )));
+            }
             Standing::Broken(why) => parts.push(warn(format!("{}.", self.redacted(why)))),
             Standing::Off(_, Some(why)) => parts.push(warn(format!("{}.", self.redacted(why)))),
             _ => {}
@@ -288,8 +293,31 @@ impl Shown {
                 _ => "Not while it is off".to_owned(),
             };
             parts.push(PagePart::heading("When"));
-            parts.push(PagePart::field("Runs", when(automation)));
-            parts.push(PagePart::field("Next", next));
+            if !automation.on.is_empty() {
+                let on: Vec<_> = automation.on.iter().map(Schedule::words).collect();
+                parts.push(PagePart::field("Runs", on.join("; ")));
+                parts.push(PagePart::field("Next", next));
+            }
+            if !automation.checks.is_empty() {
+                let checks: Vec<_> = automation.checks.iter().map(Check::words).collect();
+                let mut checks = checks.join("; ");
+                let next = listed.entry.check_at;
+                if let Some(at) = next.filter(|_| matches!(listed.standing, Standing::On(_))) {
+                    checks.push_str(&format!(". Next at {}", clock(at, &self.now)));
+                }
+                parts.push(PagePart::field("Checks", checks));
+            }
+            if let Some((at, last)) = &listed.checked {
+                let said = format!("{}, {}", clock(*at, &self.now), last.words());
+                parts.push(PagePart::Field {
+                    name: "Last check".to_owned(),
+                    value: self.redacted(&said),
+                    tone: match last.problem {
+                        Some(_) => Role::Warn,
+                        None => Role::Prose,
+                    },
+                });
+            }
         }
         parts.push(PagePart::heading("Last runs"));
         let runs = self.runs(listed);
@@ -302,6 +330,13 @@ impl Shown {
         };
         parts.push(PagePart::heading("Task"));
         parts.push(PagePart::text(self.redacted(&automation.task)));
+        for script in &listed.scripts {
+            parts.push(PagePart::heading(format!("Script: {}", script.file)));
+            parts.push(PagePart::code(
+                self.redacted(&script.text),
+                language(&script.file),
+            ));
+        }
         parts.push(PagePart::heading("Settings"));
         let known = self.outlooks.get(&listed.name);
         let outlook =
@@ -353,7 +388,7 @@ impl Shown {
         let ended = listed.log.iter().take(RUNS).map(|line| {
             let mark = match line.outcome {
                 Outcome::Completed => BrowserCell::new("✓", Role::User),
-                Outcome::Skipped => BrowserCell::new("–", Role::Faint),
+                Outcome::Skipped | Outcome::Ignored => BrowserCell::new("–", Role::Faint),
                 Outcome::Stopped | Outcome::Failed => BrowserCell::new("×", Role::Alert),
             };
             let said = line.why.as_ref().or(line.answer.as_ref()).cloned();
@@ -506,7 +541,7 @@ impl Up<'_> {
         }
         let now = ZonedDateTime::now();
         let on = self.automations.turn_on(&proposal, &now).await;
-        let on = on.map(|next| format!("{name} is on. It runs next {next}"));
+        let on = on.map(|next| format!("{name} is on. {next}"));
         self.say(&what, on).await;
     }
 
