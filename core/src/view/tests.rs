@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
-use servo_agent_sdk::{EventPayload, TurnReason};
+use servo_agent_sdk::{EventPayload, MemoryDid, MemoryTouch, TurnReason, memory_annotation};
 
 use super::*;
 
@@ -117,6 +117,10 @@ impl Script {
     }
 
     fn ends(&mut self, call: &str, outcome: Value) -> u64 {
+        self.ends_with(call, outcome, json!([]))
+    }
+
+    fn ends_with(&mut self, call: &str, outcome: Value, annotations: Value) -> u64 {
         let mut ended = json!({
             "timed_out": false, "interrupted": false, "duration_ms": 7, "output_inline": "",
             "output_bytes": 0, "output_lines": 0, "binary": false, "exit_code": 0,
@@ -127,6 +131,7 @@ impl Script {
         ended["type"] = "tool.finished".into();
         ended["call_id"] = call.into();
         ended["shell_reset"] = false.into();
+        ended["annotations"] = annotations;
         self.log(ended)
     }
 
@@ -619,6 +624,52 @@ fn a_command_that_loads_a_skill_becomes_that_skill() {
         ]
     );
     assert_eq!(script.blocks()[0].counts.skills, 1);
+}
+
+#[test]
+fn a_command_says_which_memories_it_loaded_and_saved() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    let lines = [
+        "memory show port",
+        "ls && memory show port",
+        "memory rm port",
+    ];
+    let calls: Vec<Value> = lines.iter().map(|line| call(line, line)).collect();
+    script.answers(json!(calls));
+    let loaded = MemoryTouch::new(MemoryDid::Loaded, "port", "Staging is on port 8443");
+    let mut said = memory_annotation(&[loaded]);
+    said.plugin = "memory".to_owned();
+    let said = serde_json::to_value(said).expect("an annotation");
+    for (line, exit_code) in lines.into_iter().zip([0, 0, 1]) {
+        script.starts(line, line);
+        script.ends_with(line, json!({"exit_code": exit_code}), json!([said]));
+    }
+    script.over("t");
+    assert_eq!(
+        script.lines()[..3],
+        [
+            "command: Loaded 1 memory: Staging is on port 8443",
+            "command: ls && memory show port",
+            "command: memory rm port",
+        ]
+    );
+    let counts: Vec<_> = script.blocks()[..3]
+        .iter()
+        .map(|block| (block.counts.commands, block.counts.memories.total()))
+        .collect();
+    assert_eq!(counts, [(0, 1), (1, 1), (0, 1)]);
+}
+
+#[test]
+fn what_a_conversation_starts_with_is_no_block() {
+    let mut script = Script::new();
+    script.log(json!({
+        "type": "hook.context", "msg_id": "m1", "event": "session_start",
+        "handler": "memory", "name": "memory", "content": "notes",
+    }));
+    assert!(script.lines().is_empty());
 }
 
 #[test]

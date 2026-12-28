@@ -2219,6 +2219,13 @@
             "null"
           ]
         },
+        "memories": {
+          "description": "What it did to memories.",
+          "items": {
+            "$ref": "#/$defs/MemoryTouch"
+          },
+          "type": "array"
+        },
         "output": {
           "anyOf": [
             {
@@ -2873,6 +2880,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "memories": {
+          "$ref": "#/$defs/MemoryCounts",
+          "description": "What became of memories."
         },
         "questions": {
           "description": "Questions that a command asked the owner.",
@@ -7267,6 +7278,95 @@
       },
       "type": "object"
     },
+    "MemoryCounts": {
+      "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
+      "properties": {
+        "asked_to_change": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "asked_to_remove": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "asked_to_save": {
+          "description": "Those that wait for the owner to approve that they are saved.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "loaded": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "saved": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "MemoryDid": {
+      "description": "What became of a memory.",
+      "oneOf": [
+        {
+          "enum": [
+            "saved",
+            "changed",
+            "removed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "loaded",
+          "description": "The model read it.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemoryTouch": {
+      "description": "One thing that a command did to a memory.",
+      "properties": {
+        "about": {
+          "description": "The one line that says the fact.",
+          "type": "string"
+        },
+        "did": {
+          "$ref": "#/$defs/MemoryDid"
+        },
+        "everywhere": {
+          "description": "Whether the memory is for every project.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "waits": {
+          "description": "Whether it only waits for the owner's approval.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "did",
+        "name",
+        "about"
+      ],
+      "type": "object"
+    },
     "MentionKind": {
       "description": "What a [`MentionedFile`] is.",
       "enum": [
@@ -8135,6 +8235,10 @@
         "label": {
           "description": "What it does, in a word or two, such as `Stop`.",
           "type": "string"
+        },
+        "read_first": {
+          "description": "Whether it says yes to what the row's details say, so that the surface does it only\nwhile the end of them is on screen.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8210,11 +8314,15 @@
       "type": "object"
     },
     "PageField": {
-      "description": "A line to type in.",
+      "description": "A place to type in.",
       "properties": {
         "hint": {
           "description": "What it says while it is empty.",
           "type": "string"
+        },
+        "lines": {
+          "description": "Whether it takes several lines. A terminal opens the person's own editor on it.",
+          "type": "boolean"
         },
         "secret": {
           "description": "Whether what is typed is not to be shown.",

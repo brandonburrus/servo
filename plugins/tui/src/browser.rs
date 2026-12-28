@@ -610,10 +610,23 @@ impl Browser {
         PageAct::new(&action.id, rows)
     }
 
+    /// Whether `action` says yes to something whose end is not on screen.
+    pub(crate) fn is_unread(&self, action: &PageAction) -> bool {
+        let shown = self.read().is_some() && self.laid.borrow().is_some();
+        let beside = self.open || !self.shape.get().narrow;
+        action.read_first && !(shown && beside && self.scroll.get() >= self.shape.get().furthest)
+    }
+
     /// Have the action with this key done, if there is one.
     fn act(&mut self, key: PageKey) -> bool {
         let actions = self.actions();
         let action = actions.iter().find(|action| action.key == Some(key));
+        if action.is_some_and(|action| self.is_unread(action)) {
+            let page = self.shape.get().rows.saturating_sub(1).max(1);
+            self.scroll_by(true, page);
+            self.told = Some("Read it to the end first".to_owned());
+            return true;
+        }
         let act = action.map(|action| self.act_on(action));
         let does = act.is_some();
         self.act = act.or_else(|| self.act.take());

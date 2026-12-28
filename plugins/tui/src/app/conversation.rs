@@ -2,8 +2,8 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, outside_words, skill_turns,
-    split_mentions, wake_caption,
+    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
+    memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -941,6 +941,7 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext { handler, .. } if is_opening_text(&handler) => false,
             EventPayload::HookContext {
                 event,
                 name,
@@ -1058,8 +1059,24 @@ impl Conversation {
                 self.tool_output(&call_id, &data)
             }
             EventPayload::ToolFinished {
-                call_id, outcome, ..
-            } => self.tool_finished(&call_id, outcome, person),
+                call_id,
+                outcome,
+                annotations,
+                ..
+            } => {
+                let mut memories = memory_touches(&annotations);
+                for memory in &mut memories {
+                    Self::safe(&mut memory.name);
+                    Self::safe(&mut memory.about);
+                }
+                if !memories.is_empty()
+                    && let Some(at) = self.tool(&call_id)
+                    && let Some(Block::Tool(tool)) = self.blocks.get_mut(at)
+                {
+                    tool.memories = memories;
+                }
+                self.tool_finished(&call_id, outcome, person)
+            }
             // A session that was closed mid-turn leaves a process group behind,
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
@@ -2336,6 +2353,7 @@ impl Conversation {
                     mcp_calls: 0,
                     agents_started: 0,
                     agents_completed: 0,
+                    memories: Vec::new(),
                 }));
                 self.mark(self.blocks.end());
                 true

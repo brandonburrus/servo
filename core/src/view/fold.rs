@@ -11,12 +11,13 @@ use servo_agent_sdk::view::{
 };
 use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, Event, EventPayload,
-    ExecOutcome, FinishReason, GrantId, InvocationId, ModelNames, MsgId, NoticeKind,
+    ExecOutcome, FinishReason, GrantId, InvocationId, MemoryCounts, ModelNames, MsgId, NoticeKind,
     PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId, QuestionOutcome,
     ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall, ToolCallDelta,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers, display_safe,
-    ended_caption, hook_caption, hook_words, is_skill_name, model_error_hint, outside_words,
-    skill_turns, split_mentions, wake_caption,
+    ended_caption, hook_caption, hook_words, is_memory_alone, is_opening_text, is_skill_name,
+    memory_sentence, memory_touches, model_error_hint, outside_words, skill_turns, split_mentions,
+    wake_caption,
 };
 
 use super::{Entry, output};
@@ -512,6 +513,7 @@ impl Fold {
                 steered,
                 ..
             } => self.told_by_servo(content, trigger.as_ref(), *steered),
+            EventPayload::HookContext { handler, .. } if is_opening_text(handler) => {}
             EventPayload::HookContext {
                 event,
                 name,
@@ -632,6 +634,7 @@ impl Fold {
                 call_id,
                 outcome,
                 cwd,
+                annotations,
                 ..
             } => {
                 self.sequences.remove(call_id);
@@ -640,8 +643,14 @@ impl Fold {
                 };
                 let dir = cwd.as_deref().map(safe);
                 let now = self.now;
+                let mut memories = memory_touches(annotations);
+                for touch in &mut memories {
+                    touch.name = safe(&touch.name);
+                    touch.about = safe(&touch.about);
+                }
                 self.command(order, |block, it| {
                     it.dir = dir;
+                    it.memories = memories;
                     ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
@@ -1664,10 +1673,17 @@ fn complete(block: &mut Block, fact: Option<&Fact>) {
         }
         BlockKind::Command(it) => {
             block.counts = Counts::default();
+            // One that failed after it saved a memory saved it all the same.
+            block.counts.memories = MemoryCounts::of(&it.memories);
             if matches!(it.ran, CommandState::Ok | CommandState::Job) {
+                let memories = block.counts.memories;
                 block.counts = fact.inside;
+                block.counts.memories = memories;
                 block.counts.jobs += u64::from(it.ran == CommandState::Job);
-                if block.counts.is_empty() {
+                let more = it.memories.is_empty() || !is_memory_alone(&it.command);
+                let mut others = block.counts;
+                others.memories = MemoryCounts::default();
+                if more && others.is_empty() {
                     block.counts.commands = 1;
                 }
             }
@@ -1729,6 +1745,11 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u
 }
 
 fn said_of(it: &CommandBlock) -> String {
+    if it.ran == CommandState::Ok
+        && let Some(said) = memory_sentence(&it.command, &it.memories)
+    {
+        return line(&said);
+    }
     match (&it.description, it.command.trim().is_empty()) {
         (Some(description), _) => line(description),
         (None, false) => line(&it.command),
