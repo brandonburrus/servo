@@ -3696,6 +3696,7 @@ dependencies = [
  "servo-agent-plugin-context",
  "servo-agent-plugin-context-files",
  "servo-agent-plugin-copilot",
+ "servo-agent-plugin-github",
  "servo-agent-plugin-hooks",
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
@@ -3920,6 +3921,15 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-github"
 version = "0.20.0"
+dependencies = [
+ "async-trait",
+ "schemars",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-hooks"

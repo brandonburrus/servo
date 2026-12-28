@@ -9,6 +9,10 @@
 
 ## 2026-12-27
 
+- `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
+  into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
+  `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
+  A number has GitHub's color for how it stands, from three new theme roles, and `Enter` takes one that is typed to its end before it sends, both by owner decision.
 - [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
   set it, and merges never, after a question, or by itself. The owner chose the settings and the command, and that the model hears of what is left to them with their next message. `auto` still asks after Servo resolved a person's comment. It is built in
   three parts, the first of which only shows how the pull requests stand. The owner approved it with its mock. GitHub's sign-in also reads checks and logs.
