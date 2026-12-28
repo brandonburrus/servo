@@ -414,7 +414,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **When several can be chosen**, each has a check mark, and `Answer` sends them. It cannot be pressed without one.
 - **The field answers too.** It says `Or answer in your own words`, or `Answer` when the question has no choices, and what is sent there is
   the answer, [also without a choice](rpc.md#what-the-session-connection-gains). An ordinary message can wait until then: nothing else goes on in the turn.
-- **`Skip`**, at the left, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
+- **`Skip`**, at the top right of the card, declines, and the model hears that. `Esc` does so only when the card has the keyboard.
 - **The answer stands in the conversation** as long as the window is open, under the question. The log has only that it was answered.
 
 ## The panel
