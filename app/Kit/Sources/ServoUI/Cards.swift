@@ -197,27 +197,41 @@ private struct RuleRow: View {
     @Binding var edit: RuleEdit
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Text(rule.lead)
-            TextField("What to allow", text: text)
-                .textFieldStyle(.plain).labelsHidden()
-                .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.ink)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 10).frame(minWidth: 120, maxWidth: 260).frame(height: 28)
-                .background(Color.paper, in: .rect(cornerRadius: 8))
-                .accessibilityLabel("What This session and Always allow")
-            Text(edit.objection ?? rule.covers(edit.glob))
-                .foregroundStyle(edit.objection == nil ? Color.dim : .bad)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text(rule.lead).fixedSize()
+                // All of a rule is in view, on as many lines as it takes.
+                TextField("What to allow", text: text, axis: .vertical)
+                    .textFieldStyle(.plain).labelsHidden().lineLimit(1...)
+                    .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.ink)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .frame(minWidth: 120, maxWidth: isLong ? .infinity : 260, minHeight: 28)
+                    .background(Color.paper, in: .rect(cornerRadius: 8))
+                    .accessibilityLabel("What This session and Always allow")
+                if !isLong { verdict }
+            }
+            if isLong { verdict }
         }
         .font(.system(size: 13)).foregroundStyle(Color.dim)
         .task(id: edit.glob) { await check() }
+    }
+
+    /// Whether it needs the whole width, so that what it covers stands below it.
+    private var isLong: Bool { edit.glob.count > 28 }
+
+    private var verdict: some View {
+        Text(edit.objection ?? rule.covers(edit.glob))
+            .foregroundStyle(edit.objection == nil ? Color.dim : .bad)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var text: Binding<String> {
         Binding {
             edit.glob
         } set: { new in
+            // A rule is one line, whatever was pasted.
+            let new = new.replacing("\n", with: " ")
             guard new != edit.glob else { return }
             // What it said about the text before stands until there is an answer about this one.
             edit = RuleEdit(glob: new, isChecked: false, objection: edit.objection)

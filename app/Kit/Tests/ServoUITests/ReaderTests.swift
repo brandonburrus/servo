@@ -289,7 +289,7 @@ import XCTest
                         item(from, from + run.utf8.count, run),
                     ], line: "\(push) && \(run)", permissionId: Servo.PermissionId(rawValue: "p"))))
         try await picture(
-            "card-rules", CGSize(width: 720, height: 330),
+            "card-rules", CGSize(width: 720, height: 390),
             Card(conversation: it, ask: Ask(two) { _ in nil }!))
         let long = (1...40).map { "echo line \($0) of a long command" }.joined(separator: "\n")
         try await picture(
