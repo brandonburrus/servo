@@ -21,7 +21,7 @@ actions:
     wait_ms: 30000
     write:
       .servo/config.json: |
-        { "experimental": { "sandbox": { "network": { "listen": [5188], "connect": [5188] } } } }
+        { "sandbox": { "network": { "listen": [5188], "connect": [5188] } } }
       server.rb: |
         require "socket"
         server = TCPServer.new("127.0.0.1", Integer(ARGV[0]))

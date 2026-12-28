@@ -24,12 +24,7 @@ pub(super) const ROOT: &str = "experimental";
 ///
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
-pub(super) const UNRELEASED: &[&[&str]] = &[
-    &["packages"],
-    &["update", "auto"],
-    &["sandbox", "network", "listen"],
-    &["sandbox", "network", "connect"],
-];
+pub(super) const UNRELEASED: &[&[&str]] = &[];
 
 /// Whether the plugins of a build take the settings that core read from a config.
 ///
@@ -238,8 +233,11 @@ impl Offer<'_> {
 /// `experimental` while its feature is not released.
 #[must_use]
 pub fn written_key(key: &str) -> String {
-    let unreleased = UNRELEASED.iter().any(|path| path.join(".") == key);
-    match unreleased {
+    placed_key(key, UNRELEASED)
+}
+
+fn placed_key(key: &str, unreleased: &[&[&str]]) -> String {
+    match unreleased.iter().any(|path| path.join(".") == key) {
         true => format!("{ROOT}.{key}"),
         false => key.to_owned(),
     }
