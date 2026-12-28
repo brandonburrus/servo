@@ -91,7 +91,8 @@ It warns when:
 
 It also names configured local listen and connect ports. JSON data has `mode`,
 `command_entries`, `file_entries`, `files_enforced`, `listen`, `connect`, and `reviewer`
-(`model` and `chosen_by`, or `null`).
+(`model` and `chosen_by`, or `null`). `chosen_by` is `Servo` for the
+[small model beside yours](/reference/configuration/models/#the-reviewer).
 
 ### The `storage` check
 
@@ -120,7 +121,7 @@ config       PASS  configuration loaded; model openai/gpt-6.2-sol
 plugins      PASS  14 plugins enabled
 credentials  PASS  the environment credential is set
 trust        PASS  project at /repo is trusted
-permissions  PASS  mode all, 2 command entries, 1 file entry
+permissions  PASS  mode auto, 2 command entries, 1 file entry, reviewed by openai/gpt-6-luna
 terminal     PASS  stdin pipe, stdout pipe (color off), stderr pipe; no truecolor; size unavailable
 git          PASS  Git 2.47.1; repository at /repo
 storage      PASS  stored sessions take 1.8 GiB of 16 GiB; 212 GiB free on the disk; 2 sessions running, using 96 MiB of memory

@@ -10,7 +10,7 @@ use servo_agent_e2e::common::mock::Mock;
 #[test]
 fn a_check_answers_from_this_folders_rules_and_runs_nothing() {
     let work = Workspace::repo();
-    work.configure(&json!({"permissions": {"commands": {"cargo publish*": "ask"}}}));
+    work.configure(&json!({"permissions": {"mode": "all", "commands": {"cargo publish*": "ask"}}}));
     work.write(
         ".servo.json",
         r#"{"permissions":{"commands":{"git push*":"deny"}}}"#,
@@ -44,6 +44,8 @@ fn a_check_answers_from_this_folders_rules_and_runs_nothing() {
     let source = denied["items"][0]["source"].as_str().expect("a file");
     assert!(source.ends_with(".servo.json"), "{source}");
 
+    let reviewed = said(&["cargo build", "--mode", "auto"]);
+    assert!(reviewed.starts_with("review\n"), "{reviewed}");
     let manual = said(&["ls; cargo build", "--mode", "manual"]);
     assert!(manual.starts_with("ask\n"), "{manual}");
     assert!(manual.contains("only reads"), "{manual}");

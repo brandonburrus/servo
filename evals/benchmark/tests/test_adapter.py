@@ -181,7 +181,7 @@ def test_run_command_records_servo_artifacts() -> None:
         logs_dir=PurePosixPath("/logs/agent"),
         instruction_path=PurePosixPath(REMOTE_INSTRUCTION_PATH),
     )
-    assert f"{REMOTE_SERVO_PATH} run --no-stream --json -" in command
+    assert f"{REMOTE_SERVO_PATH} run --permissions all --no-stream --json -" in command
     assert command.index("mkdir -p /logs/agent") < command.index(f"{REMOTE_SERVO_PATH} run")
     assert f"${{SERVO_HOME:-{REMOTE_SERVO_HOME}}}" in command
     assert "> /logs/agent/servo.jsonl" in command

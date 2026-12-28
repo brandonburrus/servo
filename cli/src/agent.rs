@@ -672,6 +672,9 @@ fn sent_prompt(open: &OpenSession, events: &[Event]) -> Result<String, Fail> {
             }
             | EventPayload::SessionReloaded {
                 system_prompt_blob, ..
+            }
+            | EventPayload::PromptRenewed {
+                system_prompt_blob, ..
             } => Some(system_prompt_blob),
             _ => None,
         })

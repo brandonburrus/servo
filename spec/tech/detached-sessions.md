@@ -77,9 +77,8 @@ servo session stop <id>... | --all
 - **Another session in the same terminal**, which `/new`, `/sessions`, `/fork`, and `/worktree new` open, leaves the
   one on screen as `/detach` does, without a question and also during a turn. The new one says in a line what
   was left: `Rate limiter goes on: 1 turn, 1 job. /sessions shows it.`, or `Rate limiter is not done
-  yet.` when there is nothing to count. One at rest is `The previous session is <id>; /resume <id> opens it
-  again.` The way back is left out when the command said it. One that was never
-  [used](#what-counts-as-running) ends and is not named.
+  yet.` when there is nothing to count. The way back is left out when the command said it. Of one at rest
+  nothing is said, and `/sessions` lists it. One that was never [used](#what-counts-as-running) ends.
 - **`/worktree rm`** of the worktree the session works in is the one switch that ends the session. It
   removes the folder and says so in the session it opened.
 - **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is

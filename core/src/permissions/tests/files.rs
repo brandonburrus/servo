@@ -70,7 +70,7 @@ impl Project {
     fn examine(&self, line: &str, files: &[GuardedFile]) -> Examined {
         let policy = Policy {
             files: files.to_vec(),
-            ..guarding(&[])
+            ..guarding(&[("sudo", PermissionVerdict::Allow)])
         };
         examine(line, &policy, &self.around())
     }

@@ -70,7 +70,7 @@ fn a_reviewer_is_written_in_place_of_the_one_before() {
     );
     let provider = NewProvider {
         model: Some("jev-1.16.0".to_owned()),
-        reviewer: true,
+        reviewer: Some("jev-1.16.0".to_owned()),
         api_key_env: Some("K".to_owned()),
         ..NewProvider::of(Preset::named("typesafe").expect("a preset"))
     };
@@ -128,7 +128,8 @@ fn a_new_provider_is_asked_where_its_preset_or_its_url_says() {
         model: None,
         default: false,
         effort: None,
-        reviewer: false,
+        reviewer: None,
+        permissions: None,
     };
     let endpoint = own.endpoint().expect("whole");
     assert_eq!(endpoint.base_url, "https://llm.test/v1");

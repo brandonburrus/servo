@@ -3,8 +3,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
-    ConfiguredProvider, FrontendServices as _, FrontendStart, OfferedModel, ProviderAdded,
-    ProviderChoices, ProviderRemoved, Result, SessionHandle,
+    ConfiguredProvider, FrontendServices as _, FrontendStart, OfferedModel, OfferedPrice,
+    PermissionMode, ProviderAdded, ProviderChoices, ProviderRemoved, Result, ReviewerChoice,
+    ReviewerChoices, SessionHandle,
 };
 
 use super::*;
@@ -20,6 +21,10 @@ struct Admin {
     /// Why the next checks fail, in order, before one goes through.
     refuses: Mutex<Vec<String>>,
     models: Vec<String>,
+    /// Who could review commands.
+    reviewers: ReviewerChoices,
+    /// The provider that cannot be written down.
+    unwritten: Option<&'static str>,
     /// What was asked of it, with the key where one came along.
     heard: Mutex<Vec<String>>,
     added: Mutex<Vec<ProviderSetup>>,
@@ -93,8 +98,15 @@ impl ProviderAdmin for Admin {
     }
 
     async fn add(&self, setup: &ProviderSetup) -> Result<ProviderAdded> {
+        if self.unwritten == Some(&*setup.name) {
+            return Err(Error::Other("the disk is full".to_owned()));
+        }
         self.added.lock().expect("not poisoned").push(setup.clone());
         Ok(ProviderAdded::new(&setup.name, "config.json"))
+    }
+
+    async fn first_reviewers(&self, _setup: &ProviderSetup) -> Result<ReviewerChoices> {
+        Ok(self.reviewers.clone())
     }
 
     async fn remove(&self, _name: &str) -> Result<ProviderRemoved> {
@@ -516,4 +528,169 @@ fn a_name_comes_from_the_host_and_is_free() {
 fn a_provider_with_a_sign_in_of_its_own_is_asked_for_no_key_and_says_so() {
     assert!(asks_key(&anthropic()) && !asks_key(&ollama()) && !asks_key(&copilot()));
     assert!(format!("{:?}", listed(&copilot())).contains("Uses its own sign-in"));
+}
+
+fn reviewers() -> ReviewerChoices {
+    let to = |names: &[&str]| {
+        names
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let price = |input, output| Some(OfferedPrice::new(input, output, 0));
+    let typesafe = ProviderChoice::new("typesafe", "TypeSafe")
+        .with_preset(Some("typesafe".to_owned()))
+        .with_key_env(vec!["TYPESAFE_API_KEY".to_owned()]);
+    ReviewerChoices::new(
+        vec![
+            ReviewerChoice::new("anthropic/small", "small")
+                .with_fallback(true)
+                .with_price(price(100_000, 500_000))
+                .with_receives(to(&["Anthropic"])),
+            ReviewerChoice::new("anthropic/large", "large")
+                .with_price(price(4_000_000, 20_000_000))
+                .with_receives(to(&["Anthropic"])),
+            ReviewerChoice::new("typesafe/jev-1.16.0", "Jev 1.16")
+                .with_provider("TypeSafe".to_owned())
+                .with_decides(true)
+                .with_price(price(42_000, 0))
+                .with_receives(to(&["TypeSafe"]))
+                .with_new_to(to(&["TypeSafe"]))
+                .with_setup(Some(typesafe)),
+        ],
+        true,
+    )
+    .with_sandboxed(true)
+}
+
+/// A first setup that has come to who reviews commands.
+async fn at_permissions(unwritten: Option<&'static str>) -> (Arc<Admin>, Desk, Doing) {
+    let admin = Arc::new(Admin {
+        reviewers: reviewers(),
+        unwritten,
+        ..Admin::with(vec![with_key()])
+    });
+    let (desk, doing) = led(&admin, Purpose::First).await;
+    desk.step("Servo needs a provider").await;
+    desk.enter();
+    desk.step("Use the key that is in your environment").await;
+    desk.enter();
+    desk.step("anthropic/large").await;
+    desk.enter();
+    desk.step("a second model checks").await;
+    (admin, desk, doing)
+}
+
+fn down(desk: &Desk, rows: usize) {
+    for _ in 0..rows {
+        desk.press(KeyCode::Down, KeyModifiers::NONE);
+    }
+}
+
+async fn said_by(doing: Doing) -> String {
+    let set_up = doing.await.expect("it ends").expect("well");
+    set_up.expect("set up").said.expect("a line")
+}
+
+#[tokio::test(start_paused = true)]
+async fn enter_takes_the_recommended_reviewer() {
+    let (admin, desk, doing) = at_permissions(None).await;
+    insta::assert_snapshot!("permissions", band(&desk));
+    assert!(admin.added().is_empty(), "nothing is written yet");
+    desk.escape();
+    desk.step("anthropic/large").await;
+    desk.enter();
+    desk.step("a second model checks").await;
+    desk.enter();
+    assert_eq!(
+        said_by(doing).await,
+        "anthropic/small checks commands. Saved in config.json"
+    );
+    let added = &admin.added()[0];
+    assert_eq!(added.permissions, Some(PermissionMode::Auto));
+    assert_eq!(added.reviewer, None, "Servo goes on choosing it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_of_the_same_provider_is_named() {
+    let (admin, desk, doing) = at_permissions(None).await;
+    down(&desk, 3);
+    desk.until("marked", |desk| desk.screen().contains("Opens the list"))
+        .await;
+    desk.enter();
+    desk.step("anthropic/large").await;
+    desk.escape();
+    desk.step("a second model checks").await;
+    desk.press(KeyCode::Up, KeyModifiers::NONE);
+    desk.press(KeyCode::Up, KeyModifiers::NONE);
+    desk.enter();
+    assert!(said_by(doing).await.starts_with("anthropic/large checks"));
+    assert_eq!(admin.added()[0].reviewer.as_deref(), Some("large"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn commands_can_go_without_a_model() {
+    for (rows, mode, line) in [
+        (4, PermissionMode::Manual, "Servo asks you about commands"),
+        (5, PermissionMode::All, "Commands run without a check"),
+    ] {
+        let (admin, desk, doing) = at_permissions(None).await;
+        down(&desk, rows);
+        desk.enter();
+        assert!(said_by(doing).await.starts_with(line));
+        assert_eq!(admin.added()[0].permissions, Some(mode));
+        assert_eq!(admin.added()[0].reviewer, None);
+    }
+}
+
+/// Somebody new is sent the commands, so the person agrees to that before the key.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_of_its_own_provider_is_told_of_and_then_added() {
+    let (admin, desk, doing) = at_permissions(None).await;
+    down(&desk, 2);
+    desk.enter();
+    desk.step("TypeSafe will receive your commands").await;
+    insta::assert_snapshot!("new_company", band(&desk));
+    desk.enter();
+    desk.step("Paste your key for TypeSafe").await;
+    desk.escape();
+    desk.step("TypeSafe will receive your commands").await;
+    desk.escape();
+    desk.step("a second model checks").await;
+    desk.enter();
+    desk.step("TypeSafe will receive your commands").await;
+    desk.enter();
+    desk.step("Paste your key for TypeSafe").await;
+    desk.pastes("a-key");
+    desk.enter();
+    assert_eq!(
+        said_by(doing).await,
+        "typesafe/jev-1.16.0 checks commands. Saved in config.json"
+    );
+    let added = admin.added();
+    assert_eq!(added[0].permissions, Some(PermissionMode::Auto));
+    assert_eq!(added[0].reviewer, None);
+    assert_eq!(added[1].name, "typesafe");
+    assert_eq!(added[1].reviewer.as_deref(), Some("jev-1.16.0"));
+    assert_eq!(added[1].default_model, None);
+}
+
+/// The first provider is written by then, so a second that is not does not undo it.
+#[tokio::test(start_paused = true)]
+async fn a_reviewer_that_cannot_be_added_leaves_the_recommended_one() {
+    let (admin, desk, doing) = at_permissions(Some("typesafe")).await;
+    down(&desk, 2);
+    desk.enter();
+    desk.step("TypeSafe will receive your commands").await;
+    desk.enter();
+    desk.step("Paste your key for TypeSafe").await;
+    desk.pastes("a-key");
+    desk.enter();
+    desk.step("the model that checks commands is not").await;
+    down(&desk, 1);
+    desk.enter();
+    assert!(said_by(doing).await.starts_with("anthropic/small checks"));
+    let added = admin.added();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].permissions, Some(PermissionMode::Auto));
 }

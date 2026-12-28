@@ -52,12 +52,13 @@ async fn a_switch_says_so_of_a_session_that_is_not_done() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_switch_names_a_session_that_has_nothing_to_do() {
+async fn a_switch_says_nothing_of_a_session_that_has_nothing_to_do() {
     let desk = hosted(true).await;
     switches(&desk).await;
-    desk.says_once("The previous session is session-0; /resume session-0 opens it again.")
-        .await;
-    assert!(!desk.screen().contains("goes on"), "{}", desk.screen());
+    let shown = desk.screen();
+    for said in ["session-0", "previous session", "goes on"] {
+        assert!(!shown.contains(said), "{said:?} in\n{shown}");
+    }
 }
 
 /// It ends as it is left, and nothing of it is kept.

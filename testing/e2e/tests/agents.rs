@@ -1014,7 +1014,7 @@ fn results_that_are_ready_together_arrive_in_one_message() {
         to("count the apples", says("four apples")),
         to("count the pears", says("two pears")),
     ]);
-    servo(&mock, &["run", "greet me"]);
+    servo(&mock, &["run", "--permissions", "all", "greet me"]);
 
     assert_eq!(mock.requests().len(), 4);
     let last = last_of_the_parent(&mock);
@@ -1143,7 +1143,7 @@ fn the_ninth_agent_waits_until_one_of_the_eight_has_ended() {
     let mut replies = vec![runs(command), says("done")];
     replies.extend((0..9).map(|_| to("stay busy", never())));
     let mock = Mock::start(replies);
-    servo(&mock, &["run", "greet me"]);
+    servo(&mock, &["run", "--permissions", "all", "greet me"]);
 
     let result = tool_result(&last_of_the_parent(&mock));
     let sections: Vec<&str> = result.split("\n\n").collect();

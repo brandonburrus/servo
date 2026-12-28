@@ -16,6 +16,7 @@
 
 mod cache;
 pub(crate) mod permission;
+pub(crate) mod run;
 mod scroll;
 
 use std::borrow::Cow;

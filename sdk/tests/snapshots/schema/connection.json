@@ -3318,6 +3318,17 @@
             "system_prompt_blob": {
               "$ref": "#/$defs/BlobRef"
             },
+            "system_prompt_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept."
+            },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
             },
@@ -3392,6 +3403,17 @@
             },
             "system_prompt_blob": {
               "$ref": "#/$defs/BlobRef"
+            },
+            "system_prompt_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept."
             },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex"
@@ -3517,11 +3539,22 @@
             },
             "system_prompt_blob": {
               "$ref": "#/$defs/BlobRef",
-              "description": "The new rendered prompt's blob."
+              "description": "That prompt's blob."
+            },
+            "system_prompt_layout": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PromptLayout"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept."
             },
             "system_prompt_sha256": {
               "$ref": "#/$defs/Sha256Hex",
-              "description": "The new rendered prompt's sha256."
+              "description": "The sha256 of the prompt the session goes on with, which is the one it had\nwhere the model can be told what changed instead."
             },
             "type": {
               "const": "session.reloaded",
@@ -3533,6 +3566,30 @@
             "system_prompt_sha256",
             "system_prompt_blob",
             "plugins"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "system_prompt_blob": {
+              "$ref": "#/$defs/BlobRef"
+            },
+            "system_prompt_layout": {
+              "$ref": "#/$defs/PromptLayout"
+            },
+            "system_prompt_sha256": {
+              "$ref": "#/$defs/Sha256Hex"
+            },
+            "type": {
+              "const": "prompt.renewed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "system_prompt_sha256",
+            "system_prompt_blob",
+            "system_prompt_layout"
           ],
           "type": "object"
         },
@@ -3879,6 +3936,13 @@
             },
             "msg_id": {
               "$ref": "#/$defs/MsgId"
+            },
+            "prompt_changes": {
+              "description": "What it says is no longer as the system prompt has it.",
+              "items": {
+                "$ref": "#/$defs/PromptPart"
+              },
+              "type": "array"
             },
             "quiet": {
               "description": "Whether only the model needs it, because the owner sees what it says in another\nway. A surface shows no line for it.",
@@ -10146,6 +10210,13 @@
     "PermissionReport": {
       "description": "What decides a session's commands right now.",
       "properties": {
+        "always_refused": {
+          "description": "What Servo refuses by itself in every mode, one kind of command each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "answers": {
           "description": "What the owner allowed for this session.",
           "items": {
@@ -10657,6 +10728,67 @@
       ],
       "type": "object"
     },
+    "PromptLayout": {
+      "description": "What a system prompt was put together from.",
+      "properties": {
+        "cwd": {
+          "description": "The directory the prompt names as the one to work in.",
+          "type": "string"
+        },
+        "parts": {
+          "description": "What the model can be told a change of.",
+          "items": {
+            "$ref": "#/$defs/PromptPart"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "description": "Where each contribution's block stands in the text.",
+          "items": {
+            "$ref": "#/$defs/PromptSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cwd",
+        "sections",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "PromptPart": {
+      "description": "One thing a system prompt says, by the hash of how it says it.",
+      "properties": {
+        "block": {
+          "description": "The contribution it is in, such as `skills.index`.",
+          "type": "string"
+        },
+        "hash": {
+          "description": "The first 16 hex digits of the text's sha256, or `entries` for a block whose\ntext is told apart by its entries. Absent when it is no longer there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "What it is, such as `skill`. Absent for the block itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What tells it from the others of its kind. For a block, how its text begins.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "block",
+        "name"
+      ],
+      "type": "object"
+    },
     "PromptReport": {
       "description": "A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].\n\nThe struct is `#[non_exhaustive]` so that a field added later does not stop a\nfrontend from compiling; the session builds one from `Default` and fills it.",
       "properties": {
@@ -10743,7 +10875,7 @@
       "type": "object"
     },
     "PromptSection": {
-      "description": "Where one contribution's block stands in [`PromptReport::text`].\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
+      "description": "Where one contribution's block stands in a system prompt.\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
       "properties": {
         "end": {
           "description": "The byte after the block's last.",

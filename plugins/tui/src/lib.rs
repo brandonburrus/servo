@@ -79,3 +79,4 @@ mod written;
 pub use changelog::release_notes;
 pub use history::{add_prompt, forget, prompts};
 pub use plugin::plugin;
+pub use view::run::{RunLook, RunOutput, RunStreams};

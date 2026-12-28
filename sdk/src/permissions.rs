@@ -207,6 +207,9 @@ pub struct PermissionReport {
     /// options that only read. Empty when the list is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_only_commands: Vec<String>,
+    /// What Servo refuses by itself in every mode, one kind of command each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always_refused: Vec<String>,
     /// Whether the sandbox also holds the file rules while a command runs.
     /// Without it they are checked only where a command names a path.
     pub files_enforced: bool,
