@@ -119,7 +119,8 @@ fn a_change_waits_for_the_owner() {
     assert!(!before.requests()[0].to_string().contains(FACT));
 
     terminal.enter("/memory");
-    terminal.wait_for("To approve");
+    // The list is there before the details are, and what was not read is not approved.
+    terminal.wait_for("The load balancer drops 443.");
     terminal.press("\r");
     terminal.wait_for("Approved staging-port");
     let after = Mock::start(vec![says("8443")]);
