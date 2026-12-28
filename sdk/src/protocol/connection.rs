@@ -35,8 +35,8 @@ use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, Permissio
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,
-    QuestionReply, QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams,
-    id_type,
+    QuestionReply, QueueId, RunningWorkflow, SessionId, StoppedBy, SubmitParams, TurnId,
+    TurnReason, WarnParams, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -1856,9 +1856,9 @@ pub struct ActivityState {
     /// not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing: Option<Standing>,
-    /// The name of the workflow that is running in it, when one is.
+    /// The workflow that is running in it, when one is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub workflow: Option<RunningWorkflow>,
 }
 
 impl ActivityState {
@@ -1876,7 +1876,7 @@ impl ActivityState {
     with_fields!(
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_standing => standing: Option<Standing>,
-        with_workflow => workflow: Option<String>,
+        with_workflow => workflow: Option<RunningWorkflow>,
     );
 }
 

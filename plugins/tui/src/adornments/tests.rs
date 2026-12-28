@@ -1,3 +1,5 @@
+use servo_agent_sdk::protocol::RunningWorkflow;
+
 use super::*;
 
 struct Marker(&'static str);
@@ -81,11 +83,17 @@ fn agents_are_counted_before_the_jobs() {
 #[test]
 fn a_workflow_is_named_before_its_agents() {
     let background = &builtin_slice()[0];
-    let said = |env: PromptAdornmentEnv<'_>| -> Vec<(String, Role)> {
-        let spans = background.render(&env.with_workflow(Some("review-change")));
+    let running = |at| RunningWorkflow::new("review-change", at);
+    let (starting, going) = (
+        running(None),
+        running(Some(WorkflowAt::new("Judge #2", true))),
+    );
+    let of = |env: PromptAdornmentEnv<'_>, workflow| -> Vec<(String, Role)> {
+        let spans = background.render(&env.with_workflow(Some(workflow)));
         let spans = spans.expect("a workflow shows").into_iter().skip(2);
         spans.map(|span| (span.text, span.role)).collect()
     };
+    let said = |env| of(env, &starting);
     let name = [
         ("Workflow: ".to_owned(), Role::Dim),
         ("Review Change".to_owned(), Role::Workflow),
@@ -95,6 +103,13 @@ fn a_workflow_is_named_before_its_agents() {
     assert_eq!(with_agents[..2], name);
     assert_eq!(with_agents[2], (" / ".to_owned(), Role::Faint));
     assert_eq!(with_agents[3].0, "Agents: ");
+
+    // Where it is stands behind that.
+    let place = of(env(0, 0), &going);
+    let texts: String = place.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(texts, "Workflow: Review Change (Judge #2) Needs your input");
+    assert_eq!(place[4], ("#".to_owned(), Role::Dim));
+    assert_eq!(place[7], (" Needs your input".to_owned(), Role::Warn));
 }
 
 #[test]

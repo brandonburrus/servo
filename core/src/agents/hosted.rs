@@ -63,6 +63,8 @@ impl Hosted {
     }
 
     pub(super) fn entry(&self) -> BackgroundEntry {
+        // Asked first: the work may be telling how it stands at this moment.
+        let at = self.job.work.at();
         let stands = self.stands();
         BackgroundEntry::workflow(
             self.number.to_string(),
@@ -72,6 +74,7 @@ impl Hosted {
             stands.ended_at_ms,
         )
         .with_note(stands.note.clone())
+        .with_at(at)
     }
 }
 

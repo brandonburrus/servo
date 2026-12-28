@@ -20,6 +20,8 @@ use std::task::{Context, Poll, Waker, ready};
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::BackgroundEntryState;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
@@ -708,13 +710,13 @@ impl fmt::Debug for Driven {
 }
 
 impl Driven {
-    /// The name of the workflow that is running in it, when one is.
-    fn running_workflow(&self) -> Option<String> {
+    /// The workflow that is running in it, or that waits for a decision, when one is.
+    fn running_workflow(&self) -> Option<RunningWorkflow> {
         let entries = self.hosted.background()?.entries();
-        let mut runs = entries.into_iter().filter(|entry| {
-            entry.kind == servo_agent_sdk::BackgroundKind::Workflow && entry.is_running()
-        });
-        runs.next()?.label
+        let run = entries.into_iter().find(|entry| {
+            matches!(&entry.state, BackgroundEntryState::Workflow(state) if !state.is_over())
+        })?;
+        Some(RunningWorkflow::new(run.label?, run.at))
     }
 }
 

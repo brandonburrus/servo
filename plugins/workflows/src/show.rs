@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use servo_agent_sdk::format_usd;
-use servo_agent_sdk::protocol::{time_taken, workflow_step};
+use servo_agent_sdk::protocol::{WorkflowAt, time_taken, workflow_step};
 
 use crate::file::Workflow;
 use crate::live::{Moment, standing};
@@ -435,6 +435,45 @@ pub(crate) fn step(moment: &Moment, work: usize) -> String {
         part("OUTPUT SO FAR", tail);
     }
     out
+}
+
+/// Where the run is: the step at work, or the group and how far it is where many run at once.
+pub(crate) fn at(run: &Run) -> Option<WorkflowAt> {
+    let mut tops = run.record.tops.iter();
+    let going = tops.find(|at| run.record.stages[**at].state == Progress::Running)?;
+    Some(WorkflowAt::new(
+        place(run, *going),
+        !run.repairs().is_empty(),
+    ))
+}
+
+fn place(run: &Run, at: usize) -> String {
+    let stages = &run.record.stages;
+    let (stage, name) = (&stages[at], &run.heading(stages[at].step).name);
+    let is_over = |state: Progress| !matches!(state, Progress::Waiting | Progress::Running);
+    if stage.lanes.len() > 1 {
+        // One that waits for a repair is not done with.
+        let ended = stage.lanes.iter().filter(|lane| {
+            is_over(lane.state) && (lane.state != Progress::Failed || lane.passed_over)
+        });
+        return format!("{name} {} of {}", ended.count(), stage.lanes.len());
+    }
+    let mut rounds = stage.lanes.iter().filter_map(|lane| lane.tries.last());
+    let Some(work) = rounds.next().and_then(|rounds| rounds.last()) else {
+        return name.clone();
+    };
+    let inside = &run.record.works[*work].stages;
+    let mut going = inside
+        .iter()
+        .filter(|at| stages[**at].state == Progress::Running);
+    match (going.next(), going.next()) {
+        (None, _) => shown(&run.name(*work)),
+        (Some(one), None) => place(run, *one),
+        _ => {
+            let ended = inside.iter().filter(|at| is_over(stages[**at].state));
+            format!("{name} {} of {}", ended.count(), inside.len())
+        }
+    }
 }
 
 /// The state that goes to the session with a message of the owner. It has names of the file,

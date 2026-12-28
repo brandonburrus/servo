@@ -56,15 +56,15 @@ extension Servo {
         public var standing: Servo.Standing?
         /// When the turn that is running started, in milliseconds since the Unix epoch.
         public var turnStartedAtMs: Swift.UInt64?
-        /// The name of the workflow that is running in it, when one is.
-        public var workflow: Swift.String?
+        /// The workflow that is running in it, when one is.
+        public var workflow: Servo.RunningWorkflow?
 
         public init(
             lastTurn: Servo.TurnEnd? = nil,
             phase: Servo.Phase,
             standing: Servo.Standing? = nil,
             turnStartedAtMs: Swift.UInt64? = nil,
-            workflow: Swift.String? = nil
+            workflow: Servo.RunningWorkflow? = nil
         ) {
             self.lastTurn = lastTurn
             self.phase = phase
@@ -18105,6 +18105,26 @@ extension Servo {
         }
     }
 
+    /// The run that a session has going.
+    public struct RunningWorkflow: Codable, Hashable, Sendable {
+        /// Absent before the first step.
+        public var at: Servo.WorkflowAt?
+        public var name: Swift.String
+
+        public init(
+            at: Servo.WorkflowAt? = nil,
+            name: Swift.String
+        ) {
+            self.at = at
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case at
+            case name
+        }
+    }
+
     /// What a `BlockKind::Sandbox` asks about.
     public struct SandboxBlock: Codable, Hashable, Sendable {
         /// Absent while it waits, and when it was dropped with its turn.
@@ -22437,6 +22457,40 @@ extension Servo {
             case .interrupted: "interrupted"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// Where a run is, for a line that is always in view.
+    public struct WorkflowAt: Codable, Hashable, Sendable {
+        /// The step, as a person reads it: `Judge #2`. Where many run at once it is their group and
+        /// how far that is: `Convert 3 of 12`.
+        public var step: Swift.String
+        /// Whether a step waits for a decision.
+        public var waits: Swift.Bool
+
+        public init(
+            step: Swift.String,
+            waits: Swift.Bool = false
+        ) {
+            self.step = step
+            self.waits = waits
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case step
+            case waits
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            step = try box.decode(Swift.String.self, forKey: .step)
+            waits = try box.decodeIfPresent(Swift.Bool.self, forKey: .waits) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(step, forKey: .step)
+            if waits != false { try box.encode(waits, forKey: .waits) }
         }
     }
 

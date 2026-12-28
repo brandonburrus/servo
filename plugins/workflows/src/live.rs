@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::future::join_all;
+use servo_agent_sdk::protocol::WorkflowAt;
 use servo_agent_sdk::{
     CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, SessionOps, WorkflowState,
     WorkflowSupport,
@@ -380,6 +381,10 @@ impl HostedWork for Hosted {
 
     fn beside_message(&self) -> Option<String> {
         Some(crate::show::beside_message(&self.0.moment()))
+    }
+
+    fn at(&self) -> Option<WorkflowAt> {
+        crate::show::at(&self.0.held().run)
     }
 }
 

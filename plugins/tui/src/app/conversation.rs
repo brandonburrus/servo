@@ -1,5 +1,6 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
@@ -102,8 +103,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
     pub(crate) live_agents: usize,
-    /// The name of the workflow that is running.
-    pub(crate) workflow: Option<String>,
+    /// The workflow that is running.
+    pub(crate) workflow: Option<RunningWorkflow>,
     /// The agents this session started, by id.
     pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running, and what a rollup counts of each.

@@ -63,11 +63,15 @@
           ]
         },
         "workflow": {
-          "description": "The name of the workflow that is running in it, when one is.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunningWorkflow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The workflow that is running in it, when one is."
         }
       },
       "required": [
@@ -12237,6 +12241,29 @@
       ],
       "type": "object"
     },
+    "RunningWorkflow": {
+      "description": "The run that a session has going.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkflowAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent before the first step."
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SandboxBlock": {
       "description": "What a [`BlockKind::Sandbox`] asks about.",
       "properties": {
@@ -14600,6 +14627,23 @@
           "type": "string"
         }
       ]
+    },
+    "WorkflowAt": {
+      "description": "Where a run is, for a line that is always in view.",
+      "properties": {
+        "step": {
+          "description": "The step, as a person reads it: `Judge #2`. Where many run at once it is their group and\nhow far that is: `Convert 3 of 12`.",
+          "type": "string"
+        },
+        "waits": {
+          "description": "Whether a step waits for a decision.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
     },
     "WorktreeChoice": {
       "description": "Whether a new session works in a git worktree of its own.",

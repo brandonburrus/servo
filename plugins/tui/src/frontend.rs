@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
@@ -1956,7 +1957,7 @@ pub(crate) struct Beside {
     /// The ones waiting for a slot included.
     agents: usize,
     surfaces: Option<usize>,
-    workflow: Option<String>,
+    workflow: Option<RunningWorkflow>,
 }
 
 impl Beside {

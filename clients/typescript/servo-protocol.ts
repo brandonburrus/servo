@@ -54,8 +54,8 @@ export interface ActivityState {
   standing?: Standing | null;
   /** When the turn that is running started, in milliseconds since the Unix epoch. */
   turn_started_at_ms?: number | null;
-  /** The name of the workflow that is running in it, when one is. */
-  workflow?: string | null;
+  /** The workflow that is running in it, when one is. */
+  workflow?: RunningWorkflow | null;
 }
 
 /** Keep a prompt that the owner sent, so that every surface can bring it back. */
@@ -6452,6 +6452,13 @@ export interface RunningSessions {
   sessions: RunningRow[];
 }
 
+/** The run that a session has going. */
+export interface RunningWorkflow {
+  /** Absent before the first step. */
+  at?: WorkflowAt | null;
+  name: string;
+}
+
 /** What a `BlockKind::Sandbox` asks about. */
 export interface SandboxBlock {
   /** Absent while it waits, and when it was dropped with its turn. */
@@ -8009,6 +8016,17 @@ export type Withdrawal =
   /** Its turn was interrupted before the message was sent. */
   | "interrupted"
   | NewerWord;
+
+/** Where a run is, for a line that is always in view. */
+export interface WorkflowAt {
+  /**
+   * The step, as a person reads it: `Judge #2`. Where many run at once it is their group and
+   * how far that is: `Convert 3 of 12`.
+   */
+  step: string;
+  /** Whether a step waits for a decision. */
+  waits?: boolean;
+}
 
 /** A repository or a folder with what its owner calls it. */
 export interface Workspace {

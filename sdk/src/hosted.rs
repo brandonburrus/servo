@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::protocol::WorkflowState;
+use crate::protocol::{WorkflowAt, WorkflowState};
 use crate::{LimitReached, SpendLimits};
 
 /// Why a hosted job is told to stop.
@@ -34,6 +34,11 @@ pub trait HostedWork: Any + Send + Sync {
     /// no turn, and the owner does not see it, so it is short and holds only what Servo knows:
     /// what others said stays out. `None`, the default, when there is nothing to say.
     fn beside_message(&self) -> Option<String> {
+        None
+    }
+
+    /// Where the work is, for the line over the prompt. It is read often, so it is quick.
+    fn at(&self) -> Option<WorkflowAt> {
         None
     }
 }

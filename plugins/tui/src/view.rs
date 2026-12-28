@@ -66,7 +66,9 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
-use servo_agent_sdk::protocol::{TurnReason, WORKFLOW_STARTED, WorkflowInk, WorkflowNews};
+use servo_agent_sdk::protocol::{
+    RunningWorkflow, TurnReason, WORKFLOW_STARTED, WorkflowInk, WorkflowNews,
+};
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
@@ -234,8 +236,8 @@ pub(crate) struct View<'a> {
     pub(crate) background_jobs: usize,
     /// How many agents below the session are queued or working.
     pub(crate) live_agents: usize,
-    /// The name of the workflow that is running.
-    pub(crate) workflow: Option<&'a str>,
+    /// The workflow that is running.
+    pub(crate) workflow: Option<&'a RunningWorkflow>,
     /// Whether the pop-up asking to force-stop the jobs is open.
     pub(crate) force_stop: bool,
     /// How much of each command is drawn before it is expanded.
@@ -622,7 +624,7 @@ impl<'a> From<&'a App> for View<'a> {
             adornments: crate::adornments::builtin_slice(),
             background_jobs: app.background_jobs,
             live_agents: app.live_agents,
-            workflow: app.workflow.as_deref(),
+            workflow: app.workflow.as_ref(),
             force_stop: app.force_stop && up.is_none(),
             commands: app.commands,
             menu: app.list().filter(|_| writing),

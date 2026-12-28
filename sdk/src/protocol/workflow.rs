@@ -70,6 +70,50 @@ impl std::fmt::Display for WorkflowState {
     }
 }
 
+/// Where a run is, for a line that is always in view.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WorkflowAt {
+    /// The step, as a person reads it: `Judge #2`. Where many run at once it is their group and
+    /// how far that is: `Convert 3 of 12`.
+    pub step: String,
+    /// Whether a step waits for a decision.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+}
+
+impl WorkflowAt {
+    #[must_use]
+    pub fn new(step: impl Into<String>, waits: bool) -> Self {
+        Self {
+            step: step.into(),
+            waits,
+        }
+    }
+}
+
+/// The run that a session has going.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RunningWorkflow {
+    pub name: String,
+    /// Absent before the first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<WorkflowAt>,
+}
+
+impl RunningWorkflow {
+    #[must_use]
+    pub fn new(name: impl Into<String>, at: Option<WorkflowAt>) -> Self {
+        Self {
+            name: name.into(),
+            at,
+        }
+    }
+}
+
 /// What the log says of a run, as a `plugin.event`, from which every surface draws a line of
 /// the conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

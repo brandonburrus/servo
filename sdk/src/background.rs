@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::protocol::{AgentState, WorkflowState};
+use crate::protocol::{AgentState, WorkflowAt, WorkflowState};
 use crate::{ExitStatus, Result};
 
 /// The default largest log a background job keeps, in bytes.
@@ -269,6 +269,8 @@ pub struct BackgroundEntry {
     /// The line of the `bash` call that this was, redacted, when it became a job by
     /// reaching the default time limit. Nobody but the host has seen it start.
     pub line: Option<String>,
+    /// Where a workflow is.
+    pub at: Option<WorkflowAt>,
 }
 
 impl BackgroundEntry {
@@ -286,6 +288,7 @@ impl BackgroundEntry {
             wake_armed: false,
             excluded: false,
             line: None,
+            at: None,
         }
     }
 
@@ -309,6 +312,7 @@ impl BackgroundEntry {
             wake_armed: false,
             excluded: false,
             line: None,
+            at: None,
         }
     }
 
@@ -332,6 +336,7 @@ impl BackgroundEntry {
             wake_armed: false,
             excluded: false,
             line: None,
+            at: None,
         }
     }
 
@@ -356,6 +361,12 @@ impl BackgroundEntry {
     #[must_use]
     pub fn with_line(mut self, line: Option<String>) -> Self {
         self.line = line;
+        self
+    }
+
+    #[must_use]
+    pub fn with_at(mut self, at: Option<WorkflowAt>) -> Self {
+        self.at = at;
         self
     }
 

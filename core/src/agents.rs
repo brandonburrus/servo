@@ -290,11 +290,8 @@ impl AgentTable {
 
     /// The agents and the hosted jobs as the background service lists them.
     pub(crate) fn entries(&self) -> Vec<BackgroundEntry> {
-        let hosted: Vec<BackgroundEntry> = self
-            .hosted()
-            .values()
-            .map(|hosted| hosted.entry())
-            .collect();
+        let hosted: Vec<_> = self.hosted().values().cloned().collect();
+        let hosted: Vec<BackgroundEntry> = hosted.iter().map(|job| job.entry()).collect();
         self.all()
             .iter()
             .map(|agent| {

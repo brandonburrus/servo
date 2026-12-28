@@ -246,8 +246,8 @@ pub struct Activity {
     /// How many surfaces show the session, this one included, when it goes on without them
     /// in a process of its own. `None` for one that ends with the process of its surface.
     pub surfaces: Option<usize>,
-    /// The name of the workflow that is running in it, when one is.
-    pub workflow: Option<String>,
+    /// The workflow that is running in it, when one is.
+    pub workflow: Option<crate::protocol::RunningWorkflow>,
 }
 
 impl Activity {
@@ -258,7 +258,7 @@ impl Activity {
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
         with_surfaces => surfaces: Option<usize>,
-        with_workflow => workflow: Option<String>,
+        with_workflow => workflow: Option<crate::protocol::RunningWorkflow>,
     );
 }
 

@@ -562,8 +562,8 @@ pub struct PromptAdornmentEnv<'a> {
     pub background_jobs: usize,
     /// How many agents below this session are queued or working.
     pub agents: usize,
-    /// The name of the workflow that is running for this session, when one is.
-    pub workflow: Option<&'a str>,
+    /// The workflow that is running for this session, when one is.
+    pub workflow: Option<&'a crate::protocol::RunningWorkflow>,
     /// The surface's animation tick, advancing while a surface redraws.
     pub tick: u64,
 }
@@ -591,7 +591,7 @@ impl<'a> PromptAdornmentEnv<'a> {
         with_turn_ms => turn_ms: Option<u64>,
         with_background_jobs => background_jobs: usize,
         with_agents => agents: usize,
-        with_workflow => workflow: Option<&'a str>,
+        with_workflow => workflow: Option<&'a crate::protocol::RunningWorkflow>,
         with_tick => tick: u64,
     );
 }

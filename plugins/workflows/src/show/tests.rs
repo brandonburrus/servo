@@ -149,6 +149,8 @@ async fn the_state_beside_a_message_has_no_words_of_a_step() {
              workflow show {failed}"
         )
     );
+    // Over the prompt it is the group, of which one has ended.
+    assert_eq!(at(&moment.run), Some(WorkflowAt::new("Work 1 of 3", true)));
     for word in ["b.rs", "cannot", "a line"] {
         assert!(!text.contains(word), "{word} is in\n{text}");
     }

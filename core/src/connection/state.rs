@@ -172,7 +172,7 @@ impl Surfaces {
             .with_turn_ms(activity.turn_ms)
             .with_background_jobs(jobs.len())
             .with_agents(load.running + load.queued)
-            .with_workflow(activity.workflow.as_deref());
+            .with_workflow(activity.workflow.as_ref());
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {
