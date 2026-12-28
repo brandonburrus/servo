@@ -7,7 +7,7 @@
 - A trusted project's skills are [trusted by name](tech/config.md) (`F204`, [ADR-0131](adr/0131-skills-are-trusted-by-name.md)), by owner decision: changing one does not ask
   again, and a new name, `.servo.json`, or an agent definition does. Tuning a skill asked each time, and so did worktrees whose branch had another version of one.
 - `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
-  opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md), proposed). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
+  opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md)). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
 - `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.

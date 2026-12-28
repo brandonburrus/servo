@@ -137,5 +137,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0127 | [Read a project root .mcp.json for MCP interoperability](0127-project-mcp-json-interoperability.md) | Accepted, amends 0025 | 2026-12-28 |
 | 0128 | [Subagent answers arrive by message; agent run is removed](0128-no-agent-run.md) | Accepted | 2026-12-28 |
 | 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
-| 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Proposed, amends 0092 | 2026-12-27 |
+| 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Accepted, amends 0092 | 2026-12-27 |
 | 0131 | [A trusted project's skills are trusted by name](0131-skills-are-trusted-by-name.md) | Accepted, amends 0043, 0072, 0105 | 2026-12-28 |
