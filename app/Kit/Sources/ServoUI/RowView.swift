@@ -168,7 +168,12 @@ final class RowView: NSView {
         let text = NSAttributedString(
             string: time, attributes: [.font: font, .foregroundColor: Look.dim])
         let size = text.size()
-        text.draw(at: CGPoint(x: rect.maxX - size.width, y: rect.midY - size.height / 2))
+        // On the baseline of the words at the left, which are larger.
+        let words = Look.text(13)
+        let own = words.ascender - words.descender + words.leading
+        let room = max(rect.height - own, 0)
+        let base = rect.minY + room - room.rounded() / 2 + words.ascender
+        text.draw(at: CGPoint(x: rect.maxX - size.width, y: base - font.ascender))
     }
 
     private func icon(_ name: String, _ rect: CGRect, _ color: NSColor) {
