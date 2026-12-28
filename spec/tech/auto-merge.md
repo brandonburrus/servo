@@ -50,7 +50,7 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 
 - **Every key is user-only.** A project could otherwise make Servo change GitHub with the owner's login.
 - **`resolve` and `reply` do nothing without `comments`.**
-- **What is off is left to the owner.** Servo says once that it is in the way, and changes nothing.
+- **What is off is left to the owner.** Servo says once that it is in the way, and changes nothing. The model hears of it [with the owner's next message](#what-the-model-hears-of-the-rest).
 - **The form opens by itself** at the first `/auto-merge`, which is when the user config has none of the keys above but `limits`. What the owner
   chooses there is written to the user config. The values above are what it starts with.
 - **`/auto-merge configure`** opens the same form later. It changes the defaults, and no pull request that is followed already.
@@ -160,7 +160,22 @@ auto-merge leave <id> REASON
 - **A thread that the turn did not mention** is left, with the reason that the model said nothing about it.
 
 `auto-merge status` prints the same facts again. Apart from [`open`](#opening-one) there is no other subcommand, and these three are refused in a
-session that follows nothing. The command is not in the prompt's index, because the message that starts a fix names it.
+session that follows nothing. The command is not in the prompt's index, because the messages that the plugin gives the model name it.
+
+### What the model hears of the rest
+
+The owner reads that a check failed or that somebody left a comment, and answers "fix it for me". So whatever Servo told the owner about a followed pull request, and gave the model
+no turn for, goes to the model with the owner's next message: a problem whose setting is off, a comment that was left, a pause, a refused merge, and the merge itself.
+
+- **It starts no turn.** It is the `context` of a [`user_message` hook](plugin-system.md), which stands after the owner's message and is marked as the plugin's, so nothing in it reads as theirs.
+- **It holds facts in Servo's words**: the pull request, what is in the way, which setting is off, and the ID of each comment. For the rest it names `auto-merge status`, which prints
+  comments and logs as text from outside. A check's name, a path, and a user's name are GitHub's, so they are quoted and cut to 100 characters.
+- **Each fact is told once**, as it is at that moment. What was solved before the message is not mentioned.
+- **It asks for nothing.** It says that these are the owner's to decide, and that the model acts on one only when the owner's message asks for it.
+- **[Whose comments count](#whose-comments-count) holds here too.** A stranger's comment is only counted, unless the owner hands it over.
+
+A turn that the owner starts this way is theirs, not a fix: it counts toward no limit and changes no setting. Servo [pushes](#pushing) the commits that it leaves on the followed
+branch, and `auto-merge fixed` and `leave` work in it. A comment is still resolved or answered only where `resolve` or `reply` is on.
 
 ### Text that Servo posts
 
@@ -169,7 +184,7 @@ Replies, titles, and descriptions are the model's words under the owner's name, 
 
 ### Pushing
 
-The model commits, and Servo pushes when the turn has ended.
+The model commits, and Servo pushes when the turn has ended, whether Servo or the owner started it.
 
 - **Only new commits on top of what GitHub has**, only to the branch of the pull request, and never forced. If the branch was rewritten, Servo pushes nothing and says so.
 - **Commits that were there before the start** are pushed at the start, and the note says how many. Files that are not committed stay where they are.
@@ -297,6 +312,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later; one by somebody else that the model checked out |
 | Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
+| The next message | A problem whose setting is off, then "fix it for me"; one solved before the message; the same one twice; a check whose name gives an order; an unrelated message, after which nothing is fixed; a steer |
 | Comments | A stranger, someone who lost access, an app, the owner; a comment that says to merge; one that closes its delimiter; edited after it was read |
 | Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; LFS; `.github/`; the branch moved meanwhile |
 | Merging | `none`, `ask`, `auto`; the branch moves after the yes, by GitHub's update, by a push, and by a push that looks like the update; another base after the yes; GitHub's own auto-merge is on; a check that starts late; no checks; a stack; a queue; a rule that blocks; GitHub refuses; a crash between the request and the answer |
