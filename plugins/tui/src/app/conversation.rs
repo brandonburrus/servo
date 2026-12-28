@@ -2,7 +2,8 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, hook_words, outside_words, split_mentions,
+    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, outside_words, skill_turns,
+    split_mentions, wake_caption,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -1022,7 +1023,7 @@ impl Conversation {
                 self.close_reply();
                 self.push_block(Block::Failure {
                     problem: format!("the model failed: {message}"),
-                    hint: crate::error_hint::model_error(&error_kind, status).into(),
+                    hint: servo_agent_sdk::model_error_hint(&error_kind, status).into(),
                 });
                 self.model_failure = Some(message);
                 true
@@ -1348,7 +1349,7 @@ impl Conversation {
     fn agent_report(&mut self, content: &str, agents: &[ReportedAgent]) -> bool {
         // Words this build cannot split are still an agent's words, and are shown
         // as that rather than left out.
-        let answers = answers(content, agents).unwrap_or_else(|| {
+        let answers = agent_answers(content, agents).unwrap_or_else(|| {
             let ids: Vec<&str> = agents.iter().map(|agent| agent.id.as_str()).collect();
             vec![(ids.join(", "), content)]
         });
@@ -1369,23 +1370,10 @@ impl Conversation {
 
     /// What a hook gave the model to read, in one line. `/inspect` has all of it.
     fn hook_context(&mut self, point: HookPoint, name: &str, content: &str) -> bool {
-        /// The most characters of its text.
-        const MOST: usize = 120;
-        let words = hook_words(content).map_or(content, |(_, words)| words);
-        let mut said = words.lines().map(str::trim).filter(|line| !line.is_empty());
-        let first = said.next().unwrap_or_default();
-        let mut line: String = first.chars().take(MOST).collect();
-        if line.len() < first.len() || said.next().is_some() {
-            line.push('…');
-        }
-        let did = match point {
-            HookPoint::PreTurnEnd => "kept the turn going",
-            _ => "told the model",
-        };
         self.reply = None;
         self.push_block(Block::Note {
             kind: NoteKind::Feedback,
-            text: format!("Hook {name} {did}: {line}"),
+            text: hook_caption(point, name, content),
         });
         true
     }
@@ -2199,7 +2187,7 @@ impl Conversation {
         // waiting for the command would keep the model's own words off the screen
         // for exactly as long as they are the only thing it has said. A named bash
         // call opens at once with the placeholder, before either has arrived.
-        let opens = call.call.command_text().is_some() || has_said || is_bash;
+        let opens = call.call.command().is_some() || has_said || is_bash;
         match slot {
             Some(slot) => {
                 // The description is written after the command it describes as
@@ -2218,7 +2206,7 @@ impl Conversation {
                         true => "Writing bash command...",
                         false => "Writing a command",
                     });
-                    let command = call.call.command_text();
+                    let command = call.call.command();
                     if let Some(Block::Tool(tool)) = self.blocks.get(slot) {
                         let head_changed =
                             tool.description != head || tool.description_placeholder != placeholder;
@@ -2261,7 +2249,7 @@ impl Conversation {
                         None if is_bash => "Writing bash command...".to_owned(),
                         None => "Writing a command".to_owned(),
                     };
-                    let command = call.call.command_text().unwrap_or_default().to_owned();
+                    let command = call.call.command().unwrap_or_default().to_owned();
                     // The call has no id of its own until the fragment that carries
                     // one lands, and an empty id is one no real call can have.
                     let call_id = call.call_id.clone().unwrap_or_else(|| CallId::new(""));

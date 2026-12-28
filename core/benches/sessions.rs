@@ -7,8 +7,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
+use serde_json::json;
 use servo_agent_core::search::{Query, search};
-use servo_agent_core::{EVENTS_FILE, META_FILE, SessionIndex, SessionStore, new_session_id};
+use servo_agent_core::{
+    EVENTS_FILE, META_FILE, SessionIndex, SessionStore, StoredConversation, new_session_id,
+};
+use servo_agent_sdk::view::{BlocksFrom, VIEW_LIMIT};
 use servo_agent_sdk::{
     BlobRef, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, MsgId, SessionId,
     SessionMeta, SessionStatus, Sha256Hex,
@@ -199,5 +203,94 @@ fn searching(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, sessions, searching);
+/// A session of ten thousand messages, in turns that each run a command.
+fn long() -> (tempfile::TempDir, SessionStore, SessionId) {
+    const TURNS: u64 = 2_500;
+    let home = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::new(home.path());
+    let id = new_session_id();
+    let dir = store.root().join(id.as_str());
+    fs::create_dir_all(&dir).expect("session directory");
+    let log = fs::File::create(dir.join(EVENTS_FILE)).expect("a log");
+    let mut log = BufWriter::new(log);
+    let mut seq = 1;
+    let mut write = |event: serde_json::Value| {
+        let mut event = event;
+        event["seq"] = seq.into();
+        event["ts"] = "2026-12-09T10:00:02.000Z".into();
+        writeln!(log, "{event}").expect("write");
+        seq += 1;
+    };
+    write(serde_json::to_value(created(&id)).expect("encode"));
+    let output = "a line of output like any other\n".repeat(60);
+    let words = "Some words of a reply that explains what was done. ".repeat(8);
+    for turn in 0..TURNS {
+        let (turn_id, call) = (format!("turn_{turn}"), format!("call_{turn}"));
+        let content = json!([{"type": "text", "text": "Now do the next thing"}]);
+        write(json!({"type": "user.message", "msg_id": format!("m{turn}"), "content": content}));
+        write(json!({"type": "turn.started", "turn_id": turn_id}));
+        let asks = |round: u64| {
+            json!({
+                "type": "model.request", "turn_id": turn_id, "req_id": format!("r{turn}.{round}"),
+                "attempt": 1, "provider": "p", "api": "chat_completions", "encoder_version": 1,
+                "model": "m", "cache_markers": false, "dialect": {}, "message_ids": [],
+                "message_count": 0, "message_ids_hash": 0, "context_edits": 0, "params": {},
+                "system_prompt_sha256": "abc", "body_sha256": "abc", "body_len": 0,
+            })
+        };
+        let answers = |round: u64, blocks: serde_json::Value| {
+            json!({
+                "type": "model.response", "req_id": format!("r{turn}.{round}"),
+                "msg_id": format!("a{turn}.{round}"), "blocks": blocks, "finish_reason": "stop",
+                "latency_ms": 1, "interrupted": false,
+                "usage": {"input_tokens": 10, "output_tokens": 2},
+            })
+        };
+        write(asks(1));
+        write(answers(
+            1,
+            json!([
+                {"type": "text", "text": words},
+                {
+                    "type": "tool_call", "call_id": call, "name": "bash",
+                    "arguments_raw": "{\"command\":\"make\"}",
+                },
+            ]),
+        ));
+        write(json!({
+            "type": "tool.started", "call_id": call, "description": "", "command": "make",
+            "timeout_s": 1,
+        }));
+        write(json!({
+            "type": "tool.finished", "call_id": call, "exit_code": 0, "timed_out": false,
+            "interrupted": false, "duration_ms": 7, "output_inline": output,
+            "output_bytes": output.len(), "output_lines": 60, "binary": false,
+            "shell_reset": false,
+        }));
+        write(asks(2));
+        write(answers(2, json!([{"type": "text", "text": words}])));
+        write(json!({"type": "turn.finished", "turn_id": turn_id, "reason": "completed"}));
+    }
+    drop(log);
+    (home, store, id)
+}
+
+fn reading(c: &mut Criterion) {
+    let (_home, store, id) = long();
+    let mut group = c.benchmark_group("sessions");
+    group.sample_size(20);
+    let newest = |conversation: &StoredConversation| {
+        let page = conversation.page(BlocksFrom::Newest, VIEW_LIMIT);
+        assert_eq!(page.blocks.len(), VIEW_LIMIT);
+        page
+    };
+    group.bench_function("10k_messages_read", |b| {
+        b.iter(|| newest(&store.conversation(&id).expect("read")));
+    });
+    let conversation = store.conversation(&id).expect("read");
+    group.bench_function("10k_messages_page", |b| b.iter(|| newest(&conversation)));
+    group.finish();
+}
+
+criterion_group!(benches, sessions, searching, reading);
 criterion_main!(benches);

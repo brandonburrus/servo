@@ -4,7 +4,7 @@
 //! the error carries the cause where it knows one. Generic failures cannot name
 //! a remedy on their own: the callsite that knows the operation supplies one.
 
-use servo_agent_sdk::{Error, ErrorKind};
+use servo_agent_sdk::Error;
 
 /// The specific next step for `error`, or `fallback` when the error is too
 /// generic to name one.
@@ -84,28 +84,6 @@ fn status_hint(error: &Error, fallback: &str) -> String {
             "wait a moment and retry; if it persists, switch providers with /model".to_owned()
         }
         _ => fallback.to_owned(),
-    }
-}
-
-/// The next step for a request the model's endpoint failed, from what the log
-/// says of it: the error itself does not cross the event.
-pub(crate) fn model_error(kind: &ErrorKind, status: Option<u16>) -> &'static str {
-    match (kind.as_str(), status) {
-        (ErrorKind::QUOTA, _) => {
-            "add API credit or raise the provider's quota, then retry the turn; /model switches providers"
-        }
-        (ErrorKind::RATE_LIMIT, _) | (_, Some(429)) => {
-            "wait for the provider's limit to reset, or raise it, then retry the turn; /model switches providers"
-        }
-        (ErrorKind::OVERLOADED | ErrorKind::SERVER, _) => {
-            "the provider is having trouble: wait a moment, then retry the turn; /model switches providers"
-        }
-        (ErrorKind::INVALID_KEY, _) => {
-            "check the provider's API key, then retry the turn; /model switches providers"
-        }
-        _ => {
-            "check the provider's credentials, model name, and connection, then retry the turn; /model switches providers"
-        }
     }
 }
 

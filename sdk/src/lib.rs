@@ -135,6 +135,8 @@ pub mod spending;
 mod status;
 #[cfg(feature = "plugin")]
 mod storage;
+#[cfg(feature = "protocol")]
+mod telling;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(feature = "plugin")]
@@ -370,7 +372,8 @@ pub use session::{
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport,
     PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
     SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
-    TITLE_PURPOSE, TurnOutcome, WatchFrom, Watched, counts_as_request,
+    TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched,
+    counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -388,6 +391,11 @@ pub use status::StatusContribution;
 pub use storage::{
     StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
     TrimmedSession, parse_size, readable_size,
+};
+#[cfg(feature = "protocol")]
+pub use telling::{
+    Composing, agent_answers, ended_caption, hook_caption, is_skill_name, model_error_hint,
+    skill_turns, wake_caption,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
