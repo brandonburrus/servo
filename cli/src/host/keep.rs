@@ -33,6 +33,8 @@ pub(super) fn now() -> String {
 pub(super) struct Beside {
     /// How many surfaces it is served to.
     pub(super) surfaces: Box<dyn Fn() -> usize + Send + Sync>,
+    /// Whether any of them has it in view.
+    pub(super) attended: Box<dyn Fn() -> bool + Send + Sync>,
     /// Whether it is being ended.
     pub(super) closing: Box<dyn Fn() -> bool + Send + Sync>,
     /// Keeps how the work ended while no surface showed it.
@@ -53,6 +55,7 @@ pub(super) async fn keep(
 ) {
     let Beside {
         surfaces,
+        attended,
         closing,
         ended,
         needs,
@@ -92,6 +95,7 @@ pub(super) async fn keep(
             title: session.title().map(|title| session.redact_text(&title)),
             agents: u32::try_from(session.agent_load().running).unwrap_or(u32::MAX),
             surfaces: u32::try_from(shown).unwrap_or(u32::MAX),
+            attended: attended(),
             line: match waiting.first() {
                 Some(question) => asks(question),
                 None => need.and_then(wants).or_else(|| doing.line(&activity)),

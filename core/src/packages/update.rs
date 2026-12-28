@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::Sha256Hex;
 use servo_agent_sdk::json::sorted;
 
+use super::compare::Compared;
 use super::contents::{self, Approvable, Contents};
 use super::files::{self, FileChanges};
 use super::install::{Candidate, Held, find_again};
@@ -32,6 +33,9 @@ pub(crate) struct Seen {
     /// The commit in the repository that the list leads to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     elsewhere: Option<String>,
+    /// What it calls itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    number: Option<String>,
     /// When it was first seen, in RFC 3339.
     at: String,
 }
@@ -233,6 +237,7 @@ fn note(
                 version: version.clone(),
                 commit: commit.clone(),
                 elsewhere: elsewhere.map(|elsewhere| elsewhere.commit.clone()),
+                number: head.contents().version.clone(),
                 at: now.to_string(),
             });
             let too_many = package.seen.len().saturating_sub(MANY);
@@ -264,6 +269,14 @@ fn same<'a>(
 impl Installed {
     fn version_id(&self) -> Sha256Hex {
         version_of(&self.digest, self.entry.as_ref(), &self.origin)
+    }
+
+    /// The newest version that a look has found since the installed one: what it calls
+    /// itself, and when Servo first saw it.
+    #[must_use]
+    pub fn newest(&self) -> Option<(Option<&str>, Timestamp)> {
+        let newest = self.seen.last()?;
+        Some((newest.number.as_deref(), newest.at.parse().ok()?))
     }
 
     /// Whether the last look by itself found a version that needs the owner's yes.
@@ -341,6 +354,23 @@ impl Newer {
     #[must_use]
     pub fn files(&self) -> &FileChanges {
         &self.files
+    }
+
+    /// How each of [`files`](Self::files) differs, as git compares them.
+    ///
+    /// # Errors
+    ///
+    /// Git is missing or failed.
+    pub fn compare(&self) -> Result<Vec<Compared>, PackageError> {
+        let old = (self.candidate.places()).copy(&self.installed.name, &self.installed.digest);
+        let new = self.candidate.folder();
+        let scratch = new.with_file_name("compared");
+        super::compare::compare(&scratch, &old, &new, &self.files).map_err(|problem| {
+            PackageError::new(
+                format!("the files could not be compared: {problem}"),
+                "try again",
+            )
+        })
     }
 
     /// Whether it needs npm packages that are not there yet.

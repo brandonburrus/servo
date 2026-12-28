@@ -27,6 +27,7 @@ mod form;
 mod lay;
 mod question;
 pub(crate) mod reading;
+mod typing;
 
 pub(crate) use draw::draw;
 pub(crate) use lay::Read;
@@ -618,10 +619,32 @@ impl Browser {
         PageAct::new(&action.id, rows)
     }
 
+    /// Whether a click may not do what this key does now.
+    pub(crate) fn takes_key(&self, key: &str, verb: &str) -> bool {
+        let actions = self.actions();
+        let named = |action: &&&PageAction| {
+            action.label == verb && action.key.map(key_name).as_deref() == Some(key)
+        };
+        actions.iter().find(named).is_some_and(|it| by_key(it))
+    }
+
+    /// Whether `action` says yes to something whose end is not on screen.
+    pub(crate) fn is_unread(&self, action: &PageAction) -> bool {
+        let shown = self.read().is_some() && self.laid.borrow().is_some();
+        let beside = self.open || !self.shape.get().narrow;
+        action.read_first && !(shown && beside && self.scroll.get() >= self.shape.get().furthest)
+    }
+
     /// Have the action with this key done, if there is one.
     fn act(&mut self, key: PageKey) -> bool {
         let actions = self.actions();
         let action = actions.iter().find(|action| action.key == Some(key));
+        if action.is_some_and(|action| self.is_unread(action)) {
+            let page = self.shape.get().rows.saturating_sub(1).max(1);
+            self.scroll_by(true, page);
+            self.told = Some("Read it to the end first".to_owned());
+            return true;
+        }
         let act = action.map(|action| self.act_on(action));
         let does = act.is_some();
         self.act = act.or_else(|| self.act.take());
@@ -1027,7 +1050,16 @@ impl Browser {
         self.told = None;
         match self.under(x, y) {
             // A click on the row the person is on is what `Enter` is.
-            Some(Zone::Row(row)) if row == self.at => self.enter(),
+            Some(Zone::Row(row)) if row == self.at => {
+                let does = !self.open && !self.goes_in() && !self.opens();
+                let enter = |action: &&PageAction| action.key == Some(PageKey::Enter);
+                match self.actions().into_iter().find(enter) {
+                    Some(action) if does && by_key(action) => {
+                        self.told = Some(format!("Press Enter to {}", action.label.to_lowercase()));
+                    }
+                    _ => self.enter(),
+                }
+            }
             Some(Zone::Row(row)) => self.select(row),
             Some(Zone::View(view)) => {
                 self.view = view;
@@ -1518,6 +1550,11 @@ fn spell_action(action: &mut PageAction) {
 }
 
 /// `key` as the keys of the page are taught.
+/// Whether `action` is done by its key alone.
+fn by_key(action: &PageAction) -> bool {
+    action.key_only || action.read_first
+}
+
 pub(crate) fn key_name(key: PageKey) -> String {
     match key {
         PageKey::Enter => "Enter".to_owned(),

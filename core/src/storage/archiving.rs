@@ -21,6 +21,8 @@ pub struct Marks {
     pub archived: BTreeSet<SessionId>,
     /// The ones that nothing is removed from by itself.
     pub kept: BTreeSet<SessionId>,
+    /// The ones that lists show first. An agent's session is none.
+    pub pinned: BTreeSet<SessionId>,
 }
 
 /// What the person said of `sessions`, which are of `store`. One whose record cannot be read
@@ -41,6 +43,9 @@ pub fn marks(store: &SessionStore, sessions: &[SessionMeta]) -> Marks {
         if read.kept {
             marks.kept.insert(meta.id.clone());
         }
+        if read.pinned && top == meta.id {
+            marks.pinned.insert(meta.id.clone());
+        }
         if let Some(at) = &read.archived
             && (top == meta.id || rests(store, &meta.id, at))
         {
@@ -53,6 +58,7 @@ pub fn marks(store: &SessionStore, sessions: &[SessionMeta]) -> Marks {
 /// The part of a record that says what the person wants.
 struct Read {
     kept: bool,
+    pinned: bool,
     /// When it was archived, while it still is.
     archived: Option<String>,
 }
@@ -63,6 +69,7 @@ impl Read {
         let record = record.unwrap_or_default();
         Self {
             kept: record.kept,
+            pinned: record.pinned,
             archived: record.archived.filter(|at| rests(store, id, at)),
         }
     }
@@ -129,6 +136,19 @@ pub fn archive(store: &SessionStore, id: &SessionId, archived: bool) -> Result<b
     })
     .map_err(|source| failed(&dir, source))?;
     Ok(changed)
+}
+
+/// Pin the session `id`, or stop that.
+///
+/// # Errors
+///
+/// There is no such session, it is an agent's, or the record cannot be written.
+pub fn pin(store: &SessionStore, id: &SessionId, pinned: bool) -> Result<(), TrimRefusal> {
+    whole(store, id)?;
+    let dir = store.dir(id)?;
+    Record::update(&dir, |record| record.pinned = pinned)
+        .map(drop)
+        .map_err(|source| failed(&dir, source).into())
 }
 
 /// A time that nothing in `members` is later than, also when the clock went back.

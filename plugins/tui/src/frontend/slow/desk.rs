@@ -224,6 +224,7 @@ impl Desk {
                     choices: Vec::new(),
                     multiple: false,
                     allow_blank: false,
+                    own_words: false,
                     look: servo_agent_sdk::QuestionLook::default(),
                     page: None,
                 });

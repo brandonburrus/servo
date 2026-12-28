@@ -63,6 +63,7 @@ fn asks_with(
         allow_blank: false,
         look,
         page,
+        own_words: false,
     }));
     drawn(&mut app, 80, 24);
     app

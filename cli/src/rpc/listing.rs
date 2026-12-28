@@ -16,9 +16,10 @@ use servo_agent_sdk::protocol::rpc::{
     LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
     SessionList, SessionRow, SessionsChanged,
 };
-use servo_agent_sdk::{Error, Result, SessionId};
+use servo_agent_sdk::{AttentionKind, Error, Result, SessionId, SessionMeta};
 
 use super::workspaces::{self, Roots};
+use crate::host::unseen;
 use crate::manager::failed;
 use crate::sessions;
 use crate::sessions::running::{self, Running};
@@ -140,6 +141,7 @@ fn now(host: &HostRecord) -> Option<Now> {
             .with_line(host.line.clone())
             .with_agents(host.agents)
             .with_surfaces(host.surfaces)
+            .with_attended(host.attended)
             .with_event(event),
     )
 }
@@ -180,22 +182,63 @@ fn page(home: &Path, index: &SessionIndex, asked: &ListSessions) -> Result<Sessi
     };
     let mut rest = listed.entries.into_iter().skip(from);
     let limit = asked.limit.unwrap_or(LIST_LIMIT);
-    let rows: Vec<_> = rest
-        .by_ref()
-        .take(limit)
-        .map(|meta| {
-            let branch = git::branch_at(Path::new(&meta.cwd));
-            let running = running.of(&meta.id).and_then(now);
-            let root = roots.of(Path::new(&meta.cwd));
-            SessionRow::new(meta)
-                .with_root(Some(root))
-                .with_branch(branch)
-                .with_running(running)
-                .with_archived(asked.archived)
-        })
-        .collect();
+    let rows = rows_with(
+        home,
+        &store,
+        rest.by_ref().take(limit).collect(),
+        &running,
+        &mut roots,
+    );
     Ok(SessionList::new(rows, rest.next().is_some())
         .with_warnings(sessions::skipped_warnings(&listed.skipped)))
+}
+
+/// `entries` as an app lists them.
+pub(super) fn rows_of(
+    home: &Path,
+    store: &SessionStore,
+    entries: Vec<SessionMeta>,
+) -> Result<Vec<SessionRow>> {
+    let running = Running::read(home).map_err(|error| failed(running::unread(&error)))?;
+    let mut roots = Roots::default();
+    Ok(rows_with(home, store, entries, &running, &mut roots))
+}
+
+fn rows_with(
+    home: &Path,
+    store: &SessionStore,
+    entries: Vec<SessionMeta>,
+    running: &Running,
+    roots: &mut Roots,
+) -> Vec<SessionRow> {
+    let marks = storage::marks(store, &entries);
+    let mut ended: BTreeMap<_, _> = unseen(home, store, &entries).into_iter().collect();
+    let rows = entries.into_iter().map(|meta| {
+        let branch = git::branch_at(Path::new(&meta.cwd));
+        let running = running.of(&meta.id).and_then(now);
+        let root = roots.of(Path::new(&meta.cwd));
+        // What it came to while it runs is in `running`.
+        let ended = ended.remove(&meta.id).filter(|_| running.is_none());
+        let ended = ended.map(|ended| {
+            let kind = match ended.kind {
+                AttentionKind::Error => LastEventKind::Error,
+                _ => LastEventKind::Finished,
+            };
+            LastEvent::new(ended.at, kind, ended.line)
+        });
+        let archived = marks.archived.contains(&meta.id) && running.is_none();
+        let kept = marks.kept.contains(&meta.id);
+        let pinned = marks.pinned.contains(&meta.id);
+        SessionRow::new(meta)
+            .with_root(Some(root))
+            .with_branch(branch)
+            .with_running(running)
+            .with_archived(archived)
+            .with_kept(kept)
+            .with_pinned(pinned)
+            .with_ended(ended)
+    });
+    rows.collect()
 }
 
 /// Read files away from the threads that pass messages on.

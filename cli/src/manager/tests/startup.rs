@@ -1,8 +1,9 @@
 //! What a frontend is told of the project once it is up, and what it has until then.
 
 use std::fs;
+use std::time::{Duration, Instant};
 
-use servo_agent_core::{ProjectContent, TRUST_FILE, TrustStore, project_walks};
+use servo_agent_core::{PendingSearch, ProjectContent, TRUST_FILE, TrustStore, project_walks};
 use servo_agent_sdk::{
     CommandLevel, CommandSpec, Manifest, Plugin, PluginConfig, ProviderAdmin as _, Registry,
     StartupQuestion,
@@ -181,6 +182,44 @@ fn what_a_surface_asks_at_its_start_walks_no_second_time() {
             assert_eq!(walks(), 2);
             assert!(!providers.needs_setup().await.expect("it reads"));
             assert_eq!(walks(), 3);
+        },
+    );
+}
+
+/// A surface that finds a list walks the project only once its first session is ready, and an
+/// answer to the trust question is about the whole project.
+#[test]
+fn a_known_project_is_walked_once_its_session_is_ready() {
+    in_a_place(
+        "a_known_project_is_walked_once_its_session_is_ready",
+        async |place| {
+            let project = place.dir("project");
+            place.trust("project");
+            let slow = PendingSearch::after_a_slow_start(place.store(), &project);
+            slow.expect("a search").finish();
+            let before = project_walks(&project);
+            let walks = || project_walks(&project) - before;
+            // Written where a start opens nothing, so only a whole walk finds it.
+            write(&project.join("elsewhere/.servo.json"), "{}");
+
+            let manager = for_surface(None);
+            assert!(is_the_projects(&ready(
+                manager.startup().await.expect("settled")
+            )));
+            let walk = manager.startup_walk();
+            assert_eq!((walk != ProjectWalk::default(), walks()), (true, 0));
+            manager.note_opened();
+            let patience = Instant::now() + Duration::from_secs(20);
+            let list = place.0.join("home/.servo/trust-files.json");
+            while fs::read_to_string(&list).is_ok_and(|list| list.contains("SKILL.md")) {
+                assert!(Instant::now() < patience, "the search never ended");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(walks(), 1);
+
+            let next = for_surface(None);
+            asked(next.startup().await.expect("settled"));
+            assert_eq!(walks(), 2);
         },
     );
 }

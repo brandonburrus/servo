@@ -84,6 +84,11 @@ impl FrontendServices for Person {
         Ok(())
     }
 
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        self.sees(format!("submit: {text}, shown as {line}"));
+        Ok(())
+    }
+
     fn fill_prompt(&self, text: &str) -> Result<()> {
         self.sees(format!("fill: {text}"));
         Ok(())
@@ -395,6 +400,7 @@ async fn what_a_command_says_is_said_by_the_surface_it_was_typed_at() {
             services.warn(&Warning::new("careful", "look twice"));
             services.notice(NoticeKind::Compaction, "smaller");
             services.submit("and now this".to_owned())?;
+            services.submit_as("a goal".to_owned(), "/goal a goal".to_owned())?;
             services.done();
             Ok(())
         })
@@ -408,6 +414,7 @@ async fn what_a_command_says_is_said_by_the_surface_it_was_typed_at() {
             "warn: careful (look twice)",
             "compaction: smaller",
             "submit: and now this",
+            "submit: a goal, shown as /goal a goal",
             "done",
         ]
     );

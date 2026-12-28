@@ -187,3 +187,41 @@ fn a_line_records_each_model_only_place_with_its_known_words() {
             .is_empty()
     );
 }
+
+/// What a command on a line reads, only as far as the line writes it out.
+#[test]
+fn a_model_only_place_has_the_input_that_the_line_writes_out() {
+    let mut hosted = std::collections::BTreeMap::new();
+    hosted.insert(
+        "only".to_owned(),
+        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+    );
+    let around = Surroundings {
+        hosted: std::sync::Arc::new(hosted),
+        ..around()
+    };
+    let input = |line: &str| {
+        let mut places = examine(line, &Policy::default(), &around).model_only;
+        assert_eq!(places.len(), 1, "{line}");
+        places.remove(0).input
+    };
+    let words = "two\nlines $HOME\n";
+    let quoted = input(&format!("only port <<'END'\n{words}END"));
+    assert!(quoted.is(words.as_bytes()));
+    assert!(quoted.is(words.trim_end().as_bytes()));
+    assert!(!quoted.is(b"other words"));
+    assert!(!quoted.is(b""));
+    assert!(input("only port <<END\nplain\nEND").is(b"plain\n"));
+    assert!(input("only port <<< 'a string'").is(b"a string\n"));
+    assert!(input("only port <<-'END'\n\tindented\n\tEND").is(b"indented\n"));
+    assert!(input("command only port <<'END'\nx\nEND").is(b"x\n"));
+    for line in [
+        "only port",
+        "echo hi | only port",
+        "only port < notes.txt",
+        "only port <<END\n$NOTE\nEND",
+    ] {
+        assert!(input(line).is(b""), "{line}");
+        assert!(!input(line).is(b"hi\n"), "{line}");
+    }
+}

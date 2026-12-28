@@ -404,6 +404,15 @@ export interface ApprovalReport {
 }
 
 /**
+ * Archive a session with its agents, or bring it back. One that runs cannot be archived, and
+ * going on in one brings it back.
+ */
+export interface ArchiveSession {
+  archived: boolean;
+  id: SessionId;
+}
+
+/**
  * Show something apart from the conversation until the person closes it.
  *
  * It comes once with neither `text` nor `error`, while the answer is out, and
@@ -842,11 +851,40 @@ export type CallId = string;
 export interface CancelSlash {
 }
 
+/**
+ * Stop listening and drop the words that are not settled, or stop a download, which goes on
+ * from there another time.
+ */
+export interface CancelVoice {
+}
+
 /** What one run may do on top of the executor's policy. */
 export interface Capabilities {
   network?: NetworkGrant | null;
   /** Paths that become writable, with everything under them. */
   write?: string[];
+}
+
+/** How much the files of a session differ. */
+export interface CardChanges {
+  added: number;
+  files: number;
+  removed: number;
+}
+
+/** Who said it. */
+export type CardFrom =
+  /** Who said it. */
+  | "user"
+  /** Who said it. */
+  | "assistant"
+  | NewerWord;
+
+/** The start of the last thing said in a session. */
+export interface CardText {
+  from: CardFrom;
+  /** As it was written, which for the agent is Markdown. */
+  text: string;
 }
 
 /** What a file was changed by, as far as the session recorded it. */
@@ -979,6 +1017,17 @@ export interface Changelog {
   releases: ReleaseNotes[];
 }
 
+/**
+ * Ask whether a glob would cover what a permission question that waits asks about, before
+ * it is answered with that glob. Nothing is remembered.
+ */
+export interface CheckGlob {
+  glob: string;
+  /** Which of the `items` of the question, counted from 0. */
+  item?: number;
+  permission_id: PermissionId;
+}
+
 /** Ask what would happen to a line if the model ran it now. Nothing of it is run. */
 export interface CheckPermissions {
   line: string;
@@ -1052,9 +1101,24 @@ export interface ChildSpawnSpec {
   worktree?: AgentWorktree | null;
 }
 
+/** What connects, which decides how much its presence counts. */
+export type ClientKind =
+  /** A person's screen. */
+  | "surface"
+  /** A look at a session from somewhere else. */
+  | "preview"
+  /** A program, with nobody at it. */
+  | "script"
+  | NewerWord;
+
 /** Close an aside, which ends the work behind it. */
 export interface CloseAside {
   aside_id: number;
+}
+
+/** Let go of the records. */
+export interface CloseRecords {
+  inspect: string;
 }
 
 /** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
@@ -1074,6 +1138,8 @@ export interface CommandBlock {
   exit_code?: number | null;
   /** The background job that it goes on as. */
   job?: string | null;
+  /** What it did to memories. */
+  memories?: MemoryTouch[];
   output?: CommandOutput | null;
   /** Why it did not run. */
   problem?: Problem | null;
@@ -1496,6 +1562,8 @@ export interface Counts {
   commands?: number;
   jobs?: number;
   mcp_calls?: number;
+  /** What became of memories. */
+  memories?: MemoryCounts;
   /** Questions that a command asked the owner. */
   questions?: number;
   skills?: number;
@@ -1569,6 +1637,43 @@ export interface DeleteAgent {
   cwd?: string | null;
   hash: Sha256Hex;
   path: string;
+}
+
+/** Delete a session for good, as the person agreed to. */
+export interface DeleteSession {
+  /**
+   * What the person was shown, as it was given. When something else would go now, nothing
+   * is deleted.
+   */
+  agreed: Deletion;
+}
+
+/** A session that is deleted. */
+export interface Deleted {
+  /** What stays for good, though it was to go: a hook blocked its removal. */
+  kept: Kept[];
+  /** What could not be removed, and is tried again at the next start. */
+  left: string[];
+}
+
+/** What goes with a session that is deleted, for the person to agree to. */
+export interface Deletion {
+  /** How many agents go with it. */
+  agents: number;
+  /** What it takes on disk with its agents. */
+  bytes: number;
+  id: SessionId;
+  /** Whether the person keeps it. */
+  kept: boolean;
+  /** When it or an agent of it was last used, as RFC 3339 UTC. */
+  last_used: string;
+  /** How many messages the person and the model wrote in it, without its agents. */
+  messages: number;
+  /** Whether the only copy of some uncommitted work goes with it, or may. */
+  only_copy: boolean;
+  stays: Stays[];
+  /** What a listing calls it. */
+  title?: string | null;
 }
 
 /** Where a steered message went. */
@@ -1723,6 +1828,10 @@ export type ErrorCode =
   | "changed"
   /** It takes a project that its owner trusts as it is. */
   | "untrusted"
+  /** Something is under way that this would get in the way of. */
+  | "busy"
+  /** It is off, not installed, or not for whoever asked. */
+  | "not_available"
   /** Unclassified failure, including codes from a newer peer. */
   | "other"
   | NewerWord;
@@ -2069,6 +2178,11 @@ export interface EventHookContext {
   msg_id: MsgId;
   /** What a person knows the hook by, such as the name of its script. */
   name: string;
+  /**
+   * Whether only the model needs it, because the owner sees what it is about in
+   * another way. A surface shows no line for it.
+   */
+  quiet?: boolean;
 }
 
 export interface EventAgentDirected {
@@ -2657,6 +2771,8 @@ export interface EventQuestionRequested {
   multiple?: boolean;
   /** Whether the choices are all there is to answer, so that no field offers more. */
   only_choices?: boolean;
+  /** Whether the owner may answer in their own words instead of with a choice. */
+  own_words?: boolean;
   page?: QuestionPage | null;
   question: string;
   question_id: QuestionId;
@@ -2929,9 +3045,42 @@ export type Event = EventCommon & (
   | EventSessionAttention
 );
 
+/** What a session is written down as. */
+export type ExportFormat =
+  /** The conversation, for reading. */
+  | "markdown"
+  /** The session's log, one event on each line. */
+  | "json"
+  | NewerWord;
+
+/**
+ * Write a session down in a new file that only the owner can read. Secrets that Servo knows
+ * are taken out. Others can still be in it, which the app has to say.
+ */
+export interface ExportSession {
+  format?: ExportFormat;
+  id: SessionId;
+  /**
+   * The file, absolute, which must not exist. Left out, it is named after the title, in the
+   * exports of Servo's home.
+   */
+  out?: string | null;
+  /** Whether Markdown has what the model thought. The log always has it. */
+  thinking?: boolean;
+}
+
 /** What to do about the failure that `Block::text` has. */
 export interface FailureBlock {
+  /**
+   * What went wrong with the model, in the words of `error_kind` in `model.error`:
+   * `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,
+   * `no_model`, and others. Absent when it was not the model that failed.
+   */
+  cause?: ErrorKind | null;
   hint?: string | null;
+  model?: string | null;
+  /** The provider and the model that it is about. */
+  provider?: string | null;
   /** Whether the same message can go through when it is sent again as it is. */
   retryable?: boolean;
 }
@@ -3025,6 +3174,12 @@ export interface FindInPage {
   text: string;
 }
 
+/** Look for text in everything behind the rows, whatever its case. */
+export interface FindRecords {
+  inspect: string;
+  text: string;
+}
+
 /**
  * Why the model stopped. Providers report reasons servo does not enumerate, so
  * this is an open string rather than an enum that would reject them.
@@ -3042,6 +3197,87 @@ export interface FolderList {
 export interface FolderRoot {
   /** The folder as it really is, with every link followed. */
   root: string;
+}
+
+export interface ForkAnswerMade extends NewFork {
+  kind: "made";
+}
+
+/**
+ * Nothing was made. The files are not those of that turn, so the person chooses, and the
+ * app asks again with `files`.
+ */
+export interface ForkAnswerChoose extends ForkStart {
+  kind: "choose";
+}
+
+/** What came of asking for a fork. */
+export type ForkAnswer =
+  | ForkAnswerMade
+  | ForkAnswerChoose;
+
+/**
+ * What is new in a fork that has a worktree of its own, for a person to look at before it
+ * is taken.
+ */
+export interface ForkChanges {
+  /** The branch it works on. */
+  branch: string;
+  /** What still runs in either session and may be writing files, as a sentence. */
+  busy?: string | null;
+  /**
+   * What differs from what the fork started with, or from what was taken last. Empty when
+   * nothing is new.
+   */
+  files: ChangedFile[];
+  /** What changed and is never taken: submodules, and files that configure Servo. */
+  left_out: string[];
+  /** The files that do not fit what is in `to` now. With any, nothing can be taken. */
+  misfits: string[];
+  /** What a take is told that the person saw. Only whoever made it knows what it means. */
+  seen: string;
+  /** The fork. */
+  session: SessionId;
+  /** The checkout it was forked from, which the changes go into. */
+  to: string;
+}
+
+/** Which files a fork starts with. */
+export type ForkFiles =
+  /** As they were at the end of the turn it is forked at. */
+  | "turn"
+  /** As they are now. */
+  | "now"
+  | NewerWord;
+
+/**
+ * Copy a session up to a turn that finished into a new one, with a worktree of its own where
+ * there can be one.
+ */
+export interface ForkSession {
+  /** Which files it starts with, once the person has chosen. */
+  files?: ForkFiles | null;
+  /** Work in the same folder, and make no worktree. */
+  here?: boolean;
+  id: SessionId;
+  /** The turn it ends on, counted from 1. Left out, it is the latest that finished. */
+  turn?: number | null;
+}
+
+/** What a person chooses between when a session went on after the turn it is forked at. */
+export interface ForkStart {
+  /**
+   * The files that are not as that turn left them. With none, and `unknown` absent, there
+   * is nothing to choose.
+   */
+  changed: ChangedFile[];
+  /** The turn the fork ends on, counted from 1. */
+  turn: number;
+  /**
+   * Why the files as that turn left them are not known, as the end of a sentence. The
+   * fork can then only start with the files as they are now.
+   */
+  unknown?: string | null;
 }
 
 /** They were brought into the files the fork was made from, as `fork.taken` says. */
@@ -3062,6 +3298,17 @@ export interface ForkTakeUntaken {
 export type ForkTake =
   | ForkTakeTaken
   | ForkTakeUntaken;
+
+/** The files that were taken from a fork, or put back. */
+export interface ForkTaken {
+  /** The branch of the fork. */
+  branch: string;
+  files: string[];
+  /** What else the person should know, such as what was left out. */
+  notes?: string[];
+  /** The checkout they are in, or were. */
+  to: string;
+}
 
 /** Where a fork works, and what its files started as. */
 export interface ForkWorkspace {
@@ -3111,6 +3358,19 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** One of several lines to type in. */
+export interface FormField {
+  /** What could be typed, shown while it is empty. */
+  example?: string;
+  /** What there is to know of it, while the person is on it. */
+  hint?: string;
+  name: string;
+  /** Whether something has to be typed, which it says while it is empty. */
+  needed?: boolean;
+  /** What it holds to begin with. */
+  text?: string;
+}
+
 /** One thing to pick. */
 export interface FormItem {
   /** What it is called for short, such as `#312`. */
@@ -3152,9 +3412,55 @@ export interface FoundFiles {
   paths: string[];
 }
 
+/** What a line that was found is. */
+export type FoundKind =
+  /** The title of the session. */
+  | "title"
+  /** What the owner typed, or the task an agent was given. */
+  | "prompt"
+  /** What the model said. */
+  | "reply"
+  /** A command, or its description. */
+  | "command"
+  | NewerWord;
+
+/** A line of a session that matches. */
+export interface FoundLine {
+  /** When it was said, as RFC 3339 UTC. */
+  at: string;
+  kind: FoundKind;
+  /** The number of its event in the log of `session`. It is 0 for a title. */
+  seq: number;
+  /** The session that it was said in, which is an agent's when an agent said it. */
+  session: SessionId;
+  /**
+   * The words around the match, on one line. They hold no secret that is known, and
+   * nothing a terminal would act on.
+   */
+  text: string;
+}
+
+/** A session in which something matches. */
+export interface FoundRow {
+  /** The title when that matches, then the newest lines first, at most three. */
+  matches: FoundLine[];
+  /** How many more lines match. */
+  more: number;
+  session: SessionRow;
+}
+
 /** The rows that say it, in ascending order. */
 export interface FoundRows {
   rows: number[];
+}
+
+export interface FoundSessions {
+  /** Whether another search ended it, so that there can be more. */
+  cut?: boolean;
+  /** The last used first. */
+  sessions: FoundRow[];
+  /** The sessions that could not be read. */
+  skipped?: Skipped[];
 }
 
 export interface FunctionDefinition {
@@ -3177,6 +3483,17 @@ export type GithubState =
   /** An issue that was closed for another reason. */
   | "not_planned"
   | NewerWord;
+
+/** How a glob stands to one item of a permission question. */
+export interface GlobCheck {
+  /**
+   * Whether the item would run without a question once the glob is allowed. A glob that
+   * does not cover it can still be remembered, for other commands.
+   */
+  covers: boolean;
+  /** Why it is not a glob that an answer takes. */
+  problem?: string | null;
+}
 
 /** What a `BlockKind::Grant` asks for. */
 export interface GrantBlock {
@@ -3229,6 +3546,8 @@ export interface GuardState {
 /** The first call of an app. Nothing else is answered before it. */
 export interface Hello {
   client: App;
+  /** Whether the person who uses it is at this machine, so that its microphone is theirs. */
+  local_voice?: boolean;
   /** The `PROTOCOL` the app speaks. */
   protocol: number;
 }
@@ -3392,6 +3711,13 @@ export interface Hunk {
   under?: string;
 }
 
+/**
+ * Download what voice input needs. The answer comes once it is there, and `VoiceProgress`
+ * on the way.
+ */
+export interface InstallVoice {
+}
+
 /** Stop the turn or command that is running. An idle session is unchanged. */
 export interface Interrupt {
   /** Whether every background job is stopped too. */
@@ -3403,6 +3729,20 @@ export interface Interrupt {
  * two calls of the same command stay apart in the log.
  */
 export type InvocationId = string;
+
+/** Keep the files of a session and its agents from every cleanup, or stop that. */
+export interface KeepSession {
+  id: SessionId;
+  kept: boolean;
+}
+
+/** A worktree of a deleted session that a `worktree_remove` hook kept. */
+export interface Kept {
+  /** Where the worktree is. */
+  place: string;
+  /** Why the hook blocked its removal. */
+  reason: string;
+}
 
 /** Something that the owner of a session should hear of. */
 export interface LastEvent {
@@ -3529,6 +3869,39 @@ export interface LocalPortGrants {
   project?: number[];
   /** Ports allowed for this session, in the order they were given. */
   session?: number[];
+}
+
+/** How many memories were loaded, saved, changed, and removed. What is left out is 0. */
+export interface MemoryCounts {
+  asked_to_change?: number;
+  asked_to_remove?: number;
+  /** Those that wait for the owner to approve that they are saved. */
+  asked_to_save?: number;
+  changed?: number;
+  loaded?: number;
+  removed?: number;
+  saved?: number;
+}
+
+/** What became of a memory. */
+export type MemoryDid =
+  | "saved"
+  | "changed"
+  | "removed"
+  /** The model read it. */
+  | "loaded"
+  | NewerWord;
+
+/** One thing that a command did to a memory. */
+export interface MemoryTouch {
+  /** The one line that says the fact. */
+  about: string;
+  did: MemoryDid;
+  /** Whether the memory is for every project. */
+  everywhere?: boolean;
+  name: string;
+  /** Whether it only waits for the owner's approval. */
+  waits?: boolean;
 }
 
 /** What a `MentionedFile` is. */
@@ -3742,6 +4115,19 @@ export interface NetworkPolicy {
   mode?: NetworkMode;
 }
 
+/** A session that was made by forking another. */
+export interface NewFork {
+  branch?: string | null;
+  files: ForkedFiles;
+  id: SessionId;
+  /** What the person should know, such as why it has no worktree. */
+  notes?: string[];
+  /** The turn that it ends on. */
+  turn: number;
+  /** The root of its worktree, unless it works in the folder of its source. */
+  worktree?: string | null;
+}
+
 /** What a command wants a session it asks for to be. */
 export interface NewSession {
   /** The directory it works in; `None` is the manager's own. */
@@ -3800,6 +4186,8 @@ export type NotifyMethod =
 export interface Now {
   /** How many of its agents are at work. */
   agents: number;
+  /** Whether any of them has it in view. */
+  attended: boolean;
   /** The last thing its owner should hear of. */
   event?: LastEvent | null;
   /** What it does or waits for, in a line. */
@@ -3909,6 +4297,12 @@ export type OnAsk =
   | "fail"
   | NewerWord;
 
+/** What the end of a connection means when nobody said that it would end. */
+export type OnLost =
+  /** The same as `Leave`. */
+  | "detach"
+  | NewerWord;
+
 /**
  * Join the session: the answer is one moment of it, and `StreamItem`s follow
  * from exactly there.
@@ -3936,6 +4330,11 @@ export interface OpenFolder {
   path: string;
 }
 
+/** Open the records of a session, whether it runs or not, as they are now. It starts nothing. */
+export interface OpenRecords {
+  id: SessionId;
+}
+
 /** One that is stored. */
 export interface OpenSessionId {
   id: SessionId;
@@ -3951,6 +4350,11 @@ export interface OpenSessionCommon {
   answers?: Answers;
   /** How much it counts that this app has it open. */
   as?: Shown;
+  /**
+   * What it means when this app is gone without a word, if not what
+   * `session.on_disconnect` says.
+   */
+  on_lost?: OnLost | null;
 }
 
 /** Open a session, in the host it has or in a new one. */
@@ -4032,8 +4436,18 @@ export interface PageAction {
   id: string;
   /** The key that does it. One without a key is only in the list of all of them. */
   key?: PageKey | null;
+  /**
+   * Whether it lets something in or run, so that its key has to be pressed: a click on
+   * the word for it does nothing. With `read_first` that is so anyway.
+   */
+  key_only?: boolean;
   /** What it does, in a word or two, such as `Stop`. */
   label: string;
+  /**
+   * Whether it says yes to what the row's details say, so that the surface does it only
+   * while the end of them is on screen.
+   */
+  read_first?: boolean;
 }
 
 /** The choice, by its place. */
@@ -4070,10 +4484,12 @@ export interface PageChoice {
   note?: string;
 }
 
-/** A line to type in. */
+/** A place to type in. */
 export interface PageField {
   /** What it says while it is empty. */
   hint?: string;
+  /** Whether it takes several lines. A terminal opens the person's own editor on it. */
+  lines?: boolean;
   /** Whether what is typed is not to be shown. */
   secret?: boolean;
   /** What it holds to begin with. */
@@ -4088,14 +4504,24 @@ export interface PageFilled {
   on?: boolean[];
   /** The items that are picked, by their places. */
   picked?: number[];
+  /** What each line holds. */
+  typed?: string[];
 }
 
 /**
- * Things to pick, and settings: some to turn on or off, and one with several values.
+ * Things to pick, and settings: lines to type in, some to turn on or off, and one with
+ * several values.
  *
  * With both, the settings stand beside what is picked, or behind it where there is no room.
  */
 export interface PageForm {
+  /**
+   * The line it opens on, by its place in `fields`. An `error` of
+   * the question is said under it.
+   */
+  field?: number;
+  /** Lines to type in, which stand before the other settings. */
+  fields?: FormField[];
   /** What can be picked, any number of them but one at least. Empty for settings alone. */
   items?: FormItem[];
   /** The value it opens on, by its place in `levels`. */
@@ -4673,6 +5099,15 @@ export interface Piece {
 }
 
 /**
+ * Pin a session, or stop that. It only says that lists show it first: what keeps its files is
+ * `KeepSession`.
+ */
+export interface PinSession {
+  id: SessionId;
+  pinned: boolean;
+}
+
+/**
  * Settle where the session goes on, which a surface asks right before the first message
  * it sends. A new session can move to a worktree of its own then, as another session of the
  * same host.
@@ -4699,6 +5134,35 @@ export interface PolicyEntry {
   /** The file that holds it, or `-c`. */
   source?: string | null;
   text: string;
+}
+
+/**
+ * Say how much it counts from here on that this client is connected. One that goes from a
+ * surface to something else leaves, as with `Leave`, and stays connected.
+ */
+export interface Present {
+  as: ClientKind;
+  /** As in `Hello`, for a client that becomes a surface. */
+  env?: SurfaceEnv | null;
+  /**
+   * Whether its owner has the session in view, which only a surface can say. A surface
+   * that never said has it in view.
+   */
+  in_view: boolean;
+  /**
+   * What it means when the connection ends without a word. `session.on_disconnect` says
+   * so when this does not.
+   */
+  on_lost?: OnLost | null;
+}
+
+/** Say how much it counts from here on that this app has a session open. */
+export interface PresentSession {
+  /** A change to `Shown::Preview` is leaving, as closing the session is. */
+  as: Shown;
+  handle: string;
+  /** Whether the owner has the session in view, for a `Shown::Surface`. */
+  in_view: boolean;
 }
 
 /**
@@ -5027,6 +5491,8 @@ export interface QuestionBlock {
   only_choices?: boolean;
   /** Absent while it waits. */
   outcome?: QuestionOutcome | null;
+  /** Whether the owner may answer in their own words instead of with a choice. */
+  own_words?: boolean;
   /**
    * What has to be read before it can be answered. The last of `choices` then changes
    * nothing.
@@ -5124,7 +5590,9 @@ export interface QuestionReplyAnswered {
 
 /**
  * The owner's chosen offered choices and optional non-blank free-form
- * context. Choices are distinct and in the order submitted.
+ * context. Choices are distinct and in the order submitted. With no choice, the
+ * context is the whole answer, which only a question that takes
+ * `own_words` accepts.
  */
 export interface QuestionReplyAnsweredChoices {
   answered_choices: {
@@ -5226,6 +5694,14 @@ export interface ReadBlocks {
   limit?: number | null;
 }
 
+/**
+ * Read what a card about a session says beyond its row. It starts no host and does not mark
+ * the session as seen.
+ */
+export interface ReadCard {
+  id: SessionId;
+}
+
 /** Read which states of the files can be compared now. */
 export interface ReadChangeViews {
 }
@@ -5260,6 +5736,14 @@ export type ReadData =
   | ReadDataPrompt
   | ReadDataRequest;
 
+/**
+ * Ask what deleting a session with its agents would remove, and what stays. It changes
+ * nothing. One that runs cannot be deleted.
+ */
+export interface ReadDeletion {
+  id: SessionId;
+}
+
 /** Read what opening a row of a page shows. */
 export interface ReadDetail {
   page_id: number;
@@ -5281,6 +5765,20 @@ export interface ReadFile {
 export interface ReadFileChanges {
   /** What `ReadChanges` answered, with no other file in it. */
   set: ChangeSet;
+}
+
+/** Ask what is new in a fork that has a worktree of its own. */
+export interface ReadForkChanges {
+  id: SessionId;
+}
+
+/** Read how one of the files of a fork differs. */
+export interface ReadForkFile {
+  id: SessionId;
+  /** The `path` of the file, as the changes have it. */
+  path: string;
+  /** What the changes were `seen` as. When they are others now, it is refused. */
+  seen: string;
 }
 
 /**
@@ -5309,6 +5807,14 @@ export interface ReadOutput {
    * `CommandOutput::saved`.
    */
   seq: number;
+}
+
+/** Read what is behind a row. */
+export interface ReadRecords {
+  inspect: string;
+  /** Counted from zero. */
+  row: number;
+  sheet: Sheet;
 }
 
 /**
@@ -5344,6 +5850,10 @@ export interface ReadStorage {
 export interface ReadUsage {
   /** Only the sessions of the project that this folder is in. */
   cwd?: string | null;
+}
+
+/** Ask whether a recording could start. */
+export interface ReadVoice {
 }
 
 /** What opening a session did with a process group a dead process left behind. */
@@ -5431,6 +5941,13 @@ export interface ReasoningInfo {
   supported: string[];
 }
 
+export interface RecordsOpened {
+  /** A row for each step of the session and of its agents. */
+  browser: Browser;
+  /** The handle that the other calls name it by. */
+  inspect: string;
+}
+
 /**
  * Let go of an uploaded file that no message will name. One the host no longer holds
  * changes nothing.
@@ -5499,6 +6016,16 @@ export interface RemoveProvider {
   name: string;
 }
 
+/** Delete everything that was downloaded for it. */
+export interface RemoveVoice {
+}
+
+/** Give a session a name, also while it runs. */
+export interface RenameSession {
+  id: SessionId;
+  name: string;
+}
+
 /** The words of a `BlockKind::Reply`. */
 export interface ReplyBlock {
   /**
@@ -5521,6 +6048,14 @@ export interface ReportedAgent {
 
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
 export type ReqId = string;
+
+/**
+ * Go on with the newest turn, which failed, as a turn of its own and without a new message.
+ * It asks the model that is chosen now, with what the log has. Refused as `busy` while a turn
+ * runs, and as `not_available` when the newest turn did not fail.
+ */
+export interface RetryTurn {
+}
 
 /** How a reviewer answered one question about a line. */
 export interface ReviewAnswer {
@@ -5763,6 +6298,29 @@ export interface SayOnPage {
   text: string;
 }
 
+/**
+ * Look for sessions by what was said in them. Another search ends this one, so an app can ask
+ * at each key.
+ */
+export interface SearchSessions {
+  /** How many sessions to find at most, which is 50 when it is left out. */
+  limit?: number | null;
+  /** Only the sessions of the project that this folder is in. */
+  project?: string | null;
+  /** Only what was said on this day of UTC or later, as `YYYY-MM-DD`. */
+  since?: string | null;
+  /**
+   * The words that a message has to hold, all of them, in any order and in any case.
+   * Quotes keep words together.
+   */
+  text: string;
+}
+
+/** Remember that the owner has seen what the work in a session came to. */
+export interface SeeSession {
+  id: SessionId;
+}
+
 /** Send a message as a turn of its own. */
 export interface SendInput {
   /**
@@ -5842,12 +6400,34 @@ export interface ServoCommand {
   name: string;
 }
 
+/** What a card about a session says beyond its row. What is not known is left out. */
+export interface SessionCard {
+  /** How its files differ from when it began. Only a session that runs knows that. */
+  changes?: CardChanges | null;
+  /** How full its context is, in percent. */
+  context?: number | null;
+  /** What the session and its agents cost, in trillionths of a US dollar. */
+  cost?: number | null;
+  /** Left out for the model's own default. */
+  effort?: ReasoningEffort | null;
+  /** How many of its background jobs run. */
+  jobs: number;
+  /** As `provider/model`. */
+  model: string;
+  text?: CardText | null;
+}
+
 /** An open session is over, or its host is gone. Its handle is good for nothing after. */
 export interface SessionEnded {
   handle: string;
   how: Ending;
   /** What went wrong, when something did and is known. */
   problem?: Warning | null;
+}
+
+export interface SessionExported {
+  bytes: number;
+  path: string;
 }
 
 /** Identifies a session; also its directory name. */
@@ -5873,6 +6453,11 @@ export interface SessionMoved {
   id: SessionId;
 }
 
+export interface SessionRenamed {
+  /** The name as it is kept. */
+  title: string;
+}
+
 /** A stored session. */
 export interface SessionRow {
   /** The encoder serving `provider`. */
@@ -5895,12 +6480,18 @@ export interface SessionRow {
    * written before child sessions existed, and read as `0`.
    */
   depth?: number;
+  /** What its work came to while nobody looked, until the owner has seen it. */
+  ended?: LastEvent | null;
   /** Set for a session copied from another one at a finished turn. */
   forked_from?: ForkedFrom | null;
   id: SessionId;
+  /** Whether the owner keeps its files from every cleanup. */
+  kept?: boolean;
   model: string;
   /** Set for a session a plugin spawned under another one. */
   parent_id?: SessionId | null;
+  /** Whether lists show it first. */
+  pinned?: boolean;
   provider: string;
   /** The project it is part of: the main checkout of its repository, or its folder. */
   root?: string | null;
@@ -6393,6 +6984,10 @@ export interface StartSession {
   worktree?: WorktreeChoice;
 }
 
+/** Listen, because a person asked for it with a click or a key. */
+export interface StartVoice {
+}
+
 /**
  * What a surface shows around the conversation.
  *
@@ -6416,6 +7011,14 @@ export interface State {
   session?: SessionState | null;
   /** How many clients are a person's screen, this one included if it is. */
   surfaces?: number | null;
+}
+
+/** Something that is still there once a session is deleted. */
+export interface Stays {
+  /** Where it is, when it is a folder. */
+  place?: string | null;
+  /** What it is and why it stays, such as "Its worktree, with uncommitted work". */
+  what: string;
 }
 
 /**
@@ -6452,6 +7055,10 @@ export type StopKind = string;
 /** End a session that runs, whether or not this app has it open. */
 export interface StopSession {
   id: SessionId;
+}
+
+/** Stop listening. The last words still settle before `VoiceEnded`. */
+export interface StopVoice {
 }
 
 export interface StoppedBy {
@@ -6580,6 +7187,8 @@ export type StreamItem =
 
 /** The parameters of `METHOD_UI_SUBMIT`. */
 export interface SubmitParams {
+  /** The line that the conversation shows for it, in place of the command's own. */
+  line?: string | null;
   session_id: SessionId;
   text: string;
 }
@@ -6598,6 +7207,18 @@ export type SubmitWhileRunning =
   /** Hold it for the next turn (`SessionHandle::send`). */
   | "queue"
   | NewerWord;
+
+/**
+ * The variables that commands need to reach where the person is: their SSH agent and their
+ * screen. There are no others, and `{:?}` shows only which of them are set.
+ */
+export interface SurfaceEnv {
+  DISPLAY?: string | null;
+  SSH_AUTH_SOCK?: string | null;
+  SSH_CONNECTION?: string | null;
+  WAYLAND_DISPLAY?: string | null;
+  XAUTHORITY?: string | null;
+}
 
 /** A session that is already stored. */
 export interface SwitchToStored extends StoredSession {
@@ -6633,6 +7254,13 @@ export type SystemRole =
   /** The role newer OpenAI models want in its place. */
   | "developer"
   | NewerWord;
+
+/** Bring what is new in a fork into the files of the checkout it was forked from. */
+export interface TakeFork {
+  id: SessionId;
+  /** What the person was shown it as. When it is something else now, nothing is taken. */
+  seen: string;
+}
 
 /** Take back a message nobody has read yet. */
 export interface TakeQueued {
@@ -6862,6 +7490,11 @@ export interface UnsetSetting {
   scope?: ConfigScope;
 }
 
+/** Put back what was last taken from a fork. */
+export interface UntakeFork {
+  id: SessionId;
+}
+
 /** Why a session cannot use a model. */
 export type Unusable =
   /** It cannot call tools, and Servo does everything through one. */
@@ -6997,6 +7630,94 @@ export interface ViewText {
   add: string;
   id: BlockId;
   part: BlockPart;
+}
+
+/** The recording is over, and nothing more is said about it. What settled stays. */
+export interface VoiceEnded {
+  /** Why it could not go on. Left out when it was stopped, or reached its time limit. */
+  problem?: Warning | null;
+}
+
+export interface VoiceFile {
+  bytes: number;
+  license: string;
+  name: string;
+  /** The page that describes it. */
+  page: string;
+  /** Where it is downloaded from. */
+  url: string;
+}
+
+/** What voice input downloads, for the person to agree to. */
+export interface VoiceFiles {
+  files: VoiceFile[];
+}
+
+/** How loud it is, at most 20 times a second. */
+export interface VoiceLevel {
+  /** From 0, silence, to 100, in even steps for the ear. */
+  level: number;
+}
+
+/** How far a download is. */
+export interface VoiceProgress {
+  /** How many bytes are here. */
+  bytes: number;
+  total: number;
+}
+
+/** The owner turned the `voice` plugin off. */
+export interface VoiceStateOff {
+  state: "off";
+}
+
+/** There is no speech program for this machine, or this Servo was built without voice input. */
+export interface VoiceStateUnsupported {
+  state: "unsupported";
+}
+
+/** Something has to be downloaded first. */
+export interface VoiceStateNotInstalled extends VoiceFiles {
+  state: "not_installed";
+}
+
+/** This app is downloading it. */
+export interface VoiceStateInstalling extends VoiceProgress {
+  state: "installing";
+}
+
+/** Another Servo on this machine listens, or did a moment ago. */
+export interface VoiceStateInUse {
+  state: "in_use";
+}
+
+export interface VoiceStateReady {
+  state: "ready";
+}
+
+/** Whether a recording could start. */
+export type VoiceState =
+  | VoiceStateOff
+  | VoiceStateUnsupported
+  | VoiceStateNotInstalled
+  | VoiceStateInstalling
+  | VoiceStateInUse
+  | VoiceStateReady;
+
+/** What was said since the last of these. */
+export interface VoiceText {
+  /** The words that can still change. They take the place of those of the last message. */
+  pending: string;
+  /** Goes after everything that settled before it, with no space added. */
+  settled: string;
+}
+
+/**
+ * Something the person should know, such as a muted microphone. The recording goes on, or
+ * ends by itself, as at the time limit.
+ */
+export interface VoiceWarned {
+  warning: Warning;
 }
 
 /**
@@ -7160,6 +7881,10 @@ export interface AppCalls {
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
   "hello": { params: Hello; reply: Welcome };
+  "inspect.close": { params: CloseRecords; reply: EmptyResult };
+  "inspect.find": { params: FindRecords; reply: FoundRows };
+  "inspect.open": { params: OpenRecords; reply: RecordsOpened };
+  "inspect.read": { params: ReadRecords; reply: DetailText };
   "models.list": { params: ListModels; reply: ModelOffers };
   "models.set_default": { params: SetDefaultModel; reply: DefaultModelSet };
   "prompts.add": { params: AddPrompt; reply: EmptyResult };
@@ -7170,15 +7895,37 @@ export interface AppCalls {
   "providers.presets": { params: ListChoices; reply: ProviderChoices };
   "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
   "providers.test": { params: TestProvider; reply: ProviderTested };
+  "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
+  "sessions.delete": { params: DeleteSession; reply: Deleted };
+  "sessions.deletion": { params: ReadDeletion; reply: Deletion };
+  "sessions.export": { params: ExportSession; reply: SessionExported };
+  "sessions.fork": { params: ForkSession; reply: ForkAnswer };
+  "sessions.fork_changes": { params: ReadForkChanges; reply: ForkChanges };
+  "sessions.fork_file": { params: ReadForkFile; reply: FileDiff };
+  "sessions.keep": { params: KeepSession; reply: EmptyResult };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.open": { params: OpenSession; reply: Opening };
+  "sessions.pin": { params: PinSession; reply: EmptyResult };
+  "sessions.present": { params: PresentSession; reply: EmptyResult };
   "sessions.read": { params: ReadSession; reply: BlockPage };
+  "sessions.rename": { params: RenameSession; reply: SessionRenamed };
+  "sessions.search": { params: SearchSessions; reply: FoundSessions };
+  "sessions.seen": { params: SeeSession; reply: EmptyResult };
   "sessions.stop": { params: StopSession; reply: EmptyResult };
+  "sessions.take": { params: TakeFork; reply: ForkTaken };
+  "sessions.untake": { params: UntakeFork; reply: ForkTaken };
   "sessions.watch": { params: WatchSessions; reply: RunningSessions };
   "storage": { params: ReadStorage; reply: StorageReport };
   "storage.trim": { params: TrimRequest; reply: TrimReport };
   "usage": { params: ReadUsage; reply: UsageReport };
+  "voice.cancel": { params: CancelVoice; reply: EmptyResult };
+  "voice.install": { params: InstallVoice; reply: EmptyResult };
+  "voice.remove": { params: RemoveVoice; reply: EmptyResult };
+  "voice.start": { params: StartVoice; reply: EmptyResult };
+  "voice.status": { params: ReadVoice; reply: VoiceState };
+  "voice.stop": { params: StopVoice; reply: EmptyResult };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
@@ -7197,6 +7944,11 @@ export interface ServoNotifications {
   "sessions.changed": SessionsChanged;
   "sessions.ended": SessionEnded;
   "sessions.moved": SessionMoved;
+  "voice.ended": VoiceEnded;
+  "voice.level": VoiceLevel;
+  "voice.progress": VoiceProgress;
+  "voice.text": VoiceText;
+  "voice.warning": VoiceWarned;
   "workspaces.changed": WorkspacesChanged;
 }
 
@@ -7222,8 +7974,10 @@ export interface SessionCalls {
   "page.detail": { params: ReadDetail; reply: DetailText };
   "page.find": { params: FindInPage; reply: FoundRows };
   "page.preview": { params: PreviewAnswer; reply: DetailText };
+  "permission.covers": { params: CheckGlob; reply: GlobCheck };
   "permissions.check": { params: CheckPermissions; reply: PermissionCheck };
   "place": { params: Place; reply: Settled };
+  "present": { params: Present; reply: EmptyResult };
   "queue.drop": { params: DropQueued; reply: EmptyResult };
   "queue.send": { params: SendUnsent; reply: Sent };
   "queue.take": { params: TakeQueued; reply: Taken };
@@ -7238,6 +7992,7 @@ export interface SessionCalls {
   "spending": { params: ReadSpending; reply: Spent };
   "spending.totals": { params: ReadSpendingTotals; reply: SpentTotals };
   "steer": { params: SteerInput; reply: Steered };
+  "turn.retry": { params: RetryTurn; reply: Sent };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
 }

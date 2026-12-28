@@ -38,10 +38,14 @@ mod cost;
 mod diff;
 #[path = "tui/forks.rs"]
 mod forks;
+#[path = "tui/goals.rs"]
+mod goals;
 #[path = "tui/mcp.rs"]
 mod mcp;
 #[path = "tui/mentions.rs"]
 mod mentions;
+#[path = "tui/packages.rs"]
+mod packages;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]
@@ -8060,6 +8064,10 @@ fn a_long_removal_report_opens_on_a_page_before_the_list() {
     surface.wait_until_ready();
     surface.type_at("/worktree new fix\r");
     surface.wait_for("Opened a new session in");
+    // A line sent before the session is there waits for it, and a list that a waiting line
+    // opens takes no `Enter` until a row is marked.
+    surface.wait_for("⤷ agents/fix");
+    surface.wait_until_idle();
     let worktree = home.join(".servo/worktrees/proj/agents/fix");
     for number in 0..12 {
         std::fs::write(worktree.join(format!("note-{number}")), "x").expect("a file");

@@ -80,7 +80,7 @@ is changed in the keybinds file like any other.
   written under a temporary name, checked against a SHA-256 also fixed in the build, and only then
   renamed. A failed check deletes it. One terminal downloads at a time, and another waits for it.
 - An interrupted download resumes or restarts and never leaves a file that looks complete.
-- **Recording and recognition run in a helper process**, which sends the terminal only text. The helper is
+- **Recording and recognition run in a helper process**, which sends the terminal only text, and an app also how loud it is. The helper is
   `servo` itself, started under the name `servo-voice`. It starts `nemo-speech serve` on a free loopback
   port with an empty environment and a random key for that start, and streams audio to it over a
   WebSocket. The two end together, in one process group. The helper ends

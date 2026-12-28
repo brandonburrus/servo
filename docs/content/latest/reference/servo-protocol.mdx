@@ -241,6 +241,7 @@ A session that opens in a terminal starts like this:
 | `queue.take` | `queue_id` | `text`, `attachments?` [`{attachment_id, name}`], `expand?`. The message is then the client's. |
 | `queue.drop` | `queue_id` | `{}`. Also for a message that was not sent before the session was opened again. |
 | `queue.send` | `queue_id` | `turn_id`. Only for a message that was not sent before the session was opened again. |
+| `turn.retry` | None | `turn_id`. Goes on with the newest turn, which failed, without a new message. Refused with `busy` while a turn runs, and with `not_available` when the newest turn did not fail. |
 | `complete` | `kind` (`file` or `arguments`), `typed`, and `command` for arguments | `rows` [`{value, label?, detail?, kind?}`], at most 100, and `reading`. The `kind` is `agent` for an agent among the files. |
 | `attachment` | `name`, `data_b64` | `attachment_id`, `name` |
 | `interrupt` | `jobs?`, to stop every background job too | `{}` |
@@ -250,6 +251,7 @@ A session that opens in a terminal starts like this:
 | `session.take` | `kind`: `taken` with `snapshot`, `to`, and `files`, or `untaken` with `snapshot`. For a fork whose changes the client just copied, or put back, itself. | `{}`, once `fork.taken` or `fork.untaken` is in the log |
 | `apply` | None | `when`: `now`, with what changed, or `after_turn`. Reloads a config that was just changed, when the running turn ends at the latest. New permission rules apply from the next command. |
 | `permissions.check` | `line` | `verdict`, `reviewed?`, `unreadable?`, and `parts?`, each with `text`, `access?`, `verdict`, and `cause?`. What would happen to the command line in this session. Nothing is run. |
+| `permission.covers` | `permission_id`, `item`, which of the question's `items` counted from 0, and `glob` | `covers`, whether that item would run once the glob is allowed, and `problem?`, why the glob is not valid. Nothing is remembered. |
 | `answer` | `approval_id` and `decision`, `question_id` and `reply`, or `permission_id` and `answer` | `{}`. The first answer counts, and a later one is refused. |
 | `slash.run` | `name`, `args` | `outcome` (`done` or `cancelled`) and `done?`, once the command has ended. `done` is `true` when the command said that it did what was asked. |
 | `slash.cancel` | None | `{}` |
@@ -290,7 +292,7 @@ notifications.
 | `ui.print` | `text`, `notice?` |
 | `ui.progress` | `notice`, `text`: what a slash command is busy with. The line stands until a `ui.print` with the same `notice` or a warning, or until the command ends. |
 | `ui.warn` | `message`, `hint`. One right before the `state` that says `ended` is what was wrong with how the session ended. |
-| `ui.submit` | `text` |
+| `ui.submit` | `text`, and in `line?` what the conversation shows for it in place of the command that sent it. |
 | `ui.aside` | `aside_id`, `title`, and later `text` or `error` |
 | `ui.ask`, `ui.pick` | A slash command's question, for a line of text or a choice. |
 | `ui.model` | `offers`: the models a slash command offers, in the shape `session.models` answers. With `role` in it, the model is for that and not for the conversation. Answered with `pick?` `{model, effort?, save_default?}`, or without it when the person backed out. |

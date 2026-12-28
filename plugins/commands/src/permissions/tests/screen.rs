@@ -206,7 +206,7 @@ impl Ran {
 
     pub(super) fn asked(&self) -> Vec<&PageQuestion> {
         let asked = self.seen.iter().filter_map(|seen| match seen {
-            Seen::Asked(question) => Some(question),
+            Seen::Asked(question) => Some(&**question),
             _ => None,
         });
         asked.collect()
