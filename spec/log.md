@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- [Servo security](SECURITY.md) is drafted, as the owner asked: what Servo promises on each platform, what only helps, when a security question may
+  interrupt, and what counts as a vulnerability. The owner has not approved it yet.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
