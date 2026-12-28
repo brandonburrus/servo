@@ -274,9 +274,9 @@ struct FieldGround: View {
                 colors: [Color(nsColor: Look.fieldTop), Color(nsColor: Look.fieldBottom)],
                 startPoint: .top, endPoint: .bottom
             )
-            .shadow(.inner(color: Color(nsColor: Look.fieldLit), radius: 0, y: 1))
-            .shadow(.inner(color: rim, radius: 0, y: -1))
         )
+        .overlay { shape.subtracting(shape.offset(y: -1)).fill(rim) }
+        .overlay { shape.subtracting(shape.offset(y: 1)).fill(Color(nsColor: Look.fieldLit)) }
         .overlay { shape.strokeBorder(rim, lineWidth: 0.75) }
         .background {
             shape.inset(by: 12).fill(Color(nsColor: Look.fieldShade)).blur(radius: 14)
