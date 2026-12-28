@@ -213,7 +213,7 @@ fn a_spelling_can_be_one_letter() {
 #[test]
 fn the_parts_of_a_package_have_names_of_their_own() {
     let part = "a".repeat(64);
-    for valid in ["demo:go", "a.b:db:1-x", &format!("{part}:{part}")] {
+    for valid in ["demo:go", "a.b:db:1-x", "a:_b_c", &format!("{part}:{part}")] {
         assert!(CommandSpec::is_valid_packaged_spelling(valid), "{valid}");
     }
     for invalid in [

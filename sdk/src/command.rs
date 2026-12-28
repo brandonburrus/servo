@@ -170,16 +170,17 @@ impl CommandSpec {
     /// Whether `name` is one that a part of an Agent Plugin has: the name of the plugin and
     /// that of the part, with those of the folders between them, as in `demo:db:migrate`.
     ///
-    /// Each is at most 64 lower-case letters, digits, dots, and hyphens.
+    /// Each is at most 64 lower-case letters, digits, dots, hyphens, and underscores, and does
+    /// not begin with a dot or a hyphen.
     #[must_use]
     pub fn is_valid_packaged_spelling(name: &str) -> bool {
         name.contains(':')
             && name.split(':').all(|part| {
                 (1..=64).contains(&part.len())
-                    && part.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                    && !part.starts_with(['-', '.'])
                     && part
                         .chars()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-.".contains(c))
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-._".contains(c))
             })
     }
 
