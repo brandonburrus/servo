@@ -65,6 +65,8 @@ impl NewProject {
             _ => refusal(Error::Other(format!("{said} could not be made: {error}"))),
         })?;
         let filled = fill(&self.path).and_then(|()| match self.git {
+            // One that came with the files stays as it is: it may be a link to another.
+            true if fs::symlink_metadata(self.path.join(".git")).is_ok() => Ok(()),
             true => git::init(&self.path).map_err(|refused| {
                 let hint = refused.hint.unwrap_or_default();
                 RpcError::of(ErrorCode::Other, refused.problem, hint)

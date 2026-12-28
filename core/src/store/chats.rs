@@ -6,8 +6,16 @@
 //!
 //! [ADR-0108]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md
 
+use std::ffi::OsStr;
+use std::fs::File;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _, symlink};
 
+use nix::dir::Dir;
+use nix::errno::Errno;
+use nix::fcntl::{OFlag, openat, readlinkat};
+use nix::sys::stat::Mode;
 use servo_agent_sdk::CHATS_DIR;
 
 use super::*;
@@ -156,57 +164,68 @@ impl SessionStore {
 /// Copy what is in the folder `from` to the folder `to`, which is there. A link is copied as a
 /// link, and what is neither a file nor a folder is left out.
 ///
+/// A command can still work in `from`. So each folder is held open and what is in it is opened
+/// from there, or one that turned into a link on the way would have files copied that the
+/// command may not read.
+///
 /// # Errors
 ///
 /// Something cannot be read or written, or is in the way.
 pub fn copy_files(from: &Path, to: &Path) -> Result<(), StoreError> {
-    for entry in fs::read_dir(from).map_err(|error| StoreError::io(from, error))? {
-        let entry = entry.map_err(|error| StoreError::io(from, error))?;
-        let (source, target) = (entry.path(), to.join(entry.file_name()));
-        let kind = entry
-            .file_type()
+    let folder = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW).bits())
+        .open(from)
+        .map_err(|error| StoreError::io(from, error))?;
+    copy_folder(folder.into(), from, to)
+}
+
+/// Copy what is in `folder`, which was opened at `from`.
+fn copy_folder(folder: OwnedFd, from: &Path, to: &Path) -> Result<(), StoreError> {
+    let failed = |path: &Path, error: Errno| StoreError::io(path, error.into());
+    let mut folder = Dir::from_fd(folder).map_err(|error| failed(from, error))?;
+    let names = folder
+        .iter()
+        .map(|entry| entry.map(|entry| entry.file_name().to_owned()))
+        .collect::<nix::Result<Vec<_>>>()
+        .map_err(|error| failed(from, error))?;
+    let names = names.iter().map(|name| OsStr::from_bytes(name.to_bytes()));
+    for name in names.filter(|name| *name != "." && *name != "..") {
+        let (source, target) = (from.join(name), to.join(name));
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        let opened = match openat(&folder, name, flags, Mode::empty()) {
+            Ok(opened) => opened,
+            Err(Errno::ELOOP) => {
+                let leads_to = readlinkat(&folder, name).map_err(|error| failed(&source, error))?;
+                symlink(leads_to, &target).map_err(|error| StoreError::io(&target, error))?;
+                continue;
+            }
+            // A socket cannot be opened.
+            Err(Errno::ENXIO | Errno::EOPNOTSUPP) => continue,
+            Err(error) => return Err(failed(&source, error)),
+        };
+        let mut opened = File::from(opened);
+        let meta = opened
+            .metadata()
             .map_err(|error| StoreError::io(&source, error))?;
-        if kind.is_dir() {
+        let mode = fs::Permissions::from_mode(meta.permissions().mode() & 0o777);
+        if meta.is_dir() {
             create_new_dir_private(&target).map_err(|error| StoreError::io(&target, error))?;
-            copy_files(&source, &target)?;
+            copy_folder(opened.into(), &source, &target)?;
             // Last, since it may forget the right to write to it.
-            let meta = fs::symlink_metadata(&source);
-            meta.and_then(|meta| fs::set_permissions(&target, meta.permissions()))
-                .map_err(|error| StoreError::io(&target, error))?;
-        } else if kind.is_symlink() {
-            fs::read_link(&source)
-                .and_then(|leads_to| symlink(leads_to, &target))
-                .map_err(|error| StoreError::io(&target, error))?;
-        } else if kind.is_file() {
-            copy_file(&source, &target)?;
+            fs::set_permissions(&target, mode).map_err(|error| StoreError::io(&target, error))?;
+        } else if meta.is_file() {
+            let copied = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&target)
+                .and_then(|mut copy| {
+                    io::copy(&mut opened, &mut copy)?;
+                    copy.set_permissions(mode)
+                });
+            copied.map_err(|error| StoreError::io(&target, error))?;
         }
     }
     Ok(())
-}
-
-fn copy_file(from: &Path, to: &Path) -> Result<(), StoreError> {
-    // A command can put a link or a pipe there after the folder was read.
-    let flags = nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK;
-    let mut source = OpenOptions::new()
-        .read(true)
-        .custom_flags(flags)
-        .open(from)
-        .map_err(|error| StoreError::io(from, error))?;
-    let meta = source
-        .metadata()
-        .map_err(|error| StoreError::io(from, error))?;
-    if !meta.is_file() {
-        return Ok(());
-    }
-    let copied = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(to)
-        .and_then(|mut target| {
-            io::copy(&mut source, &mut target)?;
-            let mode = meta.permissions().mode() & 0o777;
-            target.set_permissions(fs::Permissions::from_mode(mode))
-        });
-    copied.map_err(|error| StoreError::io(to, error))
 }

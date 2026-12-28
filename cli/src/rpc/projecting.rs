@@ -97,3 +97,38 @@ fn carry_over(
     let _ = store.remove_chat_folder(id);
     Ok((project, trusted))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+    use crate::app::Given;
+    use crate::projects::Projects;
+
+    /// A command in the chat can leave a `.git` that leads to another repository.
+    #[test]
+    fn git_is_not_set_up_through_a_link_of_the_chat() {
+        let root = tempfile::tempdir().expect("a folder");
+        let root = root.path().canonicalize().expect("a folder");
+        let [home, elsewhere] = ["home", "elsewhere"].map(|name| {
+            let path = root.join(name);
+            std::fs::create_dir(&path).expect("a folder");
+            path
+        });
+        let places = Places::new(
+            home,
+            Arc::default(),
+            Projects::new(ProjectConfigPolicy::RequireTrust, Given::default()),
+        );
+        let project = places.plan(&root.join("notes"), None, true).expect("free");
+        let link = |path: &Path| {
+            symlink(&elsewhere, path.join(".git")).expect("a link");
+            Ok(())
+        };
+        project.make(link).expect("made");
+        assert!(project.path.join(".git").is_symlink());
+        let there = std::fs::read_dir(&elsewhere).expect("a folder").count();
+        assert_eq!(there, 0, "nothing was written there");
+    }
+}
