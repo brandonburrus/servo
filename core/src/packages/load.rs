@@ -1,0 +1,391 @@
+//! What of the installed packages a session gets.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+use nix::fcntl::{Flock, FlockArg};
+use servo_agent_sdk::packages::{
+    Package, PackageAgent, PackageCommand, PackagePiece, PackageServer, PackageSkill, PackageText,
+    PackageTransport, PackageValue, PackageWarning, Packages,
+};
+
+use super::claude::{Placeholder, placeholders};
+use super::contents::{self, BIN_DIR, CommandText, Contents, Format, Http, Stdio, Transport};
+use super::record::{self, Installed, Places};
+use super::settings::{Grant, PackagesConfig};
+use super::{files, standard};
+
+/// Whether an installed package loads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    On,
+    /// The owner turned it off.
+    Off,
+    /// Its files are not the ones that were approved.
+    Changed,
+    /// It has parts that were never shown, which stay off.
+    PartlyApproved(usize),
+}
+
+/// The locks on the copies that sessions of this process run from, held until it ends.
+///
+/// They keep the files of a running server in place when its package is removed.
+static IN_USE: Mutex<BTreeMap<PathBuf, Flock<File>>> = Mutex::new(BTreeMap::new());
+
+/// Read the packages of the servo home `home` for a session in `project`, each only when its
+/// files are still those that the owner approved.
+///
+/// A package that cannot load is left out with a warning, and never stops a start.
+#[must_use]
+pub fn load(home: &Path, config: &PackagesConfig, project: &Path) -> Packages {
+    let places = Places::new(home);
+    if !record::exists(&places) {
+        return Packages::default();
+    }
+    let installed = match record::read(&places) {
+        Ok(installed) => installed,
+        Err(error) => {
+            let warning = PackageWarning::new(error.problem(), error.hint());
+            return Packages::new(Vec::new(), vec![warning]);
+        }
+    };
+    let mut packages = Packages::default();
+    for installed in installed {
+        if config.is_disabled(&installed.name) {
+            continue;
+        }
+        match checked(&places, &installed) {
+            Err(problem) => packages.warnings.push(PackageWarning::new(
+                format!("the Agent Plugin {} is off: {problem}", installed.name),
+                format!(
+                    "remove it with servo plugin rm {0}, and add it again",
+                    installed.name
+                ),
+            )),
+            Ok((contents, unapproved)) => {
+                if unapproved > 0 {
+                    packages.warnings.push(PackageWarning::new(
+                        format!(
+                            "the Agent Plugin {} has {unapproved} part(s) that you were never \
+                             shown, and they are off",
+                            installed.name
+                        ),
+                        "remove it and add it again to see them",
+                    ));
+                }
+                let env = Filling::new(&places, &installed, config, project);
+                packages.list.push(env.package(contents));
+            }
+        }
+    }
+    packages
+}
+
+/// An installed package, for a listing.
+#[derive(Clone, Debug)]
+pub struct Status {
+    pub installed: Installed,
+    pub state: State,
+    /// The variables that its servers need and that it was not given.
+    pub missing: BTreeSet<String>,
+}
+
+/// Every installed package with its state.
+///
+/// # Errors
+///
+/// The record of them cannot be read.
+pub fn states(home: &Path, config: &PackagesConfig) -> Result<Vec<Status>, super::PackageError> {
+    let places = Places::new(home);
+    let installed = record::read(&places)?;
+    let states = installed.into_iter().map(|installed| {
+        let (state, missing) = match checked(&places, &installed) {
+            Err(_) => (State::Changed, BTreeSet::new()),
+            Ok((contents, unapproved)) => {
+                let state = match unapproved {
+                    _ if config.is_disabled(&installed.name) => State::Off,
+                    0 => State::On,
+                    _ => State::PartlyApproved(unapproved),
+                };
+                (state, missing_variables(&contents, config))
+            }
+        };
+        Status {
+            installed,
+            state,
+            missing,
+        }
+    });
+    Ok(states.collect())
+}
+
+/// What is in the copy of `installed`, when its files are the ones that were approved, and
+/// how many parts of it were not.
+fn checked(places: &Places, installed: &Installed) -> Result<(Contents, usize), String> {
+    let copy = places.copy(&installed.name, &installed.digest);
+    // Before anything is read, so that a removal at this moment leaves the files alone.
+    use_copy(places, installed, &copy)
+        .map_err(|error| format!("it could not be locked: {error}"))?;
+    let changed = "its files are not the ones you approved";
+    match files::fingerprint(&copy, Some(&installed.brought)) {
+        Ok(now) if now.sha256 == installed.digest => {}
+        Ok(_) => return Err(changed.to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("its files are gone".to_owned());
+        }
+        Err(error) => return Err(format!("its files could not be checked: {error}")),
+    }
+    let contents = contents::read(&copy, &installed.name, installed.entry.as_ref());
+    let mut contents = contents.map_err(|error| error.problem().to_owned())?;
+    if contents.name != installed.name {
+        return Err(changed.to_owned());
+    }
+    let unapproved = contents.keep_only(|part| installed.approved.iter().any(|it| it == part));
+    Ok((contents, unapproved))
+}
+
+fn use_copy(places: &Places, installed: &Installed, copy: &Path) -> std::io::Result<()> {
+    let mut used = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
+    if used.contains_key(copy) {
+        return Ok(());
+    }
+    let file = places.use_lock(&installed.name, &installed.digest)?;
+    // It is held alone only for the moment in which an unused copy is removed.
+    let lock = Flock::lock(file, FlockArg::LockSharedNonblock).map_err(|(_, error)| error)?;
+    used.insert(copy.to_path_buf(), lock);
+    Ok(())
+}
+
+/// Fills in what the parts of one package leave open.
+struct Filling<'a> {
+    installed: &'a Installed,
+    root: PathBuf,
+    data: PathBuf,
+    grants: BTreeMap<String, Grant>,
+    project: &'a Path,
+}
+
+impl<'a> Filling<'a> {
+    fn new(
+        places: &Places,
+        installed: &'a Installed,
+        config: &PackagesConfig,
+        project: &'a Path,
+    ) -> Self {
+        Self {
+            installed,
+            root: places.copy(&installed.name, &installed.digest),
+            data: places.data(&installed.name),
+            grants: config.grants(&installed.name),
+            project,
+        }
+    }
+
+    fn package(&self, contents: Contents) -> Package {
+        let mut package = Package::new(&*self.installed.name, &self.root, &self.data);
+        let below = |path: &str| match path {
+            "" => self.root.clone(),
+            path => self.root.join(path),
+        };
+        for skill in contents.skills {
+            let dir = below(&skill.path);
+            package.skills.push(PackageSkill::new(skill.name, dir));
+        }
+        for agent in contents.agents {
+            let file = below(&agent.path);
+            package.agents.push(PackageAgent::new(agent.name, file));
+        }
+        for command in contents.commands {
+            let text = match command.text {
+                CommandText::File(path) => PackageText::File(below(&path)),
+                CommandText::Inline(text) => PackageText::Inline(text),
+            };
+            package.commands.push(PackageCommand::new(
+                command.name,
+                text,
+                command.description,
+                command.argument_hint,
+            ));
+        }
+        for server in contents.servers {
+            let transport = match &server.transport {
+                Transport::Stdio(stdio) => self.stdio(stdio, contents.format),
+                Transport::Http(http) => self.http(http, contents.format),
+            };
+            package
+                .servers
+                .push(PackageServer::new(server.command, server.name, transport));
+        }
+        if !contents.programs.is_empty() {
+            package.programs = Some(self.root.join(BIN_DIR));
+        }
+        package
+    }
+
+    fn stdio(&self, stdio: &Stdio, format: Format) -> Result<PackageTransport, PackageWarning> {
+        let program = match format {
+            // The standard has the command as it is written.
+            Format::Standard => PackageValue::text(&*stdio.command),
+            Format::Claude => self.fill(&stdio.command, format)?,
+        };
+        let program = match program.as_text() {
+            Some(text) if text.starts_with("./") => {
+                PackageValue::text(self.root.join(&text[2..]).display().to_string())
+            }
+            _ => program,
+        };
+        let cwd = match &stdio.cwd {
+            None => self.root.clone(),
+            Some(cwd) => {
+                let filled = self.fill(cwd, format)?;
+                // `join` keeps a folder that is absolute already.
+                let text = filled.as_text().ok_or_else(|| {
+                    PackageWarning::new(
+                        "the folder it starts in is a secret",
+                        "give the variable a plain value",
+                    )
+                })?;
+                self.root.join(text)
+            }
+        };
+        let args = stdio.args.iter().map(|arg| self.fill(arg, format));
+        let mut env = self.folders(format);
+        let granted = self.grants.iter();
+        env.extend(granted.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)]))));
+        for (name, value) in &stdio.env {
+            env.push((name.clone(), self.fill(value, format)?));
+        }
+        // The last one of a name counts, and there is one of each.
+        let env: BTreeMap<String, PackageValue> = env.into_iter().collect();
+        Ok(PackageTransport::Stdio {
+            program,
+            args: args.collect::<Result<_, _>>()?,
+            env: env.into_iter().collect(),
+            cwd,
+        })
+    }
+
+    fn http(&self, http: &Http, format: Format) -> Result<PackageTransport, PackageWarning> {
+        // The standard fills in nothing here.
+        let fill = |text: &str| match format {
+            Format::Standard => Ok(PackageValue::text(text)),
+            Format::Claude => self.fill(text, format),
+        };
+        let url = fill(&http.url)?;
+        if let Some(address) = url.as_text()
+            && let Err(problem) = standard::check_url(&address)
+        {
+            return Err(PackageWarning::new(problem, "check the variable in it"));
+        }
+        let headers = http
+            .headers
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), fill(value)?)))
+            .collect::<Result<_, PackageWarning>>()?;
+        Ok(PackageTransport::Http {
+            url,
+            headers,
+            sse: http.sse,
+        })
+    }
+
+    /// The variables that name the folders of the package.
+    fn folders(&self, format: Format) -> Vec<(String, PackageValue)> {
+        let root = PackageValue::text(self.root.display().to_string());
+        let data = PackageValue::text(self.data.display().to_string());
+        let mut folders = vec![
+            ("PLUGIN_ROOT".to_owned(), root.clone()),
+            ("PLUGIN_DATA".to_owned(), data.clone()),
+        ];
+        if format == Format::Claude {
+            folders.push(("CLAUDE_PLUGIN_ROOT".to_owned(), root));
+            folders.push(("CLAUDE_PLUGIN_DATA".to_owned(), data));
+            let project = PackageValue::text(self.project.display().to_string());
+            folders.push(("CLAUDE_PROJECT_DIR".to_owned(), project));
+        }
+        folders
+    }
+
+    /// `text` with its placeholders filled in: the folders of the package, and in Claude
+    /// Code's format the variables that the owner granted, else their defaults.
+    fn fill(&self, text: &str, format: Format) -> Result<PackageValue, PackageWarning> {
+        let folders = self.folders(format);
+        let mut pieces = Vec::new();
+        let mut plain = String::new();
+        let mut at = 0;
+        for Placeholder {
+            name,
+            default,
+            from,
+            to,
+        } in placeholders(text)
+        {
+            let folder = folders.iter().find(|(folder, _)| folder == name);
+            // The standard has no others, so one of them is text there.
+            if folder.is_none() && format == Format::Standard {
+                continue;
+            }
+            plain.push_str(&text[at..from]);
+            at = to;
+            if let Some((_, value)) = folder {
+                plain.push_str(&value.as_text().unwrap_or_default());
+                continue;
+            }
+            match (self.grants.get(name), default) {
+                (Some(Grant::Value(value)), _) => plain.push_str(value),
+                (Some(grant), _) => {
+                    if !plain.is_empty() {
+                        pieces.push(PackagePiece::Text(std::mem::take(&mut plain)));
+                    }
+                    pieces.push(piece(grant));
+                }
+                (None, Some(default)) => plain.push_str(default),
+                (None, None) => return Err(self.missing(name)),
+            }
+        }
+        plain.push_str(&text[at..]);
+        if !plain.is_empty() || pieces.is_empty() {
+            pieces.push(PackagePiece::Text(plain));
+        }
+        Ok(PackageValue(pieces))
+    }
+
+    fn missing(&self, name: &str) -> PackageWarning {
+        PackageWarning::new(
+            format!(
+                "it needs the variable {name}, which {} does not have",
+                self.installed.name
+            ),
+            format!(
+                "give it one in ~/.servo/config.json, at {}.overrides.{}.env.{name}",
+                crate::config::packages_key(),
+                self.installed.name
+            ),
+        )
+    }
+}
+
+fn piece(grant: &Grant) -> PackagePiece {
+    match grant {
+        Grant::Value(value) => PackagePiece::Text(value.clone()),
+        Grant::Secret(name) => PackagePiece::Secret(name.clone()),
+        Grant::Env(name) => PackagePiece::Env(name.clone()),
+    }
+}
+
+/// The variables that the servers of `contents` need, because they have no default for them,
+/// and that `config` gives no value for.
+#[must_use]
+pub fn missing_variables(contents: &Contents, config: &PackagesConfig) -> BTreeSet<String> {
+    let grants = config.grants(&contents.name);
+    let needed = contents.variables.iter();
+    needed
+        .filter(|(name, has_default)| !**has_default && !grants.contains_key(*name))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

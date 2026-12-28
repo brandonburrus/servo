@@ -314,7 +314,7 @@ servo -c model.default=openai/gpt-6.2-sol
 
 - `servo -c ... config ...` without `--resolved`,
   `servo -c ... mcp add|add-json|rm|enable|disable`,
-  `servo -c ... plugin enable|disable`, and `servo -c ... provider add|rm` are refused
+  `servo -c ... plugin enable|disable|add|rm`, and `servo -c ... provider add|rm` are refused
   with `-c does not apply to` and their names. They read and write only the file, and a write is checked
   against what the next plain `servo` would load, which an override would change.
 

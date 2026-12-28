@@ -13,6 +13,7 @@ mod escape;
 mod http;
 mod oauth;
 mod offers;
+mod packaged;
 mod pids;
 mod plugin;
 mod prompts;
