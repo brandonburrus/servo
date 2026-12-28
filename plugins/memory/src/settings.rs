@@ -1,0 +1,32 @@
+//! `memory` in the config.
+
+use serde::Deserialize;
+use servo_agent_sdk::{PluginConfig, Result};
+
+/// Whose changes wait for the owner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Approve {
+    /// Nobody's.
+    #[default]
+    None,
+    /// The model's.
+    Model,
+}
+
+/// The settings as written.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Raw {
+    /// Whose changes to memories wait until you approve them in `/memory`: `none`, or
+    /// `model` for those that the model makes. Only your own config can set it.
+    pub(crate) approve: Approve,
+}
+
+impl Raw {
+    pub(crate) fn read(config: &PluginConfig) -> Result<Self> {
+        config.parse()
+    }
+}

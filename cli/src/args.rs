@@ -70,6 +70,7 @@ pub(crate) enum Command {
     Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
+    Memory(MemoryArgs),
     Usage(UsageArgs),
     Storage(StorageArgs),
     Docs(DocsArgs),
@@ -768,6 +769,28 @@ pub(crate) enum SkillArgs {
     Load { name: String },
 }
 
+/// `servo memory`: what Servo remembers of this project and in every project.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MemoryArgs {
+    Ls {
+        json: bool,
+    },
+    Show {
+        name: String,
+        everywhere: bool,
+        json: bool,
+    },
+    Search {
+        text: String,
+        json: bool,
+    },
+    Rm {
+        name: String,
+        everywhere: bool,
+        json: bool,
+    },
+}
+
 /// `servo usage`: what stored sessions say they used.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct UsageArgs {
@@ -929,6 +952,11 @@ pub(crate) enum HelpTopic {
     Skill,
     SkillLs,
     SkillLoad,
+    Memory,
+    MemoryLs,
+    MemoryShow,
+    MemorySearch,
+    MemoryRm,
     Usage,
     Storage,
     StorageTrim,
@@ -3415,6 +3443,71 @@ fn docs_text(value: std::ffi::OsString) -> Result<String, Fail> {
         .ok_or_else(|| Fail::new("servo docs needs text", "see servo docs --help"))
 }
 
+/// The words and options of `servo memory show`, `search`, or `rm`.
+struct MemoryLine {
+    words: Vec<String>,
+    everywhere: bool,
+    json: bool,
+}
+
+/// `None` when help was asked for. `scoped` is whether it takes `--everywhere`.
+fn memory_line(line: &mut Line<'_>, scoped: bool) -> Result<Option<MemoryLine>, Fail> {
+    let (mut words, mut everywhere, mut json) = (Vec::new(), false, false);
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(None),
+            Long("everywhere") if scoped => everywhere = true,
+            Short('j') | Long("json") => json = true,
+            Value(value) => words.push(
+                value
+                    .into_string()
+                    .map_err(|_| Fail::new("servo memory needs text", "see servo memory --help"))?,
+            ),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Some(MemoryLine {
+        words,
+        everywhere,
+        json,
+    }))
+}
+
+/// `servo memory show` or `rm`, which are about one memory.
+pub(crate) fn memory_named(
+    line: &mut Line<'_>,
+    of: fn(String, bool, bool) -> MemoryArgs,
+) -> Result<Command, Fail> {
+    let topic = line.verb.topic;
+    let Some(read) = memory_line(line, true)? else {
+        return Ok(Command::Help(topic));
+    };
+    match <[String; 1]>::try_from(read.words) {
+        Ok([name]) => Ok(Command::Memory(of(name, read.everywhere, read.json))),
+        Err(_) => Err(Fail::new(
+            format!("memory {} takes the name of one memory", line.verb.name),
+            "servo memory ls lists them",
+        )),
+    }
+}
+
+pub(crate) fn memory_search(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let Some(read) = memory_line(line, false)? else {
+        return Ok(Command::Help(HelpTopic::MemorySearch));
+    };
+    let text = read.words.join(" ");
+    if text.trim().is_empty() {
+        return Err(Fail::new(
+            "memory search needs text to look for",
+            "servo memory ls lists all of them",
+        ));
+    }
+    Ok(Command::Memory(MemoryArgs::Search {
+        text,
+        json: read.json,
+    }))
+}
+
 pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
     let mut name = None;
@@ -3989,6 +4082,7 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
   skill <cmd>            List the skills a session here can load, or print one
+  memory <cmd>           List, read, search, or remove what Servo remembers
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it
@@ -4824,6 +4918,69 @@ first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:
   <name>    A skill name from `servo skill ls`
+";
+
+pub(crate) const MEMORY_HELP: &str = "\
+Usage: servo memory <cmd>
+
+What Servo remembers of the project here, and in every project. Without a
+command, list it. In a session, `/memory` shows the same, and can edit and undo.
+
+Sub-commands:
+  ls [options]               List the memories (alias: list)
+  show <name> [options]      Print one with its details
+  search <text> [options]    Find the memories that have a text anywhere
+  rm <name> [options]        Remove one (aliases: remove, delete)
+";
+
+pub(crate) const MEMORY_LS_HELP: &str = "\
+Usage: servo memory ls [options]
+
+List the memories of the project here, then those for every project.
+Aliases: `list`.
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const MEMORY_SHOW_HELP: &str = "\
+Usage: servo memory show <name> [options]
+
+Print one memory: what it says, who saved it and when, and its details.
+
+Arguments:
+  <name>    A name from `servo memory ls`
+
+Options:
+      --everywhere    The one for every project, when this project has the name too
+  -j, --json          Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const MEMORY_SEARCH_HELP: &str = "\
+Usage: servo memory search <text> [options]
+
+Find the memories that have a text in their name, their line, or their details,
+in upper or lower case.
+
+Arguments:
+  <text>    What to look for
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const MEMORY_RM_HELP: &str = "\
+Usage: servo memory rm <name> [options]
+
+Remove one memory, whoever wrote it. For 90 days, `/memory` in a session can
+bring it back. Aliases: `remove`, `delete`.
+
+Arguments:
+  <name>    A name from `servo memory ls`
+
+Options:
+      --everywhere    The one for every project, when this project has the name too
+  -j, --json          Print one versioned JSON object (schema_version 1)
 ";
 
 pub(crate) const TRUST_HELP: &str = "\
