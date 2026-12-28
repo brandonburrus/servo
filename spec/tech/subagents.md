@@ -90,7 +90,6 @@ disappear.
 
 ```
 agent start [options] "<task>"     start an agent in the background, print its ID
-agent run   [options] "<task>"     start one, wait, and print its answer
 agent list  [--all] [--json]       this session's agents; --all adds agents below them
 agent send  <id> "<message>"       redirect a running agent, or continue one that ended
 agent stop  <id>...                stop agents and everything they started
@@ -109,22 +108,22 @@ agent transcript <id> [--tail N] [--full]
 
 A task can also come from standard input, so a long one needs no quoting. Each verb exits
 `0` on success, `2` for a command that cannot be read or is refused, and `1` for any other
-failure. `agent run` also exits `1` when its agent failed or someone else stopped it, and
-`4` when a limit ended it.
+failure.
 
-- **`agent run` pauses the shell's timeout** while it waits, as `ask-user` does. When the
-  call is interrupted, the agent it waits on stops.
+- **There is no `agent run`** (planned: `S943`, [ADR-0128](../adr/0128-no-agent-run.md)):
+  `agent start` is the only way the model starts an agent, and its answer arrives through
+  [results](#results), never as command output. A call that names `agent run` is a usage
+  refusal, and the separate exits `1` and `4` it had go with it.
 - **`agent start` returns at once**, also when the agent has to queue.
 - **Waiting is [`wake`](wakes.md)**, a command of core, so it works without the `jobs` plugin. `agent wake` is refused
   with exit `2` and names the line to run.
 - **The command's summary and help say what agents do and never when to use one.** How to wait
   for one is the exception: both say to wait with `wake` and not `sleep`, as `job` does, because a
-  session that sleeps holds its turn open for nothing. Both also prefer `start` over `run` for
-  most uses, and keep `run` for piping the answer into another command.
+  session that sleeps holds its turn open for nothing.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
 - **In the permission mode `manual`**, `list`, `transcript`, and `stop` only touch the
-  session and run without a question. `start`, `run`, and `send` ask, as any command that acts does
+  session and run without a question. `start` and `send` ask, as any command that acts does
   ([permissions](permissions.md#how-a-command-is-decided)).
 - `servo` verbs and these commands do not overlap: `agent` exists only inside a session.
 
@@ -211,8 +210,6 @@ When an agent leaves `running` for any other state, its parent is told, once per
 - **An answer is never the owner speaking.** It runs no user-message hook, is not read for
   mentions or skills, and does not name the session. The `auto` permission reviewer
   ([ADR-0054](../adr/0054-command-permissions.md)) will not be shown it as the owner's words.
-- **`agent run`** prints the answer as command output instead, and nothing else is
-  delivered.
 - A stop the parent asked for is not reported back to it. An agent that had finished before the
   stop reached it still delivers its answer.
 - **No words a model chose are in the developer message.** The label is cut to a name of at most 40
@@ -248,12 +245,12 @@ model needs the command because the sandbox hides session files from it.
   off. The largest value is 255, the store's own limit.
 - **`max_running` covers the tree.** The queue is first in, first out. The start of an agent
   records it, so it also holds for agents that are continued after a restart.
-- **An agent that is waiting on its own agents holds no slot.** That is one inside `agent run`, or
-  one whose turn has ended while its agents work. One waiting for the owner to answer a
+- **An agent that is waiting on its own agents holds no slot.** That is one whose turn has
+  ended while its agents work. One waiting for the owner to answer a
   [permission question](permissions.md#questions-from-agents) holds none either. It takes a slot
   back, ahead of the queue, before its next model request. Without this, eight agents each waiting
   on a child would block forever. An agent that polls with `agent list` in a loop is not waiting
-  and keeps its slot, so `agent --help` says to end the turn or use `agent run`.
+  and keeps its slot, so `agent --help` says to end the turn.
 - **The caution** is one line in the output of `agent start`, stating how many are running
   and that each adds its own context and cost. It does not tell the model what to do.
 - **A trusted project may only lower** `max_depth`, `caution_at`, `max_running`, and
@@ -459,7 +456,7 @@ sends, and go before the instructions, which speak of them as what is above. The
 the agent could load itself: found from the directory it works in, the project's only when it is
 trusted, and without those that `disable-model-invocation` holds back. The start records their
 names, and each opening reads them again. A skill that cannot be loaded stops nothing.
-`agent start` and `agent run` say which one and why on stderr, and `servo run --agent` warns.
+`agent start` says which one and why on stderr, and `servo run --agent` warns.
 
 **Files written for other tools** use the same shape but not the same fields. No shared
 standard exists, so Servo translates what it can:
@@ -511,8 +508,7 @@ nothing emits it today and no log or protocol value carries it yet.
 noted at the parent's next request, and the owner's words follow in a [`user` message](agent-mentions.md#contracts). The note does not start a turn, except for a stop when the
 parent is an agent itself, which may be waiting for the one that was stopped.
 
-**Interrupting** the parent's turn stops an `agent run` it is waiting on and leaves
-background agents alone. **Quitting** with agents or jobs still going
+**Interrupting** the parent's turn leaves background agents alone. **Quitting** with agents or jobs still going
 asks first, naming how many of each, and offers to [leave them running](detached-sessions.md#quit), to
 stop them, or to stay.
 
@@ -533,8 +529,7 @@ use a definition with `worktree: true` without `--no-worktree`, as it cannot pas
   commands, limits, `read_only`, fork, and the worktree's branch and starting commit. It is
   written again when an ended agent is continued, with what it was told.
   `agent.ended` says how each stretch of work ended, and whether anything is still owed to the
-  parent about it: nothing is when `agent run` printed the answer or the parent stopped the
-  agent itself. `child.spawned` follows when the session exists. It keeps the kind `child`, so crash
+  parent about it: nothing is when the parent stopped the agent itself. `child.spawned` follows when the session exists. It keeps the kind `child`, so crash
   settlement finds agents as it finds other children, and gains the agent's ID. Opening an
   agent again reads its restrictions from here, so editing a definition later cannot widen a
   stored agent. `agent.directed` records what the owner told an agent past the parent.
@@ -616,7 +611,7 @@ test for `F54`.
 
 | Area | Cases |
 |---|---|
-| Running | Start two and get both results; `run` past the shell timeout; `send` while running and after finishing; stop, including agents below it |
+| Running | Start two and get both results; `send` while running and after finishing; stop, including agents below it; `agent run` is refused as unknown |
 | Jobs | One ID space; `--only` on `job list` and `wake`; `job kill` on an agent; `jobs` disabled |
 | Delivery | During a turn, while idle, several at once, a long answer, a headless run that waits, and an agent that must read its last child's result before it finishes |
 | Limits | The caution at five; the ninth queues; depth refused and the command hidden; agents waiting on agents at a full cap still finish |
@@ -640,6 +635,7 @@ new crate stay above their coverage floors.
 | Results are delivered without asking | An answer nobody reads is wasted work |
 | Fresh context by default | The parent writes a clear task, and the agent starts cheap |
 | Neutral prompt | The model decides when an agent is worth it |
+| No `agent run` | One way to start an agent; the answer arrives as a message ([ADR-0128](../adr/0128-no-agent-run.md)) |
 | The parent merges | Changes are reviewed before they land |
 | Read-only is enforced by the sandbox | `bash` is the only tool, so a tool list enforces nothing |
 | Other tools' tool lists are not translated | They name tools Servo does not have. The owner's command permissions apply instead |

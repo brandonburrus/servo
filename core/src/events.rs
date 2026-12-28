@@ -23,6 +23,7 @@ use tokio::sync::{broadcast, watch};
 
 mod history;
 mod live;
+mod viewing;
 
 use crate::attention::by_owner;
 use crate::clock::utc_now;
@@ -33,6 +34,7 @@ use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 use crate::title::retitle;
 use history::{History, Recorded, Span, Starts, fitting};
 
+pub(crate) use history::LogSpan;
 pub use servo_agent_sdk::{DiscardEvents, EventSink};
 
 /// A sink's first failure, kept so every later event reports the same cause.

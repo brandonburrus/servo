@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use servo_agent_sdk::{HistoryPage, resume};
 
 use super::*;
+use crate::view::StoredConversation;
 
 /// The longest a session is waited for while it is trimmed.
 const TRIMMED_WITHIN: Duration = Duration::from_secs(10);
@@ -297,6 +298,37 @@ impl SessionStore {
     /// answered, not an error: the caller decides what an absent record means.
     pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
         Ok(read_log(&self.dir(id)?)?.events)
+    }
+
+    /// How long the log of a session is, in bytes.
+    pub fn log_bytes(&self, id: &SessionId) -> Result<u64, StoreError> {
+        let path = self.dir(id)?.join(EVENTS_FILE);
+        match fs::metadata(&path) {
+            Ok(found) => Ok(found.len()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(StoreError::io(&path, error)),
+        }
+    }
+
+    /// The conversation of a session as blocks, read as [`SessionStore::committed`] reads its
+    /// log. When no process has the session, what its log leaves unfinished is over.
+    pub fn conversation(&self, id: &SessionId) -> Result<StoredConversation, StoreError> {
+        // Before the log is read: a session that ends in between is only shown as unfinished.
+        let held = self.holder(id)?.is_some();
+        let path = self.dir(id)?.join(EVENTS_FILE);
+        let mut conversation = StoredConversation::new(path.clone());
+        let log = match open_private(&path, OpenOptions::new().read(true)) {
+            Ok(log) => log,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(conversation),
+            Err(error) => return Err(StoreError::io(&path, error)),
+        };
+        each_event(&path, BufReader::new(log), |event, line| {
+            conversation.apply(&event, line.len() + 1);
+        })?;
+        if !held {
+            conversation.over();
+        }
+        Ok(conversation)
     }
 
     /// The page of about `limit` of the newest events of a session, read as
