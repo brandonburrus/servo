@@ -31,22 +31,37 @@ pub(crate) fn run(id: &str, dir: &Path) -> Result<u8, Fail> {
 fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String>, Fail> {
     let session = store.resolve(id).map_err(fail)?;
     let to = folder(dir)?;
-    // Every lock is taken before anything is written, and held until the last
-    // write, so nothing opens a session half way through its move.
-    let mut tree = locked_tree(store, &session)?.into_iter();
-    let top = tree.next().expect("the session itself is first");
-    let agents: Vec<LockedDir> = tree.collect();
-    for locked in std::iter::once(&top).chain(&agents) {
-        if !settle(locked) {
-            return Err(Fail::new(
-                format!(
-                    "a command session {} left running could not be settled, so it is not moved",
-                    locked.id()
-                ),
-                "stop what it left running, then move the session again",
-            ));
-        }
+    move_held(store, held(store, &session)?, &to)
+}
+
+/// The session and every session below it, locked, with nothing left running. The session
+/// comes first.
+///
+/// Every lock is taken before anything is written, and held until the last write, so nothing
+/// opens a session half way through its move.
+pub(crate) fn held(store: &SessionStore, session: &SessionId) -> Result<Vec<LockedDir>, Fail> {
+    let tree = locked_tree(store, session)?;
+    match tree.iter().find(|locked| !settle(locked)) {
+        None => Ok(tree),
+        Some(locked) => Err(Fail::new(
+            format!(
+                "a command session {} left running could not be settled, so it is not moved",
+                locked.id()
+            ),
+            "stop what it left running, then move the session again",
+        )),
     }
+}
+
+/// Move the session that `tree` has first to the folder `to`, with the others in it.
+pub(crate) fn move_held(
+    store: &SessionStore,
+    tree: Vec<LockedDir>,
+    to: &str,
+) -> Result<Vec<String>, Fail> {
+    let mut tree = tree.into_iter();
+    let top = tree.next().expect("the session itself is first");
+    let session = top.id().clone();
     let top = opened(top)?;
     let meta = top.meta();
     if let Some(parent) = &meta.parent_id {
@@ -56,13 +71,13 @@ fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String
         ));
     }
     let from = meta.cwd;
-    if from == to {
+    if from == *to {
         return Ok(vec![format!("{session} is already in {to}.")]);
     }
     // Before the log says so: a history that names no checkout is of this one.
     remember_checkout(top.dir(), &from)?;
     let mut said = Vec::new();
-    for locked in agents {
+    for locked in tree {
         let agent = locked.id().clone();
         let open = match opened(locked) {
             Ok(open) => open,
@@ -74,7 +89,7 @@ fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String
                 continue;
             }
         };
-        let Some(target) = place_under(&open, &from, &to) else {
+        let Some(target) = place_under(&open, &from, to) else {
             continue;
         };
         if !Path::new(&target).is_dir() {
@@ -88,7 +103,7 @@ fn move_session(store: &SessionStore, id: &str, dir: &Path) -> Result<Vec<String
         store.record_move(open, &target).map_err(fail)?;
     }
     // Last, so that the same command finishes a move that a crash cut short.
-    store.record_move(top, &to).map_err(fail)?;
+    store.record_move(top, to).map_err(fail)?;
     said.insert(0, format!("Moved {session} from {from} to {to}."));
     Ok(said)
 }

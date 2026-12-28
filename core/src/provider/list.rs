@@ -296,7 +296,9 @@ impl ListRequest<'_> {
             Publisher::Google => named.strip_prefix("models/").unwrap_or(named),
             _ => named,
         };
-        let model = ListedModel::new(id);
+        // OpenCode's gateway lists these among the others, and says so.
+        let decides = entry.get("type").and_then(Value::as_str) == Some("decision");
+        let model = ListedModel::new(id).with_decides(decides);
         Some(match (self.format, self.publisher) {
             (ModelListFormat::OpenRouter, _) => openrouter_facts(model, entry),
             (_, Publisher::Anthropic) => anthropic_facts(model, entry),

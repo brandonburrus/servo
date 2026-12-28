@@ -141,6 +141,8 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             depth,
             forked_from,
             servo_version,
+            source,
+            chat,
             ..
         } => {
             if let Some(ts) = event.ts() {
@@ -154,9 +156,13 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             meta.depth = *depth;
             meta.forked_from = forked_from.clone();
             meta.servo_version = safe_string(servo_version.clone());
+            meta.source = *source;
+            meta.chat = *chat;
         }
         EventPayload::SessionMoved { to, .. } => {
             meta.cwd = safe_string(to.clone());
+            // A fork of one is moved to a folder of its own, and is a chat as well.
+            meta.chat &= is_chat(to, &meta.id);
         }
         EventPayload::SessionResumed {
             model,

@@ -158,6 +158,7 @@ fn an_input_waits_until_it_is_read() {
     offer(&steering, said("second")).expect("the inbox is open");
     let names = Names {
         expand: expand.clone(),
+        excerpts: Vec::new(),
         elsewhere: None,
     };
     let next = ("see @a".to_owned(), names, None, None);

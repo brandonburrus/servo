@@ -7,6 +7,7 @@ mod broken;
 mod choosing;
 mod commands;
 mod detaching;
+mod editors;
 mod ending;
 mod environment;
 mod keychain;
