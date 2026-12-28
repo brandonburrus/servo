@@ -703,6 +703,21 @@ pub(crate) enum PluginArgs {
     Ls { json: bool },
     Enable { name: String, json: bool },
     Disable { name: String, json: bool },
+    Add(AddPackage),
+    Rm { name: String, yes: bool },
+}
+
+/// `servo plugin add <source> [<name>]`: an Agent Plugin to install.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AddPackage {
+    /// A folder or the address of a repository, as typed.
+    pub(crate) source: String,
+    /// Which one, when the source is a list of plugins.
+    pub(crate) name: Option<String>,
+    /// `--yes`: install it without asking.
+    pub(crate) yes: bool,
+    /// `--install-packages`: fetch the npm packages it needs without asking.
+    pub(crate) install_packages: bool,
 }
 
 /// `servo mcp`: the MCP servers this install is configured with.
@@ -894,6 +909,8 @@ pub(crate) enum HelpTopic {
     PluginLs,
     PluginEnable,
     PluginDisable,
+    PluginAdd,
+    PluginRm,
     Sandbox,
     SandboxStatus,
     Doctor,
@@ -3466,6 +3483,78 @@ pub(crate) fn plugin_named(
     Ok(Command::Plugin(command(name, json)))
 }
 
+/// `servo plugin add <source> [<name>]`.
+pub(crate) fn plugin_add(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (parser, topic) = (&mut *line.parser, line.verb.topic);
+    let mut words = Vec::new();
+    let (mut yes, mut install_packages) = (false, false);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            Short('y') | Long("yes") => yes = true,
+            Long("install-packages") => install_packages = true,
+            Value(value) => words.push(value.into_string().map_err(|_| {
+                Fail::new("a source has to be text", "see servo plugin add --help")
+            })?),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let mut words = words.into_iter();
+    let (source, name) = match (words.next(), words.next(), words.next()) {
+        (Some(source), name, None) => (source, name),
+        (None, ..) => {
+            return Err(Fail::new(
+                "plugin add needs to know where the plugin is",
+                "pass the address of a repository, owner/repository on GitHub, or a folder",
+            ));
+        }
+        (Some(_), ..) => {
+            return Err(Fail::new(
+                "plugin add takes a source and one name",
+                "see servo plugin add --help",
+            ));
+        }
+    };
+    Ok(Command::Plugin(PluginArgs::Add(AddPackage {
+        source,
+        name,
+        yes,
+        install_packages,
+    })))
+}
+
+/// `servo plugin rm <name>`.
+pub(crate) fn plugin_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let (parser, topic) = (&mut *line.parser, line.verb.topic);
+    let mut name = None;
+    let mut yes = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            Short('y') | Long("yes") => yes = true,
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new("a plugin name has to be text", "see servo plugin rm --help")
+                })?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one plugin name is accepted",
+                        "pass one Agent Plugin from servo plugin ls",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.ok_or_else(|| {
+        Fail::new(
+            "plugin rm needs a plugin name",
+            "pass an Agent Plugin from servo plugin ls",
+        )
+    })?;
+    Ok(Command::Plugin(PluginArgs::Rm { name, yes }))
+}
+
 /// `servo config ls`, whose flags may also stand on bare `servo config`.
 pub(crate) fn config_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut json = line.lead == Some("json");
@@ -4866,10 +4955,14 @@ Options:
 pub(crate) const PLUGIN_HELP: &str = "\
 Usage: servo plugin <cmd>
 
-What this build installs. Without a command, list the plugins.
+The plugins that are part of Servo, and the Agent Plugins you installed. An Agent
+Plugin is a folder of skills, commands, agents, and MCP servers, in the format of
+Claude Code or of the Agent Plugins specification. Without a command, list them.
 
 Sub-commands:
   ls [options]             List every plugin, whether it is on, and what it adds (alias: list)
+  add <source> [<name>]    Install an Agent Plugin
+  rm <name> [options]      Remove an Agent Plugin (aliases: remove, delete)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
 ";
@@ -4883,8 +4976,44 @@ frontends, providers, executors, context policies, external commands, secret
 stores, and redactors. A plugin that is off is still listed, because it is still
 in the build. Aliases: `list`.
 
+The Agent Plugins you installed follow, each with its version, whether it is on and
+what it lacks, and where it came from.
+
 Options:
   --json    Print one JSON object per plugin
+";
+
+pub(crate) const PLUGIN_ADD_HELP: &str = "\
+Usage: servo plugin add <source> [<name>] [options]
+
+Install an Agent Plugin. Servo fetches it, shows what is in it and what it would
+run, and asks before it installs anything. Nothing of it runs before that.
+
+The source is one of:
+  owner/repository         A repository on GitHub
+  https://...              A git repository anywhere else
+  ./folder                 A folder on this machine
+
+Add `@` and a tag, a branch, or a whole commit to a repository to get that version.
+When the source is a list of plugins, <name> says which one.
+
+Servo asks separately about each variable of your environment that the plugin
+names, and about fetching the npm packages it needs.
+
+Options:
+  -y, --yes             Install without asking. It gives the plugin no variable and
+                        fetches no npm packages
+  --install-packages    Fetch the npm packages the plugin needs without asking
+";
+
+pub(crate) const PLUGIN_RM_HELP: &str = "\
+Usage: servo plugin rm <name> [options]
+
+Remove an Agent Plugin and what the config says of it. If its programs saved files,
+Servo asks whether to delete those too. Aliases: `remove`, `delete`.
+
+Options:
+  -y, --yes    Delete the files its programs saved without asking
 ";
 
 pub(crate) const PLUGIN_ENABLE_HELP: &str = "\
@@ -4892,7 +5021,8 @@ Usage: servo plugin enable <name> [options]
 
 Remove `<name>.disabled` from the user config, then report the rebuilt
 contributions and when they take effect. Refused for a plugin this build or the
-running session cannot run without.
+running session cannot run without. An Agent Plugin has its setting under
+`packages.overrides`.
 
 Options:
   --json    Print one JSON object for the resulting plugin

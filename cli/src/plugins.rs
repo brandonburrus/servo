@@ -29,6 +29,7 @@ use servo_agent_sdk::{
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::out::Out;
+use crate::packages;
 use crate::verbs::{self, Load, Verb};
 
 /// The ids this build cannot start a session without.
@@ -86,6 +87,15 @@ pub(crate) fn simple(needed: &[&str]) -> Vec<ConfigOverride> {
             })
         })
         .collect()
+}
+
+/// Whether `overrides` are those of a `--simple` start, which has nothing of an Agent Plugin.
+pub(crate) fn is_simple(overrides: &[ConfigOverride]) -> bool {
+    ["skills", "hooks", "mcp"].iter().all(|id| {
+        overrides
+            .iter()
+            .any(|it| it.key == [*id, "disabled"] && it.value == Value::Bool(true))
+    })
 }
 
 /// Whether `plugin` registers a provider, asked with no settings, which need not be
@@ -414,22 +424,46 @@ pub(crate) fn ls(json: bool, verb: &Verb, overrides: &[ConfigOverride]) -> Resul
     let sources = crate::app::sources_for(verb.needs, overrides)?;
     let (_, set) = crate::app::load(verb, &sources)?;
     let rows = rows(&set);
+    let installed = packages::listing(&sources, json);
     let mut out = Out::stdout();
     if json {
-        for row in &rows {
-            out.line(row.json())?;
+        for row in rows
+            .iter()
+            .map(Row::json)
+            .chain(installed.unwrap_or_else(warned))
+        {
+            out.line(row)?;
             if out.is_closed() {
                 break;
             }
         }
     } else {
         out.text(render_table(&rows))?;
+        for table in installed.unwrap_or_else(warned) {
+            out.text(format!("\n{table}"))?;
+        }
     }
     Ok(0)
 }
 
+/// Say on stderr why the installed packages could not be listed. The plugins of this build
+/// are listed all the same.
+fn warned(fail: Fail) -> Vec<String> {
+    fail.print();
+    Vec::new()
+}
+
+/// Whether `name` is the id of a plugin that this build installs.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    let mut plugins = builtins().into_iter();
+    plugins.any(|plugin| plugin.manifest().id == name)
+}
+
 /// `servo plugin enable|disable <name>`.
 pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
+    if let Some(code) = packages::set(name, enabled, json)? {
+        return Ok(code);
+    }
     let toggle = toggle(name, enabled)?;
     let mut out = Out::stdout();
     if json {
@@ -792,6 +826,7 @@ impl Row {
             .map(|(id, priority)| serde_json::json!({ "id": id, "priority": priority }))
             .collect();
         sorted(serde_json::json!({
+            "kind": "builtin",
             "id": self.id,
             "version": self.version,
             "description": self.description,
