@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
   `sessions.present`, and `attended` are still to come.
@@ -11,6 +12,18 @@
 - [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
   set it, and merges never, after a question, or by itself. The owner chose the settings and the command, and that the model hears of what is left to them with their next message. `auto` still asks after Servo resolved a person's comment. It is built in
   three parts, the first of which only shows how the pull requests stand. The owner approved it with its mock. GitHub's sign-in also reads checks and logs.
+- [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
+  (`F194`, [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
+  itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every
+  other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, workflows for work that the owner directs by hand, and agent definitions for
+  a helper that they keep describing. It can also offer to correct a ticket that the owner found wrong. One correction is enough,
+  also one that the model made itself, and what the owner declines is not suggested again. When not all memories fit in the list of a new session, the ones that earlier
+  sessions needed are listed, which reflection finds out and code puts in order.
+  `reflection.changes` limits it to some kinds of change, such as memory only.
+  `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved both, with their screens. After a
+  second review only the model's own line can use `memory`, and code settles what reflection may save unasked.
+- [Usage records](tech/usage-records.md) are built, except for deleted sessions (`F188`, [ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)):
+  `/btw`, titles, and requests that were cut off count, and a cache write that lasts an hour costs twice the input. The event log is version 11.
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
   [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
   event log is version 11. The owner approved the feedback message that the terminal shows for each.

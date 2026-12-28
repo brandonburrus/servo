@@ -1,10 +1,11 @@
 //! One model round: build the request, attempt and stream it, record the reply.
 
 use futures::stream::BoxStream;
-use servo_agent_sdk::{ModelRef, NoticeKind};
+use servo_agent_sdk::{BTW_PURPOSE, CacheTtl, ModelRef, NoticeKind};
 
 use super::*;
 use crate::changed_messages::{self, logged_view};
+use crate::metering::{self, Try};
 use crate::tree::{Bill, OpenRequest};
 
 struct BuiltRequest {
@@ -78,7 +79,7 @@ impl<'a> ModelRound<'a> {
         // is counted: however the round ends, what it reserved does not outlive it.
         let request = tree.request(&self.session.settings.session_id);
         let round = match self.build(cancel, opening).await {
-            Ok(built) => self.attempt(built, cancel, &request).await,
+            Ok(built) => self.attempt_until_closed(built, cancel, &request).await,
             Err(round) => round,
         };
         // Cut short or not: what the provider says it used was used.
@@ -91,9 +92,77 @@ impl<'a> ModelRound<'a> {
                     &self.session.settings.model,
                 ),
                 usage: reply.usage,
+                cache_ttl: self.cache_ttl(),
             });
         }
         round
+    }
+
+    /// [`attempt`](Self::attempt), which a copy stops when the session it answers a side
+    /// question of ends: from then on nobody could count it.
+    async fn attempt_until_closed(
+        &self,
+        built: BuiltRequest,
+        cancel: &CancellationToken,
+        request: &OpenRequest<'_>,
+    ) -> Round {
+        let Some(meter) = &self.session.beside else {
+            return self.attempt(built, cancel, request).await;
+        };
+        let stop = cancel.child_token();
+        let closing = meter.closing();
+        let attempt = self.attempt(built, &stop, request);
+        tokio::pin!(attempt);
+        tokio::select! {
+            biased;
+            () = closing.cancelled() => stop.cancel(),
+            round = &mut attempt => return round,
+        }
+        attempt.await
+    }
+
+    /// How long the provider is asked to keep what a request writes to its cache.
+    fn cache_ttl(&self) -> Option<CacheTtl> {
+        let reasoning = &self.session.settings.reasoning;
+        let marks = reasoning.caching == CacheMode::Markers;
+        reasoning.cache_ttl.filter(|_| marks)
+    }
+
+    /// Follow the request `req_id` of `bytes`, which is about to go out.
+    fn follow(&self, sending: &Sending, req_id: &ReqId, bytes: usize) -> Try {
+        let settings = &self.session.settings;
+        let asked = metering::Sending {
+            req_id: req_id.clone(),
+            purpose: None,
+            model: ModelRef::new(&settings.provider, &settings.model),
+            cache_ttl: sending.built.request.cache_ttl,
+            bytes,
+        };
+        match &self.session.beside {
+            Some(meter) => meter.follow(metering::Sending {
+                req_id: metering::side_id(),
+                purpose: Some(BTW_PURPOSE.to_owned()),
+                ..asked
+            }),
+            None => self.session.meter().follow(asked),
+        }
+    }
+
+    /// Record `reply` in the session that this one is a copy of, when it is one.
+    fn answered_beside(&self, sending: &Sending, reply: &Reply) {
+        let Some(meter) = &self.session.beside else {
+            return;
+        };
+        let settings = &self.session.settings;
+        meter.answered(metering::Answered {
+            req_id: metering::side_id(),
+            purpose: BTW_PURPOSE.to_owned(),
+            model: ModelRef::new(&settings.provider, &settings.model),
+            finish: reply.finish.clone(),
+            usage: reply.usage,
+            cache_ttl: sending.built.request.cache_ttl,
+            latency_ms: reply.latency_ms,
+        });
     }
 
     /// Build the request for this round, running request hooks and redaction.
@@ -460,10 +529,7 @@ impl<'a> ModelRound<'a> {
         request: &OpenRequest<'_>,
     ) -> Result<Reply> {
         let Sending {
-            built,
-            provider,
-            redaction,
-            partial,
+            built, provider, ..
         } = sending;
         let encoded = encode(Arc::clone(provider), Arc::clone(&built.request)).await?;
         self.commit_request(sending, attempt, &req_id, &encoded)?;
@@ -472,11 +538,41 @@ impl<'a> ModelRound<'a> {
             request.sent();
         }
 
+        let sent = self.follow(sending, &req_id, encoded.wire.body.len());
+        let reply = provider.send(encoded.wire, cancel);
+        match self.read(sending, req_id, reply, &sent).await {
+            Ok(reply) => {
+                if sent.finished() {
+                    self.answered_beside(sending, &reply);
+                }
+                Ok(reply)
+            }
+            Err(error) => {
+                sent.failed(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Fold the reply to the request `req_id` until it says why it ends.
+    async fn read(
+        &self,
+        sending: &Sending,
+        req_id: ReqId,
+        reply: impl Future<Output = Result<BoxStream<'static, Result<ModelDelta>>>>,
+        sent: &Try,
+    ) -> Result<Reply> {
+        let Sending {
+            built,
+            redaction,
+            partial,
+            ..
+        } = sending;
         *partial.lock().expect("the reply slot is only locked here") = Reply::default();
         let started = Instant::now();
-        let mut stream = provider.send(encoded.wire, cancel).await?;
+        let mut stream = reply.await?;
         let thought_ms = self
-            .fold_stream(&mut stream, &req_id, redaction.as_ref(), partial)
+            .fold_stream(&mut stream, &req_id, redaction.as_ref(), partial, sent)
             .await?;
         let reply = Reply {
             req_id: req_id.clone(),
@@ -557,6 +653,7 @@ impl<'a> ModelRound<'a> {
         req_id: &ReqId,
         redaction: Option<&RedactionPass>,
         partial: &Mutex<Reply>,
+        sent: &Try,
     ) -> Result<Option<u64>> {
         let emitter = &self.session.emitter;
         let mut thinking: Option<Instant> = None;
@@ -570,7 +667,10 @@ impl<'a> ModelRound<'a> {
                     self.session.note_from_model(&message, &models);
                     continue;
                 }
-                Ok(delta) => tool_slots.admit(delta),
+                Ok(delta) => {
+                    sent.heard(&delta);
+                    tool_slots.admit(delta)
+                }
                 Err(error) => {
                     stream_error = Some(error);
                     break;

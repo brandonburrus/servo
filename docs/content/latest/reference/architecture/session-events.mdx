@@ -71,7 +71,8 @@ changes nothing about how a version 6 log reads. Version 8 adds `thinking.droppe
 `native` value of `reasoning_field`, and changes nothing about how a version 7 log reads. Version 9 adds
 `permission.reviewed` and the `typed` text of `user.message`, and changes nothing about how a
 version 8 log reads. Version 10 adds `agent.directed`, `agent.directions`, and the `quiet` of
-`developer.message`, and version 11 adds `hook.context`. Neither changes how an earlier log reads.
+`developer.message`. Version 11 adds `hook.context`, `model.unfinished`, and the `cache_ttl` of
+`model.side_request`. Neither changes how an earlier log reads.
 
 Credentials are redacted before an event is written. Servo checks the schema
 in `session.created` before reading a log: a log written with a newer schema is

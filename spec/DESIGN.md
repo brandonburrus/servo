@@ -446,7 +446,7 @@ is a glyph.
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
-| `✓` / `○` | a done / open task list item — `ACCENT` / `DIM` |
+| `✓` / `○` | a done / open task list item, or a checked / unchecked choice — `ACCENT` / `DIM` |
 | `→` | the send control, and in `DIM` a command that goes on as a background job |
 | `•` / `1. ` | an unordered / ordered list item |
 | `│` | a quote spine, one per quote level, in `FAINT` |
@@ -1051,9 +1051,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   as fit and scrolls around the caret.
 - **A choice question lists one-line choices and optional context.** A single-select
   question marks the current row with `› ` in the accent tone and submits it on
-  `Enter`. A multi-select question draws a pointer and checkbox (`› [x] ` or
-  `› [ ] `), toggles the current row with `Space`, keeps the pointer and checked
-  rows in the accent tone, and submits every checked choice in offered order on
+  `Enter`. A multi-select question draws the pointer and then the mark of a
+  [task list item](#markdown) (`› ✓ ` in the accent tone or `› ○ ` with the circle
+  dim), toggles the current row with `Space`, keeps the pointer's row and checked rows
+  in the accent tone, and submits every checked choice in offered order on
   `Enter`. `j`/`k` and the arrow keys move the choice. Choices are clamped to their
   row and scroll around the pointer. A multi-select submit with nothing checked
   stays in the box with the alert `Select at least one choice.` when there is room.
@@ -1695,7 +1696,8 @@ page's box and its rules hold here, with these of its own:
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
   `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
-  `started <N> agents`, and `<N> agents completed`, each component singular at one.
+  `started <N> agents`, and `<N> agents completed`, each component singular at one
+  (planned: `saved <N> memories`, after the skills, as in [memory](tech/memory.md#in-the-transcript)).
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when

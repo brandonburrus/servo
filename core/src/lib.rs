@@ -43,6 +43,7 @@ pub mod host;
 mod id;
 mod inspect;
 mod logging;
+mod metering;
 mod names;
 mod observation;
 mod outside;

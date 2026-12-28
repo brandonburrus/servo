@@ -262,6 +262,7 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
             !matches!(
                 event.payload,
                 EventPayload::ModelRequest { .. }
+                    | EventPayload::ModelUnfinished { .. }
                     | EventPayload::HookCompleted { .. }
                     | EventPayload::PluginEvent { .. }
             )
@@ -343,6 +344,10 @@ pub(super) fn told(step: &InspectedStep, names: &ModelNames) -> Told {
         EventPayload::ModelSideRequest { purpose, .. } => {
             Told::new(format!("Servo's own request: {purpose}"))
         }
+        EventPayload::ModelUnfinished { purpose, .. } => Told::new(match purpose {
+            Some(purpose) => format!("Servo's own request, cut off: {purpose}"),
+            None => "A request was cut off".to_owned(),
+        }),
         EventPayload::PluginError {
             plugin, message, ..
         } => Told::new(format!("Plugin {plugin} failed: {}", first(message))).problem(Role::Alert),

@@ -109,8 +109,10 @@ fn a_reply_with_thoughts_text_and_calls_in_pieces() {
             },
         ]
     );
+    let counted = |delta: &&ModelDelta| matches!(delta, ModelDelta::Usage(_));
+    let counted = deltas.iter().filter(counted).count();
     assert_eq!(
-        deltas[6],
+        deltas[6 + counted],
         ModelDelta::Served(ServedBy::new(
             Some("gemini-helium-001".to_owned()),
             None,

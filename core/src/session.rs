@@ -87,6 +87,7 @@ use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, HookText, Verdict};
+use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
 use crate::permissions::{
@@ -1042,6 +1043,9 @@ pub struct Session {
     /// The best-effort title request started for the first message, kept so a
     /// session that ends or drops first cancels it before the emitter is released.
     title_task: Option<tokio::task::JoinHandle<()>>,
+    /// Where what this session used is recorded, when it is a copy that answers a side
+    /// question of another one.
+    beside: Option<Meter>,
     /// What a copy of this session is built from, published for the handle that
     /// has to make one while a turn holds the session.
     aside: AsideSeed,
@@ -1188,6 +1192,7 @@ impl Session {
             auto_title: false,
             beside_identity: Vec::new(),
             title_task: None,
+            beside: None,
             aside: AsideSeed::default(),
             left: Left::default(),
         }
@@ -1486,6 +1491,22 @@ impl Session {
             self.shell.set_room(room);
         }
         self.place = place;
+        self.publish_aside();
+    }
+
+    /// Where what this session's own requests used is recorded.
+    fn meter(&self) -> Meter {
+        Meter::new(
+            self.emitter.clone(),
+            self.place.tree.clone(),
+            self.settings.session_id.clone(),
+        )
+    }
+
+    /// Record what is used from here on with `meter`, that of the session whose side
+    /// question this one answers.
+    pub(crate) fn answer_beside(&mut self, meter: Meter) {
+        self.beside = Some(meter);
     }
 
     /// How many sessions sit above this one.
@@ -2031,6 +2052,7 @@ impl Session {
             redaction: self.redaction.clone(),
             tools_disabled: self.tools_disabled,
             tools: self.request_tools(),
+            meter: self.meter(),
         });
     }
 
@@ -2602,10 +2624,12 @@ impl Session {
         let identity = self.identity.clone();
         let redaction = self.redaction.clone();
         let prompt = prompt.to_owned();
+        let meter = self.meter();
         self.title_task = Some(tokio::spawn(async move {
             // A title that cannot be had is not an event: the session is fine and
             // the first line of its first message is still its title.
-            let Ok(title) = crate::titler::generate(&*providers, &redaction, &prompt).await else {
+            let Ok(title) = crate::titler::generate(&*providers, &redaction, &meter, &prompt).await
+            else {
                 return;
             };
             // The record that names the session is in the log before a name can
@@ -3624,6 +3648,8 @@ impl Session {
             title.abort();
             let _ = title.await;
         }
+        // A side question that is still out is recorded while the log takes it.
+        self.emitter.outstanding().close();
         // Requests waiting on the owner cannot outlive the session.
         self.approvals.cancel_all_questions();
         // A plugin's session-end hook learns that this is a real close rather
@@ -6563,7 +6589,10 @@ impl StreamedReply {
                 }
                 events.extend(self.tool_calls.push(req_id, delta, pass));
             }
-            ModelDelta::Served(_) | ModelDelta::Notice { .. } | ModelDelta::Finish { .. } => {}
+            ModelDelta::Served(_)
+            | ModelDelta::Notice { .. }
+            | ModelDelta::Usage(_)
+            | ModelDelta::Finish { .. } => {}
             _ => {}
         }
         events
@@ -6897,7 +6926,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<TransientPayload> {
             )),
             opaque.clone(),
         ),
-        ModelDelta::Finish { .. } => return None,
+        ModelDelta::Usage(_) | ModelDelta::Finish { .. } => return None,
         _ => return None,
     };
     Some(TransientPayload::ModelDelta {

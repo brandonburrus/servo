@@ -310,11 +310,12 @@ async fn a_used_up_limit_stops_the_review_and_the_command() {
         servo_agent_sdk::SpendCap::new(None, Some(1), None),
         servo_agent_sdk::PriceTable::new(),
     );
-    session.place.tree.reviewed(
+    session.place.tree.charge(
         &SessionId::from("sess_1"),
         crate::tree::Bill {
             model: servo_agent_sdk::ModelRef::new("test", "jev"),
             usage: servo_agent_sdk::Usage::new(5, 0, None, None),
+            cache_ttl: None,
         },
     );
     run(&mut session).await;

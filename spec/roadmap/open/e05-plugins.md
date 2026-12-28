@@ -72,8 +72,28 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
-- [ ] **F131 — Cross-session memory (proposed)** (M19) (P4)
-  - [ ] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
+- [ ] **F131 — Memory** (M19) (P4) (after `F166`, `F184`) ([ADR-0123](../../adr/0123-memory-is-the-owners-and-the-model-keeps-it.md), [spec](../../tech/memory.md))
+  - [x] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
+  - [ ] **S920** — Give each plugin a folder in the Servo home that outlives a session and that no sandboxed command can read or write.
+  - [ ] **S921** — Give plugins a memory store in the SDK. Save, show, search, list, and remove notes with the `memory` command, by project or with `--everywhere`. A save is refused past its limits, with a known secret, over a change that another session made, over the owner's own note, and from an agent, a run of an automation, or an untrusted project, and any use from a script (after `F166`, `S920`).
+  - [ ] **S922** — Start a new session with one line for each note, at most 8 KiB, as a message that is not the owner's, once in a conversation. When not all fit, the owner's own and the ones read or changed last are listed (after `S851`, `S921`).
+  - [ ] **S923** — Count saved, changed, and removed memories in the Transcript Rollup, and say what a lone one holds (after `S921`).
+  - [ ] **S924** — Look through, edit, undo, move, mark, and remove notes in `/memory`, and with `servo memory` in a shell. When a project's folder is gone, offer its notes to the one that is open (after `S921`).
+  - [ ] **S925** — Hold the model's changes for the owner, reflection's, or both, with `memory.approve`, and say on the attention line how many wait (after `S924`).
+- [ ] **F194 — Reflection** (M20) (P4) (after `F58`, `F131`) ([ADR-0124](../../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [spec](../../tech/reflection.md))
+  - [ ] **S926** — Let a plugin whose manifest says so read the project's finished sessions without command output, and ask a model that it names one question, with a structured answer and a cost limit. Mark in the log which parts of a message came from keystrokes, and what `/undo` took back.
+  - [ ] **S927** — Reflect on one session from `/reflect`, where code checks each quote and command that the model names and settles what may become a memory unasked, and edit memory with what it finds, undoable in `/memory`. The next session says how many it changed (after `S925`, `S926`).
+  - [ ] **S937** — Record which memories a session needed, and list the most needed ones first when not all fit, with room for important, new, and long unseen ones. `/memory` says why one is listed (after `S924`, `S927`).
+  - [ ] **S933** — Find by code, before a model is asked, which kinds of context files a project uses, which of them lead to the same text, which are not to be changed, and which hold enough of the project's instructions to get new ones.
+  - [ ] **S928** — Suggest changes to context files, skills, hooks, and permissions in `/reflect`, by the ordered list of kinds, and make one when the owner accepts it, uncommitted and with the project still trusted. One correction is enough, by the owner or the model itself. The same lesson is not suggested again for a place where the owner declined it. `reflection.changes` says which kinds are on. Hooks wait until a handler can be found on `PATH` and run in the session's sandbox (after `S927`, `S933`).
+  - [ ] **S938** — Talk a suggestion over with a model in a session that `/reflect review` opens, the only one with a `reflect` command, which revises a suggestion and cannot accept or decline it (after `S928`).
+  - [ ] **S929** — Find stale, doubled, and contradicted lines in the project's context files, with `/reflect files` (after `S928`, `S933`).
+  - [ ] **S934** — Suggest a workflow when the owner directs several agents, or rounds of judging and fixing, by hand, without scripts, with limits, and checked before it is shown (after `F58`, `S928`).
+  - [ ] **S935** — Suggest an agent definition when the owner keeps describing the same helper by hand, such as a reviewer, or a change to the definition that covers it (after `S928`).
+  - [ ] **S936** — Suggest an update to a ticket or other item that an MCP server gave and the owner corrected, and make it in a session that can run only that server's command, which asks with the exact change before each call that is not read-only. Keep the names and read-only tags of each server's tools between sessions (after `S928`).
+  - [ ] **S930** — Reflect in the background with `reflection.auto`, off by default and set with `/reflect auto [on|off]`, on sessions and context files, within `reflection.day_cost`, after naming the provider that gets the sessions. It is released only after `S932` (after `S929`).
+  - [ ] **S931** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S928`).
+  - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F175 — Goals (proposed)** (M20) (P4)
   - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
 - [ ] **F176 — Loops (proposed)** (M20) (P4)

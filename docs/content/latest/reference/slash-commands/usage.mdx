@@ -78,6 +78,11 @@ Below the table, the screen also says what it left out:
 - In this project, sessions whose folder no longer exists, because nothing tells which
   project they belong to. All sessions includes them.
 
+When you interrupt a request or its reply breaks off, the provider doesn't say what it used, and
+may bill it. The figures then have an estimate, and a note says how much of them it is, such as
+`14 requests were cut off. Their $0.3800 is an estimate.`
+[`servo usage`](/reference/commands/usage/#requests-that-were-cut-off) says how it is made.
+
 ## Where the figures come from
 
 The [budgeting plugin](/reference/built-in-plugins/budgeting/) counts them from the
@@ -85,8 +90,8 @@ session logs, as it does for [`servo usage`](/reference/commands/usage/). With t
 disabled, `/usage` says that it needs it. `servo usage --session` leaves out the agents
 of a session, so its total can be lower than the one here.
 
-The requests that title a session and the questions you ask with
-[`/btw`](/reference/slash-commands/btw/) are not counted.
+A session's title, the questions you ask with [`/btw`](/reference/slash-commands/btw/), and
+permission reviews are in the tokens and the cost, and not in the number of requests.
 
 ## Related
 
