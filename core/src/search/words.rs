@@ -160,8 +160,11 @@ fn holds(line: &[u8], part: &[u8]) -> bool {
     let Some(first) = part.first() else {
         return true;
     };
-    line.windows(part.len())
-        .any(|at| at[0].to_ascii_lowercase() == *first && at.eq_ignore_ascii_case(part))
+    memchr::memchr2_iter(*first, first.to_ascii_uppercase(), line).any(|at| {
+        line[at..]
+            .get(..part.len())
+            .is_some_and(|found| found.eq_ignore_ascii_case(part))
+    })
 }
 
 /// Whether the text in `line` can match where its bytes do not: it has a character that is
