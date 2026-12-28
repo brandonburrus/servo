@@ -202,7 +202,13 @@ impl Page<'_> {
             Some(Load::Reading { done, of }) => format!("Reading {done} of {of} sessions"),
             Some(Load::Done(report)) => {
                 let sessions = counted(report.sessions, "session", "sessions");
-                format!("{sessions}, agents included")
+                match report.deleted {
+                    0 => format!("{sessions}, agents included"),
+                    deleted => {
+                        let deleted = counted(deleted, "deleted one", "deleted ones");
+                        format!("{sessions} and {deleted}, agents included")
+                    }
+                }
             }
             Some(Load::Failed(_)) => return None,
         };

@@ -217,8 +217,8 @@ The owner approved this on 2026-12-24, and a mock of it with days and periods on
 
 - **A note says how much is an estimate**, because [requests were cut off](usage-records.md#how-it-is-shown).
 
-**A provider's bill can be higher**: deleted sessions are not in it. [Usage records](usage-records.md#usage-that-outlives-its-session)
-is the plan for them.
+**Deleted sessions are counted**, in this project and in all sessions, and the line above the table says how many:
+`212 sessions and 38 deleted ones, agents included`. [Usage records](usage-records.md#usage-that-outlives-its-session) has what is kept of them.
 
 This session uses `SessionDriver::spending_report`, asked again as for `/cost`. The other scopes ask the library:
 
@@ -411,7 +411,7 @@ from standard input, when the task does not come from there.
 - **While it runs**, the session is an ordinary one in the session store, with a file `unsaved`
   that names the run's top session. Its agents' sessions have the same mark. The sandbox
   protects them, limits read them, and a lock shows that the run is live, all as for others.
-- **Nobody else sees it.** It is in no list and no total of `servo usage` (planned: [what it used is
+- **Nobody else sees it.** It is in no list and no total of `servo usage` ([what it used is
   counted](usage-records.md#usage-that-outlives-its-session) once it has ended), and its id cannot be
   resumed, forked, renamed, or inspected. It asks for no title. What it works in still counts as
   in use: `/worktree` names it there while it is live, and its worktree is not removed under

@@ -23,7 +23,12 @@ session's cost further, by agent and by message.
 |---|---|
 | This session | This session and every agent below it, with the same total as `/cost`. It keeps up while they work. |
 | This project | The sessions of this repository and all of its worktrees, or of this folder outside Git. |
-| All sessions | Every stored session. |
+| All sessions | Every session. |
+
+The other two scopes also count the sessions you deleted, because your provider billed them, and say
+how many: `212 sessions and 38 deleted ones, agents included`.
+[`servo usage`](/reference/commands/usage/#deleted-sessions) says what Servo keeps of them and how to
+remove it.
 
 The other two scopes read the logs of the sessions the first time you open them, and the
 screen says how many it has read. `Esc` stops that and goes back to this session. The
@@ -74,7 +79,7 @@ price in your config, as described under
 
 Below the table, the screen also says what it left out:
 
-- Sessions whose log could not be read.
+- Sessions whose log could not be read. `usage/kept.jsonl` among them is the file of deleted sessions.
 - In this project, sessions whose folder no longer exists, because nothing tells which
   project they belong to. All sessions includes them.
 

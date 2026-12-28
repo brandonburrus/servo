@@ -113,7 +113,8 @@ has the rule for each value.
 
 `--probe` also sends short requests that the provider bills, to find out what a model
 rejects. Servo says how many before it sends them, and asks for at most 16 tokens of
-output each.
+output each. [`servo usage`](/reference/commands/usage/#deleted-sessions) counts them, with an
+estimate, because Servo hangs up after the first words of each reply.
 
 It asks about one model: your default when this provider serves it, else the only one
 configured for it. To probe another, name it for this command:

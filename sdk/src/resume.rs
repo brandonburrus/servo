@@ -46,6 +46,19 @@ pub fn checkouts(cwd: &Path) -> Vec<PathBuf> {
     roots.into_iter().collect()
 }
 
+/// The main checkout of the repository `dir` is in, whichever of its worktrees that is.
+/// `None` outside a repository, and for a directory that is gone.
+#[must_use]
+pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    // It is the one whose `.git` is the repository itself. A submodule and a bare
+    // repository have none, and answer with their own.
+    let main = |root: &PathBuf| root.join(".git").is_dir();
+    checkouts(dir)
+        .into_iter()
+        .find(main)
+        .or_else(|| checkout(dir))
+}
+
 /// The canonical root of the checkout `dir` is in, which its nearest `.git` marks.
 /// `None` outside a repository, and for a directory that is gone.
 #[must_use]

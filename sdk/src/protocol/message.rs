@@ -630,6 +630,12 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// Whether it counts no tokens, which is how a provider that reported none reads.
+    #[must_use]
+    pub fn says_nothing(&self) -> bool {
+        self.input_tokens == 0 && self.output_tokens == 0
+    }
+
     #[must_use]
     pub fn new(
         input_tokens: u64,

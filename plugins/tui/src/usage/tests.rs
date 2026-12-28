@@ -378,6 +378,22 @@ async fn what_is_not_counted_is_said() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn deleted_sessions_are_counted_beside_the_stored_ones() {
+    for (deleted, said) in [
+        (38, "12 sessions and 38 deleted ones, agents included"),
+        (1, "12 sessions and 1 deleted one, agents included"),
+        (0, "12 sessions, agents included"),
+    ] {
+        let report = UsageReport::new(12, rows()).with_deleted(deleted);
+        let mut surface = Surface::over(vec![UsageNews::Report(report)]);
+        surface.press(KeyCode::BackTab);
+        surface.hear().await;
+        let frame = surface.wide();
+        assert!(frame.contains(said), "{frame}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_reading_says_how_far_it_is_and_can_be_stopped() {
     let mut surface = Surface::over(vec![UsageNews::Read { done: 40, of: 612 }]);
     surface.press(KeyCode::BackTab);

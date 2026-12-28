@@ -20,7 +20,7 @@ use servo_agent_core::{
 pub(crate) use servo_agent_sdk::readable_size as size;
 use servo_agent_sdk::{
     Error, LOGS_DIR, SessionHandle, SessionId, StorageAdmin, StoragePart, StorageReport,
-    StoredSize, TrimReport, TrimRequest, TrimmedSession, grouped, joined,
+    StoredSize, TrimReport, TrimRequest, TrimmedSession, USAGE_DIR, grouped, joined,
 };
 
 use crate::app::Given;
@@ -210,6 +210,8 @@ fn named(id: &SessionId, title: Option<&str>) -> String {
 /// What `servo storage` shows.
 struct Shown {
     survey: Survey,
+    /// The space of what is kept of deleted sessions.
+    usage: u64,
     outside: Outside,
 }
 
@@ -256,6 +258,7 @@ impl Shown {
     fn read(context: &Context) -> Result<Self, Fail> {
         Ok(Self {
             survey: storage::survey(&context.store, &context.kinds).map_err(sessions::fail)?,
+            usage: storage::space(&context.home.join(USAGE_DIR)).unwrap_or(0),
             outside: Outside::read(context),
         })
     }
@@ -285,9 +288,13 @@ impl Shown {
         units.map(|unit| unit.sizes.temporary).sum()
     }
 
+    fn total(&self) -> u64 {
+        self.survey.total() + self.usage
+    }
+
     fn other(&self) -> u64 {
         let units = self.survey.units.iter();
-        units.map(|unit| unit.sizes.other).sum()
+        units.map(|unit| unit.sizes.other).sum::<u64>() + self.usage
     }
 
     fn kept(&self) -> usize {
@@ -331,7 +338,7 @@ impl Shown {
                 .with_kept(unit.kept)
         });
         StorageReport::new()
-            .with_total(self.survey.total())
+            .with_total(self.total())
             .with_limit(context.config.limit)
             .with_parts(parts)
             .with_outside(vec![
@@ -431,7 +438,7 @@ impl Shown {
         let due = self.survey.due(&Trim::by_itself(&context.config));
         serde_json::json!({
             "schema_version": 1,
-            "total_bytes": self.survey.total(),
+            "total_bytes": self.total(),
             "limit_bytes": context.config.limit,
             "sessions": self.survey.units.len(),
             "kept_sessions": self.kept(),

@@ -9,8 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
-    CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR,
-    NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, WORKTREES_DIR,
+    CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR,
+    LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, USAGE_DIR, WORKTREES_DIR,
 };
 
 /// The files right in the home.
@@ -35,10 +35,11 @@ const FOLDERS: &[Folder] = &[
     ("programs", is_program),
     (LOCKS_DIR, |name| {
         name == "mcp"
-            || name
-                .strip_suffix(LOCK_SUFFIX)
-                .is_some_and(|name| matches!(name, "update" | "update-check") || is_hex(name, 64))
+            || name.strip_suffix(LOCK_SUFFIX).is_some_and(|name| {
+                matches!(name, "update" | "update-check" | "usage") || is_hex(name, 64)
+            })
     }),
+    (USAGE_DIR, |name| name == KEPT_FILE),
     (CACHE_DIR, |name| {
         let files = [
             "storage.json",
