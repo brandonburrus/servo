@@ -361,6 +361,11 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// The automation whose run this session is, when it is one and the handle can say.
+    /// Nobody is there then, until the owner comes to see it.
+    fn automation(&self) -> Option<crate::AutomationRun> {
+        None
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.

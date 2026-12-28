@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    AutomationRun, OnAsk, RunHost, RunOutlook, RunRequest, RunState, RunTells, RunTerms, SessionId,
-    StartRun,
+    AutomationRun, OnAsk, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunTells, RunTerms,
+    SessionId, StartRun,
 };
 
 use crate::file::{Asking, Automation, Missed, Tell};
@@ -23,6 +23,12 @@ const STARTING: SignedDuration = SignedDuration::from_secs(10 * 60);
 
 /// How much of an answer the next run is told.
 const ANSWER_MAX: usize = 4 * 1024;
+
+/// How much of the first line of an answer the log keeps.
+const LINE_CHARS: usize = 200;
+
+/// How often what a run spent is taken in while it works.
+const RECOUNT: SignedDuration = SignedDuration::from_secs(5 * 60);
 
 /// The automations of one owner, with what starts their sessions.
 #[derive(Clone)]
@@ -114,6 +120,53 @@ impl Desk {
             }
         }
         Ok(next)
+    }
+
+    /// Whether [`Desk::tick`] would do anything `now`. It is asked every few seconds, so it
+    /// reads small files and starts nothing.
+    pub(crate) fn wants(&self, now: &ZonedDateTime) -> Result<bool, StateError> {
+        let state = self.store.read()?;
+        let mut idle = true;
+        for (name, entry) in &state.automations {
+            idle &= !entry.on && entry.runs.is_empty();
+            if entry.runs.iter().any(|run| self.has_news(run, now)) {
+                return Ok(true);
+            }
+            if !entry.on {
+                continue;
+            }
+            let Some(Standing::On(automation)) = self.standing(name, Some(entry)) else {
+                return Ok(true);
+            };
+            let seen = entry.seen.to_zoned_datetime(now.time_zone().clone());
+            let on = automation.on.iter();
+            let due = entry.seen > now.timestamp()
+                || on
+                    .into_iter()
+                    .any(|on| on.due(entry.since, &seen, now).is_some());
+            let starts = !entry.line.is_empty() && !entry.works() && !entry.is_full_of_waiting();
+            let ended = entry.line.is_empty()
+                && entry.runs.is_empty()
+                && upcoming(&automation, entry.since, now, 1).is_empty();
+            if due || starts || ended {
+                return Ok(true);
+            }
+        }
+        Ok(idle)
+    }
+
+    /// Whether `run` stands otherwise than is kept, or was not counted for a while.
+    fn has_news(&self, run: &Run, now: &ZonedDateTime) -> bool {
+        let since = now.timestamp().duration_since(run.looked);
+        let looked = run.looked.to_zoned_datetime(now.time_zone().clone());
+        let Some(session) = &run.session else {
+            return now.timestamp().duration_since(run.started) > STARTING;
+        };
+        match self.host.glance(session) {
+            RunGlance::Working => run.needs_you || since > RECOUNT || looked.date() != now.date(),
+            RunGlance::NeedsYou => !run.needs_you || looked.date() != now.date(),
+            _ => true,
+        }
     }
 
     /// Put the times that have come since the last look in line.
@@ -225,6 +278,7 @@ impl Desk {
                     most,
                     counted: Spent::default(),
                     needs_you: false,
+                    looked: started,
                 },
             );
             Ok(state
@@ -299,15 +353,8 @@ impl Desk {
                     None if now.timestamp().duration_since(run.started) > STARTING => {
                         let is = |kept: &Run| kept.session.is_none() && kept.started == run.started;
                         let why = "Servo was stopped while it began".to_owned();
-                        self.over(
-                            name,
-                            run,
-                            is,
-                            Spent::default(),
-                            Outcome::Failed,
-                            Some(why),
-                            now,
-                        )?;
+                        let end = End::new(Outcome::Failed, Some(why));
+                        self.over(name, run, is, end, now)?;
                     }
                     None => {}
                 }
@@ -328,14 +375,16 @@ impl Desk {
             Ok(status) => status,
             Err(error) => {
                 let why = Some(error.to_string());
-                return self.over(name, run, is, run.counted, Outcome::Failed, why, now);
+                let end = End::new(Outcome::Failed, why);
+                let spent = run.counted;
+                return self.over(name, run, is, End { spent, ..end }, now);
             }
         };
         let spent = Spent {
             cost_micros: status.cost_micros,
             tokens: status.tokens,
         };
-        let (outcome, why) = match status.state {
+        let end = match status.state {
             RunState::Working | RunState::NeedsYou => {
                 let needs_you = status.state == RunState::NeedsYou;
                 return self.store.change(|state| {
@@ -345,20 +394,25 @@ impl Desk {
                     let run = entry.and_then(|entry| entry.runs.iter_mut().find(|run| is(run)));
                     if let Some(run) = run {
                         run.needs_you = needs_you;
+                        run.looked = now.timestamp();
                     }
                 });
             }
             RunState::Completed(answer) => {
+                let first = answer.as_deref().and_then(first_line);
                 self.store.change(|state| {
                     if let Some(entry) = state.automations.get_mut(name) {
                         entry.answer = answer.map(|answer| start_of(&answer, ANSWER_MAX));
                     }
                 })?;
-                (Outcome::Completed, None)
+                End {
+                    answer: first,
+                    ..End::new(Outcome::Completed, None)
+                }
             }
-            RunState::Stopped(why) => (Outcome::Stopped, why),
-            RunState::Failed(why) => (Outcome::Failed, why),
-            _ => (Outcome::Failed, None),
+            RunState::Stopped(why) => End::new(Outcome::Stopped, why),
+            RunState::Failed(why) => End::new(Outcome::Failed, why),
+            _ => End::new(Outcome::Failed, None),
         };
         if status.busy {
             // What it left at work would go on spending, and no limit holds a job. One that
@@ -367,25 +421,22 @@ impl Desk {
                 return Ok(());
             }
         }
-        self.over(name, run, is, spent, outcome, why, now)
+        self.over(name, run, is, End { spent, ..end }, now)
     }
 
     /// The run of `name` that `is` the one has ended.
-    #[allow(clippy::too_many_arguments)]
     fn over(
         &self,
         name: &str,
         run: &Run,
         is: impl Fn(&Run) -> bool,
-        spent: Spent,
-        outcome: Outcome,
-        why: Option<String>,
+        end: End,
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
         let there = self.store.file(name).exists();
         let ended = self.store.change(|state| {
             state.turn_to(now.date());
-            state.count(name, &is, spent);
+            state.count(name, &is, end.spent);
             let Some(entry) = state.automations.get_mut(name) else {
                 return false;
             };
@@ -405,12 +456,13 @@ impl Desk {
         let line = Line {
             at: run.started,
             by: run.due.map_or(By::Owner, |_| By::Time),
-            outcome,
-            why,
+            outcome: end.outcome,
+            why: end.why,
             session: run.session.clone(),
             ended: Some(now.timestamp()),
-            cost_micros: spent.cost_micros,
-            tokens: spent.tokens,
+            answer: end.answer,
+            cost_micros: end.spent.cost_micros,
+            tokens: end.spent.tokens,
         };
         self.store.log(name, &line)
     }
@@ -515,6 +567,26 @@ impl Desk {
     }
 }
 
+/// How a run ended.
+struct End {
+    outcome: Outcome,
+    why: Option<String>,
+    /// The first line of its answer.
+    answer: Option<String>,
+    spent: Spent,
+}
+
+impl End {
+    fn new(outcome: Outcome, why: Option<String>) -> Self {
+        Self {
+            outcome,
+            why,
+            answer: None,
+            spent: Spent::default(),
+        }
+    }
+}
+
 /// What kept a run from starting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
@@ -598,6 +670,18 @@ pub(crate) fn upcoming(
         times.push(next);
     }
     times
+}
+
+/// The first line of an answer that says something, for lists.
+fn first_line(answer: &str) -> Option<String> {
+    let line = answer
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    Some(match line.char_indices().nth(LINE_CHARS) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.to_owned(),
+    })
 }
 
 /// The first `most` bytes of `text`, up to a whole character.

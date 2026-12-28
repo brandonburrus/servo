@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    Error, OnAsk, PermissionMode, Result, RunHost, RunOutlook, RunRequest, RunState, RunStatus,
-    RunTells, SessionId, Sha256Hex, StartRun,
+    Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState,
+    RunStatus, RunTells, SessionId, Sha256Hex, StartRun,
 };
 
 use super::{Desk, Kept, Standing, start_of};
@@ -80,6 +80,15 @@ impl RunHost for FakeHost {
         let status = self.status.lock().expect("status");
         let status = status.get(session.as_str()).cloned();
         status.ok_or_else(|| Error::Other("its session is gone".to_owned()))
+    }
+
+    fn glance(&self, session: &SessionId) -> RunGlance {
+        let status = self.status.lock().expect("status");
+        match status.get(session.as_str()).map(|status| &status.state) {
+            Some(RunState::Working) => RunGlance::Working,
+            Some(RunState::NeedsYou) => RunGlance::NeedsYou,
+            _ => RunGlance::Over,
+        }
     }
 
     async fn stop(&self, session: &SessionId) -> Result<()> {
@@ -183,11 +192,13 @@ impl Office {
     }
 }
 
-/// `28 09:00` as a time in December 2026.
+/// `28 09:00` as a time in December 2026, or a whole one such as `2027-01-04T09:00`.
 pub(crate) fn clock(at: &str) -> ZonedDateTime {
-    let (day, time) = at.split_once(' ').expect("a day and a time");
-    let at = format!("2026-12-{day}T{time}:00+00:00[UTC]");
-    at.parse().expect("a time")
+    let at = match at.split_once(' ') {
+        Some((day, time)) => format!("2026-12-{day}T{time}"),
+        None => at.to_owned(),
+    };
+    format!("{at}:00+00:00[UTC]").parse().expect("a time")
 }
 
 const DAILY: &str = "cron: \"0 9 * * *\"";

@@ -19,6 +19,7 @@ fn run() -> Run {
         most: RUN,
         counted: Spent::default(),
         needs_you: false,
+        looked: Timestamp::UNIX_EPOCH,
     }
 }
 

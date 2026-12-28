@@ -27,6 +27,9 @@ pub(crate) struct Line {
     pub(crate) session: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) ended: Option<Timestamp>,
+    /// The first line of what the run answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) answer: Option<String>,
     #[serde(default)]
     pub(crate) cost_micros: u64,
     #[serde(default)]
@@ -73,6 +76,7 @@ impl Line {
             why: Some(why.into()),
             session: None,
             ended: None,
+            answer: None,
             cost_micros: 0,
             tokens: 0,
         }

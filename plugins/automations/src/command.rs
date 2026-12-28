@@ -1,0 +1,301 @@
+//! The model's `automation` command. It looks at the automations and proposes one, and the
+//! owner decides.
+
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::Path;
+
+use async_trait::async_trait;
+use jiff::ZonedDateTime;
+use servo_agent_sdk::{
+    Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, QuestionReply,
+    QuestionRequest, Result, SessionOps,
+};
+use tokio::io::{AsyncWrite, AsyncWriteExt as _};
+
+use crate::file::FILE_MAX;
+use crate::manage::Automations;
+
+/// Neutral on purpose: it says what the command does and never when to use it.
+const SUMMARY: &str = "Propose a task that starts by itself at set times, or look at the ones \
+                       there are. The owner sees each proposal and decides.";
+
+const USAGE: &str = "usage: automation propose <file>
+       automation ls [--json]
+       automation show <name> [--json]";
+
+const HELP: &str = "Run `automation <subcommand> --help` for one of them.
+
+An automation is one file: settings between two `---` lines, then the task. At each of
+its times a new session gets the task, with nobody there. `automation propose` shows
+the owner all of a file, and they save it, turn it on, or say no.
+
+The owner's own commands are under `servo automation`, and in /automation. Only they
+can turn one on or off, run it, or remove it.
+
+Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
+other failure.";
+
+const PROPOSE: &str = "usage: automation propose <file>
+
+Show the owner the automation in <file>, and wait for their answer. The name of the file
+without `.md` is the name of the automation: 1 to 64 lowercase letters, digits, - and _.
+A file with the name of one that exists is a change to it. The version that is on goes
+on until the owner turns the new one on.
+
+Write the file in the session's temporary folder ($TMPDIR). For example:
+
+---
+description: Say which new issues need the owner
+cwd: ~/project
+on:
+  - cron: \"0 9 * * 1-5\"
+limits: { cost: 1 }
+---
+Read the issues that were opened since yesterday. Say which ones need me, and why, in
+at most five lines.
+
+Settings:
+  description  what it does, in one line (required)
+  cwd          the folder it works in, absolute or under ~/ (required)
+  on           a list of what starts it (required). Each entry is one of
+                 cron: \"0 9 * * 1-5\"      minute, hour, day, month, weekday, in local time
+                 every: 2h                from the time it was turned on
+                 once: 2030-01-31T09:00   one time, in local time
+  worktree     true for a git worktree of its own for each run
+  on_ask       when a run needs the owner: wait, refuse, or a time to wait (24h)
+  model        provider/model; the owner's by default
+  effort       the model's reasoning effort
+  agent        the agent definition it runs as
+  permissions  manual or all; the owner's by default
+  limits       cost (2) and day_cost (10) in US dollars, day_runs (20), time (1h), and
+               for a model without a known price tokens and day_tokens
+  missed       once (default) or skip, for times when the computer was off
+  tell         always, problems (default), or never
+
+A run has no memory of this conversation, so the task says everything it needs. It gets
+the last answer of the run before it.
+
+Exit codes: 0 when it was saved, 1 when the owner said no or for another failure, 2 when
+the file is refused.";
+
+const LS: &str = "usage: automation ls [--json]
+
+List the owner's automations: whether each is on, when it runs next, how its last run
+ended, and what it cost today.
+
+Exit codes: 0 on success, 2 for bad usage, 1 for any other failure.";
+
+const SHOW: &str = "usage: automation show <name> [--json]
+
+Print an automation's settings, its task, how it stands, and its last runs. To change
+it, write a file with the same name and use `automation propose`.
+
+Exit codes: 0 on success, 2 for bad usage or an unknown name, 1 for any other failure.";
+
+/// The choices under a proposal. The last one changes nothing.
+pub(crate) const ON: &str = "Save and turn on";
+pub(crate) const SAVE: &str = "Save";
+pub(crate) const NO: &str = "No";
+
+pub(crate) struct AutomationCommand {
+    automations: Automations,
+}
+
+impl AutomationCommand {
+    pub(crate) fn new(automations: Automations) -> Self {
+        Self { automations }
+    }
+
+    async fn answer(&self, invocation: &Invocation, io: &mut CommandIo) -> Result<String> {
+        let now = ZonedDateTime::now();
+        let refused = Error::Invalid;
+        match parse(&invocation.argv).map_err(refused)? {
+            Request::Propose(file) => self.propose(file, invocation, io, &now).await,
+            Request::Ls { json } => self.automations.ls(&now, json).await.map_err(Error::Other),
+            Request::Show { name, json } => {
+                self.automations.file(name).map_err(refused)?;
+                self.automations
+                    .show(name, &now, json)
+                    .await
+                    .map_err(refused)
+            }
+        }
+    }
+
+    async fn propose(
+        &self,
+        file: &str,
+        invocation: &Invocation,
+        io: &mut CommandIo,
+        now: &ZonedDateTime,
+    ) -> Result<String> {
+        let refused = Error::Invalid;
+        let session = invocation.session.as_deref();
+        let session =
+            session.ok_or_else(|| refused("no session is hosting this command".into()))?;
+        if session.depth() > 0 {
+            return Err(refused(
+                "an agent cannot propose an automation; say in your answer what it should be"
+                    .to_owned(),
+            ));
+        }
+        if session.automation().is_some() {
+            return Err(refused(
+                "a run of an automation cannot propose another one".to_owned(),
+            ));
+        }
+        // Read once. The page, what is saved, and what is approved are all this text.
+        let path = invocation.cwd.join(file);
+        let (name, text) = read(&path, session).map_err(refused)?;
+        let proposal = self.automations.propose(&name, text, now).await;
+        let proposal = proposal.map_err(refused)?;
+        let choices = [ON, SAVE, NO].map(str::to_owned);
+        let request = QuestionRequest::new(format!("Save the automation {name}?"))
+            .with_choices(choices.to_vec(), false)
+            .with_page(proposal.page().clone());
+        // The limit on the call is for a command that hangs, and not for a person who reads.
+        let paused = invocation.pause_timeout();
+        let reply = io.ask_question(&request).await?;
+        drop(paused);
+        let QuestionReply::AnsweredChoices { choices, .. } = reply else {
+            return Err(Error::Other(REFUSED.to_owned()));
+        };
+        match choices.first().map(String::as_str) {
+            Some(ON) => {
+                let now = ZonedDateTime::now();
+                let next = self.automations.turn_on(&proposal, &now).await;
+                let next = next.map_err(Error::Other)?;
+                Ok(format!(
+                    "The owner turned {name} on. It runs next {next}.\n"
+                ))
+            }
+            Some(SAVE) => {
+                self.automations.save(&proposal).map_err(Error::Other)?;
+                Ok(format!(
+                    "The owner saved {name}, and did not turn it on. They can do that in \
+                     /automation.\n"
+                ))
+            }
+            _ => Err(Error::Other(REFUSED.to_owned())),
+        }
+    }
+}
+
+const REFUSED: &str = "the owner said no, so nothing was saved; ask what should be different";
+
+#[async_trait]
+impl Command for AutomationCommand {
+    fn spec(&self) -> CommandSpec {
+        [("propose", PROPOSE), ("ls", LS), ("show", SHOW)]
+            .into_iter()
+            .fold(
+                CommandSpec::new("automation", SUMMARY, format!("{USAGE}\n\n{HELP}")),
+                |spec, (name, help)| spec.with_subcommand(name, help),
+            )
+    }
+
+    /// What is proposed is the owner's to decide, and nothing changes before that.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
+    async fn effect(&self, _argv: &[String]) -> CommandEffect {
+        CommandEffect::Session
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let session = invocation.session.clone();
+        let redact = |text: &str| match &session {
+            Some(session) => session.redact_text(text),
+            None => text.to_owned(),
+        };
+        match self.answer(&invocation, &mut io).await {
+            Ok(text) => {
+                say(io.stdout(), &redact(&text)).await;
+                Ok(0)
+            }
+            Err(error) => {
+                let message = redact(error.message());
+                say(io.stderr(), &format!("automation: {message}\n")).await;
+                Ok(match error {
+                    Error::Invalid(_) => 2,
+                    _ => 1,
+                })
+            }
+        }
+    }
+}
+
+async fn say(out: &mut (dyn AsyncWrite + Send + Unpin), text: &str) {
+    // The caller can have closed its end, and then nobody is left to tell.
+    let _ = out.write_all(text.as_bytes()).await;
+    let _ = out.flush().await;
+}
+
+/// The name and the text of the automation in the file at `path`. What the model's own
+/// commands may not read is refused, because this reads it for them.
+fn read(path: &Path, session: &dyn SessionOps) -> std::result::Result<(String, String), String> {
+    let shown = path.display();
+    let named = path.file_name().and_then(|name| name.to_str());
+    let name = named.and_then(|name| name.strip_suffix(".md"));
+    let name = name.ok_or_else(|| {
+        format!("{shown} must end in .md; the rest of its name is the automation's name")
+    })?;
+    crate::file::check_name(name)?;
+    let cannot = |error: std::io::Error| format!("{shown} could not be read: {error}");
+    let meta = fs::symlink_metadata(path).map_err(cannot)?;
+    if !meta.is_file() {
+        return Err(format!("{shown} is not a file, or is a link to one"));
+    }
+    let real = fs::canonicalize(path).map_err(cannot)?;
+    let allowed = |real: &Path| match session.read_denied() {
+        Some(denied) => !denied.iter().any(|denied| real.starts_with(denied)),
+        None => session.cwd().is_some_and(|cwd| real.starts_with(cwd)),
+    };
+    if !allowed(&real) {
+        return Err(format!("{shown} is closed to this session"));
+    }
+    let mut text = Vec::new();
+    let file = File::open(&real).map_err(cannot)?;
+    let most = FILE_MAX as u64 + 1;
+    file.take(most).read_to_end(&mut text).map_err(cannot)?;
+    // A folder on the way can have become a link meanwhile.
+    if fs::canonicalize(&real).map_err(cannot)? != real {
+        return Err(format!("{shown} changed while it was read"));
+    }
+    let text = String::from_utf8(text).map_err(|_| format!("{shown} is not text"))?;
+    Ok((name.to_owned(), text))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Request<'a> {
+    Propose(&'a str),
+    Ls { json: bool },
+    Show { name: &'a str, json: bool },
+}
+
+fn parse(argv: &[String]) -> std::result::Result<Request<'_>, String> {
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    match words[..] {
+        ["propose", file] if !file.starts_with('-') => Ok(Request::Propose(file)),
+        ["ls"] => Ok(Request::Ls { json: false }),
+        ["ls", "--json"] => Ok(Request::Ls { json: true }),
+        ["show", name] if !name.starts_with('-') => Ok(Request::Show { name, json: false }),
+        ["show", name, "--json"] | ["show", "--json", name] => {
+            Ok(Request::Show { name, json: true })
+        }
+        ["propose" | "ls" | "show", ..] => Err(format!(
+            "the arguments of {} could not be read\n{USAGE}",
+            words[0]
+        )),
+        [] => Err(format!("expected a subcommand\n{USAGE}")),
+        [other, ..] => Err(format!(
+            "{other} is not something that you can do here; only the owner can, with servo \
+             automation\n{USAGE}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;

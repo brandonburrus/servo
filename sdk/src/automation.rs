@@ -32,6 +32,10 @@ pub trait RunHost: Send + Sync {
     /// How the run in `session` stands. One whose session is gone is an error.
     async fn status(&self, session: &SessionId) -> Result<RunStatus>;
 
+    /// The same at a look, without what it cost. It is asked every few seconds, so it reads
+    /// nothing that grows.
+    fn glance(&self, session: &SessionId) -> RunGlance;
+
     /// End the run in `session` and everything that it started.
     async fn stop(&self, session: &SessionId) -> Result<()>;
 
@@ -172,6 +176,17 @@ pub enum RunTells {
     /// The ones that did not go well.
     Problems,
     Never,
+}
+
+/// How a run looks from outside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunGlance {
+    Working,
+    /// All that is left of it waits for the owner.
+    NeedsYou,
+    /// Nobody works on it now.
+    Over,
 }
 
 /// How a run stands.

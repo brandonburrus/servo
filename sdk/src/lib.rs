@@ -177,7 +177,9 @@ pub use attention::{
     AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
 };
 #[cfg(feature = "plugin")]
-pub use automation::{RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun};
+pub use automation::{
+    RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun,
+};
 #[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,

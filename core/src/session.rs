@@ -780,6 +780,16 @@ impl Identity {
         self.state.written.load(Ordering::SeqCst)
     }
 
+    /// The automation that started the session, while the process that it was started in runs.
+    pub(crate) fn automation(&self) -> Option<AutomationRun> {
+        let record = self.state.record.lock();
+        let record = record.unwrap_or_else(std::sync::PoisonError::into_inner);
+        record.iter().find_map(|payload| match payload {
+            CommittedPayload::SessionCreated { automation, .. } => automation.clone(),
+            _ => None,
+        })
+    }
+
     /// Commit `session.created`, unless one of this session's owners already has,
     /// and say whether the log names the session.
     ///

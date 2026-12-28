@@ -1,0 +1,331 @@
+//! The automations as text and as JSON, for `servo automation` and for the model.
+
+use jiff::{Timestamp, ZonedDateTime};
+use serde_json::{Map, Value, json};
+use servo_agent_sdk::{QuestionLine, QuestionSection};
+
+use crate::desk::Standing;
+use crate::file::{Asking, Automation, Missed, Tell};
+use crate::limits::dollars;
+use crate::log::Line;
+use crate::manage::{Automations, Listed, last, next};
+use crate::schedule::spelled;
+use crate::state::Day;
+use crate::words::{field, note, past, plain, sections, spelled_out, warning, when};
+
+/// How many runs `show` has.
+const LAST_RUNS: usize = 5;
+
+impl Automations {
+    /// All of them, one on each line, or as one JSON document.
+    ///
+    /// # Errors
+    ///
+    /// When what is kept of them cannot be read.
+    pub async fn ls(&self, now: &ZonedDateTime, json: bool) -> Result<String, String> {
+        let (all, day) = self.all(now).await?;
+        if json {
+            let each: Vec<_> = all.iter().map(|listed| summary(listed, now)).collect();
+            let mut today = spent(&day);
+            today.insert("day_cost_usd".to_owned(), usd(self.desk.day_cost_micros));
+            return Ok(document(&json!({ "automations": each, "today": today })));
+        }
+        if all.is_empty() {
+            return Ok("no automations\n".to_owned());
+        }
+        let mut rows = vec![["NAME", "STATE", "NEXT", "LAST RUN", "TODAY"].map(str::to_owned)];
+        rows.extend(all.iter().map(|listed| {
+            [
+                listed.name.clone(),
+                state(listed).to_owned(),
+                spelled_out(&next(listed, now)),
+                last(listed, now).map_or_else(|| "-".to_owned(), |last| last.0),
+                dollars(listed.entry.day.spent.cost_micros),
+            ]
+        }));
+        Ok(table(&rows))
+    }
+
+    /// Everything about `name`, with its task whole.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such automation, or what is kept of it cannot be read.
+    pub async fn show(
+        &self,
+        name: &str,
+        now: &ZonedDateTime,
+        json: bool,
+    ) -> Result<String, String> {
+        let listed = self.one(name, now).await?;
+        if json {
+            let mut said = summary(&listed, now);
+            if let Some(automation) = listed.standing.automation() {
+                said.extend(settings(automation));
+            }
+            let runs = listed.log.iter().take(LAST_RUNS).map(entry).collect();
+            said.insert("last_runs".to_owned(), Value::Array(runs));
+            return Ok(document(&Value::Object(said)));
+        }
+        let mut parts = vec![QuestionSection::new(name, self.standing_of(&listed, now))];
+        if let Some(automation) = listed.standing.automation() {
+            let outlook = self.desk.outlook(automation).await;
+            if let Err(why) = &outlook {
+                parts[0].lines.push(warning("Problem", why.clone()));
+            }
+            parts.extend(sections(
+                automation,
+                outlook.ok().as_ref(),
+                self.desk.host.user_home().as_deref(),
+                listed.entry.since.max(Timestamp::UNIX_EPOCH),
+                now,
+            ));
+        }
+        let mut runs: Vec<_> = listed.log.iter().take(LAST_RUNS).collect();
+        runs.reverse();
+        let runs = match runs.is_empty() {
+            true => vec![note("None yet")],
+            false => {
+                let rows: Vec<_> = runs.iter().map(|line| row(line, now)).collect();
+                vec![QuestionLine::Text { text: table(&rows) }]
+            }
+        };
+        parts.push(QuestionSection::new("Last runs", runs));
+        Ok(plain(&parts))
+    }
+
+    /// How it stands, in the first lines of what is shown of it.
+    pub(crate) fn standing_of(&self, listed: &Listed, now: &ZonedDateTime) -> Vec<QuestionLine> {
+        let mut lines = Vec::new();
+        if let Some(automation) = listed.standing.automation() {
+            lines.push(note(automation.description.clone()));
+        }
+        let stands = match &listed.standing {
+            Standing::On(_) => field("State", "On"),
+            Standing::Off(_, None) => field("State", "Off"),
+            Standing::Off(_, Some(why)) => warning("State", format!("Off: {why}")),
+            Standing::Changed(_) => warning(
+                "State",
+                "Off, because the file is not the one you approved. Turn it on to see what is \
+                 different.",
+            ),
+            Standing::Broken(why) => warning("State", format!("Off, because {why}")),
+        };
+        lines.push(stands);
+        for run in &listed.entry.runs {
+            let session = run.session.as_ref().map(ToString::to_string);
+            let session = session.unwrap_or_else(|| "starting".to_owned());
+            let since = past(run.started, now);
+            lines.push(match run.needs_you {
+                true => warning("Waits for you", format!("{session}, since {since}")),
+                false => field("At work", format!("{session}, since {since}")),
+            });
+        }
+        if listed.drafted {
+            lines.push(field(
+                "Change",
+                "A change is saved, and is not on. Turn it on to see it.",
+            ));
+        }
+        let day = &listed.entry.day;
+        let runs = match day.runs {
+            1 => "1 run".to_owned(),
+            runs => format!("{runs} runs"),
+        };
+        let cost = dollars(day.spent.cost_micros);
+        lines.push(field("Today", format!("{cost}, {runs}")));
+        let file = self.desk.store.file(&listed.name);
+        lines.push(field("File", file.display().to_string()));
+        lines
+    }
+
+    /// The last `limit` lines of the log of `name`, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When there is no such automation, or its log cannot be read.
+    pub async fn log(
+        &self,
+        name: &str,
+        limit: usize,
+        now: &ZonedDateTime,
+        json: bool,
+    ) -> Result<String, String> {
+        let listed = self.one(name, now).await?;
+        let mut lines: Vec<_> = listed.log.iter().take(limit).collect();
+        lines.reverse();
+        if json {
+            // One on each line, because the log only grows.
+            let lines = lines.into_iter().map(|line| format!("{}\n", entry(line)));
+            return Ok(lines.collect());
+        }
+        if lines.is_empty() {
+            return Ok(format!("{name} has not run yet\n"));
+        }
+        let mut rows = vec![["WHEN", "OUTCOME", "COST", "SESSION", "NOTE"].map(str::to_owned)];
+        rows.extend(lines.into_iter().map(|line| row(line, now)));
+        Ok(table(&rows))
+    }
+}
+
+/// One word for how it stands.
+pub(crate) fn state(listed: &Listed) -> &'static str {
+    match &listed.standing {
+        Standing::On(_) => "on",
+        Standing::Off(..) => "off",
+        Standing::Changed(_) => "changed",
+        Standing::Broken(_) => "broken",
+    }
+}
+
+fn row(line: &Line, now: &ZonedDateTime) -> [String; 5] {
+    let session = line.session.as_ref().map(ToString::to_string);
+    let said = line.why.as_ref().or(line.answer.as_ref());
+    [
+        past(line.at, now),
+        line.outcome.as_str().to_owned(),
+        dollars(line.cost_micros),
+        session.unwrap_or_else(|| "-".to_owned()),
+        said.map_or_else(String::new, |said| spelled_out(&said.replace('\n', " "))),
+    ]
+}
+
+/// `rows` in columns, two spaces apart.
+fn table<const N: usize>(rows: &[[String; N]]) -> String {
+    let wide = |at: usize| {
+        let each = rows.iter().map(|row| row[at].chars().count());
+        each.max().unwrap_or(0)
+    };
+    let wide: [usize; N] = std::array::from_fn(wide);
+    let mut text = String::new();
+    for row in rows {
+        let cells: Vec<_> = row
+            .iter()
+            .zip(wide)
+            .map(|(cell, wide)| format!("{cell:wide$}"))
+            .collect();
+        text.push_str(cells.join("  ").trim_end());
+        text.push('\n');
+    }
+    text
+}
+
+fn document(value: &Value) -> String {
+    let text = serde_json::to_string_pretty(value).unwrap_or_default();
+    text + "\n"
+}
+
+#[allow(clippy::cast_precision_loss)] // No amount comes near 2^53 millionths.
+fn usd(micros: u64) -> Value {
+    Value::from(micros as f64 / 1_000_000.0)
+}
+
+fn spent(day: &Day) -> Map<String, Value> {
+    let mut said = Map::new();
+    said.insert("cost_usd".to_owned(), usd(day.spent.cost_micros));
+    said.insert("tokens".to_owned(), day.spent.tokens.into());
+    said.insert("runs".to_owned(), day.runs.into());
+    said
+}
+
+/// What a list says of one.
+fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
+    let why = match &listed.standing {
+        Standing::Off(_, why) => why.clone(),
+        Standing::Broken(why) => Some(why.clone()),
+        Standing::Changed(_) => Some("its file is not the one that was approved".to_owned()),
+        Standing::On(_) => None,
+    };
+    let next: Vec<_> = listed.next.iter().map(rfc3339).collect();
+    let runs: Vec<_> = listed
+        .entry
+        .runs
+        .iter()
+        .map(|run| {
+            json!({
+                "session": run.session,
+                "started": run.started,
+                "needs_you": run.needs_you,
+            })
+        })
+        .collect();
+    let said = json!({
+        "name": listed.name,
+        "description": listed.standing.automation().map(|read| &read.description),
+        "state": state(listed),
+        "why": why,
+        "change_saved": listed.drafted,
+        "next": next,
+        "running": runs,
+        "last_run": listed.log.first().map(entry),
+        "today": spent(&listed.entry.day.on(now.date())),
+    });
+    match said {
+        Value::Object(said) => said,
+        _ => Map::new(),
+    }
+}
+
+/// The time with its offset, and without the name of its zone, which few readers know.
+fn rfc3339(at: &ZonedDateTime) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+}
+
+/// What the file of one says.
+fn settings(automation: &Automation) -> Map<String, Value> {
+    let limits = &automation.limits;
+    let said = json!({
+        "cwd": automation.cwd,
+        "on": when(automation),
+        "worktree": automation.worktree,
+        "on_ask": match automation.on_ask {
+            Asking::Wait => "wait".to_owned(),
+            Asking::Refuse => "refuse".to_owned(),
+            Asking::After(time) => spelled(time),
+        },
+        "model": automation.model,
+        "effort": automation.effort.as_ref().map(ToString::to_string),
+        "agent": automation.agent,
+        "permissions": automation.permissions.map(|mode| mode.as_str()),
+        "limits": {
+            "cost_usd": usd(limits.cost_micros),
+            "day_cost_usd": usd(limits.day_cost_micros),
+            "tokens": limits.tokens,
+            "day_tokens": limits.day_tokens,
+            "day_runs": limits.day_runs,
+            "time_s": limits.time.as_secs(),
+        },
+        "missed": match automation.missed {
+            Missed::Once => "once",
+            Missed::Skip => "skip",
+        },
+        "tell": match automation.tell {
+            Tell::Always => "always",
+            Tell::Problems => "problems",
+            Tell::Never => "never",
+        },
+        "task": automation.task,
+    });
+    match said {
+        Value::Object(said) => said,
+        _ => Map::new(),
+    }
+}
+
+/// One line of a log.
+fn entry(line: &Line) -> Value {
+    json!({
+        "at": line.at,
+        "by": line.by,
+        "outcome": line.outcome.as_str(),
+        "why": line.why,
+        "answer": line.answer,
+        "session": line.session,
+        "ended": line.ended,
+        "cost_usd": usd(line.cost_micros),
+        "tokens": line.tokens,
+    })
+}
+
+#[cfg(test)]
+mod tests;

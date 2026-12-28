@@ -107,6 +107,9 @@ pub(crate) struct Run {
     /// Whether all that is left of it waits for the owner.
     #[serde(default)]
     pub(crate) needs_you: bool,
+    /// When it was last looked at how it stands.
+    #[serde(default)]
+    pub(crate) looked: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -327,7 +330,7 @@ impl Store {
     }
 
     /// Hold the lock `name` until what is returned is dropped.
-    fn lock(&self, name: &str) -> Result<File, StateError> {
+    pub(crate) fn lock(&self, name: &str) -> Result<File, StateError> {
         let started = Instant::now();
         loop {
             if let Some(lock) = self.try_lock(name)? {
