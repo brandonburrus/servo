@@ -658,6 +658,11 @@ async fn login_within(plan: LoginPlan<'_>, timeout: Duration) -> Result<LoginOut
         .await
         .map_err(|error| auth_error(server, &error))?;
     manager.set_credential_store(SecretCredentialStore::new(server, url, oauth, secrets));
+    // Servers with their login page on another origin than the issuer often leave `iss`
+    // out of the callback, and the person could do nothing about a refusal. One that
+    // names another issuer is still refused, and so is a missing one that the server
+    // said it sends.
+    manager.set_allow_missing_response_issuer(true);
     let resolution = manager
         .resolve_metadata()
         .await
