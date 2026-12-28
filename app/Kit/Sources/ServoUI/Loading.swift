@@ -1,0 +1,107 @@
+import AppKit
+import SwiftUI
+
+/// What the window shows until the sessions are there.
+struct LoadingView: View {
+    @State private var isDim = false
+    @Environment(\.accessibilityReduceMotion) private var isStill
+
+    var body: some View {
+        VStack(spacing: 18) {
+            WheelView().frame(width: 64, height: 64)
+            Text("Loading").font(.system(size: 14)).foregroundStyle(Color.dim)
+                .opacity(isDim ? 0.4 : 1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.base)
+        .ignoresSafeArea()
+        .onAppear {
+            guard !isStill else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                isDim = true
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading").accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+private struct WheelView: NSViewRepresentable {
+    func makeNSView(context: Context) -> Wheel { Wheel() }
+    func updateNSView(_ view: Wheel, context: Context) {}
+}
+
+/// Servo's mark, which turns. Core Animation turns it, so a busy app doesn't stop it.
+final class Wheel: NSView {
+    private let mark = CAShapeLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(mark)
+        mark.fillColor = nil
+        mark.lineCap = .round
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// `docs/brand/servo-mark.svg`, whose sides are 720 long, around its middle.
+    static func path(size: CGFloat) -> CGPath {
+        let scale = size / 720
+        let path = CGMutablePath()
+        func line(_ from: (CGFloat, CGFloat), _ to: (CGFloat, CGFloat)) {
+            path.move(to: CGPoint(x: (from.0 - 512) * scale, y: (from.1 - 512) * scale))
+            path.addLine(to: CGPoint(x: (to.0 - 512) * scale, y: (to.1 - 512) * scale))
+        }
+        line((575, 512), (821, 512))
+        line((690.84, 662.07), (748.71, 710.62))
+        line((552.54, 741.92), (565.66, 816.31))
+        line((480.5, 566.56), (357.5, 779.6))
+        line((292.62, 591.85), (221.63, 617.68))
+        line((292.62, 432.15), (221.63, 406.32))
+        line((480.5, 457.44), (357.5, 244.4))
+        line((552.54, 282.08), (565.66, 207.69))
+        line((690.84, 361.93), (748.71, 313.38))
+        for whole in [233.46, 63] {
+            let radius = whole * scale
+            path.addEllipse(
+                in: CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius))
+        }
+        return path
+    }
+
+    override func layout() {
+        super.layout()
+        let size = min(bounds.width, bounds.height)
+        mark.path = Wheel.path(size: size)
+        mark.lineWidth = 62 * size / 720
+        mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        turn()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        turn()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        turn()
+    }
+
+    private func turn() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            mark.strokeColor = Look.accent.cgColor
+        }
+        guard window != nil, mark.animation(forKey: "turn") == nil,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else { return }
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = -2 * Double.pi
+        turn.duration = 3.2
+        turn.repeatCount = .infinity
+        mark.add(turn, forKey: "turn")
+    }
+}

@@ -462,6 +462,40 @@ import XCTest
             content: content)
     }
 
+    func testTheMenus() async throws {
+        var picked: [String] = []
+        let modes = [("All", "shield.slash"), ("Auto", "checkmark.shield")].map { name, icon in
+            Choice(
+                id: name, name: name, icon: .symbol(icon),
+                about: "Says in a few words what it does, on as many lines as that takes.",
+                isOn: name == "Auto"
+            ) { picked.append(name) }
+        }
+        let efforts = (1...4).map { step in
+            Choice(
+                id: "\(step)", name: "Level \(step)", icon: .bars(Double(step) / 4),
+                head: step == 1 ? "Anthropic" : nil, isApart: step == 4, isOn: step == 3
+            ) {}
+        }
+        for (name, choices, width) in [
+            ("menu-modes", modes, 330.0), ("menu-efforts", efforts, 200),
+        ] {
+            try await picture(
+                name, CGSize(width: 380, height: 260),
+                DropMenu(name: name, choices: choices, corner: .bottomLeading) {}
+                    .frame(width: width))
+        }
+        XCTAssertEqual(picked, [])
+    }
+
+    func testLoading() async throws {
+        try await picture("loading", CGSize(width: 480, height: 320), LoadingView())
+        // It is as round as the logo, and as big as it is asked to be.
+        let bounds = Wheel.path(size: 72).boundingBoxOfPath
+        XCTAssertEqual(bounds.midY, 0, accuracy: 0.1)
+        XCTAssertEqual(bounds.maxX, 30.9, accuracy: 0.1)
+    }
+
     func testTheSidebar() async throws {
         let desk = Desk(folder: FileManager.default.temporaryDirectory)
         func item(_ name: String, _ mark: Sidebar.Mark?, _ line: String? = nil) -> Sidebar.Item {

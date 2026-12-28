@@ -84,6 +84,8 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
 - **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
+- **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
+  go to an open one, and a click beside it only closes it. The menu bar and context menus are the system's.
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
@@ -105,7 +107,7 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
   continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
 - **The terminal's sessions are hidden at first.** `Terminal Sessions`, under `Show` below and in the menu `View`, shows them in the same
-  workspaces. A workspace that has only such ones says how many, such as `2 in the terminal`, with `Show`. What is hidden is also left out
+  workspaces. Nothing in the list says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
 - **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
@@ -273,6 +275,9 @@ opens the session there. The arrows and
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
   can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
 
+**While the app starts**, the window shows Servo's logo, which turns, with `Loading` pulsing gently below it, until the sessions are there. With
+`Reduce motion` both are still.
+
 **The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step
 says what is next, and a setup that is closed unfinished comes back to this page. The trust question
@@ -304,7 +309,7 @@ How these pages work:
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
   one folded thought opens to its text, without a second line that says how long it took.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
-- **A message has buttons under the pointer**: undo from here, fork from here, and copy.
+- **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.

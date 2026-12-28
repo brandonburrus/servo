@@ -20,7 +20,7 @@ final class FieldTests: XCTestCase {
         XCTAssertEqual(color(2), Look.dim)
         XCTAssertEqual(color(4), Look.ink)
         XCTAssertEqual(traits(4)?.contains(.bold), true)
-        XCTAssertEqual(color(9), Look.blue)
+        XCTAssertEqual(color(9), Look.ink)
         XCTAssertEqual(traits(9)?.contains(.monoSpace), true)
         // Once a mark is gone, so is its look.
         view.string = "a **b"

@@ -9,15 +9,38 @@ struct UnderField: View {
     let place: Place
     let offers: Servo.ModelOffers?
     let load: () async -> Void
+    /// The menu that is open.
+    @State private var open: Kind?
+    /// Where the button of each menu begins.
+    @State private var starts: [Kind: CGFloat] = [:]
+    @State private var width: CGFloat = 0
+
+    private enum Kind: String {
+        case model = "Model"
+        case effort = "Effort"
+        case mode = "Permission mode"
+        case workspace = "Workspace"
+
+        var width: CGFloat {
+            switch self {
+            case .model: 260
+            case .effort: 200
+            case .mode: 330
+            case .workspace: 250
+            }
+        }
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             models
-            if !efforts.isEmpty { effort }
-            modes
+            if !efforts.isEmpty {
+                button(.effort) { label(chosenEffort?.capitalized ?? "Effort") }
+            }
+            button(.mode) { label(mode?.name ?? "Mode") }
             Spacer(minLength: 8)
             if conversation.isNew {
-                workspaces
+                button(.workspace) { label(desk.name(ofWorkspace: conversation.root)) }
             } else {
                 if let cost = conversation.spending?.cost {
                     Text(Words.cost(cost)).monospacedDigit().help("What this session cost")
@@ -39,6 +62,51 @@ struct UnderField: View {
         // It begins where the text of the field does.
         .padding(.leading, 18).padding(.trailing, 16).frame(height: 28)
         .lineLimit(1)
+        .coordinateSpace(.named("under"))
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: {
+            width = $0
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let open {
+                let wide = min(open.width, width)
+                DropMenu(
+                    name: open.rawValue, choices: choices(of: open), corner: .bottomLeading
+                ) {
+                    self.open = nil
+                }
+                .frame(width: wide)
+                // Its icons are over the beginning of the button, as far as the window lets it.
+                .offset(x: min(max((starts[open] ?? 0) - 15, 0), width - wide), y: -30)
+                .id(open)
+            }
+        }
+    }
+
+    /// What opens a menu.
+    private func button(_ kind: Kind, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            open = open == kind ? nil : kind
+        } label: {
+            label().contentShape(.rect)
+        }
+        .buttonStyle(.plain).fixedSize()
+        .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .named("under")).minX
+        } action: {
+            starts[kind] = $0
+        }
+        .help(kind.rawValue).accessibilityLabel(kind.rawValue)
+    }
+
+    private func choices(of kind: Kind) -> [Choice] {
+        switch kind {
+        case .model: modelChoices
+        case .effort: effortChoices
+        case .mode: modeChoices
+        case .workspace: workspaceChoices
+        }
     }
 
     // MARK: Model
@@ -60,25 +128,26 @@ struct UnderField: View {
         return nil
     }
 
-    private var models: some View {
-        Menu {
-            ForEach(offers?.providers ?? [], id: \.name) { provider in
-                let shown = provider.models.filter { $0.featured && $0.unusable == nil }
-                if !shown.isEmpty {
-                    Section(provider.displayName ?? provider.name) {
-                        ForEach(shown, id: \.id) { model in
-                            let name = "\(provider.name)/\(model.id)"
-                            Toggle(
-                                model.displayName ?? model.id, systemImage: "sparkle",
-                                isOn: chosen(name == current) {
-                                    conversation.set(model: name, effort: nil)
-                                    Task { await load() }
-                                })
-                        }
-                    }
+    private var modelChoices: [Choice] {
+        (offers?.providers ?? []).flatMap { provider in
+            let shown = provider.models.filter { $0.featured && $0.unusable == nil }
+            return shown.enumerated().map { index, model in
+                let name = "\(provider.name)/\(model.id)"
+                return Choice(
+                    id: name, name: model.displayName ?? model.id, icon: .logo(provider.name),
+                    head: index == 0 ? provider.displayName ?? provider.name : nil,
+                    isOn: name == current
+                ) {
+                    guard name != current else { return }
+                    conversation.set(model: name, effort: nil)
+                    Task { await load() }
                 }
             }
-        } label: {
+        }
+    }
+
+    private var models: some View {
+        button(.model) {
             HStack(spacing: 5) {
                 if let provider = current?.split(separator: "/", maxSplits: 1).first {
                     Logo(provider: String(provider))
@@ -90,7 +159,6 @@ struct UnderField: View {
             }
             .foregroundStyle(Color.ink)
         }
-        .modifier(Plain(name: "Model"))
         .onHover { if $0 { Task { await load() } } }
     }
 
@@ -109,17 +177,17 @@ struct UnderField: View {
             : conversation.model?.reasoning.effort
     }
 
-    private var effort: some View {
-        Menu {
-            ForEach(efforts, id: \.self) { effort in
-                Toggle(
-                    effort.capitalized, systemImage: "gauge.with.dots.needle.50percent",
-                    isOn: chosen(effort == chosenEffort) { conversation.set(effort: effort) })
+    private var effortChoices: [Choice] {
+        let all = efforts
+        return all.enumerated().map { index, effort in
+            Choice(
+                id: effort, name: effort.capitalized,
+                icon: .bars(Double(index + 1) / Double(all.count)),
+                isOn: effort == chosenEffort
+            ) {
+                if effort != chosenEffort { conversation.set(effort: effort) }
             }
-        } label: {
-            label(chosenEffort?.capitalized ?? "Effort")
         }
-        .modifier(Plain(name: "Effort"))
     }
 
     // MARK: Mode
@@ -128,23 +196,20 @@ struct UnderField: View {
         conversation.isNew ? conversation.chosen.mode : conversation.mode
     }
 
-    private var modes: some View {
-        Menu {
-            ForEach([Servo.PermissionMode.all, .auto, .manual], id: \.rawValue) { mode in
-                Toggle(isOn: chosen(mode == self.mode) { conversation.set(mode: mode) }) {
-                    Label(mode.name, systemImage: UnderField.icon(mode))
-                    Text(mode.about)
-                }
+    private var modeChoices: [Choice] {
+        [Servo.PermissionMode.all, .auto, .manual].map { mode in
+            Choice(
+                id: mode.rawValue, name: mode.name, icon: .symbol(UnderField.icon(mode)),
+                about: mode.about, isOn: mode == self.mode
+            ) {
+                if mode != self.mode { conversation.set(mode: mode) }
             }
-        } label: {
-            label(mode?.name ?? "Mode")
         }
-        .modifier(Plain(name: "Permission mode"))
     }
 
     private static func icon(_ mode: Servo.PermissionMode) -> String {
         switch mode {
-        case .all: "bolt"
+        case .all: "shield.slash"
         case .auto: "checkmark.shield"
         case .manual, .newer: "hand.raised"
         }
@@ -152,21 +217,19 @@ struct UnderField: View {
 
     // MARK: Workspace
 
-    private var workspaces: some View {
-        Menu {
-            ForEach(desk.groups.filter { !$0.isMissing }) { group in
-                Toggle(
-                    group.name, systemImage: "folder",
-                    isOn: chosen(group.id == conversation.root) {
-                        conversation.choose(root: group.id)
-                    })
+    private var workspaceChoices: [Choice] {
+        desk.groups.filter { !$0.isMissing }.map { group in
+            Choice(
+                id: group.id, name: group.name, icon: .symbol("folder"),
+                isOn: group.id == conversation.root
+            ) {
+                if group.id != conversation.root { conversation.choose(root: group.id) }
             }
-            Divider()
-            Button("Choose a folder…", systemImage: "folder.badge.plus") { place.chooseFolder() }
-        } label: {
-            label(desk.name(ofWorkspace: conversation.root))
-        }
-        .modifier(Plain(name: "Workspace"))
+        } + [
+            Choice(
+                id: "", name: "Choose a folder…", icon: .symbol("folder.badge.plus"),
+                isApart: true, pick: place.chooseFolder)
+        ]
     }
 
     // MARK: Parts
@@ -175,24 +238,6 @@ struct UnderField: View {
         HStack(spacing: 4) {
             Text(text)
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-        }
-    }
-
-    /// A mark in a menu that can only be put on.
-    private func chosen(_ isOn: Bool, _ choose: @escaping () -> Void) -> Binding<Bool> {
-        Binding {
-            isOn
-        } set: { _ in
-            if !isOn { choose() }
-        }
-    }
-
-    private struct Plain: ViewModifier {
-        let name: String
-
-        func body(content: Content) -> some View {
-            content.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .help(name).accessibilityLabel(name)
         }
     }
 }

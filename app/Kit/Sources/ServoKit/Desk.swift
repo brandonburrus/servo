@@ -22,6 +22,11 @@ import ServoProtocol
     public private(set) var isListed = false
     /// Why the sessions could not be listed.
     public private(set) var problem: Problem?
+    /// Whether there is nothing to show yet, and nothing went wrong.
+    public var isLoading: Bool {
+        if case .failed = server.state { return false }
+        return !isListed && problem == nil
+    }
     /// Whether the login shell gave its environment. What it could not give is said once.
     public private(set) var hasShellEnvironment = true
 
@@ -147,19 +152,8 @@ import ServoProtocol
             rows.values.filter(own.lists), workspaces: own.spaces(workspaces), seen: seen,
             inView: inView, whole: whole,
             held: held)
-        var next = holdsOrder ? Sidebar.held(new, as: lists) : new
-        for at in next.groups.indices where next.groups[at].items.isEmpty {
-            next.groups[at].inTerminal = hidden(in: next.groups[at].id)
-        }
+        let next = holdsOrder ? Sidebar.held(new, as: lists) : new
         if next != lists { lists = next }
-    }
-
-    /// How many sessions of the workspace only a terminal has.
-    private func hidden(in root: String) -> Int {
-        rows.values.count {
-            ($0.root ?? $0.cwd) == root && $0.parentId == nil && $0.depth == 0 && !$0.archived
-                && !own.lists($0)
-        }
     }
 
     /// Show `lists` without a Servo, for a picture.

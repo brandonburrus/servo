@@ -48,7 +48,6 @@ import XCTest
             XCTAssertFalse(third.lists(id))
             _ = try await third.add(folder: world.project)
             XCTAssertEqual(third.groups.map(\.items), [[]])
-            XCTAssertEqual(third.groups.map(\.inTerminal), [1])
             third.showsTerminal = true
             XCTAssertEqual(third.groups.first?.items.map(\.id), [id])
             third.showsTerminal = false

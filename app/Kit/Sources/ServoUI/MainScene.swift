@@ -106,6 +106,30 @@ struct WindowView: View {
     }
 
     var body: some View {
+        ZStack {
+            if desk.isLoading {
+                LoadingView()
+                    .frame(minWidth: 380, minHeight: 320)
+                    .navigationTitle("Servo").toolbar(removing: .title)
+                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                    .transition(.opacity)
+            } else {
+                split.transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: desk.isLoading)
+        .foregroundStyle(Color.ink)
+        .tint(.accent)
+        .focusedSceneValue(\.place, place)
+        .onChange(of: desk.isListed, initial: true) { if desk.isListed { begin() } }
+        .onChange(of: desk.groups.isEmpty) { _, isEmpty in
+            columns = isEmpty ? .detailOnly : .automatic
+        }
+        .onChange(of: place.conversation?.session) { _, session in last = session?.rawValue }
+        .onDisappear { place.close() }
+    }
+
+    private var split: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(desk: desk, place: place)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 264, max: 400)
@@ -123,15 +147,6 @@ struct WindowView: View {
                 .background(Color.base)
                 .toolbar { toolbar }
         }
-        .foregroundStyle(Color.ink)
-        .tint(.accent)
-        .focusedSceneValue(\.place, place)
-        .onChange(of: desk.isListed, initial: true) { if desk.isListed { begin() } }
-        .onChange(of: desk.groups.isEmpty) { _, isEmpty in
-            columns = isEmpty ? .detailOnly : .automatic
-        }
-        .onChange(of: place.conversation?.session) { _, session in last = session?.rawValue }
-        .onDisappear { place.close() }
     }
 
     private var sidebarButton: some View {
@@ -172,7 +187,7 @@ struct WindowView: View {
         } else if let conversation = place.conversation {
             SessionView(conversation: conversation, place: place, desk: desk).id(conversation.id)
         } else if !desk.isListed {
-            // Most often it is there before this is seen.
+            // The sidebar says what went wrong.
             Color.clear
         } else {
             Page(

@@ -65,13 +65,12 @@ final class FieldText: NSTextView {
             case .code:
                 storage.addAttributes(
                     [
-                        .font: Look.mono(13.5), .foregroundColor: Look.blue,
-                        .backgroundColor: Look.paper,
+                        .font: Look.mono(13.5), .backgroundColor: Look.paper,
                     ], range: part.range)
             case .quote:
                 storage.addAttribute(.foregroundColor, value: Look.dim, range: part.range)
             case .item:
-                storage.addAttribute(.foregroundColor, value: Look.accent, range: part.range)
+                storage.addAttribute(.foregroundColor, value: Look.dim, range: part.range)
             case .mark: break
             }
         }

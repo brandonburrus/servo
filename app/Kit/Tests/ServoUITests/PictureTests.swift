@@ -127,6 +127,21 @@ import XCTest
         }
     }
 
+    func testTheControlsAreBelowTheMessage() {
+        let user = block(1, .user(.init(message: "Add a rate limiter")))
+        let reply = block(2, .reply(.init(markdown: "It is there.")))
+        let transcript = Transcript()
+        transcript.replay([user, reply])
+        for row in transcript.rows {
+            let layout = Composer(width: 700).lay(.init(row: row))
+            let text = layout.pieces.map { $0.origin.y + $0.box.size.height }.max()!
+            let button = layout.buttons[0].rect
+            XCTAssertGreaterThanOrEqual(button.minY, text)
+            XCTAssertLessThanOrEqual(button.maxY, layout.height)
+            XCTAssertLessThanOrEqual(button.maxX, 700)
+        }
+    }
+
     /// `SERVO_PICTURES` names a folder to look at what is drawn.
     func testEveryKindOfRowIsDrawn() async throws {
         let rows = rows()

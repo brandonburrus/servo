@@ -195,11 +195,13 @@ nonisolated struct Composer {
                     if !it.markdown.isEmpty { y += 8 }
                     note(cut == "interrupted" ? "Stopped here" : "Cut short: \(cut)", nil, Look.dim)
                 }
-                if !isLive, !it.markdown.isEmpty {
-                    layout.buttons.append(
-                        .init(
-                            rect: CGRect(x: width + 1, y: 11, width: 22, height: 22),
-                            press: .copy(it.markdown), name: "Copy the reply", isHidden: true))
+                if !it.markdown.isEmpty {
+                    if isLive {
+                        // The room is there from the start, so nothing moves at the end.
+                        y += Pen.controlRoom
+                    } else {
+                        controls(.copy(it.markdown), "Copy the reply", at: 0)
+                    }
                 }
             case .thought(let it):
                 if isLive {
@@ -264,17 +266,26 @@ nonisolated struct Composer {
             let high = boxes.map(\.size.height).reduce(0, +) + 20
             let bubble = CGRect(x: width - wide, y: y, width: wide, height: high)
             layout.shapes.append(.ground(bubble, radius: 19, Look.message))
-            layout.buttons.append(
-                .init(
-                    rect: CGRect(x: bubble.minX - 28, y: y + 10, width: 22, height: 22),
-                    press: .copy(text), name: "Copy the message", isHidden: true))
             var inside = y + 10
             for box in boxes {
                 layout.add(.init(box: box, origin: CGPoint(x: bubble.minX + 16, y: inside)))
                 inside += box.size.height
             }
             y += high
+            controls(.copy(text), "Copy the message", at: width - 27)
         }
+
+        /// What can be done with a message, below it. Its icon is in line with the text above.
+        private mutating func controls(_ press: Press, _ name: String, at x: CGFloat) {
+            layout.buttons.append(
+                .init(
+                    rect: CGRect(x: x - 5, y: y + 4, width: 22, height: 22), press: press,
+                    name: name, isHidden: true))
+            y += Pen.controlRoom
+        }
+
+        /// The rest of the height of the controls is in the room that is between rows anyway.
+        private static let controlRoom: CGFloat = 16
 
         private mutating func command(
             _ it: Servo.CommandBlock, text: String, isLive: Bool, isOpen: Bool, since: Date?
@@ -615,7 +626,6 @@ nonisolated struct Composer {
                 var own = font
                 if look.isCode {
                     own = Look.mono(font.pointSize - 1.5, bold: look.isStrong)
-                    text.addAttribute(.foregroundColor, value: Look.blue, range: range)
                     chips.append(range)
                     // Room for its ground, so that it doesn't touch what is beside it.
                     for at in [range.location - 1, NSMaxRange(range) - 1] where at >= 0 {

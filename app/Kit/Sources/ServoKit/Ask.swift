@@ -407,9 +407,10 @@ extension Servo.PermissionMode {
 
     public var about: String {
         switch self {
-        case .all: "Runs every command that no rule asks about"
-        case .auto: "A model reviews each command, and you are asked about what it keeps flagging"
-        case .manual: "Asks you before each command that can change something"
+        case .all: "Every command runs without a question, unless a rule asks."
+        case .auto:
+            "A second model checks each command. Safe ones run, and it asks you about risky ones."
+        case .manual: "You are asked before any command that does more than read."
         case .newer: ""
         }
     }

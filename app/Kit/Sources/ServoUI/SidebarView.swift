@@ -8,6 +8,10 @@ struct SidebarView: View {
     let desk: Desk
     let place: Place
     @AppStorage("closedWorkspaces") private var closed = ""
+    @State private var isMenuOpen = false
+    /// Where the menu begins, and where the sidebar does, in the window.
+    @State private var menuTop: CGFloat = 0
+    @State private var top: CGFloat = 0
 
     var body: some View {
         List(selection: chosen) {
@@ -33,14 +37,8 @@ struct SidebarView: View {
                         ItemRow(item: item).tag(item.id)
                     }
                     if group.items.isEmpty {
-                        HStack(spacing: 9) {
-                            Text(empty(group)).foregroundStyle(Color.dim)
-                            if group.waiting == 0, group.inTerminal > 0 {
-                                Button("Show") { desk.showsTerminal = true }.buttonStyle(.plain)
-                                    .help("Show the sessions that a terminal started")
-                            }
-                        }
-                        .font(.system(size: 13)).padding(.leading, 25).selectionDisabled()
+                        Text(empty(group)).foregroundStyle(Color.dim)
+                            .font(.system(size: 13)).padding(.leading, 25).selectionDisabled()
                     }
                     if group.more > 0 || desk.isWhole(group.id) && group.items.count > 10 {
                         Button(group.more > 0 ? "Show \(group.more) more" : "Show fewer") {
@@ -55,6 +53,27 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .onHover { desk.holdsOrder = $0 }
         .accessibilityLabel("Sessions")
+        .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .global).minY
+        } action: {
+            top = $0
+        }
+        .overlay(alignment: .topTrailing) {
+            if isMenuOpen {
+                DropMenu(
+                    name: "What the sidebar shows",
+                    choices: [
+                        Choice(
+                            id: "terminal", name: "Terminal Sessions", icon: .symbol("terminal"),
+                            head: "Show", isOn: desk.showsTerminal
+                        ) { desk.showsTerminal.toggle() }
+                    ], corner: .topTrailing
+                ) {
+                    isMenuOpen = false
+                }
+                .frame(width: 190).padding(.trailing, 10).offset(y: menuTop - top + 4)
+            }
+        }
         .overlay {
             if let problem = desk.problem, !desk.isListed {
                 Text(problem.message).font(.system(size: 13)).foregroundStyle(Color.dim).padding()
@@ -69,14 +88,19 @@ struct SidebarView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if hasMenu {
-                Menu {
-                    Section("Show") { TerminalToggle(desk: desk) }
+                Button {
+                    isMenuOpen.toggle()
                 } label: {
                     Image(systemName: "line.3.horizontal.decrease").font(.system(size: 13))
                         .foregroundStyle(Color.ink).frame(width: 20, height: 20)
                         .contentShape(.rect)
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .buttonStyle(.plain)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.frame(in: .global).maxY
+                } action: {
+                    menuTop = $0
+                }
                 .help("What the sidebar shows").accessibilityLabel("What the sidebar shows")
             }
         }
@@ -98,8 +122,7 @@ struct SidebarView: View {
 
     private func empty(_ group: Sidebar.Group) -> String {
         switch group.waiting {
-        case 0:
-            group.inTerminal > 0 ? "\(group.inTerminal) in the terminal" : "No sessions yet"
+        case 0: "No sessions yet"
         case 1: "1 needs you"
         case let many: "\(many) need you"
         }
