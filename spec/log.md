@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
+  `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
+  a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way
+  to turn the symbols off, which is `tui.key_names`.
+- A detached run lets go of its command rules [before its end is in the log](tech/detached-sessions.md), and `/reload` before the first message takes the terminal's settings too.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to

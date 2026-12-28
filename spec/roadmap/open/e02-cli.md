@@ -36,5 +36,3 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
   - [ ] **S358** — Open the Mac app on the current folder with `servo app`, and say where to get it when there is none.
-- [ ] **F200 — Home-relative paths in human-facing text** (P3) ([spec](../../tech/surfaces.md#showing-paths))
-  - [ ] **S945** — Show paths under the user's home as `~/...` in CLI tables, errors, hints, terminal text, questions, and `servo doctor`'s diagnostic bundle, leaving `--json` and model-facing text absolute.
