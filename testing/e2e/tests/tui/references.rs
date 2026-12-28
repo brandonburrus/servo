@@ -293,7 +293,7 @@ fn a_repository_can_be_named_and_its_text_left_out() {
     let config = json!({ "github": { "repo": "acme/api" } }).to_string();
     desk.workspace.write(".servo.json", &config);
     desk.trust();
-    let own = json!({ "experimental": { "github": { "include_body": false } } });
+    let own = json!({ "github": { "include_body": false } });
     desk.workspace.configure(&own);
     let mut surface = desk.open();
     surface.type_at("fix #123 now\r");

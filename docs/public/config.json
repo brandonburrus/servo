@@ -580,6 +580,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "include_body": {
+          "default": true,
+          "description": "Whether the model is given the text of an issue or pull request with its title.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "repo": {
           "description": "The repository on github.com whose issues and pull requests `#123` names, as `owner/name`, in place of the one that the git remote names. Only a project may set it.",
           "type": [

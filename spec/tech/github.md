@@ -99,9 +99,6 @@ finding a repository is not an error and warns nothing.
   entry. The value is `owner/name`: each part one or more ASCII letters, digits, `.`, `_`,
   or `-`, and neither part is `.` or `..`. A URL or any other shape is an error naming the
   key.
-- **`github.include_body` is in testing**, so it works only [under
-  `experimental`](config.md#experimental-settings) in the user's config until its release. `github.repo` cannot be there: that
-  block is the user's, and this key is a project's.
 - **`github.include_body` is user-only**, a boolean, default `true` (`UserOnly` in the
   plugin's manifest). How much external text reaches the model and the log is the owner's
   choice, and a project may not widen or override it. With `false` a reference still carries
