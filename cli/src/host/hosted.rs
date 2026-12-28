@@ -365,7 +365,7 @@ impl SessionControl for Hosted {
         let Some(moved) = settled.moved else {
             return Ok(Placed::Kept { note: settled.note });
         };
-        let next = self.hosts.join_as_is(&moved.session_id).await?;
+        let next: Arc<RemoteSession> = self.hosts.join_as_is(&moved.session_id).await?;
         next.was_typed_in(session.id());
         self.remember(&next);
         // The host may be gone by the time that it is asked why.

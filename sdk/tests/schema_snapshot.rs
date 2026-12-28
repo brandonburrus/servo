@@ -57,3 +57,9 @@ fn the_connections_methods_match_their_committed_snapshot() {
         &sorted(servo_agent_sdk::protocol::connection::schemas()),
     );
 }
+
+#[test]
+#[cfg(feature = "plugin")]
+fn the_methods_of_servo_rpc_match_their_committed_snapshot() {
+    check_rendered("rpc", &sorted(servo_agent_sdk::protocol::rpc::schemas()));
+}

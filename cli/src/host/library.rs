@@ -247,7 +247,7 @@ impl SessionLibrary for Library {
 }
 
 impl Library {
-    pub(super) fn new(hosts: Arc<Hosts>, projects: Projects) -> Self {
+    pub(crate) fn new(hosts: Arc<Hosts>, projects: Projects) -> Self {
         Self {
             hosts,
             projects,
@@ -264,7 +264,7 @@ impl Library {
     }
 
     /// How `session`, which works in `dir` if that is known, is started here.
-    pub(super) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
+    pub(crate) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
         let policy = match dir {
             Some(dir) => self.projects.policy_in(dir),
             None => self.projects.policy(),
@@ -272,7 +272,8 @@ impl Library {
         Start::plain(session, self.projects.given().clone(), policy)
     }
 
-    async fn cwd_of(&self, id: &SessionId) -> Result<Option<PathBuf>> {
+    /// The folder that the stored session `id` works in, when that is known.
+    pub(crate) async fn cwd_of(&self, id: &SessionId) -> Result<Option<PathBuf>> {
         let id = id.clone();
         self.at_home("the session", move |_, store| Ok(store.cwd_of(&id)))
             .await

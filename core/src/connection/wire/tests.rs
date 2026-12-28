@@ -973,3 +973,40 @@ proptest! {
         prop_assert!(names(&read) == [name], "it came out changed");
     }
 }
+
+/// A message that came in pieces can hold line breaks between its tokens.
+#[tokio::test]
+async fn what_is_passed_on_fits_on_a_line_and_is_the_same() {
+    let raw = |json: &str| RawValue::from_string(json.to_owned()).expect("JSON");
+    let params = raw("{\n  \"text\": \"two\\nlines\",\r\n  \"n\": 1.50\n}");
+    let call = pass_call(7, "session.send", &params).expect("it is written");
+    let told = pass_tell("session.event", &params).expect("it is written");
+    let answer = pass_reply(9, &Ok(params));
+    let refusal = RpcError::with_code(-32000, "no");
+    let refused = pass_reply(9, &Err(refusal.clone()));
+    for line in [&call, &told, &answer, &refused] {
+        assert!(!line.contains(['\n', '\r']), "{line}");
+    }
+    for line in [&call, &told, &answer] {
+        assert!(line.contains(r#""text": "two\nlines""#), "{line}");
+        assert!(line.contains("1.50"), "{line}");
+    }
+    let read = [call, told, answer, refused].join("\n") + "\n";
+    let mut reader = Reader::new(read.as_bytes(), ROOMY);
+    let mut next = async || reader.next().await.expect("read").expect("a message");
+    assert!(
+        matches!(next().await, Incoming::Call { id: 7, method, .. } if method == "session.send")
+    );
+    assert!(matches!(next().await, Incoming::Tell { method, .. } if method == "session.event"));
+    assert!(matches!(
+        next().await,
+        Incoming::Reply {
+            id: 9,
+            result: Ok(_)
+        }
+    ));
+    let Incoming::Reply { result, .. } = next().await else {
+        panic!("an answer");
+    };
+    assert_eq!(result.expect_err("refused"), refusal);
+}

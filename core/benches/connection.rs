@@ -9,9 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use servo_agent_core::connection::{Client, Connected, FromHost, HostSaid, Server};
+use servo_agent_core::connection::{
+    Client, Connected, FromHost, GREETING, HostSaid, Incoming, Lane, Outbound, RawHost, Reader,
+    Server, pass_call, pass_reply, pass_tell,
+};
 use servo_agent_core::{Children, Emitter, Fanout, StoredLog, fold, start};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello, Open};
+use servo_agent_sdk::protocol::rpc::InSession;
 use servo_agent_sdk::testing::{FakeManager, FakeSession};
 use servo_agent_sdk::{EventSink, FrontendHost, ReqId, SessionId, StreamItem, TransientPayload};
 use tokio::net::UnixStream;
@@ -40,6 +44,43 @@ async fn join(server: &Server) -> (Client, FromHost) {
         panic!("both ends are this build");
     };
     (client, from_host)
+}
+
+/// What an app hears of the session, which `servo rpc` passes on as this does.
+async fn passed_on(server: &Server) -> Reader<UnixStream> {
+    let (near, far) = UnixStream::pair().expect("a socket pair");
+    let server = server.clone();
+    tokio::spawn(async move { server.attach(far).await });
+    let hello = Hello::new(ClientKind::Surface, "bench");
+    let host = RawHost::greet(near, &hello).await.expect("it answers");
+    let open = pass_call(GREETING + 1, "open", &Open::default()).expect("it is written");
+    host.to_host.push(Lane::Ordered, open);
+    let (app, out) = UnixStream::pair().expect("a socket pair");
+    let to_app = Outbound::new();
+    let writes = to_app.clone();
+    tokio::spawn(async move { writes.write_to(out).await });
+    let mut from_host = host.from_host;
+    tokio::spawn(async move {
+        // The connection is there for as long as somebody has this end.
+        let _to_host = host.to_host;
+        while let Ok(Some(said)) = from_host.next().await {
+            let line = match said {
+                Incoming::Tell { method, params } => {
+                    let inside = InSession::new("s1", params);
+                    pass_tell(&format!("session.{method}"), &inside).expect("it is written")
+                }
+                Incoming::Reply { id, result } => pass_reply(id, &result),
+                _ => continue,
+            };
+            to_app.push(Lane::Ordered, line);
+        }
+    });
+    let mut app = Reader::new(app, 1024 * 1024);
+    while !matches!(
+        app.next().await.expect("read").expect("it is there"),
+        Incoming::Reply { .. }
+    ) {}
+    app
 }
 
 fn piece() -> TransientPayload {
@@ -76,6 +117,27 @@ fn connection(c: &mut Criterion) {
                     while !matches!(
                         from_host.next().await.expect("the host is there"),
                         HostSaid::Event(StreamItem::Event { .. })
+                    ) {}
+                    spent += said.elapsed();
+                }
+                spent
+            })
+        });
+    });
+
+    group.bench_function("piece_passed_on", |b| {
+        b.iter_custom(|pieces| {
+            runtime.block_on(async {
+                let (server, fanout) = served(&log, &id);
+                let mut app = passed_on(&server).await;
+                let emitter = Emitter::new(fanout as Arc<dyn EventSink>);
+                let mut spent = Duration::ZERO;
+                for _ in 0..pieces {
+                    let said = Instant::now();
+                    emitter.transient(piece());
+                    while !matches!(
+                        app.next().await.expect("read").expect("it is there"),
+                        Incoming::Tell { method, .. } if method == "session.event"
                     ) {}
                     spent += said.elapsed();
                 }
