@@ -11,11 +11,11 @@ use servo_agent_sdk::{
     SessionInfo, Sha256Hex, removed_ids,
 };
 
-use super::{Session, SessionSettings, blob_ref};
+use super::{JOB_COMMAND, Session, SessionSettings, blob_ref};
 use crate::config::CacheMode;
 use crate::hash::sha256_hex;
-use crate::prompt::Prompt;
 use crate::prompt::changes::difference;
+use crate::prompt::{CORE_INDEX, Prompt};
 
 /// What the model was told of the prompt, and what it would be told by a new one.
 pub(super) struct StandingPrompt {
@@ -138,6 +138,11 @@ impl StandingPrompt {
                             && encoder_version.is_none_or(|encoder| encoder == version))
                 })
             })
+            // `bash` is defined otherwise with `job` than without it, and comes first.
+            .filter(|layout| {
+                let told = standing.told.iter().flat_map(|(_, parts)| parts);
+                offers_jobs(layout.parts.iter().chain(told)) == offers_jobs(&standing.base)
+            })
             .and_then(|layout| {
                 let bytes = settings.blobs.as_ref()?.read(&blob_ref(held?)).ok()?;
                 Some((String::from_utf8(bytes).ok()?, layout))
@@ -195,6 +200,13 @@ impl StandingPrompt {
         let ids = self.told.iter().map(|(id, _)| id);
         ids.filter(|id| !removed.contains(id)).cloned().collect()
     }
+}
+
+/// Whether the command that looks after jobs is there, by the last of `parts` on it.
+fn offers_jobs<'a>(parts: impl IntoIterator<Item = &'a PromptPart>) -> bool {
+    let of = |part: &&PromptPart| part.block == CORE_INDEX && part.name == JOB_COMMAND;
+    let last = parts.into_iter().filter(of).last();
+    last.is_some_and(|part| part.hash.is_some())
 }
 
 impl Session {

@@ -5,7 +5,7 @@
 - A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F209`,
   [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
   that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
-  only in `/inspect`, and an open session still looks for changes only at a reload. No real model was tried with it yet.
+  only in `/inspect`, and an open session still looks for changes only at a reload. DeepSeek V4.1 Flash followed each change, a reversed `AGENTS.md` rule too; Claude and GPT were not tried.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

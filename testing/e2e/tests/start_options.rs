@@ -828,13 +828,22 @@ fn a_session_goes_on_with_a_definition_of_its_own_project() {
     terminal.enter("fourth");
     terminal.wait_for("it is done");
 
-    let told: Vec<bool> = mock
-        .requests()
+    // The session keeps the prompt it began with, and is told of the definition once.
+    let requests = mock.requests();
+    assert!(
+        requests
+            .iter()
+            .all(|request| told(request) == told(&requests[0]))
+    );
+    let heard: Vec<usize> = requests
         .iter()
-        .map(told)
-        .map(|prompt| prompt.contains("Be careful."))
+        .map(|request| {
+            let messages = messages(request);
+            let careful = |message: &&Value| text(message).contains("Be careful.");
+            messages.iter().filter(careful).count()
+        })
         .collect();
-    assert_eq!(told, [false, true, true, true]);
+    assert_eq!(heard, [0, 1, 1, 1]);
 
     drop(terminal);
     ends(holding(&work, &mock, &["session", "stop", &id]));

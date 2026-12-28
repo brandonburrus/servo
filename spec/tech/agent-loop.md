@@ -297,7 +297,7 @@ conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothi
 - **The words around the entries are not compared**, and `core.base` is not either, the closing line included. A session keeps those it began with. The user's own `session.output_instructions` are compared.
 - **The prompt is written anew** when nothing before the conversation or in it can be kept: the first reply that the last request carried was summarized or
   dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version or
-  the folder is another, or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
+  the folder is another, `job` came or went (which changes `bash`), or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
   part of `session.resumed`. Messages with `prompt_changes` that the model still reads are dropped with it.
 - **A session that has asked nothing yet** takes the new prompt at once. So does one whose prompt somebody else rendered, as an agent started with a copy of its parent's conversation has.
 - **A `/btw` copy asks with the prompt in force** and tells its model nothing new.
