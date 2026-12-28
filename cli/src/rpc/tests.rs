@@ -1,13 +1,19 @@
 use std::io::{BufRead as _, BufReader as Lines, Write as _};
 
 use serde_json::{Value, json};
-use servo_agent_core::host::HostFile;
+use servo_agent_core::host::{HostFile, HostState};
+use servo_agent_sdk::SessionId;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
 use tokio::io::{WriteHalf, split};
 
 use super::*;
-use crate::host::tests::{STORED, at_home, hold, posing, program};
+use crate::host::tests::{STORED, at_home, files, hold, posing, program};
 use crate::tests::store_session;
+
+mod passing;
+
+/// How long anything here may take.
+const SOON: Duration = Duration::from_secs(30);
 
 /// The app at the other end of what `servo rpc` serves.
 struct Other {
@@ -17,39 +23,61 @@ struct Other {
 }
 
 impl Other {
-    async fn greeting(app: &Arc<App>) -> Self {
+    /// An app that has said nothing yet.
+    fn silent(app: &Arc<App>) -> Self {
         let (near, far) = tokio::io::duplex(64 * 1024);
         let (input, output) = split(far);
         let app = Arc::clone(app);
         tokio::spawn(async move { app.serve(input, output).await });
         let (lines, input) = split(near);
-        let mut other = Self {
+        Self {
             lines: BufReader::new(lines).lines(),
             input,
             last: 0,
-        };
-        let client = json!({"name": "test", "version": "0"});
-        let hello = json!({"protocol": PROTOCOL, "client": client});
-        other.call("hello", hello).await;
+        }
+    }
+
+    async fn greeting(app: &Arc<App>) -> Self {
+        let mut other = Self::silent(app);
+        other.call("hello", hello(PROTOCOL)).await;
         other
     }
 
-    async fn call(&mut self, method: &str, params: Value) -> Value {
+    async fn say(&mut self, said: &Value) {
+        let line = format!("{said}\n");
+        let written = self.input.write_all(line.as_bytes()).await;
+        written.expect("written");
+    }
+
+    /// The next message, or nothing once there are no more.
+    async fn hears(&mut self) -> Option<Value> {
+        let line = tokio::time::timeout(SOON, self.lines.next_line()).await;
+        let line = line.expect("something is said").expect("a line")?;
+        Some(serde_json::from_str(&line).expect("JSON"))
+    }
+
+    /// Ask without waiting for the answer, and give back the number of the call.
+    async fn ask(&mut self, method: &str, params: Value) -> u64 {
         self.last += 1;
-        let call = json!({"jsonrpc": "2.0", "id": self.last, "method": method, "params": params});
-        let line = format!("{call}\n");
-        self.input
-            .write_all(line.as_bytes())
-            .await
-            .expect("written");
+        let id = self.last;
+        self.say(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        id
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.ask(method, params).await;
         loop {
-            let line = self.lines.next_line().await.expect("a line");
-            let said: Value = serde_json::from_str(&line.expect("it goes on")).expect("JSON");
-            if said["id"] == self.last && said.get("method").is_none() {
+            let said = self.hears().await.expect("it goes on");
+            if said["id"] == id && said.get("method").is_none() {
                 return said;
             }
         }
     }
+}
+
+fn hello(protocol: u32) -> Value {
+    json!({"protocol": protocol, "client": {"name": "test", "version": "0"}})
 }
 
 fn app(root: &std::path::Path) -> Arc<App> {
@@ -172,6 +200,91 @@ fn a_file_that_is_no_folder_opens_no_session() {
                 let code = &refused["error"]["data"]["code"];
                 assert_eq!(code, "invalid", "{refused}");
             }
+        },
+    );
+}
+
+#[tokio::test]
+async fn an_app_says_hello_first_and_once() {
+    let root = tempfile::tempdir().expect("a folder");
+    let app = app(root.path());
+    let mut other = Other::silent(&app);
+    let early = other.call("sessions.list", json!({})).await;
+    assert_eq!(early["error"]["code"], NOT_GREETED, "{early}");
+    let unread = other.call("hello", json!({"protocol": "one"})).await;
+    assert_eq!(unread["error"]["code"], INVALID_PARAMS, "{unread}");
+    let welcome = other.call("hello", hello(PROTOCOL)).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL, "{welcome}");
+    let again = other.call("hello", hello(PROTOCOL)).await;
+    assert_eq!(again["error"]["code"], NOT_GREETED, "{again}");
+
+    let mut newer = Other::silent(&self::app(root.path()));
+    let welcome = newer.call("hello", hello(PROTOCOL + 1)).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL, "{welcome}");
+    let refused = newer.call("sessions.list", json!({})).await;
+    assert_eq!(refused["error"]["code"], NOT_GREETED, "{refused}");
+}
+
+#[tokio::test]
+async fn what_an_app_gets_wrong_is_refused_and_the_rest_goes_on() {
+    let root = tempfile::tempdir().expect("a folder");
+    let mut other = Other::greeting(&app(root.path())).await;
+    for (method, params, code) in [
+        ("sessions.paint", json!({}), UNKNOWN_METHOD),
+        ("sessions.list", json!({"limit": "all"}), INVALID_PARAMS),
+        ("sessions.open", json!({"id": 4}), INVALID_PARAMS),
+        ("sessions.close", json!({}), INVALID_PARAMS),
+    ] {
+        let refused = other.call(method, params).await;
+        assert_eq!(refused["error"]["code"], code, "{method}: {refused}");
+    }
+    for (method, params) in [
+        ("sessions.close", json!({"handle": "s7"})),
+        ("session.send", json!({"handle": "s7", "params": {}})),
+    ] {
+        let refused = other.call(method, params).await;
+        assert_eq!(refused["error"]["data"]["code"], "not_open", "{refused}");
+    }
+    let missing = other.call("sessions.open", json!({"id": STORED})).await;
+    assert_eq!(missing["error"]["data"]["code"], "not_found", "{missing}");
+    other
+        .say(&json!({"jsonrpc": "2.0", "id": 90, "method": 3}))
+        .await;
+    let malformed = other.hears().await.expect("an answer");
+    assert_eq!(malformed["error"]["code"], INVALID_REQUEST, "{malformed}");
+    let listed = other.call("sessions.list", json!({})).await;
+    assert_eq!(listed["result"]["sessions"], json!([]), "{listed}");
+
+    other.input.write_all(b"not JSON\n").await.expect("written");
+    let last = other.hears().await.expect("an answer");
+    assert_eq!(last["error"]["code"], PARSE_ERROR, "{last}");
+    assert_eq!(
+        other.hears().await,
+        None,
+        "it cannot be understood any more"
+    );
+}
+
+#[test]
+fn an_app_hears_when_a_session_starts_and_ends() {
+    at_home(
+        "rpc::tests::an_app_hears_when_a_session_starts_and_ends",
+        |root| async move {
+            let mut other = Other::greeting(&app(&root)).await;
+            let none = other.call("sessions.watch", json!({})).await;
+            assert_eq!(none["result"]["sessions"], json!([]), "{none}");
+            let (mut file, _listener) = posing(&root, std::process::id());
+            // Nobody has written in it yet, so it is not told of until it works.
+            let found = files(&root).find(&SessionId::new(STORED));
+            let mut record = found.expect("read").expect("it is there");
+            record.state = HostState::Working;
+            file.update(&record).expect("written");
+            let told = other.hears().await.expect("it is told");
+            assert_eq!(told["method"], "sessions.changed", "{told}");
+            assert_eq!(told["params"]["changed"][0]["id"], STORED, "{told}");
+            file.remove().expect("removed");
+            let told = other.hears().await.expect("it is told");
+            assert_eq!(told["params"]["removed"], json!([STORED]), "{told}");
         },
     );
 }
