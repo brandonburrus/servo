@@ -60,7 +60,7 @@ fn every_name_in_a_tip_is_a_key_or_is_typed() {
         assert!(ids.insert(tip.id), "{} twice", tip.id);
         for part in parts(tip.says) {
             if let Part::Typed(typed) = part {
-                let known = ["/", "@", "!", "servo ", "git "];
+                let known = ["/", "@", "#", "!", "servo ", "git "];
                 assert!(known.iter().any(|sign| typed.starts_with(sign)), "{typed}");
             }
         }
@@ -83,13 +83,14 @@ fn a_tip_about_what_was_used_is_passed_over() {
     let mut app = surface(Tips::at(Some(file.clone())));
     app.history.push("/help").expect("it is kept");
     app.history.push("look at @src/lib.rs").expect("it is kept");
+    app.history.push("fix #12").expect("it is kept");
     app.tips.pressed(KeyAction::ToggleOutput);
     let new: Vec<_> = TIPS
         .iter()
         .filter(|tip| !parts(tip.says).iter().any(|part| used(*part, &app)))
         .map(|tip| tip.id)
         .collect();
-    for known in ["commands", "help", "files", "example", "open"] {
+    for known in ["commands", "help", "files", "example", "open", "number"] {
         assert!(!new.contains(&known), "{known}");
     }
     assert!(new.contains(&"diff"));
@@ -114,6 +115,10 @@ fn a_tip_about_what_is_not_there_is_not_shown() {
     assert!(works(Part::Typed(AN_AGENT), &app));
     app.candidates.retain(|command| command.name != "agents");
     assert!(!works(Part::Typed(AN_AGENT), &app));
+    assert!(works(Part::Typed("#"), &app));
+    let nowhere = servo_agent_sdk::Completions::default().with_absent(true);
+    app.numbers.offer("", nowhere);
+    assert!(!works(Part::Typed("#"), &app));
 }
 
 /// The first one of all is up while the project loads, before any command is known.

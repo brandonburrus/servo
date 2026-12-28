@@ -220,6 +220,22 @@ Context files load regardless of project trust.
 }
 ```
 
+## `github`
+
+Settings of the [`github`](/reference/built-in-plugins/github/) plugin, which brings the issues and
+pull requests you name with `#` into a prompt. Unknown keys are refused.
+
+```jsonc title=".servo.json"
+{
+  "github": { "repo": "acme/api" }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `repo` | string | from the remotes | The repository on `github.com`, as `owner/name`. Only a project's `.servo.json` may set it. |
+| `include_body` | boolean | `true` | Whether the text of an issue goes with its title. Only user config may set it, under [`experimental`](/reference/configuration/config-json/#experimental). |
+
 ## `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`

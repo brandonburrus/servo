@@ -40,7 +40,7 @@ mod session;
 mod snapshot;
 mod text;
 mod tool;
-mod transcript;
+pub(crate) mod transcript;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use answer::{AnswerError, AnswerResult};

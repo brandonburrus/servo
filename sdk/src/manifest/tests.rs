@@ -82,6 +82,12 @@ fn a_manifest_declares_no_narrowing_unless_asked_to() {
         NarrowCheck::DefaultOn
     );
     assert_eq!(NarrowRule::user_only("guard").check, NarrowCheck::UserOnly);
+    let named = NarrowRule::project_only("repo");
+    assert_eq!(named.check, NarrowCheck::ProjectOnly);
+    assert_eq!(
+        serde_json::to_value(&named).unwrap()["check"],
+        "project_only"
+    );
     let capped = NarrowRule::limit_from("depth", 2);
     assert_eq!(
         (capped.check, capped.default),
