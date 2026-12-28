@@ -60,13 +60,13 @@ What you don't name is off, so `/auto-merge ci` fixes failed checks and does not
 The pull requests of your session stand under the prompt:
 
 ```text
-PRs: #309 ✕, #312 ✓
+PRs: #309 ✕2 ◜ 18/21, #312 ✓
 ```
 
 | Mark | Meaning |
 |---|---|
-| `✕` | A check failed. |
-| A turning wedge | Checks are running. |
+| `✕2` | Two checks failed. |
+| `◜ 18/21` | Checks are running, and 18 of 21 are done. The wedge turns. |
 | `✓` | It is ready to merge. |
 | `❝2` | Two review comments are open. |
 
@@ -77,6 +77,13 @@ Each fix starts a turn that you can read and stop like any other. Its first line
 
 ```text
 ↵ Servo activated from a failed check on #312: tests
+```
+
+The model starts on a failed check while the others still run. Servo pushes once all of them are done, so
+one push covers every failure:
+
+```text
+✦ Holding 2 commits for #312 until its 4 running checks finish
 ```
 
 ## Answer the question

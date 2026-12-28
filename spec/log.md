@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done, by owner decision.
+  The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.
 - Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
   bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and

@@ -49,6 +49,10 @@ impl Track {
     }
 
     pub(crate) fn turn_ended(&self, turn: &TurnId, reason: TurnReason) {
+        let cost = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
         let nothing_opened = {
             let mut state = self.state();
             state.turn = None;
@@ -56,6 +60,9 @@ impl Track {
             state.unpushed.extend(followed);
             if let Some(running) = state.running.as_mut().filter(|run| run.turn == *turn) {
                 running.ended = Some(reason);
+                let spent = cost.zip(running.cost_before);
+                let spent = spent.map_or(0, |(now, then)| now.saturating_sub(then));
+                running.spent = running.spent.saturating_add(spent);
             }
             if let Some(again) = &mut state.again {
                 again.written = false;
@@ -87,6 +94,64 @@ impl Track {
         self.wake.notify_one();
     }
 
+    /// Checks that failed since the fix began whose turn runs, for the model to see to in the
+    /// same turn. Each is given once.
+    pub(crate) fn also_failed(&self) -> Option<String> {
+        let most = self.hub.config().limits.same_check;
+        let (number, names) = {
+            let state = self.state();
+            let running = state.running.as_ref()?;
+            if state.turn.as_ref() != Some(&running.turn) {
+                return None;
+            }
+            let pull = state.pulls.get(&running.number)?;
+            let one = state.kept.followed.get(&running.number)?;
+            let given = one.given_for(&pull.head)?;
+            if one.paused.is_some() || !one.settings.ci {
+                return None;
+            }
+            let mut names: Vec<String> = Vec::new();
+            for check in pull.failed() {
+                let name = check.name.clone();
+                let key = Cause::Check { name: name.clone() }.key(&pull.head);
+                // One that fails too often is for the owner, once this turn is over.
+                let often = one.tried.get(&name).is_some_and(|tried| *tried >= most);
+                if !often && !given.keys.contains(&key) && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            (running.number, names)
+        };
+        if names.is_empty() {
+            return None;
+        }
+        self.update(|state| {
+            let Some(one) = state.kept.followed.get_mut(&number) else {
+                return;
+            };
+            for name in &names {
+                *one.tried.entry(name.clone()).or_default() += 1;
+                let cause = Cause::Check { name: name.clone() };
+                if let Some(given) = &mut one.given {
+                    given.keys.insert(cause.key(&given.head));
+                }
+                if let Some(fix) = one.fixes.last_mut() {
+                    fix.causes.push(cause);
+                }
+            }
+        });
+        let quoted: Vec<String> = names.iter().map(|name| quoted(name)).collect();
+        let (what, whose) = match names.len() {
+            1 => ("Another check".to_owned(), "its log"),
+            many => (format!("{many} more checks"), "their logs"),
+        };
+        Some(format!(
+            "[Auto-Merge: {what} of #{number} failed since this turn began: {}. Fix the cause in \
+             this turn as well. `auto-merge status` prints the end of {whose}.]",
+            quoted.join(", ")
+        ))
+    }
+
     /// The owner wrote a message. Gives what the model has to hear with it, once.
     pub(crate) fn tell(&self) -> Option<String> {
         let mut state = self.state();
@@ -114,7 +179,7 @@ impl Track {
             "These are the owner's to decide. Act on one only if their message asks for it. \
              `auto-merge status` prints the comments and the ends of the logs. Names in quotes \
              are from GitHub. Servo pushes what you commit on the pull request's branch once your \
-             turn ends.",
+             turn ends and no fix is held for checks that still run.",
         );
         if let Some(again) = again {
             text.push_str("\n\n");

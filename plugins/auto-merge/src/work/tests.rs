@@ -839,3 +839,230 @@ async fn what_apps_say_in_the_conversation_goes_along_and_starts_nothing() {
     world.step().await;
     assert_eq!(world.turns()[0].cause, "2 comments on #312");
 }
+
+/// GitHub has these checks of #312, and one that passed.
+fn checks_run(world: &World, failed: &[&str], running: &[&str]) {
+    let of = |names: &[&str], how: &'static str| -> Vec<(String, &'static str)> {
+        names.iter().map(|name| ((*name).to_owned(), how)).collect()
+    };
+    let checks = [
+        of(failed, "FAILURE"),
+        of(running, ""),
+        of(&["docs"], "SUCCESS"),
+    ]
+    .concat();
+    world.on_github(312, |pull| pull.checks = checks);
+}
+
+#[tokio::test]
+async fn a_check_is_fixed_as_it_fails_and_pushed_once_all_are_done() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &["macOS"], &["lint", "e2e"]);
+    let track = world.follow(312, Settings::default()).await;
+    let before = world.head("retry");
+    world.heard.take();
+    world.step().await;
+    let turns = world.turns();
+    assert_eq!(turns.len(), 1, "it does not wait for the others");
+    assert_eq!(turns[0].cause, "a failed check on #312: macOS");
+    assert!(
+        turns[0].text.contains("2 checks still run"),
+        "{}",
+        turns[0].text
+    );
+    assert!(
+        turns[0]
+            .text
+            .contains("pushes your commits when all its checks are done"),
+        "{}",
+        turns[0].text
+    );
+
+    world
+        .purse
+        .0
+        .store(300_000, std::sync::atomic::Ordering::SeqCst);
+    turn(&world, &track, "own_1", TurnReason::Completed, || {
+        world.commit("retry", "fix.txt", "fixed\n", "Fix macOS");
+    });
+    world.steps(3).await;
+    assert_eq!(world.head("retry"), before, "nothing is pushed yet");
+    assert_eq!(world.turns().len(), 1);
+    assert_eq!(
+        world.heard.take(),
+        "Holding 1 commit for #312 until its 2 running checks finish",
+        "said once"
+    );
+
+    // One more fails, and one runs on. The model is woken for the new one alone.
+    checks_run(&world, &["macOS", "lint"], &["e2e"]);
+    world.step().await;
+    let turns = world.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].cause, "a failed check on #312: lint");
+    assert!(
+        turns[1].text.contains("goes on with your last fix"),
+        "{}",
+        turns[1].text
+    );
+    assert_eq!(turns[1].outside.len(), 1);
+    world
+        .purse
+        .0
+        .store(500_000, std::sync::atomic::Ordering::SeqCst);
+    let mut last = String::new();
+    turn(&world, &track, "own_2", TurnReason::Completed, || {
+        last = world.commit("retry", "lint.txt", "fixed\n", "Fix lint");
+    });
+    world.step().await;
+    assert_eq!(world.head("retry"), before);
+
+    // The last one passes, so both commits go, as one fix.
+    checks_run(&world, &["macOS", "lint"], &[]);
+    assert_eq!(world.step().await, SOON);
+    assert_eq!(world.head("retry"), last);
+    assert_eq!(world.turns().len(), 2);
+    let (followed, _) = track.both(312).expect("followed");
+    assert_eq!((followed.counted, followed.cost), (1, 500_000));
+    assert_eq!(followed.fixes.len(), 1);
+    assert_eq!(followed.fixes[0].commits.len(), 2);
+    assert_eq!(followed.given, None);
+    let fix = world.heard.record("auto_merge.fix");
+    assert_eq!(fix["causes"].as_array().map(Vec::len), Some(2), "{fix}");
+}
+
+#[tokio::test]
+async fn a_check_that_fails_last_is_fixed_before_the_push() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &["macOS"], &["lint"]);
+    let track = world.follow(312, Settings::default()).await;
+    let before = world.head("retry");
+    world.step().await;
+    // Its turn takes until all are done.
+    turn(&world, &track, "own_1", TurnReason::Completed, || {
+        world.commit("retry", "fix.txt", "fixed\n", "Fix macOS");
+    });
+    checks_run(&world, &["macOS", "lint"], &[]);
+    world.step().await;
+    assert_eq!(world.head("retry"), before);
+    let turns = world.turns();
+    assert_eq!(turns[1].cause, "a failed check on #312: lint");
+    assert!(
+        turns[1]
+            .text
+            .contains("pushes your commits when your turn ends"),
+        "{}",
+        turns[1].text
+    );
+    // It finds that the first commit covers this one too.
+    turn(&world, &track, "own_2", TurnReason::Completed, || {});
+    world.step().await;
+    assert_ne!(world.head("retry"), before);
+    assert!(!world.heard.all().contains("paused"));
+}
+
+#[tokio::test]
+async fn a_running_fix_hears_of_another_failure_once() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &["macOS"], &["lint", "e2e"]);
+    let track = world.follow(312, Settings::default()).await;
+    world.step().await;
+    assert_eq!(track.also_failed(), None, "its turn has not begun");
+    track.state().turn = Some(TurnId::from("own_1"));
+    assert_eq!(track.also_failed(), None, "it knows of the first");
+    checks_run(&world, &["macOS", "lint"], &["e2e"]);
+    world.step().await;
+    let says = track.also_failed().expect("one more failed");
+    assert!(
+        says.contains("Another check of #312 failed since this turn began: \"lint\"."),
+        "{says}"
+    );
+    assert_eq!(track.also_failed(), None, "once");
+    turn(&world, &track, "own_1", TurnReason::Completed, || {
+        world.commit("retry", "fix.txt", "fixed\n", "Fix both");
+    });
+    checks_run(&world, &["macOS", "lint"], &[]);
+    world.step().await;
+    assert_eq!(world.turns().len(), 1, "it was seen to");
+    let (followed, _) = track.both(312).expect("followed");
+    assert_eq!(followed.fixes[0].causes.len(), 2);
+    assert_eq!(followed.tried.get("lint"), Some(&1));
+    // A turn of the owner's is not told.
+    checks_run(&world, &["other"], &["e2e"]);
+    track.state().turn = Some(TurnId::from("turn_9"));
+    world.step().await;
+    assert_eq!(track.also_failed(), None);
+}
+
+#[tokio::test]
+async fn an_interrupted_fix_pushes_nothing_while_checks_run() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &["macOS"], &["lint"]);
+    let track = world.follow(312, Settings::default()).await;
+    let before = world.head("retry");
+    world.step().await;
+    turn(&world, &track, "own_1", TurnReason::Interrupted, || {
+        world.commit("retry", "fix.txt", "half\n", "Half a fix");
+    });
+    world.step().await;
+    assert_eq!(
+        world.heard.record("auto_merge.paused")["reason"],
+        "the fix was interrupted"
+    );
+    // The owner has it go on: it is held still, and the check is handed over again.
+    track.go_on(312).await.expect("it goes on");
+    world.rest(&track);
+    world.step().await;
+    assert_eq!(world.head("retry"), before);
+    assert_eq!(world.turns().len(), 2);
+    assert_eq!(world.turns()[1].cause, "a failed check on #312: macOS");
+}
+
+#[tokio::test]
+async fn a_held_fix_lets_another_pull_request_have_its_turn() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &["macOS"], &["lint"]);
+    let track = world.follow(312, Settings::default()).await;
+    world.step().await;
+    turn(&world, &track, "own_1", TurnReason::Completed, || {
+        world.commit("retry", "fix.txt", "fixed\n", "Fix macOS");
+    });
+    world.step().await;
+    world.opened(320, "downloads");
+    world.on_github(320, |pull| pull.checks[0].1 = "FAILURE");
+    world.follow(320, Settings::default()).await;
+    world.steps(2).await;
+    assert_eq!(world.turns()[1].cause, "a failed check on #320: tests");
+    // It waits for that turn, and is pushed after it.
+    checks_run(&world, &["macOS"], &[]);
+    turn(&world, &track, "own_2", TurnReason::Completed, || {
+        world.commit("downloads", "tests.txt", "fixed\n", "Fix the tests");
+    });
+    world.steps(2).await;
+    for number in [312, 320] {
+        let (followed, _) = track.both(number).expect("followed");
+        assert_eq!(followed.fixes[0].commits.len(), 1, "#{number}");
+    }
+}
+
+#[tokio::test]
+async fn a_comment_alone_waits_for_the_checks() {
+    let world = World::new();
+    world.opened(312, "retry");
+    checks_run(&world, &[], &["lint"]);
+    world.on_github(312, |pull| pull.thread("T_1", "sam", "Rename this."));
+    world.follow(312, Settings::default()).await;
+    world.steps(2).await;
+    assert!(world.turns().is_empty());
+    checks_run(&world, &["lint"], &["e2e"]);
+    world.step().await;
+    assert_eq!(
+        world.turns()[0].cause,
+        "a failed check and a comment on #312"
+    );
+}

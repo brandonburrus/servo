@@ -30,6 +30,10 @@ pub(crate) struct Brief<'a> {
     /// What the project calls the pull request's commit and that of its base branch.
     pub(crate) refs: &'a [String; 2],
     pub(crate) settings: Settings,
+    /// How many checks still run, for which its commits are held.
+    pub(crate) waits: usize,
+    /// Whether it goes on with a fix that is not pushed yet.
+    pub(crate) again: bool,
 }
 
 /// `text`, which GitHub has, as a name between quotes.
@@ -115,10 +119,33 @@ impl Brief<'_> {
         let mut text = format!(
             "The owner turned on auto-merge for {}. Fix what is in its way, listed below, and \
              nothing else. Work in a checkout of that branch, and commit there. Servo pushes your \
-             commits when your turn ends, answers on GitHub, and sees to the merge, so don't do \
+             commits when {}, answers on GitHub, and sees to the merge, so don't do \
              any of that, and don't rewrite commits that were there before.\n",
-            about(self.repository, self.pull)
+            about(self.repository, self.pull),
+            match self.waits {
+                0 => "your turn ends",
+                _ => "all its checks are done",
+            }
         );
+        if self.again {
+            text.push_str(
+                "\nThis goes on with your last fix for it, which is not pushed yet. Commit on top \
+                 of it. What is listed below is new since then.\n",
+            );
+        }
+        if self.waits > 0 {
+            text.push_str(&format!(
+                "\n{} still {}, and a push now would start them all again. So commit what you \
+                 fix, and end your turn without waiting for them: Servo starts another turn for \
+                 what fails later. If one fails while you work, a line under a command's output \
+                 says so, and `auto-merge status` prints the end of its log.\n",
+                match self.waits {
+                    1 => "1 check".to_owned(),
+                    many => format!("{many} checks"),
+                },
+                if self.waits == 1 { "runs" } else { "run" },
+            ));
+        }
         if self.behind {
             text.push_str(&format!(
                 "\nGitHub has commits on that branch that this repository lacks. First run `git \

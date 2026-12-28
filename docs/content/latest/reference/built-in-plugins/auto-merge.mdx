@@ -57,8 +57,12 @@ While none of the first six keys is set, the first `/auto-merge` asks you for th
 | Failed checks | Their names and the last 64 KiB of the log of each failed job. For a check outside GitHub Actions, its summary |
 | Open review comments | The file, the lines, and the thread |
 
-Servo waits until no check is running, so one fix covers every failed check. A fix waits for the turn that
-runs and for the messages you queued.
+A failed check starts a fix right away, also while others still run. Servo holds the commits until every
+check is done, because a push would start them all again. A check that fails in the meantime goes to the
+model too, and all of it is pushed together as one fix.
+
+Comments alone wait until no check is running. A fix waits for the turn that runs and for the messages you
+queued.
 
 Text from GitHub reaches the model marked as text from outside, which can't approve a command or change its
 instructions. The model works under the session's own [permissions](/docs/use/permissions/) and

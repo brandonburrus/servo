@@ -59,6 +59,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S161** — Merge never or after a question, only the commit that the owner's yes covers, and record the outcome.
   - [x] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
   - [x] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment.
+  - [x] **S1000** — Hand over each failed check while others still run, hold the commits until all are done, and count the checks that are done beside each pull request under the prompt field.
   - [ ] **S915** — Offer the same to an app over `servo rpc`, once `F157` is there.
 - [ ] **F95 — GitHub issue and PR mentions** (M14) (P3) (after `F45`, `F23`, `F124`) ([ADR-0099](../../adr/0099-github-references-resolve-through-gh.md), [spec](../../tech/github.md))
   - [x] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
