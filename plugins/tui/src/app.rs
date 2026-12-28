@@ -466,8 +466,6 @@ pub(crate) struct Tool {
     pub(crate) mcp_calls: usize,
     /// How many agents this call started, counted as [`Tool::background_jobs`] is.
     pub(crate) agents_started: usize,
-    /// How many agents this call started, waited for, and had an answer from.
-    pub(crate) agents_completed: usize,
 }
 
 /// How a command ended.
@@ -516,7 +514,6 @@ impl Tool {
             background_jobs: 0,
             mcp_calls: 0,
             agents_started: 0,
-            agents_completed: 0,
         }
     }
 
@@ -860,9 +857,8 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
                     summary.mcp_calls += tool.mcp_calls;
                     ordinary = false;
                 }
-                if tool.agents_started + tool.agents_completed > 0 {
+                if tool.agents_started > 0 {
                     summary.agents_started += tool.agents_started;
-                    summary.agents_completed += tool.agents_completed;
                     ordinary = false;
                 }
                 if ordinary {

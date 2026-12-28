@@ -293,7 +293,6 @@ fn finished(output: &str) -> Tool {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     }
 }
 
@@ -4525,7 +4524,6 @@ fn a_call_is_drawn_while_it_is_being_written() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     })];
     let executing = Status::Executing;
     let drawn = drawn_at(&view(&blocks, &executing), 60, 14);

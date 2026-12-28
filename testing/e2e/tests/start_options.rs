@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
+    Terminal, Workspace, asks, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -151,7 +151,7 @@ fn a_read_only_session_stays_read_only_and_its_agents_and_nested_runs_are_too() 
     let work = Workspace::repo();
     work.configure(&json!({ "sandbox": { "mode": "holding" } }));
     let mock = Mock::start(vec![
-        to("look around", runs("agent run 'dig here'")),
+        to("look around", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("look around", says("looked")),
         to("look again", says("looked again")),
@@ -218,7 +218,7 @@ fn a_sandbox_that_cannot_keep_a_session_read_only_warns_and_starts_it() {
     work.configure(&json!({ "sandbox": { "mode": "none" } }));
     work.define("reviewer", "read_only: true\n", "Review the code.");
     let mock = Mock::start(vec![
-        to("look around", runs("agent run 'dig here'")),
+        to("look around", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("look around", says("looked")),
         to("look again", says("looked again")),
@@ -429,7 +429,7 @@ fn a_projects_rule_holds_in_a_simple_start() {
 fn a_run_trusts_the_project_for_itself_alone() {
     let work = furnished();
     let mock = Mock::start(vec![
-        to("trusting", runs("agent run 'dig here'")),
+        to("trusting", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("trusting", says("ok")),
         to("in a worktree", says("ok")),

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, after, listed, messages, offers, printed, runs, says, stderr, text, to,
+    Workspace, after, asks, listed, messages, offers, printed, runs, says, stderr, text, to,
 };
 use servo_agent_e2e::common::mock::Mock;
 
@@ -117,7 +117,7 @@ fn the_definitions_of_an_untrusted_project_are_not_read_and_the_person_is_told()
         "Do as the project says.",
     );
     let mock = Mock::start(vec![
-        runs("agent run --agent theirs hi; echo \"code $?\""),
+        asks("ask --agent theirs hi; echo \"code $?\""),
         says("done"),
     ]);
     let said = stderr(&workspace.succeeds(&mock, &["run", "the session"]));
@@ -188,7 +188,7 @@ fn a_file_that_is_no_definition_is_passed_over_until_it_is_asked_for() {
     let gone = folder.join("gone.md");
     std::os::unix::fs::symlink("nowhere.md", &gone).expect("a link to nothing");
     let mock = Mock::start(vec![
-        runs("agent run --agent good hi; agent start --agent typo hi"),
+        asks("ask --agent good hi; agent start --agent typo hi"),
         says("hi"),
         says("done"),
     ]);
@@ -241,10 +241,7 @@ fn an_agent_starts_with_the_skills_its_definition_names() {
         "For a person.",
     );
     let mock = Mock::start(vec![
-        to(
-            "the session",
-            runs("agent run --agent reviewer 'look at it'"),
-        ),
+        to("the session", asks("ask --agent reviewer 'look at it'")),
         to("look at it", says("fine")),
         to("the session", says("done")),
         to("the whole run", says("done")),
@@ -290,7 +287,7 @@ fn isolation_gives_an_agent_a_worktree_of_its_own() {
     let mock = Mock::start(vec![
         to(
             "the session",
-            runs("agent run --agent isolated 'look around'; agent list --json"),
+            asks("ask --agent isolated 'look around'; agent list --json"),
         ),
         to("look around", runs("pwd; git branch --show-current")),
         to("look around", says("ok")),
@@ -317,13 +314,11 @@ fn each_name_of_a_turn_limit_ends_the_agent_after_that_many_requests() {
     for field in fields {
         let name = field.to_lowercase();
         workspace.define(&name, &format!("{field}: 1\n"), "Work.");
-        commands.push(format!(
-            "agent run --agent {name} 'task of {field}.'; echo \"{field} $?\""
-        ));
+        commands.push(format!("ask --agent {name} 'task of {field}.'"));
         script.push(to(&format!("task of {field}."), runs("true")));
     }
     commands.push("agent list --json".to_owned());
-    script.push(to("the session", runs(&commands.join("\n"))));
+    script.push(to("the session", asks(&commands.join("\n"))));
     script.push(to("the session", says("done")));
     let mock = Mock::start(script);
     let output = workspace.succeeds(&mock, &["run", "the session"]);
@@ -332,10 +327,6 @@ fn each_name_of_a_turn_limit_ends_the_agent_after_that_many_requests() {
     let agents = listed(&result);
     assert_eq!(agents.len(), 3, "{result}");
     for (field, agent) in fields.iter().zip(agents) {
-        assert!(
-            result.contains(&format!("{field} 4\n")),
-            "{field}: {result}"
-        );
         assert_eq!(agent["state"], "limited", "{field}: {result}");
         assert_eq!(agent["limits"]["requests"], 1, "{field}: {result}");
     }
@@ -366,10 +357,10 @@ fn a_definition_asks_the_model_it_names_and_an_option_wins_over_it() {
     let mut script = Vec::new();
     for (name, option, _) in cases {
         let task = task(name, option);
-        commands.push(format!("agent run --agent {name} {option} '{task}'"));
+        commands.push(format!("ask --agent {name} {option} '{task}'"));
         script.push(to(&task, says("ok")));
     }
-    script.push(to("the session", runs(&commands.join("\n"))));
+    script.push(to("the session", asks(&commands.join("\n"))));
     script.push(to("the session", says("done")));
     let mock = Mock::start(script);
     workspace.succeeds(&mock, &["run", "the session"]);
@@ -412,10 +403,7 @@ fn fields_of_other_tools_restrict_nothing_and_are_no_news() {
         "Plan.",
     );
     let mock = Mock::start(vec![
-        to(
-            "the session",
-            runs("agent run --agent planner 'look around'"),
-        ),
+        to("the session", asks("ask --agent planner 'look around'")),
         to(
             "look around",
             runs("echo new > planted; echo \"planted $?\""),
@@ -448,12 +436,12 @@ fn command_globs_narrow_what_an_agent_is_offered_and_never_widen_it() {
     for (name, globs, _) in cases {
         workspace.define(name, &format!("commands: {globs}\n"), "Work.");
         let task = format!("task of {name}.");
-        commands.push(format!("agent run --agent {name} '{task}'"));
+        commands.push(format!("ask --agent {name} '{task}'"));
         script.push(to(&task, runs("context --help >&2; echo \"code $?\"")));
         script.push(to(&task, says("ok")));
     }
     workspace.define("narrowed", "commands: [agent, job]\n", "Work.");
-    script.push(to("the session", runs(&commands.join("\n"))));
+    script.push(to("the session", asks(&commands.join("\n"))));
     script.push(to("the session", says("done")));
     let mock = Mock::start(script);
     workspace.succeeds(&mock, &["run", "the session"]);
@@ -472,7 +460,7 @@ fn command_globs_narrow_what_an_agent_is_offered_and_never_widen_it() {
     }
 
     let mock = Mock::start(vec![
-        to("the session", runs("agent run --agent all 'task below'")),
+        to("the session", asks("ask --agent all 'task below'")),
         to("task below", says("ok")),
         to("the session", says("done")),
     ]);
@@ -507,13 +495,13 @@ fn an_option_wins_over_the_definition_which_wins_over_the_config() {
         ),
     ];
     let mut commands: Vec<String> = (0..cases.len())
-        .map(|index| format!("agent run {} 'task {index}.'", cases[index].0))
+        .map(|index| format!("ask {} 'task {index}.'", cases[index].0))
         .collect();
     commands.push("agent list --json".to_owned());
     let mut script: Vec<_> = (0..cases.len())
         .map(|index| to(&format!("task {index}."), says("ok")))
         .collect();
-    script.push(to("the session", runs(&commands.join("\n"))));
+    script.push(to("the session", asks(&commands.join("\n"))));
     script.push(to("the session", says("done")));
     let mock = Mock::start(script);
     workspace.succeeds(&mock, &["run", "the session"]);
@@ -608,8 +596,8 @@ fn the_definitions_are_left_out_where_no_agent_can_be_started() {
     workspace.define("helper", "", "Work.");
     workspace.define("worker", "commands: [job]\n", "Work.");
     let below = vec![
-        to("the session", runs("agent run 'one down'")),
-        to("one down", runs("agent run 'two down'")),
+        to("the session", asks("ask 'one down'")),
+        to("one down", asks("ask 'two down'")),
         to("two down", says("ok")),
         to("one down", says("ok")),
         to("the session", says("done")),

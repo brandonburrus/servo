@@ -121,8 +121,6 @@ pub(crate) enum Nested {
     JobStart,
     McpCall,
     AgentStart,
-    /// One that waits for the agent and prints its answer.
-    AgentRun,
 }
 
 impl Nested {
@@ -134,11 +132,7 @@ impl Nested {
             return Some(Self::JobStart);
         }
         if name == "agent" && !help {
-            return match first.as_str() {
-                "start" => Some(Self::AgentStart),
-                "run" => Some(Self::AgentRun),
-                _ => None,
-            };
+            return (first == "start").then_some(Self::AgentStart);
         }
         // Listing a server's tools, searching them, and reading one's help call
         // nothing on the server.
@@ -2116,7 +2110,6 @@ impl Conversation {
             Nested::JobStart => tool.background_jobs += 1,
             Nested::McpCall => tool.mcp_calls += 1,
             Nested::AgentStart => tool.agents_started += 1,
-            Nested::AgentRun => tool.agents_completed += 1,
         }
         self.touch(at);
         true
@@ -2310,7 +2303,6 @@ impl Conversation {
                     background_jobs: 0,
                     mcp_calls: 0,
                     agents_started: 0,
-                    agents_completed: 0,
                 }));
                 self.mark(self.blocks.end());
                 true

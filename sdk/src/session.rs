@@ -104,10 +104,6 @@ pub struct ChildSpec {
     /// session asks counts.
     #[serde(default)]
     pub max_running: Option<usize>,
-    /// The caller waits for the agent and takes its answer itself, so nothing is
-    /// delivered.
-    #[serde(default)]
-    pub awaited: bool,
 }
 
 impl ChildSpec {
@@ -134,7 +130,6 @@ impl ChildSpec {
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
             max_running: None,
-            awaited: false,
         }
     }
 
@@ -150,7 +145,6 @@ impl ChildSpec {
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
         with_max_running => max_running: Option<usize>,
-        with_awaited => awaited: bool,
     );
 
     /// Run the child on a system prompt of its own.

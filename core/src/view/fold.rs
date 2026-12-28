@@ -149,7 +149,6 @@ enum Inside {
     Job,
     Mcp,
     AgentStarted,
-    AgentRan,
 }
 
 #[derive(Debug, Default)]
@@ -697,7 +696,6 @@ impl Fold {
                         Inside::Job => &mut counts.jobs,
                         Inside::Mcp => &mut counts.mcp_calls,
                         Inside::AgentStarted => &mut counts.agents_started,
-                        Inside::AgentRan => &mut counts.agents_finished,
                     };
                     *count += 1;
                     self.counted(order);
@@ -1613,7 +1611,6 @@ impl Inside {
         match (name, first) {
             ("job", "start") => Some(Self::Job),
             ("agent", "start") => Some(Self::AgentStarted),
-            ("agent", "run") => Some(Self::AgentRan),
             // Listing the tools of a server, and reading about one, calls nothing on it.
             _ if name.starts_with("mcp-") && !first.starts_with('-') => Some(Self::Mcp),
             _ => None,

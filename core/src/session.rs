@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
+use servo_agent_sdk::NameNote;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
@@ -3526,10 +3527,24 @@ impl Session {
 
     /// Tell the model what there is to know about the names in the message that was just
     /// recorded.
-    fn note_names(&mut self, notes: Vec<String>, steered: bool) {
+    fn note_names(&mut self, notes: Vec<NameNote>, steered: bool) {
         for note in notes {
-            self.record_quietly(note, steered);
+            self.record_quietly(note.text, steered);
+            if let Some(manual) = note.manual
+                && !self.has_told(&manual)
+            {
+                self.record_quietly(manual, steered);
+            }
         }
+    }
+
+    /// Whether the next request has `text` as a message of the harness. One that was
+    /// compacted or edited away is not in it.
+    fn has_told(&self, text: &str) -> bool {
+        let text = self.redaction.redact_text(text);
+        self.transcript.entries().iter().any(
+            |entry| matches!(&entry.message, Message::Developer { content } if *content == text),
+        )
     }
 
     /// Say what a message that was just recorded does not carry though it names it.

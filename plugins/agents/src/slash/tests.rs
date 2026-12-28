@@ -174,7 +174,7 @@ async fn start_takes_options_and_then_the_rest_of_the_line_as_the_task() {
     assert_eq!(spec.task, "Fix the --name flag,  please");
     assert_eq!(spec.label.as_deref(), Some("parser"));
     assert_eq!(spec.limits.requests, Some(3));
-    assert!(spec.read_only && !spec.awaited);
+    assert!(spec.read_only);
     typed("start -- --fork is broken", &session).await;
     assert_eq!(session.started_agents()[1].spec().task, "--fork is broken");
 }
