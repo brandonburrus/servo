@@ -3698,6 +3698,7 @@ dependencies = [
  "servo-agent-plugin-context-files",
  "servo-agent-plugin-copilot",
  "servo-agent-plugin-github",
+ "servo-agent-plugin-goals",
  "servo-agent-plugin-hooks",
  "servo-agent-plugin-jobs",
  "servo-agent-plugin-mcp",
@@ -3936,6 +3937,20 @@ name = "servo-agent-plugin-github"
 version = "0.21.0"
 dependencies = [
  "async-trait",
+ "schemars",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "servo-agent-plugin-goals"
+version = "0.21.0"
+dependencies = [
+ "async-trait",
+ "futures",
  "schemars",
  "serde",
  "serde_json",

@@ -1354,6 +1354,10 @@ pub struct UserMessagePatch {
     /// owner's. It is there only when the message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// Whether only the model needs the `context`, because the person sees what it is about
+    /// in another way. A surface shows no line for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 impl UserMessagePatch {
@@ -1362,10 +1366,14 @@ impl UserMessagePatch {
         Self {
             input: input.into(),
             context: None,
+            quiet: false,
         }
     }
 
-    with_fields!(with_context => context: Option<String>);
+    with_fields!(
+        with_context => context: Option<String>,
+        with_quiet => quiet: bool,
+    );
 }
 
 /// A change a hook returns for the request about to be sent.

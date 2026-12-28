@@ -723,6 +723,10 @@
           "description": "What a person knows the hook by, such as the name of its script.",
           "type": "string"
         },
+        "quiet": {
+          "description": "Whether only the model needs it, because the owner sees what it is about in\nanother way. A surface shows no line for it.",
+          "type": "boolean"
+        },
         "type": {
           "type": "string",
           "const": "hook.context"

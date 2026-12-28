@@ -155,7 +155,8 @@ impl PageQuestion {
     );
 }
 
-/// Things to pick, and settings: some to turn on or off, and one with several values.
+/// Things to pick, and settings: lines to type in, some to turn on or off, and one with
+/// several values.
 ///
 /// With both, the settings stand beside what is picked, or behind it where there is no room.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +166,13 @@ pub struct PageForm {
     /// What can be picked, any number of them but one at least. Empty for settings alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<FormItem>,
+    /// Lines to type in, which stand before the other settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FormField>,
+    /// The line it opens on, by its place in `fields`. An [`error`](PageQuestion::error) of
+    /// the question is said under it.
+    #[serde(default)]
+    pub field: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub switches: Vec<FormSwitch>,
     /// What the values of [`levels`](Self::levels) are of, such as `Merge`.
@@ -206,7 +214,46 @@ impl PageForm {
 
     with_fields!(
         with_items => items: Vec<FormItem>,
+        with_fields => fields: Vec<FormField>,
+        with_field => field: usize,
         with_note => note: String,
+    );
+}
+
+/// One of several lines to type in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FormField {
+    pub name: String,
+    /// What it holds to begin with.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// What there is to know of it, while the person is on it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// What could be typed, shown while it is empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub example: String,
+    /// Whether something has to be typed, which it says while it is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needed: bool,
+}
+
+impl FormField {
+    #[must_use]
+    pub fn new(name: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_hint => hint: String,
+        with_example => example: String,
+        with_needed => needed: bool,
     );
 }
 
@@ -320,13 +367,23 @@ pub struct PageFilled {
     /// The value that is chosen, by its place.
     #[serde(default)]
     pub level: usize,
+    /// What each line holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub typed: Vec<String>,
 }
 
 impl PageFilled {
     #[must_use]
     pub fn new(picked: Vec<usize>, on: Vec<bool>, level: usize) -> Self {
-        Self { picked, on, level }
+        Self {
+            picked,
+            on,
+            level,
+            typed: Vec::new(),
+        }
     }
+
+    with_fields!(with_typed => typed: Vec<String>);
 }
 
 /// A line to type in.

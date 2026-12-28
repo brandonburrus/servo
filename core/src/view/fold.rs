@@ -510,6 +510,7 @@ impl Fold {
                 steered,
                 ..
             } => self.told_by_servo(content, trigger.as_ref(), *steered),
+            EventPayload::HookContext { quiet: true, .. } => {}
             EventPayload::HookContext {
                 event,
                 name,
@@ -901,6 +902,11 @@ impl Fold {
                 note.models.clone_from(models);
                 self.add(BlockKind::Note(note), safe(message));
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Goal(_),
+                message,
+                ..
+            } => self.note(NoteAbout::Other, safe(message)),
             _ => {}
         }
     }

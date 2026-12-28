@@ -4998,6 +4998,129 @@ fn prompt_adornments_read_the_environment_and_sanitize_text() {
     assert_eq!(pieces[0][0].style.fg, palette().style(Role::Accent).fg);
 }
 
+/// The parts over the prompt read as one line where there is room, and what turns stands
+/// before all of it.
+#[test]
+fn what_goes_on_is_one_line() {
+    let blocks = vec![turn("run the tests")];
+    let thinking = Status::Thinking;
+    let mut running = view(&blocks, &thinking);
+    running.background_jobs = 1;
+    running.live_agents = 2;
+    let list = crate::adornments::merged(vec![text_adornment(
+        "goal",
+        PromptAdornmentSlot::AboveRight,
+        -1,
+        "Goal: Working",
+        Role::Dim,
+    )]);
+    running.adornments = &list;
+    let row = |width| {
+        let drawn = drawn_at(&running, width, 24);
+        let mut rows = drawn.lines().filter(|line| line.contains("Thinking"));
+        rows.next().expect("the row").trim_end().to_owned()
+    };
+    let one = format!(
+        "{} Goal: Working / Agents: 2 / Background Jobs: 1",
+        spinner(0)
+    );
+    assert!(row(80).ends_with(&one), "{}", row(80));
+    let narrow = row(50);
+    assert!(
+        narrow.contains("Agents: 2") && !narrow.contains("Goal"),
+        "{narrow}"
+    );
+}
+
+/// Each line of the goal says how it stands in the color of that, and the rest is quiet unless
+/// the owner has to read it.
+#[test]
+fn the_goals_lines_say_how_it_stands() {
+    for (note, text, head, rest) in [
+        (
+            GoalNote::Set,
+            "Goal set. Servo goes on",
+            Role::Accent,
+            Role::Dim,
+        ),
+        (
+            GoalNote::GoesOn,
+            "Goal goes on, for more",
+            Role::Accent,
+            Role::Dim,
+        ),
+        (
+            GoalNote::Changed,
+            "Goal changed: more",
+            Role::Accent,
+            Role::Prose,
+        ),
+        (
+            GoalNote::NotMet,
+            "Goal not met: 2 fail",
+            Role::Warn,
+            Role::Prose,
+        ),
+        (
+            GoalNote::NeedsInput,
+            "Goal needs input: a or b?",
+            Role::Warn,
+            Role::Prose,
+        ),
+        (
+            GoalNote::Paused,
+            "Goal paused at its limit",
+            Role::Warn,
+            Role::Dim,
+        ),
+        (GoalNote::Met, "Goal met in 3 turns", Role::User, Role::Dim),
+        (
+            GoalNote::Ended,
+            "Goal ended. It stays",
+            Role::Dim,
+            Role::Dim,
+        ),
+        (
+            GoalNote::Replaced,
+            "Goal replaced by the new one",
+            Role::Dim,
+            Role::Dim,
+        ),
+    ] {
+        let blocks = vec![Block::Note {
+            kind: NoteKind::Goal(note),
+            text: text.to_owned(),
+        }];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 20);
+        let y = (0..20).find(|y| frame.row(*y).contains(text)).expect(text);
+        let row: Vec<char> = frame.row(y).chars().collect();
+        assert_eq!(row[MARK - 2], GOAL);
+        assert_eq!(frame.hue(MARK - 2, y), hue(head), "{text}");
+        assert_eq!(frame.hue(MARK, y), hue(head), "{text}");
+        assert_eq!(
+            frame.hue(MARK + note.head().len() - 1, y),
+            hue(head),
+            "{text}"
+        );
+        assert_eq!(frame.hue(MARK + text.len() - 1, y), hue(rest), "{text}");
+    }
+}
+
+#[test]
+fn a_long_line_of_the_goal_wraps_at_every_width() {
+    let text = "Goal needs input: The export for the shop still uses `old_price`. May it break?";
+    let blocks = vec![Block::Note {
+        kind: NoteKind::Goal(GoalNote::NeedsInput),
+        text: text.to_owned(),
+    }];
+    for width in [6, 9, 12, 20, 40] {
+        drawn_at(&view(&blocks, &Status::Idle), width, 40);
+    }
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 40, 20);
+    assert_eq!(drawn.matches(GOAL).count(), 1, "one mark: {drawn}");
+    assert!(drawn.contains("`old_price`"), "as it was said: {drawn}");
+}
+
 /// Right-edge adornments give way after the clock and from the front, then
 /// the left row clips rather than vanishing.
 #[test]

@@ -1776,6 +1776,14 @@ pub trait FrontendServices: Send + Sync {
         ))
     }
 
+    /// [`submit`](Self::submit) `text`, and have the conversation show `line` for it, as if
+    /// the person had typed that. It is for what they filled in after a command that has
+    /// words of its own for the same. The default shows the line of the command.
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        let _ = line;
+        self.submit(text)
+    }
+
     /// Put `text` in the field the person types in once the command has returned, for them
     /// to go on with, with the cursor at its end.
     ///

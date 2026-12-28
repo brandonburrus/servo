@@ -1142,3 +1142,12 @@ fn what_the_sandbox_stopped_is_asked_about_and_answered() {
         matches!(&block.kind, BlockKind::Sandbox(it) if it.answer.is_some() && it.by.is_some())
     );
 }
+
+#[test]
+fn what_became_of_the_goal_is_a_note() {
+    let mut script = Script::new();
+    script.log(
+        json!({"type": "session.notice", "kind": "goal_met", "message": "Goal met in 1 turn"}),
+    );
+    assert_eq!(script.lines(), ["note: Goal met in 1 turn"]);
+}

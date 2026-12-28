@@ -535,6 +535,17 @@ pub trait SessionOps: SessionRef {
     /// the plugin says in the session. Does nothing for a handle that cannot.
     fn tell_owner(&self, _news: crate::OwnerNews) {}
 
+    /// Whether something will have the session take another turn, or may, once the one that
+    /// runs is over: a message that waits, a wake, an agent that works, a question to the
+    /// owner, or a plugin that keeps the session open.
+    ///
+    /// A plugin that would have the session go on by itself asks this first, so that it does
+    /// not start a turn while there is something to wait for. A handle that cannot say
+    /// answers with `false`.
+    fn goes_on(&self) -> bool {
+        false
+    }
+
     /// Keep the session from being empty for as long as what this gives is held, because
     /// something goes on that is part of its work and no process of its own.
     ///

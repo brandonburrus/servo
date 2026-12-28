@@ -1343,6 +1343,11 @@ fn a_notice_keeps_an_unknown_kind_verbatim() {
     assert_eq!(NoticeKind::new("compaction"), NoticeKind::Compaction);
     assert_eq!(NoticeKind::new("feedback"), NoticeKind::Feedback);
     assert_eq!(NoticeKind::Feedback.as_str(), "feedback");
+    for note in GoalNote::ALL {
+        let kind = NoticeKind::Goal(note);
+        assert_eq!(NoticeKind::new(kind.as_str()), kind);
+        assert!(note.head().starts_with("Goal "));
+    }
     assert_eq!(
         NoticeKind::new("future"),
         NoticeKind::Other("future".to_owned())

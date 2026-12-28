@@ -1420,6 +1420,10 @@ impl SessionOps for CurrentSession {
         self.lineage.hosting.place.own.tell_owner(news);
     }
 
+    fn goes_on(&self) -> bool {
+        self.lineage.hosting.place.own.goes_on()
+    }
+
     fn stay_open(&self) -> Option<StayOpen> {
         self.lineage.hosting.place.own.stay_open()
     }

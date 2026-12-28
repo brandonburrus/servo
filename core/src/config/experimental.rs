@@ -32,6 +32,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["auto_merge", "reply"],
     &["auto_merge", "merge"],
     &["auto_merge", "limits"],
+    &["goals", "limits"],
     &["packages"],
 ];
 

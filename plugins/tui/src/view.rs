@@ -56,6 +56,7 @@ use crate::readout::script::Printed;
 use crate::readout::{Facts, Filled, Item, Which, Word};
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::GoalNote;
 use servo_agent_sdk::PermissionMode;
 use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
@@ -931,6 +932,32 @@ fn pieces_width(pieces: &[Piece], gap: usize) -> usize {
     }
 }
 
+/// `pieces` as one, with a ` / ` between them.
+fn joined(pieces: &[Piece], palette: &Palette) -> Piece {
+    let turns = |span: &Span<'_>| {
+        let mut chars = span.content.chars();
+        chars.next().is_some_and(|ch| SPINNER.contains(&ch)) && chars.next().is_none()
+    };
+    let mut one = Piece::new();
+    // What turns does so for all of it, so it goes to the front.
+    let mut turning = Piece::new();
+    for (at, piece) in pieces.iter().enumerate() {
+        if at > 0 {
+            one.push(Span::styled(" / ", palette.style(Role::Faint)));
+        }
+        let mut piece = &piece[..];
+        if at > 0 && piece.len() > 2 && turns(&piece[0]) {
+            if turning.is_empty() {
+                turning.extend(piece[..2].iter().cloned());
+            }
+            piece = &piece[2..];
+        }
+        one.extend(piece.iter().cloned());
+    }
+    turning.extend(one);
+    turning
+}
+
 /// One piece on the right side of a chrome row, with whether it gives way before
 /// other pieces when the row runs out of room.
 struct RightPiece {
@@ -1086,6 +1113,10 @@ const THOUGHT: char = '◌';
 /// U+21B5), the harness returning to the conversation after something it was
 /// waiting on settled. Neutral width, so it stays one cell beside the other marks.
 const ACTIVATED: char = '↵';
+
+/// The mark of the session's goal: `◎` (BULLSEYE, U+25CE), in the color of how the goal
+/// stands.
+const GOAL: char = '◎';
 
 /// The mark the surface takes when it is waiting on the person: `?` (QUESTION
 /// MARK, U+003F), ASCII and one cell.
@@ -2701,6 +2732,18 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         ]);
     }
     left.extend(above_left);
+    // What goes on beside the turn reads as one thing where there is room for all of it. Where
+    // there is not, each part can give way by itself.
+    let clock = view.turn_ms.filter(|_| !view.hide_timers);
+    let clock = clock.map_or(0, |turn| GAP + cells(&elapsed(turn)));
+    let one = joined(&above_right, palette);
+    let above_right = match above_right.len() > 1
+        && pieces_width(&left, GAP) + GAP + pieces_width(std::slice::from_ref(&one), GAP) + clock
+            <= area.width as usize
+    {
+        true => vec![one],
+        false => above_right,
+    };
     let mut right: Vec<RightPiece> = above_right.into_iter().map(RightPiece::durable).collect();
     if let Some(turn) = view.turn_ms
         && !view.hide_timers
@@ -5578,6 +5621,9 @@ pub(crate) fn plain_feedback(text: &str) -> String {
 /// A marked note: the machine's own working, a question, a compaction outcome,
 /// or a harness wake.
 fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: usize, ink: Ink) {
+    if let NoteKind::Goal(note) = kind {
+        return goal_lines(out, note, text, width, ink);
+    }
     let text = plain_feedback(text);
     let body = width.saturating_sub(MARK).max(1);
     // A compaction and a feedback message are one remark each, so the mark is
@@ -5585,7 +5631,7 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     let once = match kind {
         NoteKind::Compaction => Some(COMPACTED),
         NoteKind::Feedback => Some(HINT),
-        NoteKind::Question | NoteKind::Wake => None,
+        NoteKind::Question | NoteKind::Wake | NoteKind::Goal(_) => None,
     };
     if let Some(mark) = once {
         let mut rows = prompt_lines(&text, body).into_iter();
@@ -5612,7 +5658,9 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
             ink.accent,
             ink.dim.add_modifier(Modifier::ITALIC),
         ),
-        NoteKind::Feedback | NoteKind::Compaction => unreachable!("handled above"),
+        NoteKind::Feedback | NoteKind::Compaction | NoteKind::Goal(_) => {
+            unreachable!("handled above")
+        }
     };
     // A note cannot be expanded and the transcript does not scroll
     // sideways, so each of its lines is wrapped to what the row has left
@@ -5621,6 +5669,41 @@ fn note_lines(out: &mut Vec<Line<'static>>, kind: NoteKind, text: &str, width: u
     for line in prompt_lines(&text, body) {
         let mut spans = lead(mark, mark_style);
         spans.push(Span::styled(line, style));
+        out.push(Line::from(spans));
+    }
+}
+
+/// A line about the session's goal: how it stands in the color of that, and then the rest.
+fn goal_lines(out: &mut Vec<Line<'static>>, note: GoalNote, text: &str, width: usize, ink: Ink) {
+    let (tone, rest) = match note {
+        GoalNote::Set | GoalNote::GoesOn => (ink.accent, ink.dim),
+        GoalNote::Changed => (ink.accent, ink.prose),
+        GoalNote::NotMet | GoalNote::NeedsInput => (ink.warn, ink.prose),
+        GoalNote::Paused => (ink.warn, ink.dim),
+        GoalNote::Met => (ink.mark, ink.dim),
+        _ => (ink.dim, ink.dim),
+    };
+    let safe = servo_agent_sdk::display_safe(text);
+    let body = width.saturating_sub(MARK).max(1);
+    // The head is short enough to be on the first line, but for a very narrow terminal.
+    let mut left = match safe.starts_with(note.head()) {
+        true => note.head().len(),
+        false => 0,
+    };
+    for (at, row) in prompt_lines(&safe, body).into_iter().enumerate() {
+        let mut spans = match at {
+            0 => lead(GOAL, tone),
+            _ => vec![Span::raw(" ".repeat(MARK))],
+        };
+        let head = left.min(row.len());
+        left = match row.len() < left {
+            // A space is lost where the line breaks.
+            true => left.saturating_sub(row.len() + 1),
+            false => 0,
+        };
+        let (head, after) = row.split_at(row.floor_char_boundary(head));
+        spans.push(Span::styled(head.to_owned(), tone));
+        spans.push(Span::styled(after.to_owned(), rest));
         out.push(Line::from(spans));
     }
 }

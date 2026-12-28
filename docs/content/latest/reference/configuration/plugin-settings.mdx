@@ -265,6 +265,22 @@ keys are refused.
 | `limits.cost` | number | `10` | What those fixes may cost together, in US dollars. |
 | `limits.same_check` | integer | `3` | How many times it tries to fix the same check. At least 1. |
 
+## `goals`
+
+Settings of the [`goals`](/reference/built-in-plugins/goals/) plugin, which starts turns until a goal is
+met. Only user config may set them, and unknown keys are refused.
+
+```jsonc
+{
+  "goals": { "limits": { "cost": 10, "turns": 30 } }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `limits.cost` | number | `5` | What a goal may cost before Servo asks you, its agents included, in US dollars. Above 0. |
+| `limits.turns` | integer | `50` | How many turns Servo starts for it before it asks you. At least 1. |
+
 ## `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`

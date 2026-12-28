@@ -107,7 +107,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S942** — Preload the `agent start` help as a quiet harness message with the first agent-mention note in a conversation, and again only when it is no longer in context.
 - [ ] **F198 — Remove `agent run`** (P2) ([ADR-0128](../../adr/0128-no-agent-run.md), [spec](../../tech/subagents.md))
   - [ ] **S943** — Remove `agent run` from the `agent` command, its summary, usage, help, and docs, and from the result delivery and permission paths; move the tests and e2e scenarios that used it to `agent start` and its results.
-- [ ] **F175 — Goals (proposed)** (M20) (P4)
-  - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
-- [ ] **F176 — Loops (proposed)** (M20) (P4)
-  - [ ] **S800** — Decide how a session repeats a prompt, at an interval or when the model chooses: how it ends, what bounds its spending and a conversation that grows with each round, what a restart does to it, and what it is for beside an automation that continues a session (`F100`).
+- [ ] **F176 — Loops (deferred)** (M20) (P4)
+  - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.

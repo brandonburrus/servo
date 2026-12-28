@@ -1096,6 +1096,7 @@ gave the model, or its reason to keep the turn going.
 | `event` | `session_start`, `user_message`, `tool_after`, or `pre_turn_end`. |
 | `handler`, `name` | The hook, and its script or host. |
 | `content` | What the model reads: who the text is from, then the text between two lines with a token that the hook could not know. |
+| `quiet?` | `true` when only the model needs it, so a surface shows no line for it. |
 
 #### `hook.completed`
 
@@ -1194,7 +1195,7 @@ A neutral outcome that needs no action.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `compaction` when automatic compaction replaced messages with summaries, or `feedback` for a short status. |
+| `kind` | `compaction` when automatic compaction replaced messages with summaries, `feedback` for a short status, or one about the session's [goal](/reference/built-in-plugins/goals/): `goal_set`, `goal_goes_on`, `goal_changed`, `goal_not_met`, `goal_needs_input`, `goal_paused`, `goal_met`, `goal_ended`, or `goal_replaced`. |
 | `message` | What happened. |
 | `models?` | The IDs of the models that `message` names. |
 

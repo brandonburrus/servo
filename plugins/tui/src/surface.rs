@@ -809,6 +809,11 @@ impl Shared {
         self.submitted.take()
     }
 
+    /// The line that is shown for them, when it is not the one that was typed.
+    pub(crate) fn take_submitted_line(&self) -> Option<String> {
+        self.submitted.take_line()
+    }
+
     /// Copy an answer that is not in the conversation, and say what came of it in a few
     /// words.
     pub(crate) async fn copy_answer(&self, text: &str) -> String {
@@ -1159,18 +1164,30 @@ impl Shared {
 /// They wait here until the command returns: a command that fails after asking
 /// has sent nothing, and the loop is what knows whether it did.
 #[derive(Debug, Default)]
-struct Submitted(Mutex<Vec<String>>);
+struct Submitted {
+    turns: Mutex<Vec<String>>,
+    line: Mutex<Option<String>>,
+}
 
 impl Submitted {
     fn push(&self, text: String) {
-        self.0
+        self.turns
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .push(text);
     }
 
     fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(|poison| poison.into_inner()))
+        let mut turns = self.turns.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *turns)
+    }
+
+    fn show(&self, line: String) {
+        *self.line.lock().unwrap_or_else(|p| p.into_inner()) = Some(line);
+    }
+
+    fn take_line(&self) -> Option<String> {
+        self.line.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
@@ -1223,6 +1240,9 @@ impl FrontendServices for Shared {
                     screen.told(message, false);
                 }
                 app.by_command(|app| app.feedback(message));
+            }
+            NoticeKind::Goal(note) => {
+                self.app().by_command(|app| app.goal(note, message));
             }
             _ => return,
         }
@@ -1383,6 +1403,11 @@ impl FrontendServices for Shared {
         seen::done();
         self.submitted.push(text);
         Ok(())
+    }
+
+    fn submit_as(&self, text: String, line: String) -> Result<()> {
+        self.submitted.show(line);
+        self.submit(text)
     }
 
     fn fill_prompt(&self, text: &str) -> Result<()> {

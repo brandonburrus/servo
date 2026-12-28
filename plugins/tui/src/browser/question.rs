@@ -19,6 +19,7 @@ use tokio::sync::oneshot;
 use super::Ask;
 use super::form::{Form, Pressed};
 use super::lay::{Layout, Read, Way};
+use super::typing::Typing;
 use crate::app::Standing;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
@@ -50,12 +51,9 @@ pub(crate) enum Said {
     Act(PageAct),
 }
 
-/// What is being typed, and where in it the next letter goes.
+/// What is being typed, and what that comes to.
 struct Typed {
-    text: String,
-    at: usize,
-    hint: String,
-    secret: bool,
+    line: Typing,
     preview: Option<PagePreview>,
     /// What the preview said last, and whether it is being asked now.
     says: Read,
@@ -64,37 +62,15 @@ struct Typed {
 }
 
 impl Typed {
-    fn before(&self) -> usize {
-        let last = self.text[..self.at].char_indices().next_back();
-        last.map_or(0, |(at, _)| at)
-    }
-
-    fn after(&self) -> usize {
-        let next = self.text[self.at..].chars().next();
-        self.at + next.map_or(0, char::len_utf8)
-    }
-
-    fn insert(&mut self, text: &str) {
-        self.text.insert_str(self.at, text);
-        self.at += text.len();
-    }
-
-    /// The word before the cursor and the spaces after it.
-    fn word(&self) -> usize {
-        let before = self.text[..self.at].trim_end();
-        let space = before.char_indices().rfind(|(_, ch)| ch.is_whitespace());
-        space.map_or(0, |(at, ch)| at + ch.len_utf8())
-    }
-
     fn wants(&mut self) -> Vec<Ask> {
         let Some(preview) = self.preview.clone().filter(|_| !self.asking) else {
             return Vec::new();
         };
-        if self.said_of.as_ref() == Some(&self.text) {
+        if self.said_of.as_ref() == Some(&self.line.text) {
             return Vec::new();
         }
         self.asking = true;
-        vec![Ask::Preview(preview, self.text.clone())]
+        vec![Ask::Preview(preview, self.line.text.clone())]
     }
 }
 
@@ -144,18 +120,12 @@ impl Question {
     }
 
     fn new(question: PageQuestion, to: To, awaited: bool) -> Self {
-        let field = question.field.map(|field| {
-            let text = one_line(&field.text);
-            Typed {
-                at: text.len(),
-                text,
-                hint: one_line(&field.hint),
-                secret: field.secret,
-                preview: field.preview,
-                says: Read::default(),
-                said_of: None,
-                asking: false,
-            }
+        let field = question.field.map(|field| Typed {
+            line: Typing::new(&field.text, &field.hint, field.secret),
+            preview: field.preview,
+            says: Read::default(),
+            said_of: None,
+            asking: false,
         });
         let choices: Vec<PageChoice> = question
             .choices
@@ -226,8 +196,12 @@ impl Question {
             return Vec::new();
         }
         if let Some(field) = &mut self.field {
-            field.insert(one_line(text.trim_end_matches('\n')).as_str());
+            field.line.paste(text);
             self.on = None;
+            self.follow.set(true);
+        }
+        if self.form.as_mut().is_some_and(|form| form.paste(text)) {
+            self.error = None;
             self.follow.set(true);
         }
         self.wants()
@@ -247,13 +221,17 @@ impl Question {
                 self.to = None;
                 return Said::Done;
             }
+            KeyCode::Enter if plain && self.form.as_mut().is_some_and(Form::goes_on) => {
+                self.error = None;
+                self.follow.set(true);
+            }
             KeyCode::Enter if plain => {
                 return match self.awaited || self.standing.settled() {
                     true => self.answer(),
                     false => Said::Stay,
                 };
             }
-            _ if self.form.is_some() => return self.form_key(keymap, key, plain),
+            _ if self.form.is_some() => return self.form_key(keymap, key, ctrl, plain),
             KeyCode::Up | KeyCode::BackTab => self.step(false),
             KeyCode::Down | KeyCode::Tab => self.step(true),
             _ if self.on.is_none() && self.type_key(key, ctrl, plain) => {
@@ -284,11 +262,11 @@ impl Question {
     }
 
     /// Take a key that is for the form.
-    fn form_key(&mut self, keymap: &Keymap, key: &KeyEvent, plain: bool) -> Said {
+    fn form_key(&mut self, keymap: &Keymap, key: &KeyEvent, ctrl: bool, plain: bool) -> Said {
         let Some(form) = self.form.as_mut() else {
             return Said::Stay;
         };
-        match form.key(key, plain) {
+        match form.key(key, ctrl, plain) {
             Pressed::Changed => {
                 self.error = None;
                 self.follow.set(true);
@@ -305,38 +283,8 @@ impl Question {
 
     /// Change what is typed. `false` when the key does not.
     fn type_key(&mut self, key: &KeyEvent, ctrl: bool, plain: bool) -> bool {
-        let Some(field) = &mut self.field else {
-            return false;
-        };
-        match key.code {
-            KeyCode::Char('u') if ctrl => {
-                field.text.drain(..field.at);
-                field.at = 0;
-            }
-            KeyCode::Char('w') if ctrl => {
-                let from = field.word();
-                field.text.drain(from..field.at);
-                field.at = from;
-            }
-            KeyCode::Char('a') if ctrl => field.at = 0,
-            KeyCode::Char('e') if ctrl => field.at = field.text.len(),
-            KeyCode::Char(ch) if plain => field.insert(ch.encode_utf8(&mut [0; 4])),
-            KeyCode::Backspace => {
-                let from = field.before();
-                field.text.drain(from..field.at);
-                field.at = from;
-            }
-            KeyCode::Delete => {
-                let to = field.after();
-                field.text.drain(field.at..to);
-            }
-            KeyCode::Left => field.at = field.before(),
-            KeyCode::Right => field.at = field.after(),
-            KeyCode::Home => field.at = 0,
-            KeyCode::End => field.at = field.text.len(),
-            _ => return false,
-        }
-        true
+        let field = self.field.as_mut();
+        field.is_some_and(|field| field.line.key(key, ctrl, plain))
     }
 
     fn answer(&mut self) -> Said {
@@ -355,7 +303,7 @@ impl Question {
         }
         let answer = match (self.on, &self.field) {
             (Some(on), _) => PageAnswer::Chosen(on),
-            (None, Some(field)) => PageAnswer::Typed(field.text.clone()),
+            (None, Some(field)) => PageAnswer::Typed(field.line.text.clone()),
             (None, None) => return Said::Stay,
         };
         match self.to.take() {
@@ -425,9 +373,13 @@ impl Question {
         let hint = |key: &str, verb: &str| (key.to_owned(), verb.to_owned());
         if let Some(form) = &self.form {
             let mut hints = form.hints();
-            hints.push(hint("Enter", self.verb.as_deref().unwrap_or("Done")));
+            hints.push(match form.is_last() {
+                true => hint("Enter", self.verb.as_deref().unwrap_or("Done")),
+                false => hint("Enter", "Next"),
+            });
             let back = match form.is_in_settings() {
                 true => "Back to list",
+                false if form.is_typed_in() => "Back",
                 false => "Cancel",
             };
             hints.push(hint("Esc", back));
@@ -496,9 +448,12 @@ impl Question {
         if let Some(field) = &self.field {
             drawn.gap();
             drawn.focus = drawn.lines.len();
-            drawn.push(typed(field, self.on.is_none(), width, palette));
+            drawn.push(field.line.line(self.on.is_none(), width, palette));
         }
-        if let Some(error) = &self.error {
+        // A form says it at the line that is wrong.
+        let error = self.error.as_ref();
+        let typed_in = self.form.as_ref().is_some_and(Form::is_typed_in);
+        if let Some(error) = error.filter(|_| !typed_in) {
             for line in crate::pager::wrap(error, width) {
                 drawn.push(vec![Span::styled(line, ink(Role::Alert))]);
             }
@@ -515,7 +470,7 @@ impl Question {
         if let Some(form) = &self.form {
             drawn.gap();
             drawn.form_from = drawn.lines.len();
-            let (lines, focus) = form.lines(width, palette);
+            let (lines, focus) = form.lines(width, self.error.as_deref(), palette);
             drawn.focus = drawn.form_from + focus;
             lines.into_iter().for_each(|line| drawn.push(line));
         }
@@ -579,42 +534,6 @@ impl Drawn {
             self.lines.push(Vec::new());
         }
     }
-}
-
-/// The line that is typed in, with its cursor in view.
-fn typed(field: &Typed, on: bool, width: usize, palette: &Palette) -> Vec<Span<'static>> {
-    let mark = Span::styled("› ", palette.style(Role::Accent));
-    let caret = match on {
-        true => Span::styled("▏", palette.style(Role::Prose)),
-        false => Span::raw(""),
-    };
-    let room = width.saturating_sub(4);
-    if field.text.is_empty() {
-        let hint = Span::styled(fit(&field.hint, room), palette.style(Role::Faint));
-        return vec![mark, caret, hint];
-    }
-    let hidden = |text: &str| "•".repeat(text.chars().count());
-    let (before, after) = field.text.split_at(field.at);
-    let (before, after) = match field.secret {
-        true => (hidden(before), hidden(after)),
-        false => (one_line(before), one_line(after)),
-    };
-    // The end of what is before the cursor, and what is left of the room after it.
-    let mut shown = String::new();
-    for (at, _) in before.char_indices().chain([(before.len(), ' ')]) {
-        shown = before[at..].to_owned();
-        if cells(&shown) <= room {
-            break;
-        }
-    }
-    let after = fit(&after, room - cells(&shown).min(room));
-    let prose = palette.style(Role::Prose);
-    vec![
-        mark,
-        Span::styled(shown, prose),
-        caret,
-        Span::styled(after, prose),
-    ]
 }
 
 /// Draw `question` over the page that is in `area` and called `title`. A small list goes

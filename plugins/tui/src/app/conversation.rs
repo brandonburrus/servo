@@ -201,6 +201,15 @@ impl Own {
     }
 }
 
+/// Whether `line` is a command that has all of `message` after its name, so that showing the
+/// line shows the message.
+pub(crate) fn is_command_with(line: &str, message: &str) -> bool {
+    let after = line
+        .strip_prefix('/')
+        .and_then(|line| line.split_once(char::is_whitespace));
+    !message.trim().is_empty() && after.is_some_and(|(_, words)| words.trim() == message.trim())
+}
+
 impl Conversation {
     pub(crate) fn new(model: String) -> Self {
         Self {
@@ -644,7 +653,8 @@ impl Conversation {
                 Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
-            EventPayload::UserMessage { content, .. } => {
+            EventPayload::UserMessage { content, typed, .. } => {
+                Self::safe_option(typed);
                 for part in content {
                     Self::safe_content(part);
                 }
@@ -925,6 +935,7 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext { quiet: true, .. } => false,
             EventPayload::HookContext {
                 event,
                 name,
@@ -933,6 +944,7 @@ impl Conversation {
             } => self.hook_context(event, &name, &content),
             EventPayload::UserMessage {
                 msg_id,
+                typed,
                 steered,
                 queue_id,
                 ..
@@ -940,7 +952,7 @@ impl Conversation {
                 self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
-                self.user_message(change, steered, listed)
+                self.user_message(change, typed.as_deref(), steered, listed)
             }
             EventPayload::OutsideMessage {
                 msg_id,
@@ -1213,6 +1225,14 @@ impl Conversation {
                 self.feedback(message);
                 true
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Goal(note),
+                message,
+                ..
+            } => {
+                self.goal(note, message);
+                true
+            }
             EventPayload::Notice { .. } => false,
             EventPayload::Transient(TransientPayload::Progress {
                 kind: NoticeKind::Compaction,
@@ -1415,7 +1435,14 @@ impl Conversation {
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
-    fn user_message(&mut self, change: Change, steered: bool, listed: bool) -> bool {
+    /// A message of the person's, for which they may have typed `line`.
+    fn user_message(
+        &mut self,
+        change: Change,
+        line: Option<&str>,
+        steered: bool,
+        listed: bool,
+    ) -> bool {
         let content = match self.appended(change) {
             Some(Message::User { content, .. }) => content.clone(),
             _ => return false,
@@ -1452,12 +1479,15 @@ impl Conversation {
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
             // would leave the reply that answers it with nothing above.
+            // One line for a command and the message that it is.
+            let line = line.filter(|line| is_command_with(line, &typed));
+            let name = line.map(|line| line.find(char::is_whitespace).unwrap_or(line.len()));
             self.push_block(Block::User {
-                text: typed,
+                text: line.map_or(typed, str::to_owned),
                 ran: true,
                 files,
                 attachments,
-                marks: Vec::new(),
+                marks: name.map(|end| 0..end).into_iter().collect(),
                 agents: Vec::new(),
             });
         }
@@ -2510,6 +2540,11 @@ impl Conversation {
     /// command stopped — rather than anything the person has to act on.
     pub(crate) fn feedback(&mut self, text: impl Into<String>) {
         self.note(NoteKind::Feedback, text);
+    }
+
+    /// What became of the session's goal.
+    pub(crate) fn goal(&mut self, note: GoalNote, text: impl Into<String>) {
+        self.note(NoteKind::Goal(note), text);
     }
 
     /// A compaction is running: one note, which its outcome takes the place of.

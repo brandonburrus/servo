@@ -26,6 +26,7 @@ mod draw;
 mod form;
 mod lay;
 mod question;
+mod typing;
 
 pub(crate) use draw::draw;
 pub(crate) use lay::Read;

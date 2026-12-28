@@ -4852,6 +4852,7 @@ impl Session {
             handler: said.handler.clone(),
             name: said.name.clone(),
             content: said.framed(),
+            quiet: said.quiet,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));

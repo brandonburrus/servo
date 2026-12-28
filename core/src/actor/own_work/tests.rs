@@ -186,3 +186,20 @@ async fn a_session_stays_open_while_it_is_held() {
     drop(second);
     assert!(top.session.standing().empty);
 }
+
+/// A plugin that would start a turn hears that something else will.
+#[tokio::test]
+async fn a_session_says_whether_it_goes_on_by_itself() {
+    let top = attended().await;
+    assert!(!top.model.goes_on());
+    let held = top.model.stay_open().expect("held");
+    assert!(top.model.goes_on(), "a plugin keeps it open");
+    drop(held);
+    assert!(!top.model.goes_on());
+    let model = Arc::clone(&top.model);
+    let asked = tokio::spawn(async move { model.ask_owner(question()).await });
+    eventually(|| top.model.goes_on().then_some(())).await;
+    asked.abort();
+    eventually(|| (!top.model.goes_on()).then_some(())).await;
+    assert!(!OwnWork::default().goes_on(), "nothing drives it");
+}

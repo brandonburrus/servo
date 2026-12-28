@@ -289,8 +289,8 @@ pub use offers::{
 };
 #[cfg(feature = "plugin")]
 pub use page_actions::{
-    FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer, PageChoice,
-    PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
+    FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
+    PageChoice, PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;

@@ -117,6 +117,7 @@
   "btw": {},
   "github": {},
   "auto_merge": {},
+  "goals": {},
   "commands": {},
   "voice": { "language": "de-DE", "record": "hold", "max_recording_s": 60 },
   "context_files": {
