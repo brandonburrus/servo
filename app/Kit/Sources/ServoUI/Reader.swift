@@ -373,7 +373,7 @@ final class Reader: NSObject {
 
     private func toEnd() {
         let insets = scroll.contentInsets
-        move(to: max(table.frame.height + insets.bottom - clip.bounds.height, -insets.top))
+        move(to: max(table.rowsEnd + insets.bottom - clip.bounds.height, -insets.top))
     }
 
     private func move(to y: CGFloat) {
@@ -424,7 +424,7 @@ final class Reader: NSObject {
         let isSame = clip.bounds.size == size
         size = clip.bounds.size
         if !isMoving, isSame, !shown.isEmpty {
-            let left = table.frame.height - inView.maxY
+            let left = table.rowsEnd - inView.maxY
             follows = left < 24
             if follows { reading.new = 0 }
         }
@@ -741,6 +741,9 @@ extension Reader: NSTableViewDataSource, NSTableViewDelegate {
 final class ReaderTable: NSTableView {
     weak var reader: Reader?
 
+    /// Where the last row ends. The table itself is never lower than what it scrolls in.
+    var rowsEnd: CGFloat { numberOfRows > 0 ? rect(ofRow: numberOfRows - 1).maxY : 0 }
+
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
 
@@ -803,7 +806,8 @@ extension NSScrollView {
     fileprivate func lineUp(_ by: CGFloat) {
         let y = contentView.bounds.minY - by
         let end =
-            (documentView?.frame.height ?? 0) + contentInsets.bottom - contentView.bounds.height
+            ((documentView as? ReaderTable)?.rowsEnd ?? 0) + contentInsets.bottom
+            - contentView.bounds.height
         contentView.scroll(
             to: CGPoint(x: 0, y: min(max(y, -contentInsets.top), max(end, -contentInsets.top))))
         reflectScrolledClipView(contentView)

@@ -99,6 +99,17 @@ import XCTest
         XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
     }
 
+    func testAShortConversationIsAtTheTopAndHasNoWayToItsEnd() async throws {
+        let stage = try await stage([block(1), block(2)])
+        XCTAssertEqual(stage.clip.bounds.minY, -50, accuracy: 1)
+        stage.scroll(to: -49)
+        stage.scroll(to: -50)
+        XCTAssertFalse(stage.reading.isAway)
+        stage.reader.set(top: 50, bottom: 200)
+        XCTAssertEqual(stage.clip.bounds.minY, -50, accuracy: 1)
+        XCTAssertFalse(stage.reading.isAway)
+    }
+
     func testItStaysPutWhenTheOwnerReads() async throws {
         let stage = try await stage((101...160).map { block($0) })
         stage.scroll(to: 1200)
@@ -426,6 +437,7 @@ import XCTest
             // The text of the field starts 18 points inside its edge.
             let edge = field.convert(field.bounds, to: nil).minX - 18
             XCTAssertEqual(edge, column.minX, accuracy: 1, name)
+            XCTAssertEqual(table.reader?.reading.isAway, false, name)
             let whole = try XCTUnwrap(window.contentView?.superview)
             let image = try XCTUnwrap(whole.bitmapImageRepForCachingDisplay(in: whole.bounds))
             whole.cacheDisplay(in: whole.bounds, to: image)
