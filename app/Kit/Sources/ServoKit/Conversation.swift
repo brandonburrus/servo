@@ -435,12 +435,34 @@ import ServoProtocol
     public func send(_ way: Way? = nil) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let problem = Self.refusal(of: text) {
+            notice = problem
+            return
+        }
         draft = ""
         // Servo takes a message with an ID it has seen as the same one, so a message that is sent
         // again after a crash is not there twice.
         let id = Servo.QueueId(rawValue: "mac-\(UUID().uuidString)")
         outbox.append(Letter(id: id, text: text, way: way ?? usualWay))
         pump()
+    }
+
+    /// Why a line that a terminal runs itself is not sent. The model would get it as a message.
+    nonisolated static func refusal(of text: String) -> Problem? {
+        let word = text.prefix { !$0.isWhitespace }
+        if text.hasPrefix("!"), text.count > 1 {
+            return Problem(
+                "The app can't run `!` lines yet",
+                hint: "Run it in a terminal, or begin with another word to send it as a message.")
+        }
+        // The path of a file has another slash or a dot.
+        let name = word.dropFirst()
+        guard word.hasPrefix("/"), name.first?.isLetter == true,
+            name.allSatisfy({ $0.isLetter || $0.isNumber || "-_:".contains($0) })
+        else { return nil }
+        return Problem(
+            "The app can't run \(word) yet",
+            hint: "Use it in a terminal, or begin with another word to send it as a message.")
     }
 
     /// Whether something the owner sent has not reached Servo.

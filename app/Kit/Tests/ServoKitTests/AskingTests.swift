@@ -90,6 +90,11 @@ import XCTest
             let it = desk.newConversation(in: try await desk.add(folder: world.project))
             _ = try await it.offers()
             it.set(mode: .manual)
+            it.draft = "/help"
+            it.send()
+            XCTAssertEqual(it.draft, "/help")
+            XCTAssertNotNil(it.notice)
+            it.notice = nil
             it.draft = "Hello"
             desk.shows(it)
             it.send()

@@ -70,6 +70,15 @@ final class SidebarTests: XCTestCase {
 }
 
 final class WordTests: XCTestCase {
+    func testLinesThatATerminalRunsAreNotSent() {
+        for line in ["/help", "/model opus", "/plugin:skill now", "!ls", "! git status"] {
+            XCTAssertNotNil(Conversation.refusal(of: line), line)
+        }
+        for line in ["Read /etc/hosts", "/etc/hosts is wrong", "/a.txt", "/", "!", "/2", "Go! /x"] {
+            XCTAssertNil(Conversation.refusal(of: line), line)
+        }
+    }
+
     func testTimesAndCosts() {
         XCTAssertEqual([999, 4250, 185_000].map(Words.took), ["999ms", "4.2s", "3m 05s"])
         XCTAssertEqual([9, 185, 3840].map(Words.clock), ["9s", "3m 05s", "1h 04m"])
