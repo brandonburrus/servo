@@ -15,22 +15,20 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    Answer, CommittedPayload, Decider, Decision, DecisionModel, DecisionRequest, Error,
-    FinishReason, Media, Message, ModelRef, ModelRequest, Provider, Question, ReasoningEffort,
-    ReqId, Result, Usage, estimate_tokens,
+    Answer, CommittedPayload, Decider, Decision, DecisionModel, DecisionRequest, Error, Media,
+    Message, ModelRequest, Provider, Question, ReasoningEffort, ReqId, Result, estimate_tokens,
 };
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::backup::{no_backup_worked, too_small};
 use crate::config::{CacheMode, Cutoff, ReasoningProfile};
-use crate::events::Emitter;
+use crate::metering::Meter;
 use crate::permissions::plain_error;
 use crate::plugins::RedactionBoundary;
 use crate::retry::{RetryPolicy, attempt_with_retry};
 use crate::session::ModelChoice;
-use crate::side_request::send;
-use crate::tree::Bill;
+use crate::side_request::{Account, Said, send};
 
 /// How long one try of a decision model may take.
 const DECISION_TRY: Duration = Duration::from_secs(10);
@@ -162,9 +160,8 @@ impl Judges {
 pub(crate) struct Asking<'a> {
     pub(crate) judges: &'a Judges,
     pub(crate) redaction: &'a RedactionBoundary,
-    pub(crate) emitter: &'a Emitter,
-    /// Told what each answered request used.
-    pub(crate) spent: &'a (dyn Fn(Bill) + Send + Sync),
+    /// Where every try is recorded.
+    pub(crate) meter: &'a Meter,
     /// The folder that keeps what was asked, for whoever takes the answers apart later.
     pub(crate) keep: Option<&'a Path>,
 }
@@ -224,8 +221,7 @@ impl Asking<'_> {
         One {
             judge,
             redaction: self.redaction,
-            emitter: self.emitter,
-            spent: self.spent,
+            meter: self.meter,
             keep: self.keep,
             hurried,
         }
@@ -254,8 +250,7 @@ impl Asking<'_> {
 struct One<'a> {
     judge: &'a Judge,
     redaction: &'a RedactionBoundary,
-    emitter: &'a Emitter,
-    spent: &'a (dyn Fn(Bill) + Send + Sync),
+    meter: &'a Meter,
     keep: Option<&'a Path>,
     /// Another can be asked in its place, and somebody waits for the answer: it is tried
     /// twice, and once when it does not answer in time.
@@ -312,10 +307,24 @@ impl One<'_> {
                     pass.text(&mut question.text);
                 }
             }
-            model.decide(&request, cancel).await
+            let asks = request.questions.iter().map(|asked| asked.text.len());
+            let bytes = request.instructions.len() + request.state.len() + asks.sum::<usize>();
+            let sent = self.account(&request).follow(bytes, None);
+            let answered = model.decide(&request, cancel).await;
+            match &answered {
+                Ok(_) => {
+                    sent.finished();
+                }
+                Err(error) => sent.failed(error),
+            }
+            answered
         };
         let answered = self.retried(DECISION_TRY, attempt).await?;
-        let req_id = self.record(request, None, answered.usage, started);
+        let said = Said {
+            usage: answered.usage,
+            ..Said::default()
+        };
+        let req_id = self.account(request).answered(&said, started);
         self.keep(&req_id, request, &request.questions).await;
         let answers = request
             .questions
@@ -368,21 +377,15 @@ impl One<'_> {
             if let Some(pass) = self.redaction.pass() {
                 pass.request(&mut wanted);
             }
-            let said = tokio::select! {
+            tokio::select! {
                 biased;
-                () = cancel.cancelled() => return Err(Error::Other("cancelled".to_owned())),
-                said = send(&**provider, &wanted) => said?,
-            };
-            if said.finish.is_none() {
-                return Err(Error::Stream(
-                    "the reply ended before saying why it stopped".to_owned(),
-                ));
+                () = cancel.cancelled() => Err(Error::Other("cancelled".to_owned())),
+                said = send(&**provider, &wanted, self.account(request)) => said,
             }
-            Ok(said)
         };
         let said = self.retried(ORDINARY_TRY, attempt).await?;
         let declined = said.declined();
-        let req_id = self.record(request, said.finish, said.usage, started);
+        let req_id = self.account(request).answered(&said, started);
         self.keep(&req_id, request, &questions).await;
         if declined {
             return Err(Error::Other("the model declined to answer".to_owned()));
@@ -470,7 +473,7 @@ impl One<'_> {
             file.flush().await
         };
         if let Err(error) = written.await {
-            self.emitter.commit(CommittedPayload::Warning {
+            self.meter.emitter().commit(CommittedPayload::Warning {
                 code: "review_kept".to_owned(),
                 message: format!("what a review was asked could not be kept: {error}"),
                 hint: None,
@@ -478,30 +481,12 @@ impl One<'_> {
         }
     }
 
-    /// Record an answered request and what it used.
-    fn record(
-        &self,
-        request: &DecisionRequest,
-        finish: Option<FinishReason>,
-        usage: Usage,
-        started: Instant,
-    ) -> ReqId {
-        let choice = &self.judge.choice;
-        (self.spent)(Bill {
-            model: ModelRef::new(&choice.provider, &choice.model),
-            usage,
-        });
-        let req_id = ReqId::from(format!("side_{}", crate::id::new_id_string()));
-        self.emitter.commit(CommittedPayload::ModelSideRequest {
-            req_id: req_id.clone(),
-            purpose: request.purpose.clone(),
-            provider: choice.provider.clone(),
-            model: choice.model.clone(),
-            finish_reason: finish.unwrap_or_else(|| FinishReason::new(FinishReason::STOP)),
-            usage,
-            latency_ms: started.elapsed().as_millis() as u64,
-        });
-        req_id
+    fn account<'b>(&'b self, request: &'b DecisionRequest) -> Account<'b> {
+        Account {
+            meter: self.meter,
+            purpose: &request.purpose,
+            choice: &self.judge.choice,
+        }
     }
 }
 

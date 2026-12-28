@@ -99,7 +99,11 @@ fn a_reply_with_thinking_text_and_a_call_keeps_its_blocks_apart() {
         opaque: None,
     };
     assert_eq!(
-        deltas[..deltas.len() - 1],
+        deltas[0],
+        ModelDelta::Usage(Usage::new(330, 1, Some(300), Some(20)))
+    );
+    assert_eq!(
+        deltas[1..deltas.len() - 1],
         [
             ModelDelta::Reasoning(
                 ReasoningDelta::new("hm")
@@ -191,7 +195,10 @@ fn a_stream_that_stops_early_is_an_error() {
         start(json!({"input_tokens": 1})),
         piece(0, json!({"type": "text_delta", "text": "hal"})),
     ]);
-    assert_eq!(deltas.len(), 1);
+    assert!(matches!(
+        deltas[..],
+        [ModelDelta::Usage(_), ModelDelta::Text(_)]
+    ));
     assert!(matches!(ended, Err(ProviderError::Stream(_))), "{ended:?}");
 }
 

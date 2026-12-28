@@ -30,7 +30,7 @@ servo session rm <id>... [--yes]
 `/sessions search|export|archive|unarchive|rm` does the same in the terminal, beside `/sessions keep`,
 and so does the list that `Ctrl+K` opens in `/sessions`.
 `remove` and `delete` also mean `rm`, as everywhere. From a `bash` call all of them are refused. Letting
-the model read earlier sessions waits for the decision on memory (`F131`).
+the model read earlier sessions is [out of scope](#out-of-scope).
 
 **A session and its agents are one unit.** Archiving or deleting it takes them along. Neither
 works on one agent alone, and the message names its parent.
@@ -265,7 +265,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F23`.
 
 ## Out of scope
 
-- **The model searching earlier sessions.** It waits for the decision on memory (`F131`).
+- **The model searching earlier sessions.** It gets [notes](memory.md) that earlier ones left, and what [reflection](reflection.md) learned from them.
 - **A trash folder.** Archiving is the way to put a session aside.
 - **Importing an export**, and sharing through a service.
 - **Tags and folders.** Titles and search come first.

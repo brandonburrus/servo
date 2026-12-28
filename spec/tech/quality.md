@@ -29,6 +29,7 @@ What the build promises, how it is measured, and what happens when a component f
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench `resume/1k_events` in `core/benches/resume.rs` (`S178`) |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | A piece of a reply, from the session to a client of its [connection](protocols.md#session-connection) | ≤2ms p95 | criterion bench `connection/piece` in `core/benches/connection.rs` |
+| What [`servo rpc`](rpc.md#performance-targets) adds to that piece | ≤2ms p95 | criterion bench `connection/piece_passed_on` less `connection/piece`, the same file |
 | Joining a 10,000-message session over its connection | ≤300ms p95 | criterion bench `connection/attach_10k_rows`, the same file |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench `sessions/1k_list` in `core/benches/sessions.rs` (`S178`) |
 | First result of `servo session search` in 1 GB of logs, files in memory | ≤300ms | criterion bench `sessions/1gb_search_first`, the same file |

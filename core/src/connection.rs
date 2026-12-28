@@ -15,6 +15,7 @@ mod completing;
 mod link;
 mod permission;
 mod placing;
+mod raw;
 mod remote;
 mod server;
 mod services;
@@ -22,7 +23,12 @@ mod state;
 mod wire;
 
 pub use attendance::{Attendance, Door, Left};
-pub use client::{Answering, Client, Connected, FromHost, HostSaid};
+pub use client::{Answering, Client, Connected, FromHost, HostSaid, lane_named};
 pub use placing::{Asker, Goes, Placing};
+pub use raw::{GREETING, RawHost};
 pub use remote::{RemoteSession, Waited};
 pub use server::{Listener, Server, socket_path};
+pub use wire::{
+    Incoming, Lane, Outbound, Pushed, Reader, WireError, encode_refusal, encode_reply, encode_tell,
+    pass_call, pass_reply, pass_tell,
+};

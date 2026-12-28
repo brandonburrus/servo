@@ -199,10 +199,14 @@ fn a_session_on_copilot_runs_commands_and_goes_on_in_a_new_process() {
             .contains("from-servo")
     );
 
-    // What Copilot says it charged is the cost: 25 credits for each of two replies. A title is in no figure.
+    // What Copilot says it charged is the cost: 25 credits for each of two replies,
+    // and for the title if it came before the run ended.
     let usage: Value =
         serde_json::from_str(&succeeds(home, &["usage", "--json"])).expect("a report");
-    assert_eq!(usage["total"]["cost_usd"], 0.5, "{usage}");
+    let log = files_named(&home.join(".servo"), "events.jsonl");
+    let titled = log.contains(r#""type":"model.side_request""#);
+    let charged = if titled { 0.75 } else { 0.5 };
+    assert_eq!(usage["total"]["cost_usd"], charged, "{usage}");
 }
 
 #[test]

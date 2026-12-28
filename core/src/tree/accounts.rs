@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 
 use servo_agent_sdk::{
-    LimitReached, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap, SpendLimit, Usage,
-    cost_of_reply,
+    CacheTtl, LimitReached, ModelRef, PriceTable, Pricing, SessionId, Spend, SpendCap, SpendLimit,
+    Usage, cost_of_reply,
 };
 
 /// As many sessions as can sit one below another. The bound keeps a log that names
@@ -84,11 +84,13 @@ enum Origin {
     Live,
 }
 
-/// What one reply used, and the model that wrote it.
+/// What one try of a request used, and the model it went to.
 #[derive(Clone, Debug)]
 pub(crate) struct Bill {
     pub(crate) model: ModelRef,
     pub(crate) usage: Usage,
+    /// How long the provider was asked to keep what the request wrote to its cache.
+    pub(crate) cache_ttl: Option<CacheTtl>,
 }
 
 /// What a session's log says it used.
@@ -269,8 +271,8 @@ impl Accounts {
         self.charge(session, bill, Origin::Live);
     }
 
-    /// Count what a review used, which is no request of `session`'s.
-    pub(super) fn reviewed(&mut self, session: &SessionId, bill: Bill) {
+    /// Count what `session` used, and no request.
+    pub(super) fn charge_live(&mut self, session: &SessionId, bill: Bill) {
         self.charge(session, bill, Origin::Live);
     }
 
@@ -332,7 +334,7 @@ impl Accounts {
             return;
         }
         let price = self.price(session, &bill.model);
-        let cost = cost_of_reply(bill.usage, price.as_ref());
+        let cost = cost_of_reply(bill.usage, bill.cache_ttl, price.as_ref());
         let account = self.account(session);
         account.unpriced |= cost.is_none();
         let cost = cost.unwrap_or_default();

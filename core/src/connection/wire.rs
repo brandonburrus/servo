@@ -24,7 +24,7 @@ const READ_SIZE: usize = 64 * 1024;
 
 /// One message from the other side.
 #[derive(Debug)]
-pub(crate) enum Incoming {
+pub enum Incoming {
     Call {
         id: u64,
         method: String,
@@ -51,7 +51,7 @@ const OPEN_MOST: usize = 1024;
 
 /// Why nothing more can be read. Each one ends the connection.
 #[derive(Debug)]
-pub(crate) enum WireError {
+pub enum WireError {
     Io(io::Error),
     LineTooLong,
     MessageTooLong,
@@ -72,7 +72,7 @@ impl fmt::Display for WireError {
 impl std::error::Error for WireError {}
 
 /// Reads the messages of one connection.
-pub(crate) struct Reader<R> {
+pub struct Reader<R> {
     inner: BufReader<R>,
     /// The line being read, which outlives a [`next`](Self::next) dropped part way.
     line: Vec<u8>,
@@ -83,10 +83,18 @@ pub(crate) struct Reader<R> {
     message_limit: usize,
 }
 
+impl<R> fmt::Debug for Reader<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader")
+            .field("held", &self.held)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<R: AsyncRead + Unpin> Reader<R> {
     /// Read from `inner`, keeping at most `message_limit` bytes of messages that
     /// are still arriving in pieces.
-    pub(crate) fn new(inner: R, message_limit: usize) -> Self {
+    pub fn new(inner: R, message_limit: usize) -> Self {
         Self {
             inner: BufReader::with_capacity(READ_SIZE, inner),
             line: Vec::new(),
@@ -100,7 +108,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     ///
     /// Dropping it before it is done loses nothing, so it can be one branch of a
     /// `select!`.
-    pub(crate) async fn next(&mut self) -> Result<Option<Incoming>, WireError> {
+    pub async fn next(&mut self) -> Result<Option<Incoming>, WireError> {
         while self.read_line().await? {
             let line = std::str::from_utf8(&self.line)
                 .map_err(|error| WireError::NotJson(error.to_string()))?;
@@ -245,7 +253,7 @@ fn no_params() -> Box<RawValue> {
 
 /// Which messages go first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Lane {
+pub enum Lane {
     /// Written strictly in the order pushed.
     Ordered,
     /// Written before the next line of an ordered message. One too long for a line of
@@ -259,19 +267,28 @@ pub(crate) enum Lane {
 
 /// Where a message was queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Pushed {
+pub struct Pushed {
     /// Larger than that of every message pushed before it.
-    pub(crate) number: u64,
+    pub number: u64,
     /// The first message in pieces that it went ahead of, if there was one.
-    pub(crate) passed: Option<u64>,
+    pub passed: Option<u64>,
 }
 
 /// The messages waiting to be written to one connection.
 ///
 /// A clone is another handle on the same queue.
-#[derive(Clone)]
-pub(crate) struct Outbound {
+#[derive(Clone, Default)]
+pub struct Outbound {
     shared: Arc<Shared>,
+}
+
+impl fmt::Debug for Outbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let waiting = self.waiting();
+        f.debug_struct("Outbound")
+            .field("waiting", &waiting)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]
@@ -343,15 +360,14 @@ impl Queue {
 }
 
 impl Outbound {
-    pub(crate) fn new() -> Self {
-        Self {
-            shared: Arc::default(),
-        }
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Queue one message, given as its JSON with no line break in it. Once closed, it is
     /// dropped.
-    pub(crate) fn push(&self, lane: Lane, json: String) -> Pushed {
+    pub fn push(&self, lane: Lane, json: String) -> Pushed {
         let mut queue = self.queue();
         let number = queue.next_number;
         if queue.closed {
@@ -391,7 +407,7 @@ impl Outbound {
     /// Wait until fewer than `limit` bytes wait, or until nothing more is taken.
     ///
     /// It holds nothing back, so it can be one branch of a `select!`.
-    pub(crate) async fn below(&self, limit: usize) {
+    pub async fn below(&self, limit: usize) {
         loop {
             // Made before the queue is read, so that room made in between wakes it.
             let drained = self.shared.drained.notified();
@@ -407,7 +423,7 @@ impl Outbound {
 
     /// Take nothing more. [`write_to`](Self::write_to) ends once what is queued
     /// is written.
-    pub(crate) fn close(&self) {
+    pub fn close(&self) {
         self.queue().closed = true;
         self.shared.filled.notify_one();
         self.shared.drained.notify_waiters();
@@ -418,7 +434,7 @@ impl Outbound {
     /// Only one may run for a connection. When it fails, what is still queued is
     /// dropped and nothing more is taken. Whoever drops it before it ends has to
     /// [`close`](Self::close), or who waits for room waits for good.
-    pub(crate) async fn write_to<W: AsyncWrite + Unpin>(&self, writer: W) -> io::Result<()> {
+    pub async fn write_to<W: AsyncWrite + Unpin>(&self, writer: W) -> io::Result<()> {
         let written = self.write_lines(writer).await;
         if written.is_err() {
             *self.queue() = Queue {
@@ -476,7 +492,7 @@ pub(crate) fn encode_call<C: Call>(id: u64, params: &C) -> serde_json::Result<St
 }
 
 /// The line that says `params` and asks for no answer, unless it cannot be written.
-pub(crate) fn encode_tell<T: Tell>(params: &T) -> serde_json::Result<String> {
+pub fn encode_tell<T: Tell>(params: &T) -> serde_json::Result<String> {
     serde_json::to_string(&Notification {
         jsonrpc: VERSION.to_owned(),
         method: T::METHOD.to_owned(),
@@ -485,7 +501,7 @@ pub(crate) fn encode_tell<T: Tell>(params: &T) -> serde_json::Result<String> {
 }
 
 /// The line that answers call `id`. An answer that cannot be written says so.
-pub(crate) fn encode_reply(id: u64, result: &impl Serialize) -> String {
+pub fn encode_reply(id: u64, result: &impl Serialize) -> String {
     serde_json::to_string(&Response {
         jsonrpc: VERSION.to_owned(),
         id,
@@ -499,7 +515,7 @@ pub(crate) fn encode_reply(id: u64, result: &impl Serialize) -> String {
 }
 
 /// The line that refuses call `id`, or a line whose id could not be read.
-pub(crate) fn encode_refusal(id: Option<u64>, error: &RpcError) -> String {
+pub fn encode_refusal(id: Option<u64>, error: &RpcError) -> String {
     /// A [`Response`] whose `id` may be null.
     #[derive(Serialize)]
     struct Refused<'a> {
@@ -513,6 +529,49 @@ pub(crate) fn encode_refusal(id: Option<u64>, error: &RpcError) -> String {
         error,
     })
     .expect("an error is text and numbers")
+}
+
+/// The line that passes on call `id` of `method` with `params` as they came.
+pub fn pass_call(
+    id: u64,
+    method: &str,
+    params: &(impl Serialize + ?Sized),
+) -> serde_json::Result<String> {
+    on_one_line(serde_json::to_string(&Request {
+        jsonrpc: VERSION.to_owned(),
+        id,
+        method: method.to_owned(),
+        params,
+    }))
+}
+
+/// The line that passes on what `method` tells.
+pub fn pass_tell(method: &str, params: &(impl Serialize + ?Sized)) -> serde_json::Result<String> {
+    on_one_line(serde_json::to_string(&Notification {
+        jsonrpc: VERSION.to_owned(),
+        method: method.to_owned(),
+        params,
+    }))
+}
+
+/// The line that passes on the answer to call `id`.
+#[must_use]
+pub fn pass_reply(id: u64, result: &Result<Box<RawValue>, RpcError>) -> String {
+    match result {
+        Ok(result) => {
+            on_one_line(Ok(encode_reply(id, result))).expect("only the line breaks are changed")
+        }
+        Err(error) => encode_refusal(Some(id), error),
+    }
+}
+
+/// `json` with no line break in it. One between two of its tokens was no mistake in a message
+/// that came in pieces, and inside a string there can be none.
+fn on_one_line(json: serde_json::Result<String>) -> serde_json::Result<String> {
+    json.map(|json| match json.contains(['\n', '\r']) {
+        true => json.replace(['\n', '\r'], " "),
+        false => json,
+    })
 }
 
 #[cfg(test)]

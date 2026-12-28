@@ -332,6 +332,7 @@ impl http::Decoder for Decoder {
             Event::MessageStart { message } => {
                 self.model = message.model;
                 self.usage.update(message.usage);
+                out.push(ModelDelta::Usage(self.usage.total()));
             }
             Event::ContentBlockStart {
                 index,

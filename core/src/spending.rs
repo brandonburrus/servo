@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, Event, EventPayload, LimitReached, ModelRef, REVIEW_PURPOSE, Result, SessionId, Spend,
-    SpendLimit, Spending,
+    Error, Event, EventPayload, LimitReached, ModelRef, Result, SessionId, Spend, SpendLimit,
+    Spending, counts_as_request,
 };
 
 use crate::child::ChildHost;
 use crate::clock::millis_of;
+use crate::metering::left_out;
 use crate::tree::{Bill, History, Tree};
 
 /// The account of a tree, as one session of it asks.
@@ -75,6 +76,7 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
     let mut copied_through = 0;
     let mut history = History::default();
     let mut asked = None;
+    let mut last_in_run = false;
     for event in events {
         if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
             copied_through = forked_from.as_ref().map_or(0, |from| from.seq);
@@ -85,6 +87,7 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
         let in_run = since
             .zip(event.ts().and_then(millis_of))
             .is_some_and(|(since, at)| at >= since);
+        last_in_run = in_run;
         let spent = if in_run {
             &mut history.in_run
         } else {
@@ -95,17 +98,19 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                 attempt,
                 provider,
                 model,
+                cache_ttl,
                 ..
             } => {
                 // The retries of one round are one request.
                 spent.requests += u64::from(*attempt == 1);
-                asked = Some(ModelRef::new(provider, model));
+                asked = Some((ModelRef::new(provider, model), *cache_ttl));
             }
             EventPayload::ModelResponse { usage, .. } => {
-                if let Some(model) = asked.clone() {
+                if let Some((model, cache_ttl)) = asked.clone() {
                     spent.bills.push(Bill {
                         model,
                         usage: *usage,
+                        cache_ttl,
                     });
                 }
             }
@@ -114,13 +119,18 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
                 provider,
                 model,
                 usage,
+                cache_ttl,
                 ..
             } => {
-                spent.requests += u64::from(purpose != REVIEW_PURPOSE);
+                spent.requests += u64::from(counts_as_request(Some(purpose)));
                 spent.bills.push(Bill {
                     model: ModelRef::new(provider, model),
                     usage: *usage,
+                    cache_ttl: *cache_ttl,
                 });
+            }
+            EventPayload::ModelUnfinished { .. } => {
+                spent.bills.extend(unfinished(&event.payload));
             }
             EventPayload::ChildSpawned { child_id, spec, .. } => {
                 tree.found(child_id, session, spec.limits.into());
@@ -128,7 +138,32 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
             _ => {}
         }
     }
+    // Nothing was recorded for a request that was out when its process was killed.
+    let killed = left_out(events).and_then(|payload| unfinished(&payload.into()));
+    if last_in_run {
+        history.in_run.bills.extend(killed);
+    } else {
+        history.before.bills.extend(killed);
+    }
     tree.restore(session, history);
+}
+
+/// What a try used that `payload` records as cut off.
+fn unfinished(payload: &EventPayload) -> Option<Bill> {
+    match payload {
+        EventPayload::ModelUnfinished {
+            provider,
+            model,
+            usage,
+            cache_ttl,
+            ..
+        } => Some(Bill {
+            model: ModelRef::new(provider, model),
+            usage: *usage,
+            cache_ttl: *cache_ttl,
+        }),
+        _ => None,
+    }
 }
 
 /// Read the logs of the sessions at and below `top` that this process has not had

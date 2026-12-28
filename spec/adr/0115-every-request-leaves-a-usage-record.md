@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # ADR-0115: Every request leaves a usage record, with an estimate when it was cut off
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0029](0029-publish-the-budgeting-plugin.md) · [ADR-0032](0032-btw-plugin-and-ephemeral-forks.md)

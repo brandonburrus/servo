@@ -82,6 +82,67 @@ impl SpendingCost {
     }
 }
 
+/// The part of what was used that no provider counted, because a request was cut off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Estimated {
+    /// How many times a request was cut off. One that was tried again can be several.
+    pub requests: u64,
+    /// What that cost, in trillionths of a US dollar. Absent when some of it has no known
+    /// price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<u64>,
+}
+
+impl Default for Estimated {
+    fn default() -> Self {
+        Self::new(0, Some(0))
+    }
+}
+
+impl Estimated {
+    #[must_use]
+    pub const fn new(requests: u64, cost: Option<u64>) -> Self {
+        Self { requests, cost }
+    }
+
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.requests == 0
+    }
+
+    /// Add `other` to it.
+    pub fn add(&mut self, other: &Self) {
+        self.requests = self.requests.saturating_add(other.requests);
+        self.cost = self
+            .cost
+            .zip(other.cost)
+            .map(|(one, other)| one.saturating_add(other));
+    }
+
+    /// What to say under figures that it is part of, or nothing when there is none.
+    /// Without a known price that is only how many requests there were.
+    #[must_use]
+    pub fn note(&self) -> Option<String> {
+        let (requests, their) = match self.requests {
+            0 => return None,
+            1 => ("1 request was cut off.".to_owned(), "Its"),
+            many => (
+                format!("{} requests were cut off.", crate::format_count(many)),
+                "Their",
+            ),
+        };
+        Some(match self.cost {
+            Some(cost) => {
+                let cost = crate::format_usd(cost as f64 / crate::COST_UNITS_PER_USD);
+                format!("{requests} {their} {cost} is an estimate.")
+            }
+            None => requests,
+        })
+    }
+}
+
 /// What one session used of one model, for one message and one purpose.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -107,6 +168,9 @@ pub struct SpendingEntry {
     /// Absent when the model has no known price. A price of zero is a known one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<SpendingCost>,
+    /// What of all this is an estimate.
+    #[serde(default, skip_serializing_if = "Estimated::is_none")]
+    pub estimated: Estimated,
 }
 
 impl SpendingEntry {
@@ -121,6 +185,7 @@ impl SpendingEntry {
             requests: 0,
             usage: Usage::default(),
             cost: None,
+            estimated: Estimated::default(),
         }
     }
 
@@ -130,6 +195,7 @@ impl SpendingEntry {
         with_requests => requests: u64,
         with_usage => usage: Usage,
         with_cost => cost: Option<SpendingCost>,
+        with_estimated => estimated: Estimated,
     );
 }
 
@@ -321,3 +387,6 @@ pub trait SpendingSource: Send + Sync {
     /// read.
     async fn report(&self, session: &dyn SessionOps) -> Result<SpendingReport>;
 }
+
+#[cfg(test)]
+mod tests;
