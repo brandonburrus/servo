@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
+  [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
+  event log is version 11. The owner approved the feedback message that the terminal shows for each.
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
   ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
   that the terminal ends it with.

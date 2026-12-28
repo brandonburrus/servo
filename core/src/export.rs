@@ -562,7 +562,7 @@ impl<'a> Page<'a> {
             Speaker::Assistant => "Assistant".to_owned(),
             Speaker::Servo => "Servo".to_owned(),
             Speaker::Agents => "Agents".to_owned(),
-            Speaker::Hook(name) => format!("Hook {}", inline(&self.clean(&name))),
+            Speaker::Hook(name) => format!("Hook {}", inline(&self.clean(name))),
             Speaker::Outside(from) => format!("From {}", inline(&self.clean(from))),
         };
         self.blocks.push(format!("## {name}"));

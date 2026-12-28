@@ -5093,7 +5093,7 @@ impl Session {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
-                self.ran(&call_id, &args, outcome, shell, note.as_deref(), cancel)
+                self.ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
                     .await
             }
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
@@ -5394,8 +5394,7 @@ impl Session {
     /// says it was told, or the two would disagree the moment it was resumed.
     async fn ran(
         &mut self,
-        call_id: &CallId,
-        args: &BashArgs,
+        (call_id, args): (&CallId, &BashArgs),
         outcome: Outcome,
         (shell, shell_reset): (ShellRecord, bool),
         note: Option<&str>,
