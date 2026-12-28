@@ -1,12 +1,47 @@
 import AppKit
 
 /// The scroller of the conversation, which stays easy to take hold of in a long one.
+///
+/// It is there while the owner scrolls and while the pointer is over it, or always when the
+/// system's scrollers are.
 final class ReaderScroller: NSScroller {
     /// The least length of its knob.
     static let least: CGFloat = 56
     private var isOver = false { didSet { if isOver != oldValue { needsDisplay = true } } }
+    private var rest: Timer?
 
-    override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override var isOpaque: Bool { false }
+
+    /// Show it for a while.
+    func wake() {
+        show(1, 0.1)
+        rest?.invalidate()
+        let timer = Timer(timeInterval: 1.4, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sleep() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        rest = timer
+    }
+
+    private func sleep() {
+        guard !isOver, NSScroller.preferredScrollerStyle == .overlay else { return }
+        show(0, 0.3)
+    }
+
+    private func show(_ alpha: CGFloat, _ time: Double) {
+        guard alphaValue != alpha else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = time
+            animator().alphaValue = alpha
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        sleep()
+    }
+
+    override func draw(_ dirty: NSRect) { drawKnob() }
 
     override var knobProportion: CGFloat {
         get { super.knobProportion }
@@ -40,10 +75,12 @@ final class ReaderScroller: NSScroller {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         isOver = true
+        wake()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         isOver = false
+        wake()
     }
 }

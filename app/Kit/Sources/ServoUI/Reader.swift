@@ -27,7 +27,8 @@ final class Reader: NSObject {
     let conversation: Conversation
     let reading: Reading
     let table = ReaderTable()
-    let scroll = NSScrollView()
+    let scroll = ReaderScroll()
+    private let scroller = ReaderScroller()
     /// Typing goes on in the field.
     var types: ((NSEvent) -> Void)?
 
@@ -110,7 +111,8 @@ final class Reader: NSObject {
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.verticalScroller = ReaderScroller()
+        scroll.verticalScroller = scroller
+        scroll.scrollerStyle = .legacy
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -171,6 +173,7 @@ final class Reader: NSObject {
     func set(top: CGFloat, bottom: CGFloat) {
         guard scroll.contentInsets.top != top || foot != bottom else { return }
         foot = bottom
+        scroll.foot = bottom
         makeRoom(top: top)
         if follows { settle() }
     }
@@ -244,7 +247,12 @@ final class Reader: NSObject {
             }
         let unknown = changed.filter { !isMeasured(rows[$0]) }
         if unknown.count > 8 {
-            measure(unknown.map { rows[$0] }) { [weak self] in self?.sync() }
+            measure(unknown.map { rows[$0] }) { [weak self] in
+                guard let self else { return }
+                sync()
+                // The window can have got another width meanwhile, for the rows above too.
+                if !isMeasuring, shown.contains(where: { !self.isMeasured($0) }) { remeasure() }
+            }
             return
         }
         for at in unknown { layout(of: rows[at]) }
@@ -546,6 +554,7 @@ final class Reader: NSObject {
             follows = left < 24
             isPast = left < -1 && clip.bounds.minY > end + 1
             if follows { reading.new = 0 }
+            scroller.wake()
         }
         look()
         prune()
@@ -943,6 +952,28 @@ final class ReaderTable: NSTableView {
         if item.action == #selector(copy(_:)) { return reader?.hasSelection == true }
         if item.action == #selector(selectAll(_:)) { return true }
         return super.validateUserInterfaceItem(item)
+    }
+}
+
+/// What the conversation scrolls in.
+final class ReaderScroll: NSScrollView {
+    /// What floats over the conversation at its bottom takes this much.
+    var foot: CGFloat = 0
+
+    /// The other style draws the scroller in a layer of its own that is too narrow for the knob.
+    override var scrollerStyle: NSScroller.Style {
+        get { .legacy }
+        set { super.scrollerStyle = .legacy }
+    }
+
+    /// AppKit keeps clicks in the insets from the rows. The room below the end is such an inset,
+    /// and it lies over most of what is in view.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self else { return hit }
+        let place = convert(point, from: superview)
+        guard place.y >= contentInsets.top, place.y < bounds.height - foot else { return hit }
+        return documentView?.hitTest(contentView.convert(place, from: self)) ?? hit
     }
 }
 

@@ -341,7 +341,8 @@ How these pages work:
   When something folds at the end, what is above it stays where it is.
 - **A message sent into a running turn moves nothing** when the owner has scrolled away. Any other message goes to the end.
 - **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
-  wide enough to take hold of, wider under the pointer, and never shorter than 56 points.
+  8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
+  the right edge, or always when the system's setting says so.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
