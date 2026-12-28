@@ -1978,8 +1978,7 @@ async fn ended_after_failed_looks(failing: usize) -> bool {
     tokio::time::timeout(Duration::from_secs(20), looked)
         .await
         .expect("looked or ended");
-    let killed = signal.signals.lock().unwrap().contains(&Signal::Kill);
-    killed
+    signal.signals.lock().unwrap().contains(&Signal::Kill)
 }
 
 #[tokio::test]
