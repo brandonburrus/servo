@@ -121,7 +121,7 @@ plugin sends the same requests to `https://api.github.com` itself, with the same
 
 1. Servo is registered at GitHub as [`servo-agent`](https://github.com/apps/servo-agent), which the owner's organization `getservo` has. It is a [GitHub App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-github-apps-and-oauth-apps)
    that can read metadata, issues, checks, commit statuses, and Actions, and read and write pull requests, contents, and workflow files, for
-   [auto-merge](auto-merge.md#logins) ([ADR-0140](../adr/0140-servos-sign-in-can-write.md)). It has no webhook, and no private key or client secret is in
+   [auto-merge](auto-merge.md#logins) ([ADR-0144](../adr/0144-servos-sign-in-can-write.md)). It has no webhook, and no private key or client secret is in
    Servo. Its client ID is in the program and is no secret. After an installation GitHub opens `getservo.dev/github`, which leads to
    the page about it in the docs.
 2. Signing in is GitHub's [device

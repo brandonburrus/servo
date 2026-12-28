@@ -14,7 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)
 **Amends**: [ADR-0099](0099-github-references-resolve-through-gh.md)
-**Amended by**: [ADR-0122](0122-servo-pushes-and-merges-for-the-owner.md) · [ADR-0140](0140-servos-sign-in-can-write.md)
+**Amended by**: [ADR-0122](0122-servo-pushes-and-merges-for-the-owner.md) · [ADR-0144](0144-servos-sign-in-can-write.md)
 
 ## Context
 

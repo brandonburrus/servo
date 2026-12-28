@@ -273,7 +273,7 @@ not from being finished.
 | Opening, replying, resolving, updating the branch, merging | Servo's sign-in where it reaches the repository, else `gh` |
 
 - **The sign-in reaches a repository** on `github.com` that the owner chose for Servo's app and can push to themselves
-  ([ADR-0140](../adr/0140-servos-sign-in-can-write.md)). Servo asks GitHub, at most once a minute, and goes on with the last answer while GitHub is away.
+  ([ADR-0144](../adr/0144-servos-sign-in-can-write.md)). Servo asks GitHub, at most once a minute, and goes on with the last answer while GitHub is away.
 - **Git gets the sign-in as a password for `https://github.com`**, by a helper that Servo names in the arguments and that reads it from the environment of that one command. The owner's own helpers
   for that address are put aside, so none keeps it. The [sandbox](executors.md) closes the environment of other processes to the session's commands.
 - GitHub answers for the log of a job with an address elsewhere, which Servo fetches without the login.

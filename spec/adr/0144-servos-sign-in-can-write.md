@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0140: Servo's sign-in to GitHub can write, so that auto-merge needs no gh"
+title: "ADR-0144: Servo's sign-in to GitHub can write, so that auto-merge needs no gh"
 description: Servo's GitHub App may change pull requests, code, and workflow files in the repositories the owner chose for it. Only auto-merge uses that.
 tags: [spec, adr, security, plugins]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0140: Servo's sign-in to GitHub can write, so that auto-merge needs no gh
+# ADR-0144: Servo's sign-in to GitHub can write, so that auto-merge needs no gh
 
 **Status**: Accepted
 **Date**: 2026-12-28
