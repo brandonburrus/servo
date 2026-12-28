@@ -74,6 +74,9 @@ A run that reaches one stops, and its work stays. The limits of a day hold until
 its whole `cost` aside from the day when it starts, and gives back what it did not use when it ends, so
 several small runs can wait for one that has not ended.
 
+When you start a run yourself and a limit of the day is reached, Servo asks whether to run it anyway.
+That run still stops at its own `cost`, `tokens`, and `time`, and counts toward the day.
+
 One run of an automation works at a time. Up to 10 others wait in line, and when one more comes, the
 oldest is dropped. A run that waits for your answer does not hold up the line, but while five of them
 wait, no other starts.
@@ -109,18 +112,34 @@ The model has these in its `bash` tool:
 | Command | What it does |
 |---|---|
 | `automation propose <file>` | Shows you the automation in the file and waits for your answer. A file with the name of one that exists is a change to it. |
+| `automation enable <name>` | Asks you to turn on one that is off or was changed, and waits for your answer. |
 | `automation ls [--json]` | Lists them. |
 | `automation show <name> [--json]` | Prints one with its settings, its task, and its last runs. |
 
-`propose` works in a session that you are in. It is refused in an agent, in a run of an automation, and
-where nobody can be asked. The question shows the whole file. `No` is selected, and the two other
-answers can be chosen once you have seen the end.
+`propose` and `enable` work in a session that you are in. They are refused in an agent, in a run of an
+automation, and where nobody can be asked. The question shows the whole file, or what is different since
+you approved it. `No` is selected, and the other answers can be chosen once you have seen the end.
 
 | Exit | Meaning |
 |---|---|
-| `0` | It was saved, or listed. |
+| `0` | It was saved, turned on, or listed. |
 | `1` | You said no, or it failed. |
 | `2` | Bad usage, or a file that is refused. The message says why. |
+
+## What ran while you were away
+
+Starting `servo` shows one line under the prompt when scheduled runs ended since the last start:
+
+```text
+4 automation runs since last time, 1 did not finish · /automation
+```
+
+A run that failed or was stopped did not finish. Runs that you started yourself and times that were
+skipped are not counted. The line goes away when you send a message.
+
+Other sessions that are open get no line when a run fails or finishes. A run that waits for your answer
+is part of the count of sessions that need you, and [notifications](/reference/configuration/terminal/)
+follow `tell`.
 
 ## The service
 

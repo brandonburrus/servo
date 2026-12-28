@@ -24,7 +24,7 @@ The owner approved the file and its keys, the triggers, where a run goes, the li
 ## What is built
 
 Automations that start at a time: the file, `cron`, `every`, and `once`, the page that turns one on, the limits, the line, the
-log, the service, `automation propose|ls|show`, `/automation`, and `servo automation` without `test` and `--item`. A file that
+log, the service, `automation propose|enable|ls|show`, `/automation`, and `servo automation` without `test` and `--item`. A file that
 uses a key of a later part is refused with the name of that key.
 
 Planned are the checks with `servo automation test` (`S732`, `S779`), `continue` and `dispatch` (`S733`), workflows, `auto`
@@ -288,6 +288,10 @@ not start.
 - **A model with no known price** needs `tokens` and `day_tokens` in place of the two costs, or the
   automation is refused.
 - **They cannot be left out**, only changed.
+- **The owner can go past a limit of the day**, by owner decision, because a run by hand is often a test. `Run now` and
+  `servo automation run` say which limit it is and how much of it is used, and ask `Run <name> anyway?`. Such a run still has
+  the limits of a run and counts for the day. What starts by itself never goes past one, and where nobody can be asked the run
+  is refused. A run that is at work, or five that wait for the owner, refuse another either way.
 
 ## Making one
 
@@ -318,6 +322,12 @@ Only a session with an owner there can propose one, and never an agent or a run 
 **Without a sandbox, a script that the model wrote cannot be proposed.** The owner can still add one
 by hand.
 
+**`automation enable <name>` asks for one that is saved.** The model runs it, the owner sees the same page with `Turn on` and
+`No`, and need not leave the conversation. It is refused where `propose` is.
+
+**A time without AM or PM** is the model's to read by the time of day, or to ask about with `ask-user`. The help of `propose`
+says so.
+
 **By hand.** Any editor works, or `servo automation add <name>`, which opens one on a template.
 
 **What was approved is what runs.** Turning one on records the whole text of the file, which later shows
@@ -333,7 +343,7 @@ servo automation ls [--json]
 servo automation show <name> [--json]        its settings, task, script, state, next times, and last runs
 servo automation add <name>
 servo automation enable | disable <name>
-servo automation run <name> [--item JSON]    one run now, inside the limits
+servo automation run <name> [--item JSON]    one run now
 servo automation test <name> [--json]        run its check once and start nothing
 servo automation log <name> [--limit N] [--json]
 servo automation rm <name> [--yes]
@@ -342,8 +352,13 @@ servo automation serve                       the service itself, where none can 
 
 - **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
   sessions. `servo rpc` offers them as `automations.*`.
-- **For the model** there is `automation propose`, `ls`, and `show`. Everything else is refused for
+- **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
   it. `show` prints the task and the script, because the model cannot read the files themselves.
+- **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.
+- **The next start of `servo` says what ran**, on the [attention line](../DESIGN.md#the-attention-line):
+  `4 automation runs since last time, 1 did not finish · /automation`. It counts scheduled runs that ended since the last start,
+  and goes with the first line that is sent. By owner decision this is in place of a note in every open terminal when a run fails
+  or finishes. One that waits for the owner still counts in `2 sessions need you`.
 - **`ls`** shows for each: on, off, `changed`, or why it was turned off; the next time or check; the
   last outcome; and what it spent today.
 - **`test`** runs the check as the service would, with the same sandbox and time limit, and prints the items

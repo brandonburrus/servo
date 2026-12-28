@@ -22,6 +22,9 @@ servo automation rm <name> [--yes]
 servo automation serve
 ```
 
+On a terminal the output has colors, as [`servo`](/reference/commands/) has elsewhere. A pipe gets
+plain text.
+
 ## `servo automation ls [--json]`
 
 Alias: `list`. Lists each automation with its [state](/reference/built-in-plugins/automations/#what-you-approved),
@@ -54,6 +57,9 @@ Starts a run now and prints the ID of its session, for
 [`servo session wait`](/reference/commands/session/) for example. The run counts toward the limits of
 the day. The automation can be off, but you must have turned it on once, and its file must still be
 what you approved.
+
+When a limit of the day is reached, it says which one and asks whether to run it anyway. Where nobody can
+be asked, it is refused with exit `2`.
 
 ```sh
 servo session wait "$(servo automation run new-issues)"
@@ -92,8 +98,8 @@ service, such as in a container without systemd. When the service runs already, 
 ## Agent access
 
 From a `bash` call in a session, `servo automation`, `ls`, and `show` work. Everything else is refused
-with exit `2`. The model proposes an automation with its
-[own command](/reference/built-in-plugins/automations/#the-automation-command).
+with exit `2`. The model proposes an automation, or asks
+you to turn one on, with its [own command](/reference/built-in-plugins/automations/#the-automation-command).
 
 ## Related
 

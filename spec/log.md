@@ -4,6 +4,8 @@
 
 - [Automations](tech/automations.md#what-is-built) that start at a time are built (`S337` to `S340`, `S734`): one file each, shown whole before it is on,
   with limits for a run and a day, `servo automation`, `/automation`, and a service that is there only while one is on. It takes 15 MB on Linux.
+  By owner decision the model can ask to turn one on, a run by hand can go past a limit of the day after a question, and the next start of
+  `servo` says what ran, in place of a note in every open terminal.
   Checks, `continue`, `dispatch`, and `auto` follow in two more parts.
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package

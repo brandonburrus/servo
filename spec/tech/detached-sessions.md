@@ -238,6 +238,7 @@ fixed wording of [notifications](visibility.md#notifications):
   `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session and how to open it:
   `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
+  A run of an [automation](automations.md#commands) gets none.
   Each terminal looks at the [host files](#finding-and-starting-a-host) every 5 seconds, and tells only
   what came after its first look.
 - **By hooks**, as always.

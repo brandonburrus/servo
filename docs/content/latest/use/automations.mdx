@@ -27,7 +27,8 @@ end, then choose:
 | `Save` | It is kept, and does nothing until you turn it on. |
 | `No` | Nothing is saved, and you can say what should be different. |
 
-The model can only propose. It cannot turn an automation on, run one, or remove one.
+To turn on one that you saved, ask for that too. Servo shows you the same page and asks. The model
+can propose and ask, and only you turn an automation on, run it, or remove it.
 
 ## See what it did
 
@@ -41,6 +42,9 @@ From a shell:
 servo automation ls
 servo automation log new-issues
 ```
+
+When you start `servo`, a line under the prompt says how many automations ran since the last time, and
+how many of them did not finish. It goes away when you send a message.
 
 By default Servo notifies you when a run has a question, fails, or stops at a limit. To hear about
 each run, add `tell: always` to the file.
@@ -119,7 +123,10 @@ Every automation has limits, also when its file names none:
 | `time` a run may work | 1 hour, without the time it waits for you |
 
 All your automations together stop at $25 a day. A run that reaches a limit stops and keeps its work.
-When a day is used up, nothing starts until midnight, and Servo tells you once.
+When a day is used up, nothing starts by itself until midnight, and Servo tells you once.
+
+You can still start a run yourself, for example to test a change. When a limit of the day is reached,
+`Run now` in `/automation` says which one and asks whether to run it anyway.
 
 If Servo does not know the price of the model, set `tokens` and `day_tokens` under `limits`. The
 automation cannot be turned on without them.
