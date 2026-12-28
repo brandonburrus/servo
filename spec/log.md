@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
+  `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
+  Trying it in Zed and in a JetBrains IDE is left (`S197`).
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps

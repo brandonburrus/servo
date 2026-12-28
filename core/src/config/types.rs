@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use servo_agent_sdk::GivenServers;
+
 use super::*;
 
 /// The encoder a provider uses when it names none: the OpenAI-compatible Chat
@@ -2083,6 +2085,8 @@ pub struct Sources {
     pub overrides: Vec<Override>,
     /// What `servo run --trust` trusts, for this run alone.
     pub run_trust: Option<RunTrust>,
+    /// The MCP servers that clients gave the sessions these are read for, which are no config.
+    pub given_servers: GivenServers,
     /// The trust review one operation shares (see [`Sources::review`]).
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
@@ -2157,6 +2161,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             run_trust: None,
+            given_servers: GivenServers::default(),
             held: None,
             walk: ProjectWalk::default(),
             plugins_check: None,
@@ -2189,6 +2194,7 @@ impl Sources {
             project_config: ProjectConfigPolicy::RequireTrust,
             overrides: Vec::new(),
             run_trust: None,
+            given_servers: GivenServers::default(),
             held: None,
             walk: ProjectWalk::default(),
             plugins_check: None,
@@ -2274,6 +2280,12 @@ impl Sources {
     pub fn with_run_trust(mut self, trust: Option<RunTrust>) -> Self {
         self.run_trust = trust;
         self.held = None;
+        self
+    }
+
+    #[must_use]
+    pub fn with_given_servers(mut self, given: GivenServers) -> Self {
+        self.given_servers = given;
         self
     }
 

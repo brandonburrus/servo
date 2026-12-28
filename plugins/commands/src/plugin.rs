@@ -27,6 +27,10 @@ impl SlashCommand for Plugin {
         "See what each plugin does, and turn it on or off"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens a page of the plugins, with what each one adds and the settings it reads.\n\n\
          - `Enter` turns the selected one on, or off after asking, and `s` opens its settings\n\

@@ -207,6 +207,20 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Acp { setup: true } => surface(
+            "tui",
+            args::TerminalArgs::for_setup(),
+            Fail::new(
+                "the terminal frontend is not in this build",
+                "add a provider with servo provider add",
+            ),
+            verbs::BARE.needs,
+            overrides,
+        ),
+        Command::Acp { setup: false } => match rpc::run_acp(overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Update(args) => match update::run(&args, needs) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -544,6 +558,7 @@ fn started(terminal: &TerminalArgs, given: &Given) -> Result<FrontendStart, Fail
         .with_prompt(terminal.prompt.clone())
         .with_attachments(attachments)
         .with_sessions(terminal.sessions)
+        .with_setup(terminal.setup)
         .with_notice(terminal.simple.then(|| plugins::SIMPLE_NOTICE.to_owned())))
 }
 
@@ -959,6 +974,7 @@ fn frontend_host(
         .with_plugins(plugins)
         .with_worktrees(worktrees)
         .with_storage(Arc::new(storage))
+        .with_given_servers(manager.given().servers.clone())
         .with_providers(Arc::new(providers::admin::Admin::of(manager)))
 }
 

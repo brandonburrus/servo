@@ -10,14 +10,16 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::packages::PackageWarning;
+use servo_agent_sdk::protocol::connection::GivenServer;
 use servo_agent_sdk::{
-    CACHE_DIR, CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer,
-    Sha256Hex,
+    CACHE_DIR, CommandSpec, ConfigScope, GivenServers, HostContext, LOCKS_DIR, PluginConfig,
+    SettingsLayer, Sha256Hex,
 };
 use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::McpError;
+use crate::given;
 use crate::packaged::{self, Packaged};
 
 /// The longest server name: `mcp-<name>` is a command name, and those stop at 32.
@@ -774,7 +776,7 @@ fn string_list(at: &Where<'_>, key: &str, value: Option<&Value>) -> Result<Vec<S
         .collect()
 }
 
-fn valid_header_name(name: &str) -> Result<(), &'static str> {
+pub(crate) fn valid_header_name(name: &str) -> Result<(), &'static str> {
     if http::HeaderName::from_bytes(name.as_bytes()).is_err() {
         return Err("is not a valid header name");
     }
@@ -973,6 +975,8 @@ pub struct Entry {
     /// Whether this entry may connect: user entries always are, and project entries
     /// only when their exact definition was approved for the trusted project.
     pub approved: bool,
+    /// What an editor or an app gave the session, for a server that no config has.
+    pub given: Option<GivenServer>,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -999,6 +1003,8 @@ pub struct Resolved {
     pub shadowed: Vec<Shadowed>,
     /// Why servers of Agent Plugins are not among them.
     pub left_out: Vec<PackageWarning>,
+    /// All that were given to the session, as they are now.
+    pub given: GivenServers,
     /// The project root exposed to servers as an MCP root.
     pub project_root: Option<PathBuf>,
     /// Where processes coordinate credential refreshes, when the host names a home.
@@ -1036,11 +1042,12 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             .unwrap_or_default()
     };
     let host = config.host();
-    let default_cwd = host.servo_home().map(Path::to_path_buf).or_else(|| {
-        host.home()
-            .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
-    });
+    let default_cwd = neutral_dir(host);
     let mut resolved = Resolved {
+        given: host
+            .extension::<GivenServers>()
+            .cloned()
+            .unwrap_or_default(),
         project_root: host.project_root().map(PathBuf::from),
         lock_dir: host
             .servo_home()
@@ -1101,6 +1108,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                     .then(|| default_cwd.clone())
                     .flatten(),
                 approved,
+                given: None,
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -1114,7 +1122,16 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
         }
     }
     packaged::add(&mut resolved, host);
+    given::add(&mut resolved, host);
     Ok(resolved)
+}
+
+/// The folder that a program of the owner's starts in, which no project has files in.
+pub(crate) fn neutral_dir(host: &HostContext) -> Option<PathBuf> {
+    host.servo_home().map(Path::to_path_buf).or_else(|| {
+        host.home()
+            .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
+    })
 }
 
 /// Whether an approval a linked worktree inherits from its main checkout covers

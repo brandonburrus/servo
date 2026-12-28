@@ -25,7 +25,7 @@ use tokio::io::ReadHalf;
 use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
-use super::{App, LETS_GO, UNREAD_MOST};
+use super::{App, ENDS, LETS_GO, UNREAD_MOST};
 use crate::host::{Hosts, Joining, Start};
 
 /// How many calls to one session can wait for their answers.
@@ -113,12 +113,14 @@ impl Link {
         self.now().call(method, params, Who::App(id))
     }
 
-    /// Let go of the session, which goes on, and wait until its host has heard it.
-    pub(super) async fn leave(&self) {
+    /// Let go of the session, and wait until its host has heard it. The session goes on,
+    /// unless it is to `end` and nobody else has it open.
+    pub(super) async fn leave(&self, end: bool) {
         let now = self.now();
         let (heard, hears) = oneshot::channel();
-        if now.begin_leaving(heard) {
-            let _ = tokio::time::timeout(LETS_GO, hears).await;
+        if now.begin_leaving(end, heard) {
+            let patience = if end { ENDS } else { LETS_GO };
+            let _ = tokio::time::timeout(patience, hears).await;
         }
         now.to_host.close();
     }
@@ -182,8 +184,12 @@ impl Joint {
 
     /// Tell the host that the app leaves, and `heard` once it has answered. `false` when there
     /// is nobody to tell.
-    fn begin_leaving(&self, heard: oneshot::Sender<()>) -> bool {
-        let told = self.call(Leave::METHOD, &Leave::default(), Who::Us(heard));
+    fn begin_leaving(&self, end: bool, heard: oneshot::Sender<()>) -> bool {
+        let told = self.call(
+            Leave::METHOD,
+            &Leave::default().with_end(end),
+            Who::Us(heard),
+        );
         let mut calls = self.calls();
         if calls.stands != Stands::Lost {
             calls.stands = Stands::Leaving;
@@ -198,7 +204,7 @@ impl Joint {
             calls.stands == Stands::Moved && calls.waiting.is_empty()
         };
         if done {
-            self.begin_leaving(oneshot::channel().0);
+            self.begin_leaving(false, oneshot::channel().0);
         }
     }
 
@@ -446,7 +452,7 @@ impl App {
         self.follow(Arc::clone(link), next, host.from_host);
         if !open {
             // The app closed it meanwhile, and left only the old one.
-            link.leave().await;
+            link.leave(false).await;
         }
     }
 }

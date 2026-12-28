@@ -16,13 +16,13 @@ use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
     CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
-    ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
-    SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile,
-    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen,
-    Welcome,
+    ForAgent, GiveServers, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave,
+    NOT_GREETED, Open, PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadBlob,
+    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RunShell,
+    RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome,
+    Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued,
+    Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
@@ -40,6 +40,7 @@ use tokio::time::Instant;
 use super::agents::{self, About, Followed, Listed};
 use super::attendance::{Attendance, Counted, Door, Left, Register, Screen, Shut};
 use super::completing::complete;
+use super::giving::Giver;
 use super::link::Link;
 use super::permission;
 use super::placing::{self, Placing, Ready, Turn};
@@ -390,9 +391,32 @@ impl Shared {
         (session, Remote::new(turn, passed_on.or(typed_in)))
     }
 
+    /// Stop everything and end the session.
+    async fn end(self: &Arc<Self>) -> Result<()> {
+        self.place.stop();
+        let Ready { host, .. } = self.ready().await;
+        let session = Arc::clone(&host.session);
+        let reason = if session.activity().busy {
+            EndReason::Interrupted
+        } else {
+            EndReason::Completed
+        };
+        host.frontend.sessions().close(session, reason).await
+    }
+
+    /// [`end`](Self::end) for the surface that asks, when it is the only one. While another
+    /// is there, only the turn stops.
+    async fn end_unless_shared(self: &Arc<Self>) -> Result<()> {
+        let now = self.register.now();
+        if now.surfaces + now.arriving > 1 {
+            return self.running().await.interrupt().await;
+        }
+        self.end().await
+    }
+
     /// The session that is at work, if any is. While it is not settled which one that will
     /// be, nothing is.
-    async fn running(self: &Arc<Self>) -> Arc<dyn SessionHandle> {
+    pub(super) async fn running(self: &Arc<Self>) -> Arc<dyn SessionHandle> {
         Arc::clone(&self.ready().await.host.session)
     }
 
@@ -486,6 +510,7 @@ struct Served {
     slash: Option<Slash>,
     /// The session that what this client sends next was typed in, if not this one.
     typed_in: Option<SessionId>,
+    giver: Arc<Giver>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
 }
@@ -538,6 +563,7 @@ impl Served {
             told_commands: Told::default(),
             slash: None,
             typed_in: None,
+            giver: Arc::default(),
             sent_along: false,
         }
     }
@@ -1085,6 +1111,19 @@ impl Served {
                     .await
                     .map_err(|error| Error::Other(format!("the reload was cut short: {error}")))?
             }),
+            GiveServers::METHOD => {
+                let giver = Arc::clone(&self.giver);
+                self.run(id, params, |give: GiveServers| async move {
+                    let Turn { ready, line } = shared.turn(turnstile).await;
+                    // In a task of its own, as a reload is.
+                    let given = tokio::spawn(async move {
+                        asked_first(giver.give(&ready.host, give.servers), line).await
+                    });
+                    given.await.map_err(|error| {
+                        Error::Other(format!("the reload was cut short: {error}"))
+                    })?
+                })
+            }
             Answer::METHOD => {
                 let link = Arc::clone(&self.link);
                 self.run(id, params, |answer: Answer| async move {
@@ -1193,20 +1232,24 @@ impl Served {
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
             Leave::METHOD => {
-                let mut done = answered::<Leave>(id, Ok(EmptyResult::new()));
-                done.then = Then::Finish;
-                Some(done)
+                // One that cannot be read says all the same that the client goes.
+                let leave = parsed::<Leave>(params).unwrap_or_default();
+                let left = move |answer: Result<()>| {
+                    let answer = answer.map(|()| EmptyResult::new());
+                    Done {
+                        then: Then::Finish,
+                        ..answered::<Leave>(id, answer.map_err(|error| RpcError::failed(&error)))
+                    }
+                };
+                if !leave.end {
+                    return Some(left(Ok(())));
+                }
+                self.go_on(Box::pin(
+                    async move { left(shared.end_unless_shared().await) },
+                ))
             }
             Stop::METHOD => self.run(id, params, |_: Stop| async move {
-                shared.place.stop();
-                let Ready { host, .. } = shared.ready().await;
-                let session = Arc::clone(&host.session);
-                let reason = if session.activity().busy {
-                    EndReason::Interrupted
-                } else {
-                    EndReason::Completed
-                };
-                host.frontend.sessions().close(session, reason).await?;
+                shared.end().await?;
                 Ok(EmptyResult::new())
             }),
             _ => Some(refused(
@@ -1617,6 +1660,7 @@ fn keeps_place(method: &str) -> bool {
             | Set::METHOD
             | Reload::METHOD
             | Apply::METHOD
+            | GiveServers::METHOD
             | RunSlash::METHOD
             | Leave::METHOD
     )

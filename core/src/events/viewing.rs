@@ -12,7 +12,9 @@ use futures::stream;
 use servo_agent_sdk::view::{
     BlockPage, BlocksFrom, ViewChange, ViewMoment, ViewQueue, ViewRemoved, ViewText,
 };
-use servo_agent_sdk::{Event, EventPayload, TransientPayload, ViewItem, ViewPages, Viewed};
+use servo_agent_sdk::{
+    Event, EventPayload, QueueId, TransientPayload, ViewItem, ViewPages, Viewed, Withdrawal,
+};
 use tokio::sync::{broadcast, watch};
 
 use super::{Fanout, Live, Record};
@@ -43,6 +45,8 @@ struct Viewing {
     ended: watch::Receiver<bool>,
     /// The last slot that was gone through.
     seen: u64,
+    /// The messages that no turn will read, since the queue was told last.
+    withdrawn: Vec<QueueId>,
     pending: VecDeque<ViewItem>,
 }
 
@@ -69,6 +73,7 @@ impl Fanout {
             live: joined.live,
             ended,
             seen: joined.slot,
+            withdrawn: Vec::new(),
             pending: VecDeque::new(),
         };
         Viewed::new(
@@ -158,12 +163,26 @@ impl Viewing {
         if let EventPayload::Transient(TransientPayload::QueueChanged { queue, unsent }) =
             &live.event.payload
         {
-            let queue = ViewQueue::new(queue.clone(), unsent.clone());
+            let withdrawn = std::mem::take(&mut self.withdrawn);
+            let queue = ViewQueue::new(queue.clone(), unsent.clone()).with_withdrawn(withdrawn);
             let item = ViewItem::new(ViewChange::Queue(queue), made);
             return self.pending.push_back(item);
         }
+        self.withdraw(&live.event);
         let said = self.pages.fold().watched(&live.event);
         self.tell(said, made);
+    }
+
+    /// Remember a message that somebody took back. One that a hook refused has a turn, whose
+    /// end says so.
+    fn withdraw(&mut self, event: &Event) {
+        if let EventPayload::MessageWithdrawn {
+            queue_id,
+            why: Withdrawal::Taken | Withdrawal::Dropped,
+        } = &event.payload
+        {
+            self.withdrawn.push(queue_id.clone());
+        }
     }
 
     fn tell(&mut self, said: Vec<Said>, made: Option<u64>) {
@@ -185,9 +204,11 @@ impl Viewing {
         fanout.go_through(after..joined.committed, |event| {
             missed.push(Arc::clone(event));
         });
+        missed.iter().for_each(|event| self.withdraw(event));
         let said = self.pages.fold().go_on(&missed, &joined.under_way);
         self.tell(said, None);
-        let queue = ViewChange::Queue(joined.queue);
+        let withdrawn = std::mem::take(&mut self.withdrawn);
+        let queue = ViewChange::Queue(joined.queue.with_withdrawn(withdrawn));
         self.pending.push_back(ViewItem::new(queue, None));
         self.live = joined.live;
         self.seen = joined.slot;

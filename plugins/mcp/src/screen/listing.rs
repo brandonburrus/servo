@@ -460,8 +460,8 @@ impl Shown {
             State::Ready(_) => actions.push(more(act::RESTART, "Restart")),
             State::Starting => {}
         }
-        // One of an Agent Plugin has no entry in a config to change.
-        let own = self.entry.def.packaged.is_none();
+        // One of an Agent Plugin or an editor has no entry in a config to change.
+        let own = self.entry.def.packaged.is_none() && self.entry.given.is_none();
         if own && !matches!(self.state, State::Off | State::NeedsApproval) {
             actions.push(more(act::TURN_OFF, "Turn off"));
         }
@@ -573,6 +573,7 @@ impl Shown {
             }
         }
         let used = match self.entry.scope {
+            _ if self.entry.given.is_some() => "this session, from your editor",
             ConfigScope::User => "all your projects",
             _ => "this project",
         };

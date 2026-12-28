@@ -27,6 +27,7 @@ fn connections(fake: &Arc<Fake>) -> Arc<Connections> {
     );
     Arc::new(Connections::new(
         Resolved {
+            given: Default::default(),
             servers: [("fixture".to_owned(), fixture)].into_iter().collect(),
             shadowed: Vec::new(),
             left_out: Vec::new(),

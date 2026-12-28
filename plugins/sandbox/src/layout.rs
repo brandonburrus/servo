@@ -3,11 +3,15 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR,
-    PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS,
-    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR,
-    follow_links, lock_beside,
+    CONFIG_FILE, EDITOR_SETTINGS_FILE, Error, ExecutorContext, HOME_PROTECTED, LOCK_FILE,
+    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE,
+    WORKTREES_DIR, follow_links, lock_beside,
 };
+
+/// The files of a project that can name programs to start outside the sandbox: Servo's own, and
+/// the settings from which an editor takes MCP servers that it passes on to Servo.
+const PROJECT_FILES: [&str; 2] = [PROJECT_FILE, EDITOR_SETTINGS_FILE];
 
 /// The paths one session's profiles name, resolved from its context.
 #[derive(Debug)]
@@ -216,7 +220,9 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
         .position(|dir| dir.join(".git").exists())
         .map_or(1, |root| root + 1);
     dirs.truncate(kept);
-    dirs.into_iter().map(|dir| dir.join(PROJECT_FILE)).collect()
+    dirs.into_iter()
+        .flat_map(|dir| PROJECT_FILES.map(|file| dir.join(file)))
+        .collect()
 }
 
 /// A pattern for a project file at any depth below `workspace`. Servo can be
@@ -230,8 +236,8 @@ fn project_config_files(workspace: &Path) -> Vec<PathBuf> {
 pub(crate) fn project_file_pattern(workspace: &Path) -> Option<String> {
     let workspace = regex_escape(workspace.to_str()?.trim_end_matches('/'));
     Some(format!(
-        "^{workspace}/(.*/)?{}$",
-        regex_escape(PROJECT_FILE)
+        "^{workspace}/(.*/)?({})$",
+        PROJECT_FILES.map(regex_escape).join("|")
     ))
 }
 

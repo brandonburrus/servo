@@ -101,6 +101,10 @@ impl SlashCommand for AgentsSlash {
         SUMMARY
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         USAGE
     }

@@ -822,6 +822,10 @@
     "CloseSession": {
       "description": "Let go of a session, which goes on without this app. Its handle is good for nothing after.",
       "properties": {
+        "end": {
+          "description": "End the session too when nobody else has it open, and otherwise only interrupt its\nturn.",
+          "type": "boolean"
+        },
         "handle": {
           "type": "string"
         }
@@ -2098,6 +2102,94 @@
         }
       ]
     },
+    "GivenServer": {
+      "description": "An MCP server that a client knows and the session has for as long as its host runs. It is\nthe owner's, and in no config.",
+      "oneOf": [
+        {
+          "description": "A program that speaks on its standard input and output.",
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "sse",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "name": {
+          "description": "What the client calls it. The session makes a name for its command from that.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
       "properties": {
@@ -3156,6 +3248,16 @@
           "$ref": "#/$defs/Shown",
           "default": "surface",
           "description": "How much it counts that this app has it open."
+        },
+        "mcp_servers": {
+          "description": "MCP servers of the app, for a host that starts for this. To replace those of one that\nruns, and to hear what came of them, the app gives them again with\n[`GiveServers`](super::connection::GiveServers).",
+          "items": {
+            "$ref": "#/$defs/GivenServer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"

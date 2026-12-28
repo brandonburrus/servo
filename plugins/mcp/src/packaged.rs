@@ -118,6 +118,7 @@ fn entry(package: &Package, server: &PackageServer, name: &str) -> Result<Entry,
         file: package.root.clone(),
         default_cwd: None,
         approved: true,
+        given: None,
     })
 }
 
@@ -199,7 +200,7 @@ impl Packaged {
 }
 
 /// Whether nobody on the way to `url` can read what is sent.
-fn is_private(url: &Url) -> bool {
+pub(crate) fn is_private(url: &Url) -> bool {
     let here = match url.host() {
         Some(url::Host::Domain(name)) => name == "localhost",
         Some(url::Host::Ipv4(address)) => address.is_loopback(),
@@ -247,10 +248,16 @@ async fn settled(
     Ok(text)
 }
 
-/// Refuse to change the entry of `name` when it is part of an Agent Plugin, which has no
-/// entry in a config.
+/// Refuse to change the entry of `name` when it is part of an Agent Plugin or comes from an
+/// editor, and has none in a config.
 pub(crate) fn refuse_change(resolved: &Resolved, name: &str) -> Result<(), McpError> {
     let entry = resolved.servers.get(name);
+    if entry.is_some_and(|entry| entry.given.is_some()) {
+        return Err(McpError::usage(
+            format!("the mcp server {name} comes from your editor"),
+            "change it in the editor's settings, and open the session there again",
+        ));
+    }
     let Some(packaged) = entry.and_then(|entry| entry.def.packaged.as_ref()) else {
         return Ok(());
     };

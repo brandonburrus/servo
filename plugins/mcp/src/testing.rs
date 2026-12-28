@@ -273,6 +273,7 @@ pub(crate) fn entry_with_env(
     env: BTreeMap<String, ValueSource>,
 ) -> Entry {
     Entry {
+        given: None,
         def: ServerDef {
             start: crate::config::Start::Lazy,
             name: name.to_owned(),
@@ -297,6 +298,7 @@ pub(crate) fn entry_with_env(
 /// A set of user-scope servers called `names`, none shadowed.
 pub(crate) fn resolved(names: &[&str]) -> Resolved {
     Resolved {
+        given: Default::default(),
         servers: names
             .iter()
             .map(|name| {

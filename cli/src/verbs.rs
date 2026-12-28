@@ -60,6 +60,7 @@ pub(crate) enum Denial {
     Voice,
     Completions,
     Rpc,
+    Acp,
     Update,
     Uninstall,
     Undocumented,
@@ -194,6 +195,10 @@ impl Denial {
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
                 "ask a person to set up completions in their shell",
+            ),
+            Self::Acp => Fail::new(
+                "servo acp is not available from a bash tool call",
+                "use servo run <task> for a headless task",
             ),
             Self::Rpc => Fail::new(
                 "servo rpc is not available from a bash tool call",
@@ -912,6 +917,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "acp",
+        aliases: &[],
+        topic: HelpTopic::Acp,
+        access: denied(Denial::Acp),
+        parse: args::acp_args,
+        help: args::ACP_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[switch(&["--setup"])]),
     },
     Verb {
         parent: HelpTopic::Root,

@@ -9,7 +9,8 @@ use servo_agent_sdk::protocol::rpc::{
     TrustAnswer, TrustNeed, Which,
 };
 use servo_agent_sdk::{
-    Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _, Warning,
+    Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _,
+    Warning,
 };
 
 use super::passing::Raw;
@@ -64,6 +65,7 @@ impl App {
 
     async fn reach(&self, asked: OpenSession) -> Result<std::result::Result<Ready, Need>> {
         let _room = self.room()?;
+        let servers = asked.mcp_servers.unwrap_or_default();
         let preview = asked.shown == Shown::Preview;
         let hosts = match preview {
             true => &self.previews,
@@ -72,10 +74,12 @@ impl App {
         let mut stop_old = asked.answers.stop_old;
         let (reached, warning) = loop {
             let settled = self.settle(hosts, asked.which.clone(), &asked.answers);
-            let (start, warning) = match settled.await? {
+            let (mut start, warning) = match settled.await? {
                 Ok(settled) => settled,
                 Err(need) => return Ok(Err(need)),
             };
+            // For a host that starts. One that runs is given them by the app.
+            start.given.servers = GivenServers::from(servers.clone());
             let reached = match hosts.open_as::<Raw>(&start, false).await {
                 Ok(reached) if reached.session.0.is_compatible() => break (reached, warning),
                 Ok(reached) => reached,

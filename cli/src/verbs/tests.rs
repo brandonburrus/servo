@@ -427,6 +427,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Docs,
         HelpTopic::Completions,
         HelpTopic::Rpc,
+        HelpTopic::Acp,
         HelpTopic::Update,
         HelpTopic::Uninstall,
         HelpTopic::Config,
@@ -513,6 +514,7 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Docs => "docs",
             HelpTopic::Completions => "completions",
             HelpTopic::Rpc => "rpc",
+            HelpTopic::Acp => "acp",
             HelpTopic::Update => "update",
             HelpTopic::Uninstall => "uninstall",
             HelpTopic::Config => "config",
@@ -844,6 +846,8 @@ fn a_verb_without_a_page_or_with_contradicting_needs_is_reported() {
 const LINES: &[&str] = &[
     "run task",
     "rpc",
+    "acp",
+    "acp --setup",
     "session ls",
     "session search a",
     "session resume",
@@ -1094,6 +1098,7 @@ fn a_command_can_neither_send_to_a_session_nor_wait_for_one() {
             "servo session send is not available from a bash tool call",
         ),
         ("rpc", "servo rpc is not available from a bash tool call"),
+        ("acp", "servo acp is not available from a bash tool call"),
         (
             "session wait a",
             "servo session wait is not available from a bash tool call",

@@ -295,14 +295,15 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
     let git_repo = base.join("git-repo");
     let project_repo = base.join("project-repo");
     let plain = base.join("plain");
-    for folder in [&git_repo, &project_repo, &plain] {
+    let editor = base.join("editor/.zed");
+    for folder in [&git_repo, &project_repo, &plain, &editor] {
         std::fs::create_dir_all(folder).expect("fixture folder");
     }
     std::fs::create_dir_all(git_repo.join(".git")).expect("git marker");
     std::fs::write(project_repo.join(PROJECT_FILE), "{}").expect("project marker");
     let fixture = Fixture::new(NetworkMode::Off);
 
-    for folder in [&git_repo, &project_repo] {
+    for folder in [&git_repo, &project_repo, &editor] {
         let target = folder.join("out.txt");
         let target = target.to_str().expect("utf-8 path");
         assert_eq!(

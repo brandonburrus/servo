@@ -68,8 +68,8 @@ The limits follow from what a command could do later, as well as what it could d
 - **Credentials and shell history** cannot be read, because a key that reaches the
   model's output has left your computer.
 - **Other programs' environments** cannot be read, because keys often sit there.
-- **Git hooks and `.servo.json`** cannot be written, even in your project. You or Servo
-  would run what they say afterwards, outside the sandbox.
+- **Git hooks, `.servo.json`, and `.zed/settings.json`** cannot be written, even in your
+  project. You, Servo, or your editor would run what they say afterwards, outside the sandbox.
 - **The network** is off by default, because a command that can read your code and
   reach any address can send it there.
 

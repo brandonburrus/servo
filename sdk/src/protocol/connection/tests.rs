@@ -135,7 +135,22 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&Interrupt::default(), "interrupt", json!({"jobs": false}));
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
-    called(&Leave {}, "leave", json!({}));
+    called(&Leave::default(), "leave", json!({}));
+    called(
+        &Leave::default().with_end(true),
+        "leave",
+        json!({"end": true}),
+    );
+    let program = ServerReached::Stdio {
+        command: "npx".to_owned(),
+        args: Vec::new(),
+        env: std::collections::BTreeMap::new(),
+    };
+    called(
+        &GiveServers::new(vec![GivenServer::new("docs", program)]),
+        "servers.give",
+        json!({"servers": [{"name": "docs", "transport": "stdio", "command": "npx"}]}),
+    );
 }
 
 #[test]

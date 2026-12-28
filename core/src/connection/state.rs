@@ -209,6 +209,7 @@ impl Surfaces {
                     .iter()
                     .map(|command| {
                         SlashState::new(command.doc(), command.cancellable(), command.echoed())
+                            .with_opens(command.opens())
                     })
                     .collect()
             }))

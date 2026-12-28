@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use servo_agent_sdk::EDITOR_SETTINGS_FILE;
+
 use super::{normalized, project_config_files, project_roots};
 
 include!("../../../../testing/project-walk/cases.rs");
@@ -13,7 +15,11 @@ fn the_project_file_walk_matches_the_cases_shared_with_core() {
         // Nearest first here, and the order of deny rules does not matter.
         let mut denied = project_config_files(&cwd);
         denied.reverse();
+        let (editors, denied): (Vec<_>, Vec<_>) = denied
+            .into_iter()
+            .partition(|path| path.ends_with(EDITOR_SETTINGS_FILE));
 
+        assert_eq!(editors.len(), denied.len(), "each folder has both");
         assert_eq!(denied, applies, "{}", case.name);
     }
 }

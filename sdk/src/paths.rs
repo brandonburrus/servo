@@ -5,6 +5,9 @@
 
 /// Project configuration file at a repository root and its ancestors.
 pub const PROJECT_FILE: &str = ".servo.json";
+
+/// Where a project has settings for the Zed editor, which can name MCP servers to start.
+pub const EDITOR_SETTINGS_FILE: &str = ".zed/settings.json";
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
 /// What the owner calls their projects.

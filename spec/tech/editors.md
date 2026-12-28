@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Editors
-description: "The planned servo acp: Servo as an agent inside Zed, JetBrains IDEs, and other editors through the Agent Client Protocol, how a conversation, its questions, and its changes look there, trust in an editor, the MCP servers an editor brings, and what the protocol leaves out."
+description: "servo acp: Servo as an agent inside Zed, JetBrains IDEs, and other editors through the Agent Client Protocol, how a conversation, its questions, and its changes look there, trust in an editor, the MCP servers an editor brings, and what the protocol leaves out."
 tags: [spec, tech, surfaces, protocol, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 
 # Editors
 
-**Status**: Approved by the owner on 2026-12-28, nothing is built · **Owner**: @brandonburrus
+**Status**: Built and tested against a scripted editor. [Five things](#testing) are still to try in a real one · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F73`) · **Decisions**: [ADR-0132](../adr/0132-editors-reach-servo-through-a-translator.md)
 
 `servo acp` makes Servo an agent in every editor that speaks the [Agent Client
@@ -152,6 +152,7 @@ curl https://crates.io/api/v1/crates/serde
   not in the question.
 - **It says what the terminal's question says**: the rule or mode behind it, why a line could not be read, that a rerun does everything again, the agent or
   the shell that asks, and the folder and variables that the shell changed. A question about a file names the file.
+- **A job that wants to [listen on a port](executors.md)** is asked about with the port and its command: once, in this session, always in this project, or no.
 - **A choice names each pattern it allows**, for a line with several commands all of them. `Always` writes to the user config, and is
   left out [where the terminal leaves it out](permissions.md). So are both when Servo has no pattern to
   suggest. The editor cannot change a pattern or give a reason with a no. That takes a terminal.
@@ -202,11 +203,13 @@ tell them from the owner's, and the program runs outside the sandbox.
 
 | Addition | For |
 |---|---|
-| [`mcp_servers`](rpc.md#about-sessions) in `sessions.open` | The editor's servers, for a new, a stored, and a running session |
-| An option of `sessions.stop` to end a session only when no other surface has it open | `session/close`. The host decides, so nobody can arrive in between |
-| An answer to `ask-user` that says nobody can answer it | An editor without forms |
-| Whether a slash command opens a page, a list, or another session | Which commands to offer |
-| A turn's ID in the view of what it changed | A turn that starts before the changes of the last one were read |
+| [`mcp_servers`](rpc.md#about-sessions) in `sessions.open`, for a host that starts | The editor's servers, for a new and a stored session |
+| [`session.servers.give`](rpc.md#what-the-session-connection-gains) | The editor's servers for a session that runs, and what came of each of them |
+| `end` in [`sessions.close`](rpc.md#about-sessions), which ends the session when no other surface has it open and otherwise interrupts its turn | `session/close`. The host decides, so nobody can arrive in between |
+| The answer `unavailable` to `ask-user`, for a question that nobody can answer | An editor without forms |
+| `opens` of a slash command, for one that opens a page, a list, or another session | Which commands to offer |
+| The view `one_turn` of [what changed](visibility.md#sdk-additions), by the turn's ID | A turn that starts before the changes of the last one were read |
+| `withdrawn` in the [queue](sessions.md) of a session's view | Which waiting messages were taken back before a turn read them |
 
 ## What the protocol leaves out
 
@@ -240,7 +243,7 @@ entry in the public ACP registry, until Servo 1.0.
 | Questions | Each choice and what it writes; answered elsewhere first; a line with several commands; control characters and Markdown in a command; a choice that was not offered |
 | MCP | Local and remote; a clash of names, with the config and with each other; a relative path; plain `http` elsewhere; a secret in the output, the log, and the host's files; a host that runs already; a loopback server after the editor left; a command that writes `.zed/settings.json`; a server that this file names, before and after approval, and changed |
 
-They run the real `servo` against a scripted editor. Five things need a real one, and are tried in Zed and in a JetBrains IDE before `F73` is
+They run the real `servo` against a scripted editor (`testing/e2e/tests/hosts/editors.rs`), and each part of the translator by itself. Five things need a real one, and are tried in Zed and in a JetBrains IDE before `F73` is
 finished:
 
 - Whether a question shows the whole command, with Markdown in it.

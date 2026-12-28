@@ -140,11 +140,13 @@ symlinks.
 `.servo.json` files from the project root to the working directory, and anywhere
 under the working directory, are write-protected so a sandboxed command cannot
 add project configuration that Servo would later act on outside the sandbox.
+`.zed/settings.json` files are protected the same way, because an editor can read MCP
+servers from one and [send them to Servo](/reference/commands/acp/#mcp-servers).
 
-Each `<dir>/.servo.json` from the nearest directory holding `.git` down to the
+Each of these files in a folder from the nearest directory holding `.git` down to the
 working directory (the working directory alone outside a repository) gets a
 literal write deny, whether or not the file exists, and a regex deny covers that
-exact name at any depth below the working directory.
+exact name, and `settings.json` in a folder `.zed`, at any depth below the working directory.
 
 The denies come after every allow, so a grant does not lift them. A file with a
 different name, such as `x.servo.json`, is not protected. Moving a whole

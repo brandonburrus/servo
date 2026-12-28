@@ -5337,7 +5337,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern = format!("^{escaped}/(.*/)?\\.servo\\.json$");
+    let pattern = format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.zed/settings\\.json)$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5354,7 +5354,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some("^/work/pkg\\.v1\\+x/(.*/)?\\.servo\\.json$".to_owned())
+        Some("^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.zed/settings\\.json)$".to_owned())
     );
 }
 

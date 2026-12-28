@@ -2994,6 +2994,32 @@ async fn question_text_is_redacted_before_it_reaches_the_log() {
 }
 
 #[tokio::test]
+async fn a_surface_that_cannot_ask_is_no_refusal_of_the_owner() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call = CallId::from("call_1");
+    let host = Arc::new(model_host(&log, &requests, &call, &clocks, None));
+    let asking =
+        tokio::spawn(async move { host.ask_question(&QuestionRequest::new("why?")).await });
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).into_iter().next()
+    else {
+        panic!("it was asked");
+    };
+    requests
+        .resolve_question(&question_id, QuestionReply::Unavailable)
+        .expect("it is taken");
+    let error = asking.await.expect("task").expect_err("no answer");
+    assert!(
+        error.to_string().contains("ask it in your reply"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn question_metadata_is_redacted_and_revalidated_before_registration() {
     let log = QuestionLog::default();
     let requests = Arc::new(OwnerRequests::default());
