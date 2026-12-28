@@ -12,6 +12,7 @@ fn empty(source: Source, scanning: bool) -> Menu {
         source,
         scanning,
         problem: None,
+        fetching: None,
         range: 0..0,
     }
 }
@@ -591,7 +592,7 @@ fn a_hash_opens_the_issues_of_the_project() {
     asking.offer("1", servo_agent_sdk::Completions::new(Vec::new()));
     let unread = open(&asking, "fix #12").expect("a row as it was typed");
     let row = &unread.rows[0];
-    assert_eq!((row.name.as_str(), row.summary.as_str()), ("12", "reading"));
+    assert_eq!((row.name.as_str(), row.summary.as_str()), ("12", FETCHING));
     assert!(
         open(&Numbers::default(), "fix #").is_none(),
         "nobody said that there are any"
@@ -614,7 +615,7 @@ fn a_hash_opens_the_issues_of_the_project() {
         "",
         servo_agent_sdk::Completions::default().with_reading(true),
     );
-    assert!(row(&numbers).contains("reading issues and PRs"));
+    assert!(row(&numbers).contains("Fetching from GitHub..."));
     let failed = Some("gh is not installed".to_owned());
     numbers.offer(
         "",

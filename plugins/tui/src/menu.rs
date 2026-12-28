@@ -24,6 +24,9 @@ use crate::palette_style::PaletteStyle;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{GithubState, NameSign};
 
+/// What the list of issues says while GitHub is asked, with a wedge that turns after it.
+const FETCHING: &str = "Fetching from GitHub...";
+
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -79,7 +82,7 @@ impl Source {
     /// What it says while the first of its rows are being read.
     fn scanning(self) -> &'static str {
         match self {
-            Self::Numbers => "reading issues and PRs",
+            Self::Numbers => FETCHING,
             _ => "reading the workspace",
         }
     }
@@ -154,6 +157,8 @@ pub(crate) struct Menu {
     pub(crate) scanning: bool,
     /// Why there are no rows, when that is not that nothing matches.
     pub(crate) problem: Option<String>,
+    /// What the row of an empty list says while GitHub is asked, with its wedge.
+    fetching: Option<String>,
     /// The part of the line a row replaces when it is taken: the whole line for a
     /// command, the mention for a file. Where it starts is also what says which
     /// thing in the line this list is for.
@@ -411,6 +416,7 @@ impl Menu {
             source: Source::Arguments,
             scanning: false,
             problem: None,
+            fetching: None,
             range: 0..text.len(),
         })
     }
@@ -449,6 +455,7 @@ impl Menu {
             source: Source::Commands,
             scanning: false,
             problem: None,
+            fetching: None,
             range: 0..text.len(),
         })
     }
@@ -479,6 +486,7 @@ impl Menu {
             source: Source::Skills,
             scanning: false,
             problem: None,
+            fetching: None,
             range: slash.range,
         })
     }
@@ -496,6 +504,7 @@ impl Menu {
             source: Source::Files,
             scanning: files.reading(),
             problem: None,
+            fetching: None,
             range: mention.range,
         })
     }
@@ -513,7 +522,7 @@ impl Menu {
         let typed = Candidate {
             name: named.query.clone(),
             label: Some(format!("#{}", named.query)),
-            summary: "reading".to_owned(),
+            summary: FETCHING.to_owned(),
             kind: Kind::Number,
             state: numbers.state(&named.query),
             ..Candidate::default()
@@ -533,8 +542,30 @@ impl Menu {
             source: Source::Numbers,
             scanning,
             problem: numbers.problem().map(str::to_owned),
+            fetching: None,
             range: named.range,
         })
+    }
+
+    /// Whether it says that GitHub is being asked.
+    pub(crate) fn fetches(&self) -> bool {
+        let first = self.rows.first();
+        self.source == Source::Numbers
+            && self.scanning
+            && self.problem.is_none()
+            && first.is_none_or(|row| row.summary.starts_with(FETCHING))
+    }
+
+    /// Put the wedge of `phase` after that.
+    pub(crate) fn turn(&mut self, phase: u8) {
+        if !self.fetches() {
+            return;
+        }
+        let said = format!("{FETCHING} {}", crate::view::spinner(phase));
+        match self.rows.first_mut() {
+            Some(row) => row.summary = said,
+            None => self.fetching = Some(said),
+        }
     }
 
     /// The same rows in a box that shows no more than `most` of them.
@@ -739,8 +770,8 @@ fn nothing(width: usize, menu: &Menu, palette: &Palette) -> Line<'static> {
     // first, because a line that matches nothing is about to be sent as text
     // whether or not the row can say so.
     let left = list::fit(
-        match &menu.problem {
-            Some(problem) => problem,
+        match menu.problem.as_ref().or(menu.fetching.as_ref()) {
+            Some(said) => said,
             None if menu.scanning => menu.source.scanning(),
             None => menu.source.missing(),
         },
@@ -751,10 +782,14 @@ fn nothing(width: usize, menu: &Menu, palette: &Palette) -> Line<'static> {
         room.saturating_sub(list::cells(&left) + 1),
     );
     let pad = room.saturating_sub(list::cells(&left) + list::cells(&right));
+    let tone = match menu.fetches() {
+        true => Role::Dim,
+        false => Role::Prose,
+    };
     Line::from(vec![
         Span::styled("│", palette.style(Role::Dim)),
         Span::raw(" "),
-        Span::styled(left, palette.style(Role::Prose)),
+        Span::styled(left, palette.style(tone)),
         Span::raw(" ".repeat(pad)),
         Span::styled(right, palette.style(Role::Dim)),
         Span::raw(" "),

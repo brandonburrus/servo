@@ -13,8 +13,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{NameSign, SubmitWhileRunning};
 
 use crate::app::App;
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -184,6 +184,10 @@ const TIPS: &[Tip] = &[
         "correct",
         "When an answer misses, say what is wrong with it instead of asking again",
     ),
+    tip(
+        "number",
+        "Type {#} to put a GitHub issue or PR in your message",
+    ),
     tip("rules", "Rules you keep repeating belong in AGENTS.md"),
     tip(
         "background",
@@ -348,6 +352,8 @@ fn works(part: Part, app: &App) -> bool {
         }
         Part::Key(action) => app.keymap.first(action).is_some(),
         Part::Typed(AN_AGENT) => offers(app, "agents"),
+        // Until a `#` was typed nobody asked whether the project is on GitHub.
+        Part::Typed("#") => app.numbers.may_be_named(),
         Part::Typed(typed) => match typed.strip_prefix('/').filter(|rest| !rest.is_empty()) {
             Some(command) => offers(app, command.split(' ').next().unwrap_or(command)),
             None => true,
@@ -372,6 +378,10 @@ fn used(part: Part, app: &App) -> bool {
         Part::Key(action) => app.tips.known.contains(&action.to_string()),
         Part::Typed("/") => typed.iter().any(|line| line.starts_with('/')),
         Part::Typed("!") => typed.iter().any(|line| line.starts_with('!')),
+        Part::Typed("#") => typed.iter().any(|line| {
+            line.split_whitespace()
+                .any(|word| NameSign::number(word).is_some())
+        }),
         // What was typed does not say which names were agents.
         Part::Typed(AN_AGENT) => false,
         Part::Typed(sign) if sign.starts_with('@') => typed
@@ -494,6 +504,7 @@ pub(crate) fn draw(
             let role = match typed.chars().next() {
                 Some('@') if typed == AN_AGENT => Role::Agent,
                 Some('@') => Role::User,
+                Some('#') => Role::GithubOpen,
                 Some('!') => Role::Shell,
                 _ => Role::Accent,
             };

@@ -2358,6 +2358,10 @@ impl App {
         {
             changed = true;
         }
+        // The list has a wedge of its own while GitHub is asked.
+        if self.numbers.are_named() && self.adornment_ticks.is_multiple_of(WEDGE) {
+            changed |= self.numbers_fetch();
+        }
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }
@@ -4170,6 +4174,7 @@ impl App {
             menu.rows.retain(|row| row.name != crate::commands::DETACH);
         }
         menu.say_who_works(&self.working);
+        menu.turn((self.adornment_ticks / WEDGE) as u8);
         let anchor = menu.range.start;
         // A pasted slash or `@` names nothing: it is text, and offers nothing.
         if !self.input.typed_at(anchor) || self.closed == Some((self.input.edits(), anchor)) {
@@ -4183,6 +4188,13 @@ impl App {
             _ => (0, 0),
         };
         Some(menu.at(picked, first))
+    }
+
+    /// Whether the list on the screen says that GitHub is being asked.
+    fn numbers_fetch(&self) -> bool {
+        let named = crate::menu::number_at(self.input.text(), self.input.cursor());
+        named.is_some_and(|named| self.numbers.reading(&named.query))
+            && self.list().is_some_and(|menu| menu.fetches())
     }
 
     /// The command and its arguments as typed, for the surface to ask the

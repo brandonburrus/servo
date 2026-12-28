@@ -683,7 +683,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   there. The row says what happened (`no command matches`, `no skill matches`,
   `no file matches`, or `reading the workspace` while the first read of the files
   runs) with `enter sends it as text` against the right edge. For an issue it is `no issue or PR matches`,
-  `reading issues and PRs`, or why GitHub did not answer, with `enter sends it as typed`.
+  `Fetching from GitHub... ◜` in `DIM` with the wedge turning, by owner decision, or why GitHub did not answer, with `enter sends it as typed`.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
   after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
@@ -717,7 +717,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **It stays while a longer name starts with what is typed.** `@echo` keeps the list when there is an `echo2`, with
   `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes. The list of issues stays for a
   number that is whole, by owner decision: a number is most often typed to its end, and `Enter` confirms it rather than sending. One that GitHub has not
-  answered for yet is a row as it was typed, with `reading` at the right.
+  answered for yet is a row as it was typed, with `Fetching from GitHub... ◜` at the right.
 - **`Tab` moves and `Enter` takes**, as in an editor, by owner decision. `Tab` and `Shift+Tab` go round as `Down` and `Up` do. With
   one row there is nowhere to go, so `Tab` puts it in the line.
 - **What `Enter` does depends on what comes next.** An agent, a skill, a file, and an issue are words of a message that goes on: the name
@@ -810,7 +810,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **An empty conversation has one tip**, on the row where the first reply will start: `⟡ Tip:` in `DIM` and the tip in `DIM`,
   with what a person can type in its own tone, as it is drawn elsewhere: a key in `PROSE`, a slash command or a shell command
-  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
+  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, `#` in `GITHUB_OPEN`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
   first message takes it away.
 - **They go from first steps to advanced ones**, `/help` first, and after the last to any of them. Each is shown once. One about something
   that the person has used, or that this Servo does not have, is passed over.
@@ -1526,7 +1526,7 @@ page's box and its rules hold here, with these of its own:
   The commands of the chosen topic are to the right of ` │ ` in `FAINT`, each a name and its
   summary on one line, cut with `…`.
 - **What a topic is about is at the foot of the pane**, a sentence or two in `DIM` under a
-  `FAINT` rule. Conversation adds `@` in `STEER`, `!` in `SHELL` and `/` in `ACCENT`, each
+  `FAINT` rule. Conversation adds `@` in `STEER`, `#` in `GITHUB_OPEN`, `!` in `SHELL` and `/` in `ACCENT`, each
   with what it does. It gives way when fewer than four rows of the list would be left.
 - **Enter goes into a topic**: its commands on the left, and all that is known of the chosen
   one on the right. That is its name in bold and its arguments in `DIM`, its summary, its other

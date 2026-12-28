@@ -10504,3 +10504,31 @@ fn a_number_in_the_line_is_asked_about() {
     app.numbers.offer("9", Completions::default());
     assert_eq!(app.wants_numbers(), None);
 }
+
+/// While GitHub is asked the list says so in grey, on the row of the number that was typed or
+/// on its only one, and the wedge after it turns. It stops with the answer.
+#[test]
+fn a_wedge_turns_while_github_is_asked() {
+    use servo_agent_sdk::Completions;
+    for typed in ["", "9"] {
+        let mut app = with_agents();
+        let reading = Completions::default().with_reading(true);
+        app.numbers.offer(typed, reading);
+        chars(&mut app, &format!("see #{typed}"));
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..4 * WEDGE {
+            let before = app.list();
+            let changed = app.spin();
+            assert!(changed || app.list() == before, "a turn is drawn");
+            let screen = drawn(&mut app, 80, 14);
+            let (_, after) = screen
+                .split_once("Fetching from GitHub... ")
+                .expect("it says so");
+            seen.extend(after.chars().next());
+        }
+        assert_eq!(seen, ['◜', '◝', '◞', '◟'].into(), "{typed:?}");
+        app.numbers.offer(typed, Completions::default());
+        assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
+        assert!((0..WEDGE).all(|_| !app.spin()));
+    }
+}
