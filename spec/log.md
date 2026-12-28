@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
   `sessions.present`, and `attended` are still to come.

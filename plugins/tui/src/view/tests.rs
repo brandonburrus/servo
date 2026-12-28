@@ -7773,7 +7773,7 @@ fn a_keychain_wait_withholds_every_elapsed_readout() {
     assert!(restored.contains("2.0s"), "{restored}");
 }
 
-/// A single-choice question highlights only the picked row, has no checkbox,
+/// A single-choice question highlights only the picked row, has no mark,
 /// and teaches moving, choosing, and declining rather than typing a newline.
 #[test]
 fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
@@ -7789,8 +7789,8 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(drawn.contains("› Production"), "{drawn}");
     assert!(drawn.contains("Staging"), "{drawn}");
     assert!(
-        !drawn.contains('['),
-        "a single choice has no checkbox: {drawn}"
+        !drawn.contains(['✓', '○']),
+        "a single choice has no mark: {drawn}"
     );
     let (x, y) = frame.find("› Production");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
@@ -7805,8 +7805,8 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(!hints.contains("Toggle"), "{hints}");
 }
 
-/// A multi-select question numbers its checkboxes, marks the pointer apart
-/// from a check, requires a selection, and teaches Space and Submit.
+/// A multi-select question marks its choices like a Markdown task list, keeps the
+/// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
 fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     let blocks = Vec::new();
@@ -7819,15 +7819,16 @@ fn a_multi_select_question_draws_checks_and_its_empty_alert() {
     screen.hide_timers = true;
     let frame = probe_at(&screen, 80, 24);
     let drawn = drawn_at(&screen, 80, 24);
-    assert!(drawn.contains("› [x] Lint"), "{drawn}");
-    assert!(drawn.contains("  [ ] Docs"), "{drawn}");
-    assert!(drawn.contains("  [x] Format"), "{drawn}");
+    assert!(drawn.contains("› ✓ Lint"), "{drawn}");
+    assert!(drawn.contains("  ○ Docs"), "{drawn}");
+    assert!(drawn.contains("  ✓ Format"), "{drawn}");
     assert!(drawn.contains("Select at least one choice."), "{drawn}");
-    let (x, y) = frame.find("[x] Lint");
+    let (x, y) = frame.find("✓ Lint");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
-    let (x, y) = frame.find("[ ] Docs");
-    assert_eq!(frame.hue(x, y), hue(Role::Prose));
-    let (x, y) = frame.find("[x] Format");
+    let (x, y) = frame.find("○ Docs");
+    assert_eq!(frame.hue(x, y), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 2, y), hue(Role::Prose));
+    let (x, y) = frame.find("✓ Format");
     assert_eq!(frame.hue(x, y), hue(Role::Accent));
     let alert_row = (0..24)
         .find(|y| frame.row(*y).contains("Select at least one choice."))
