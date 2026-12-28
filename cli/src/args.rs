@@ -1214,7 +1214,7 @@ pub(crate) fn parse_invocation(
                 }
                 terminal.resume = Some(reopen(&mut parser)?);
             }
-            Long("permissions") => {
+            Short('P') | Long("permissions") => {
                 terminal.permissions = Some(permission_mode(&mut parser)?);
                 about_session.get_or_insert(("--permissions", "--permissions manual"));
             }
@@ -1223,46 +1223,46 @@ pub(crate) fn parse_invocation(
                 terminal.model = Some(model_name(&mut parser)?);
                 about_session.get_or_insert(("--model", "--model <model>"));
             }
-            Long("effort") | Long("thinking") => {
+            Short('e') | Long("effort") | Long("thinking") => {
                 set_effort(&mut terminal.effort, &mut parser)?;
                 about_session.get_or_insert(("--effort", "--effort <level>"));
             }
-            Long("worktree") => {
+            Short('w') | Long("worktree") => {
                 new_worktree(&mut terminal.worktree, &mut parser)?;
                 about_session.get_or_insert(("--worktree", "--worktree"));
             }
-            Long("no-worktree") => {
+            Short('W') | Long("no-worktree") => {
                 no_worktree(&mut terminal.worktree)?;
                 about_session.get_or_insert(("--no-worktree", "--no-worktree"));
             }
-            Long("base") => {
+            Short('b') | Long("base") => {
                 worktree_base(&mut terminal.base, &mut parser)?;
                 about_session.get_or_insert(("--base", "--worktree --base <ref>"));
             }
-            Long("fork") => {
+            Short('f') | Long("fork") => {
                 terminal.fork = true;
                 about_session.get_or_insert(("--fork", "-r --fork"));
             }
-            Long("agent") => {
+            Short('A') | Long("agent") => {
                 agent_name(&mut terminal.agent, &mut parser)?;
                 about_session.get_or_insert(("--agent", "--agent <name>"));
             }
-            Long("attach") => {
+            Short('i') | Long("attach") => {
                 terminal.attach.push(attached_file(&mut parser)?);
                 about_session.get_or_insert(("--attach", "--attach <path>"));
             }
-            Long("read-only") => {
+            Short('R') | Long("read-only") => {
                 terminal.read_only = true;
                 about_session.get_or_insert(("--read-only", "--read-only"));
             }
-            Long("simple") => {
+            Short('S') | Long("simple") => {
                 terminal.simple = true;
                 about_session.get_or_insert(("--simple", "--simple"));
             }
             Short('s') | Long("sessions") => {
                 terminal.sessions = true;
             }
-            Long("name") => session_name(&mut terminal.name, &mut parser)?,
+            Short('n') | Long("name") => session_name(&mut terminal.name, &mut parser)?,
             Long("cwd") => set_cwd(&mut cwd, &mut parser)?,
             Short('c') => {
                 let text = parser.value()?.into_string().map_err(|_| {
@@ -1429,6 +1429,9 @@ pub(crate) fn group(
         Some(Long(flag)) if flags.contains(&flag) => {
             line.lead = flags.iter().find(|known| **known == flag).copied();
         }
+        Some(Short(letter)) if leading(flags, letter).is_some() => {
+            line.lead = leading(flags, letter);
+        }
         Some(Value(value)) => {
             let sub = value.into_string().map_err(|_| {
                 Fail::new(
@@ -1469,6 +1472,17 @@ pub(crate) fn group(
     line.run(verb)
 }
 
+/// The flag of a listing that `letter` is short for, when it is one of `flags`.
+fn leading(flags: &[&'static str], letter: char) -> Option<&'static str> {
+    let long = match letter {
+        'a' => "all",
+        'j' => "json",
+        'l' => "limit",
+        _ => return None,
+    };
+    flags.iter().find(|known| **known == long).copied()
+}
+
 /// A listing that takes only `--json`.
 pub(crate) fn json_only(
     line: &mut Line<'_>,
@@ -1478,7 +1492,7 @@ pub(crate) fn json_only(
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             other => return Err(other.unexpected().into()),
         }
     }
@@ -1503,7 +1517,7 @@ pub(crate) fn storage(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Value(value) if !json => {
                 let sub = value.to_string_lossy();
                 let Some(verb) = verbs::resolve(line.verb.topic, &sub) else {
@@ -1529,9 +1543,9 @@ pub(crate) fn update(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
             Long("check") => args.check = true,
-            Long("yes") => args.yes = true,
-            Long("json") => args.json = true,
-            Long("version") => {
+            Short('y') | Long("yes") => args.yes = true,
+            Short('j') | Long("json") => args.json = true,
+            Short('V') | Long("version") => {
                 let value = parser.value()?;
                 let value = value.to_string_lossy();
                 // The tag of a release has the letter.
@@ -1563,7 +1577,7 @@ pub(crate) fn uninstall(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
             Long("data") => args.data = true,
             Long("dry-run") => args.dry_run = true,
-            Long("yes") => args.yes = true,
+            Short('y') | Long("yes") => args.yes = true,
             other => return Err(other.unexpected().into()),
         }
     }
@@ -1578,7 +1592,7 @@ pub(crate) fn storage_trim(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
             Long("dry-run") => args.dry_run = true,
-            Long("yes") => args.yes = true,
+            Short('y') | Long("yes") => args.yes = true,
             Long("older-than") => {
                 let days = parser.value()?;
                 let days = days.to_string_lossy();
@@ -1589,7 +1603,7 @@ pub(crate) fn storage_trim(line: &mut Line<'_>) -> Result<Command, Fail> {
                     )
                 })?);
             }
-            Long("session") => args.session = Some(session_id(parser.value()?)?),
+            Short('s') | Long("session") => args.session = Some(session_id(parser.value()?)?),
             Value(kind) => {
                 let kind = kind.to_string_lossy().into_owned();
                 if !args.kinds.contains(&kind) {
@@ -1637,7 +1651,7 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("yes") => yes = true,
+            Short('y') | Long("yes") => yes = true,
             Value(value) if name.is_none() => {
                 name = Some(value.into_string().map_err(|_| {
                     Fail::new("a worktree's name has to be text", "see servo worktree ls")
@@ -1664,8 +1678,8 @@ pub(crate) fn permissions_check(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("json") => json = true,
-            Long("mode") => {
+            Short('j') | Long("json") => json = true,
+            Short('P') | Long("mode") => {
                 let value = line.parser.value()?.into_string().ok();
                 let parsed = value.as_deref().and_then(PermissionMode::parse);
                 let parsed = parsed.ok_or_else(|| {
@@ -1787,10 +1801,10 @@ pub(crate) fn provider_add(line: &mut Line<'_>) -> Result<Command, Fail> {
                 no_check = true;
                 continue;
             }
-            Long("name") => (&mut name, "--name"),
+            Short('n') | Long("name") => (&mut name, "--name"),
             Long("api") => (&mut api, "--api"),
             Long("model") | Short('m') => (&mut model, "--model"),
-            Long("key-env") => (&mut key_env, "--key-env"),
+            Short('k') | Long("key-env") => (&mut key_env, "--key-env"),
             Value(value) if provider.is_none() => {
                 provider = Some(
                     value
@@ -1945,11 +1959,11 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-session") => args.no_session = true,
             Short('d') | Long("detach") => args.detach = true,
-            Long("name") => session_name(&mut args.name, parser)?,
+            Short('n') | Long("name") => session_name(&mut args.name, parser)?,
             Long("cwd") => set_cwd(&mut line.cwd, parser)?,
-            Long("attach") => args.attach.push(attached_file(parser)?),
-            Long("from") => set_from(&mut args.from, parser)?,
-            Long("output-schema") => {
+            Short('i') | Long("attach") => args.attach.push(attached_file(parser)?),
+            Short('F') | Long("from") => set_from(&mut args.from, parser)?,
+            Short('O') | Long("output-schema") => {
                 let value = parser.value().map_err(|_| {
                     Fail::new(
                         "--output-schema takes a file",
@@ -1980,7 +1994,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 let micros = limit(parser, "--max-cost", SpendLimits::parse_cost)?;
                 set_limit(&mut args.limits.cost_micros, "--max-cost", micros)?;
             }
-            Long("max-time") => {
+            Short('t') | Long("max-time") => {
                 if args.max_time.replace(time_limit(parser)?).is_some() {
                     return Err(Fail::new(
                         "a run has one time limit",
@@ -1988,7 +2002,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     ));
                 }
             }
-            Long("bash-verbosity") => {
+            Short('v') | Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
                         "--bash-verbosity takes a level",
@@ -2005,7 +2019,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 }
             }
-            Long("effort") | Long("thinking") => set_effort(&mut args.effort, parser)?,
+            Short('e') | Long("effort") | Long("thinking") => set_effort(&mut args.effort, parser)?,
             Long("approve") => {
                 let value = parser.value()?.into_string().ok();
                 let policy = value
@@ -2016,7 +2030,7 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     })?;
                 args.approve = Some(policy);
             }
-            Long("permissions") => args.permissions = Some(permission_mode(parser)?),
+            Short('P') | Long("permissions") => args.permissions = Some(permission_mode(parser)?),
             Long("on-ask") => {
                 let value = parser.value()?.into_string().ok();
                 let on_ask = value.as_deref().and_then(OnAsk::parse).ok_or_else(|| {
@@ -2028,15 +2042,15 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                 })?;
                 args.on_ask = Some(on_ask);
             }
-            Long("no-stream") => args.no_stream = true,
-            Long("json") => args.json = true,
+            Short('N') | Long("no-stream") => args.no_stream = true,
+            Short('j') | Long("json") => args.json = true,
             Short('m') | Long("model") => args.model = Some(model_name(parser)?),
-            Long("agent") => agent_name(&mut args.agent, parser)?,
-            Long("read-only") => args.read_only = true,
-            Long("simple") => args.simple = true,
+            Short('A') | Long("agent") => agent_name(&mut args.agent, parser)?,
+            Short('R') | Long("read-only") => args.read_only = true,
+            Short('S') | Long("simple") => args.simple = true,
             Long("trust") => args.trust = true,
-            Long("fork") => args.fork = true,
-            Long("base") => worktree_base(&mut args.base, parser)?,
+            Short('f') | Long("fork") => args.fork = true,
+            Short('b') | Long("base") => worktree_base(&mut args.base, parser)?,
             Long("allow") => args.allow.push(command_glob("--allow", parser)?),
             Long("deny") => args.deny.push(command_glob("--deny", parser)?),
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
@@ -2058,8 +2072,8 @@ pub(crate) fn run_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     }
                 });
             }
-            Long("worktree") => new_worktree(&mut args.worktree, parser)?,
-            Long("no-worktree") => no_worktree(&mut args.worktree)?,
+            Short('w') | Long("worktree") => new_worktree(&mut args.worktree, parser)?,
+            Short('W') | Long("no-worktree") => no_worktree(&mut args.worktree)?,
             Value(value) => set_task(&mut args.task, value)?,
             other => return Err(other.unexpected().into()),
         }
@@ -2395,12 +2409,12 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     }
     while let Some(arg) = line.parser.next()? {
         match arg {
-            Long("all") => all = true,
+            Short('a') | Long("all") => all = true,
             Long("running") => running = true,
             Long("archived") => archived = true,
             Long("unreadable") => unreadable = true,
-            Long("json") => json = true,
-            Long("limit") => session_limit(&mut limit, line.parser)?,
+            Short('j') | Long("json") => json = true,
+            Short('l') | Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
@@ -2431,10 +2445,10 @@ pub(crate) fn session_search(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionSearch)),
-            Long("here") => here = true,
-            Long("json") => json = true,
-            Long("limit") => session_limit(&mut limit, parser)?,
-            Long("since") => since_day(&mut since, parser)?,
+            Short('H') | Long("here") => here = true,
+            Short('j') | Long("json") => json = true,
+            Short('l') | Long("limit") => session_limit(&mut limit, parser)?,
+            Short('D') | Long("since") => since_day(&mut since, parser)?,
             Value(value) => words.push(value.into_string().map_err(|_| {
                 Fail::new(
                     "what to search for has to be text",
@@ -2509,17 +2523,21 @@ pub(crate) fn session_resume(line: &mut Line<'_>) -> Result<Command, Fail> {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionResume)),
             Short('p') | Long("prompt") => first_prompt(&mut terminal.prompt, parser)?,
-            Long("permissions") => terminal.permissions = Some(permission_mode(parser)?),
+            Short('P') | Long("permissions") => {
+                terminal.permissions = Some(permission_mode(parser)?)
+            }
             Short('m') | Long("model") => terminal.model = Some(model_name(parser)?),
-            Long("effort") | Long("thinking") => set_effort(&mut terminal.effort, parser)?,
-            Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
-            Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
-            Long("fork") => terminal.fork = true,
-            Long("agent") => agent_name(&mut terminal.agent, parser)?,
-            Long("attach") => terminal.attach.push(attached_file(parser)?),
-            Long("name") => session_name(&mut terminal.name, parser)?,
-            Long("read-only") => terminal.read_only = true,
-            Long("simple") => terminal.simple = true,
+            Short('e') | Long("effort") | Long("thinking") => {
+                set_effort(&mut terminal.effort, parser)?
+            }
+            Short('w') | Long("worktree") => new_worktree(&mut terminal.worktree, parser)?,
+            Short('W') | Long("no-worktree") => no_worktree(&mut terminal.worktree)?,
+            Short('f') | Long("fork") => terminal.fork = true,
+            Short('A') | Long("agent") => agent_name(&mut terminal.agent, parser)?,
+            Short('i') | Long("attach") => terminal.attach.push(attached_file(parser)?),
+            Short('n') | Long("name") => session_name(&mut terminal.name, parser)?,
+            Short('R') | Long("read-only") => terminal.read_only = true,
+            Short('S') | Long("simple") => terminal.simple = true,
             Value(value) => {
                 if resume.is_some() {
                     return Err(Fail::new(
@@ -2566,7 +2584,7 @@ pub(crate) fn session_stop(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("all") => all = true,
+            Short('a') | Long("all") => all = true,
             Value(value) => ids.push(value.into_string().map_err(|_| {
                 Fail::new(
                     "a session id has to be text",
@@ -2603,8 +2621,8 @@ pub(crate) fn session_send(line: &mut Line<'_>) -> Result<Command, Fail> {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionSend)),
             Long("steer") => steer = true,
             Long("wait") => wait = true,
-            Long("attach") => attach.push(attached_file(parser)?),
-            Long("from") => set_from(&mut from, parser)?,
+            Short('i') | Long("attach") => attach.push(attached_file(parser)?),
+            Short('F') | Long("from") => set_from(&mut from, parser)?,
             Value(value) if id.is_none() => id = Some(session_id(value)?),
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
@@ -2652,7 +2670,7 @@ pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionWait)),
-            Long("timeout") => {
+            Short('t') | Long("timeout") => {
                 let value = parser
                     .value()
                     .map_err(|_| Fail::new("--timeout takes a number of seconds", SECONDS))?;
@@ -2667,7 +2685,7 @@ pub(crate) fn session_wait(line: &mut Line<'_>) -> Result<Command, Fail> {
                 timeout = Some(Duration::from_secs(seconds));
             }
             Long("progress") => progress = true,
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Value(value) if id.is_none() => id = Some(session_id(value)?),
             Value(_) => {
                 return Err(Fail::new(
@@ -2702,7 +2720,7 @@ pub(crate) fn session_fork(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionFork)),
-            Long("here") => here = true,
+            Short('H') | Long("here") => here = true,
             Long("files") => {
                 let value = parser.value()?;
                 files = Some(value.to_str().and_then(ForkFiles::parse).ok_or_else(|| {
@@ -2814,9 +2832,9 @@ pub(crate) fn session_export(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionExport)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Long("thinking") => thinking = true,
-            Long("out") => {
+            Short('o') | Long("out") => {
                 let file = PathBuf::from(line.parser.value()?);
                 if file.as_os_str().is_empty() || out.replace(file).is_some() {
                     return Err(Fail::new(
@@ -2881,7 +2899,7 @@ pub(crate) fn session_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("yes") => yes = true,
+            Short('y') | Long("yes") => yes = true,
             Value(value) => ids.push(session_id(value)?),
             other => return Err(other.unexpected().into()),
         }
@@ -2907,7 +2925,7 @@ pub(crate) fn session_take(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         let asked = match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionTake)),
-            Long("yes") => TakeHow::Yes,
+            Short('y') | Long("yes") => TakeHow::Yes,
             Long("undo") => TakeHow::Undo,
             Value(value) if id.is_none() => {
                 id = Some(value.into_string().map_err(|_| {
@@ -3080,7 +3098,7 @@ pub(crate) fn mcp_tools(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpTools)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Value(value) => mcp_name(&mut name, value, "tools")?,
             other => return Err(other.unexpected().into()),
         }
@@ -3145,7 +3163,7 @@ fn mcp_scoped(line: &mut Line<'_>) -> Result<Option<(String, ConfigScope)>, Fail
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(None),
-            Long("scope") => mcp_scope(&mut scope, parser, sub)?,
+            Short('s') | Long("scope") => mcp_scope(&mut scope, parser, sub)?,
             Value(value) => mcp_name(&mut name, value, sub)?,
             other => return Err(other.unexpected().into()),
         }
@@ -3183,7 +3201,7 @@ pub(crate) fn mcp_add_json(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAddJson)),
-            Long("scope") => mcp_scope(&mut scope, line.parser, "add-json")?,
+            Short('s') | Long("scope") => mcp_scope(&mut scope, line.parser, "add-json")?,
             Value(value) => words.push(value.into_string().map_err(|_| {
                 Fail::new(
                     "a server's name and its JSON have to be text",
@@ -3217,6 +3235,19 @@ pub(crate) fn mcp_add_json(line: &mut Line<'_>) -> Result<Command, Fail> {
     }))
 }
 
+/// The flag of `servo mcp add` that `letter` is short for. The letters are the ones
+/// `claude mcp add` has, so that a line written for it means the same here.
+fn mcp_add_flag(letter: char) -> Option<&'static str> {
+    Some(match letter {
+        'e' => "env",
+        'H' => "header",
+        's' => "scope",
+        't' => "type",
+        'u' => "url",
+        _ => return None,
+    })
+}
+
 /// `servo mcp add <name> [flags] [-- <command> [args...]]`.
 ///
 /// The program after `--` is cut off before the flags are read, because `lexopt`
@@ -3236,6 +3267,13 @@ pub(crate) fn mcp_add(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = inner.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::McpAdd)),
+            Short(letter) if mcp_add_flag(letter).is_some() => {
+                let flag = mcp_add_flag(letter).unwrap_or_default().to_owned();
+                let value = inner.value()?.into_string().map_err(|_| {
+                    Fail::new(format!("--{flag} takes text"), "see servo mcp add --help")
+                })?;
+                given.push((flag, value));
+            }
             Long(flag) if flag == "insecure" => {
                 let flag = flag.to_owned();
                 let value = match inner.optional_value() {
@@ -3288,7 +3326,7 @@ pub(crate) fn doctor_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Doctor)),
-            Long("json") => {
+            Short('j') | Long("json") => {
                 if mode == DoctorArgs::Diagnostic {
                     return Err(Fail::new(
                         "--json and --diagnostic cannot be used together",
@@ -3355,7 +3393,7 @@ pub(crate) fn docs_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         let asked = match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Docs)),
-            Long("grep") => DocsArgs::Grep(docs_text(parser.value()?)?),
+            Short('g') | Long("grep") => DocsArgs::Grep(docs_text(parser.value()?)?),
             Value(value) => DocsArgs::Page(docs_text(value)?),
             other => return Err(other.unexpected().into()),
         };
@@ -3418,9 +3456,9 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Usage)),
-            Long("json") => args.json = true,
-            Long("here") => args.here = true,
-            Long("session") => {
+            Short('j') | Long("json") => args.json = true,
+            Short('H') | Long("here") => args.here = true,
+            Short('s') | Long("session") => {
                 let id = parser.value()?.into_string().map_err(|_| {
                     Fail::new("a session id has to be text", "see servo session ls")
                 })?;
@@ -3431,7 +3469,7 @@ pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
                     ));
                 }
             }
-            Long("since") => since_day(&mut args.since, parser)?,
+            Short('D') | Long("since") => since_day(&mut args.since, parser)?,
             Value(_) => {
                 return Err(Fail::new(
                     "usage takes no arguments",
@@ -3461,7 +3499,7 @@ pub(crate) fn plugin_named(
     while let Some(arg) = parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(topic)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Value(value) => {
                 let text = value.into_string().map_err(|_| {
                     Fail::new("a plugin name has to be text", "see servo plugin --help")
@@ -3564,7 +3602,7 @@ pub(crate) fn config_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     while let Some(arg) = line.parser.next()? {
         match arg {
             Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
-            Long("json") => json = true,
+            Short('j') | Long("json") => json = true,
             Long("resolved") => resolved = true,
             other => return Err(other.unexpected().into()),
         }
@@ -3706,7 +3744,7 @@ pub(crate) fn session_inspect(line: &mut Line<'_>) -> Result<Command, Fail> {
             let mut json = false;
             while let Some(arg) = parser.next()? {
                 match arg {
-                    Long("json") => json = true,
+                    Short('j') | Long("json") => json = true,
                     Short('h') | Long("help") => {
                         return Ok(Command::Help(HelpTopic::SessionInspect));
                     }
@@ -3752,7 +3790,7 @@ pub(crate) fn inspect_event(line: &mut Line<'_>) -> Result<Command, Fail> {
                     "see servo session inspect --help",
                 )
             })?),
-            Long("json") if response => json = true,
+            Short('j') | Long("json") if response => json = true,
             Short('h') | Long("help") => return Ok(Command::Help(topic)),
             other => return Err(other.unexpected().into()),
         }
@@ -3899,8 +3937,18 @@ const RUN_FOR_A_PERSON: [&str; 9] = [
     "--simple",
     "--trust",
     "--allow",
-    "-d, --detach",
+    "--detach",
 ];
+
+/// The spellings of the option that a line of a help page begins: `-m` and `--model`.
+fn option_names(line: &str) -> impl Iterator<Item = &str> {
+    let mut more = true;
+    line.split_whitespace().map_while(move |word| {
+        let named = more && word.starts_with('-');
+        more = word.ends_with(',');
+        named.then(|| word.trim_end_matches(',').split(['[', '=']).next())?
+    })
+}
 
 /// Where a help page puts an option that has no short form.
 const LONG_ONLY_INDENT: usize = 6;
@@ -3923,7 +3971,7 @@ fn without_options(text: &str, flags: &[&str]) -> String {
             }
             dropping = None;
         }
-        if flags.iter().any(|flag| line.trim_start().starts_with(flag)) {
+        if option_names(line).any(|name| flags.contains(&name)) {
             dropping = Some(indent);
             continue;
         }
@@ -3976,32 +4024,32 @@ Options:
                          only `--cwd` goes with it
   -p, --prompt <text>    With no command: open the terminal and send this as if
                          typed there, so /name and !command work
-      --permissions <mode>
+  -P, --permissions <mode>
                          With no command: start the session in permission mode
                          `all`, `auto`, or `manual`
   -m, --model <model>    With no command: work on this model, as provider/model or
                          just model
-      --effort <level>   With no command: work at this reasoning level, one the
+  -e, --effort <level>   With no command: work at this reasoning level, one the
                          model supports; --thinking is the same
-      --worktree[=<name>]
+  -w, --worktree[=<name>]
                          With no command: work in a new git worktree on branch
                          `<prefix>/<name>`, which is random without a name
-      --no-worktree      With no command: work in this directory even when
+  -W, --no-worktree      With no command: work in this directory even when
                          worktree.auto is on
-      --base <ref>       With --worktree: start the branch at this branch, tag, or
+  -b, --base <ref>       With --worktree: start the branch at this branch, tag, or
                          commit, which git has to know here already, in place of
                          HEAD
-      --fork             With -r: go on in a copy of the session, up to its last
+  -f, --fork             With -r: go on in a copy of the session, up to its last
                          finished turn, in a git worktree of its own
-      --agent <name>     With no command: work as an agent definition, as `run`
+  -A, --agent <name>     With no command: work as an agent definition, as `run`
                          does
-      --attach <path>    With no command: put a file in the prompt field, to send
+  -i, --attach <path>    With no command: put a file in the prompt field, to send
                          with your message; repeatable
-      --name <title>     With no command: name the new session
-      --read-only        With no command: let no command write to the project, and
+  -n, --name <title>     With no command: name the new session
+  -R, --read-only        With no command: let no command write to the project, and
                          keep it so in a resume. Warns where the sandbox cannot
                          enforce it, such as on Linux
-      --simple           With no command: start without skills, hooks, MCP servers,
+  -S, --simple           With no command: start without skills, hooks, MCP servers,
                          instruction files, and agents, to see whether one of them
                          is the cause of a problem
   -h, --help             Show this text, or the one for a command
@@ -4023,8 +4071,8 @@ Arguments:
                  has it
 
 Options:
-  --grep <text>  Print the lines of any page that hold the text, ignoring case,
-                 as page:line: words; at most 100 lines
+  -g, --grep <text>  Print the lines of any page that hold the text, ignoring case,
+                     as page:line: words; at most 100 lines
 
 A page or a search that finds nothing exits 1.
 ";
@@ -4071,15 +4119,15 @@ Report the turns, requests, tokens, and cost that stored sessions recorded. It
 reads the sessions' own logs and contacts no provider.
 
 Options:
-  --session <id>   One session, by a unique prefix of its id. Without it, the
-                   session this command runs inside (SERVO_SESSION_ID) when
-                   there is one, else every stored session, children included
-  --here           The sessions of this repository and its worktrees, children
-                   included, or of this directory outside Git
-  --since <date>   Count only requests sent on this UTC day or later, written
-                   YYYY-MM-DD
-  --json           Write one JSON object (schema_version, scope, rows, total,
-                   unpriced_requests) instead of a table
+  -s, --session <id>   One session, by a unique prefix of its id. Without it, the
+                       session this command runs inside (SERVO_SESSION_ID) when
+                       there is one, else every stored session, children included
+  -H, --here           The sessions of this repository and its worktrees, children
+                       included, or of this directory outside Git
+  -D, --since <date>   Count only requests sent on this UTC day or later, written
+                       YYYY-MM-DD
+  -j, --json           Write one JSON object (schema_version, scope, rows, total,
+                       unpriced_requests) instead of a table
 
 The first line says what the report covers. The table has a row for each UTC day
 and model, then a TOTAL. Cost uses the prices known now: the config's, under
@@ -4107,7 +4155,7 @@ Sub-commands:
                  Remove old checkpoints, saved output, and job logs now
 
 Options:
-  --json         Write one JSON object instead of the report
+  -j, --json         Write one JSON object instead of the report
 ";
 
 pub(crate) const STORAGE_TRIM_HELP: &str = "\
@@ -4125,11 +4173,11 @@ Arguments:
                       that the setting leaves out is allowed here. Repeatable
 
 Options:
-  --dry-run           Say what would go, and remove nothing
-  --yes               Do not ask
-  --older-than <days> Trim the sessions unused for this many days, whatever the
-                      settings say about age and size
-  --session <id>      Trim this session and its agents, however recent it is
+      --dry-run           Say what would go, and remove nothing
+  -y, --yes               Do not ask
+      --older-than <days> Trim the sessions unused for this many days, whatever the
+                          settings say about age and size
+  -s, --session <id>      Trim this session and its agents, however recent it is
 
 A session that is open, kept with `servo session keep`, or was cut off with commands
 that may still run is left alone. A trimmed session still resumes and forks.
@@ -4146,12 +4194,12 @@ A servo that Cargo installed or that was built from source is not replaced: the
 command says what to run for it.
 
 Options:
-  --check          Say which version is the newest, and change nothing. Exits 7
-                   when it is newer than this one, and 0 when it is not
-  --version <v>    Install this release, which can be a release candidate. An
-                   older one asks first
-  --yes            Install an older one without asking
-  --json           Write one JSON object instead of the text
+      --check          Say which version is the newest, and change nothing. Exits 7
+                       when it is newer than this one, and 0 when it is not
+  -V, --version <v>    Install this release, which can be a release candidate. An
+                       older one asks first
+  -y, --yes            Install an older one without asking
+  -j, --json           Write one JSON object instead of the text
 
 Exits 1 when the update did not work, and nothing is changed then. A servo that
 this command does not replace, and a release that does not exist, exit 2.
@@ -4164,11 +4212,11 @@ Remove Servo from this computer. It lists what goes and what stays, and asks fir
 Your data stays unless you say otherwise: config, sessions, and secrets.
 
 Options:
-  --data       Also delete what Servo made in its home, and the secrets it keeps in
-               the OS keychain. A file it did not make stays, and so does a worktree
-               with work that is saved nowhere else
-  --dry-run    Print the list, and remove nothing
-  --yes        Do not ask
+      --data       Also delete what Servo made in its home, and the secrets it keeps
+                   in the OS keychain. A file it did not make stays, and so does a
+                   worktree with work that is saved nowhere else
+      --dry-run    Print the list, and remove nothing
+  -y, --yes        Do not ask
 
 Open sessions are stopped first, whatever they are doing. It says how many there are
 before it asks, and --yes agrees to that too. A servo that Cargo installed or that was
@@ -4188,18 +4236,18 @@ Options:
       --cwd <dir>       Run as if servo had been started in this folder. The paths
                         given to --attach and --output-schema stay relative to
                         the folder you are in
-  --json                Write every event to stdout as JSON lines
-  --attach <path>       Send a file with the task: a PNG, JPEG, GIF, or WebP
+  -j, --json            Write every event to stdout as JSON lines
+  -i, --attach <path>   Send a file with the task: a PNG, JPEG, GIF, or WebP
                         image, a PDF, or a WAV or MP3 audio recording. Repeat
                         it for more than one
-      --from <name>     Say where the task came from when it is not your own words,
+  -F, --from <name>     Say where the task came from when it is not your own words,
                         such as an issue or an email: `acme/app#7`, `mail`. The
                         model is told that it is not from you. At most 40 letters,
                         digits, and -_./#:
-  --no-stream           Ask for the whole reply at once instead of the deltas as
+  -N, --no-stream       Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
-  --output-schema <file|->
+  -O, --output-schema <file|->
                         Hold the answer to a JSON Schema, read from a file or
                         stdin: the model is asked to follow it, and the answer
                         is checked and printed as JSON. The model has to support
@@ -4210,17 +4258,17 @@ Options:
       --max-cost <usd>  Stop after this many US dollars, such as 0.50. The limits
                         cover this run and the agents it starts, and nothing the
                         session used before
-      --max-time <time> Stop after this long on the clock, such as 90s, 30m, or
+  -t, --max-time <time> Stop after this long on the clock, such as 90s, 30m, or
                         2h, and exit 4
-      --bash-verbosity LEVEL
+  -v, --bash-verbosity LEVEL
                         What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
-      --agent <name>    Run as an agent definition, with its instructions, model,
+  -A, --agent <name>    Run as an agent definition, with its instructions, model,
                         effort, commands, limits, and restrictions. The options
                         given here win over it
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
-      --effort LEVEL, --thinking LEVEL
+  -e, --effort LEVEL, --thinking LEVEL
                         Ask for a reasoning effort level the model supports
   -r, --resume [<id>]   Continue a session: the id right after it, when a task is
                         given too, or after `=`. Without an id, the
@@ -4233,28 +4281,28 @@ Options:
                         it asks waits for you for as long as
                         session.on_ask_detached says, and with `--on-ask wait`
                         for as long as it takes
-      --name <name>     Call the session this in place of a generated title. With
+  -n, --name <name>     Call the session this in place of a generated title. With
                         --resume it renames the session
-      --fork            With -r: go on in a copy of the session, up to its last
+  -f, --fork            With -r: go on in a copy of the session, up to its last
                         finished turn, in a git worktree of its own
       --no-session      Delete the session and those of its agents when the run
                         ends, so that it is never listed or resumed
-      --worktree[=<name>]
+  -w, --worktree[=<name>]
                         Work in a new git worktree on branch `<prefix>/<name>`,
                         branched from this directory's HEAD (default name:
                         random)
-      --base <ref>      With --worktree: start the branch at this branch, tag, or
+  -b, --base <ref>      With --worktree: start the branch at this branch, tag, or
                         commit in place of HEAD. git has to know it here already:
                         nothing is fetched
-      --no-worktree     Work in this directory even when worktree.auto is set
-      --read-only       Let no command write to the project, also not one of an
+  -W, --no-worktree     Work in this directory even when worktree.auto is set
+  -R, --read-only       Let no command write to the project, also not one of an
                         agent, and keep it so in a resume. Warns where the
                         sandbox cannot enforce it, such as on Linux
       --approve POLICY  When the sandbox refuses a command: `never` rerun it, or
                         `always` rerun it once with the narrow grant when it is
                         within permissions.approval.roots and .hosts (default:
                         permissions.approval.headless, else never)
-      --permissions MODE
+  -P, --permissions MODE
                         What happens to a command no entry in
                         permissions.commands decides: `all` runs it, `auto`
                         has a model review it, `manual` needs permission
@@ -4268,7 +4316,7 @@ Options:
       --deny <command>  Never run this command in this run. Repeatable
       --trust           Trust this project as it is for this run and its agents.
                         Nothing is saved, and its MCP servers still need approval
-      --simple          Run without skills, hooks, MCP servers, instruction files,
+  -S, --simple          Run without skills, hooks, MCP servers, instruction files,
                         and agents, to see whether one of them is the cause of a
                         problem
 
@@ -4317,14 +4365,14 @@ in any folder of any of its worktrees, or in this directory outside one.
 Aliases: `list`.
 
 Options:
-  --all        List sessions from every directory
-  --running    List only the sessions that are running, from every directory
-  --archived   List only the archived sessions, which are left out otherwise
-  --unreadable
-               List only the sessions that cannot be read, from every directory,
-               and why, such as those a newer Servo wrote
-  --limit N    List only the N newest of them
-  --json       Print one JSON object per session
+  -a, --all        List sessions from every directory
+      --running    List only the sessions that are running, from every directory
+      --archived   List only the archived sessions, which are left out otherwise
+      --unreadable
+                   List only the sessions that cannot be read, from every directory,
+                   and why, such as those a newer Servo wrote
+  -l, --limit N    List only the N newest of them
+  -j, --json       Print one JSON object per session
 ";
 
 pub(crate) const SESSION_SEARCH_HELP: &str = "\
@@ -4340,12 +4388,12 @@ Arguments:
                   them for your shell too: '\"token bucket\" refill'
 
 Options:
-  --here          Search only the sessions of this repository and its worktrees, or
-                  of this directory outside Git
-  --since <date>  Search only what was said on this UTC day or later, written
-                  YYYY-MM-DD
-  --limit N       Find at most N sessions (default: 50)
-  --json          Print one JSON object for each matching line
+  -H, --here          Search only the sessions of this repository and its worktrees,
+                      or of this directory outside Git
+  -D, --since <date>  Search only what was said on this UTC day or later, written
+                      YYYY-MM-DD
+  -l, --limit N       Find at most N sessions (default: 50)
+  -j, --json          Print one JSON object for each matching line
 
 Shows the newest three matching lines of each session. Exits 0 when nothing matches.
 ";
@@ -4366,18 +4414,18 @@ Arguments:
 
 Options:
   -m, --model <model>     Continue on this model instead of the stored one
-      --effort <level>    Continue at this reasoning level, one the model supports;
+  -e, --effort <level>    Continue at this reasoning level, one the model supports;
                           --thinking is the same
-      --permissions <mode>
+  -P, --permissions <mode>
                           Continue in permission mode `all`, `auto`, or
                           `manual`
   -p, --prompt <text>     Send this once the session is open, as if typed there
-      --fork              Go on in a copy of the session, up to its last finished
+  -f, --fork              Go on in a copy of the session, up to its last finished
                           turn, in a git worktree of its own
-      --agent <name>      Continue as an agent definition
-      --attach <path>     Put a file in the prompt field; repeatable
-      --read-only         Let no command write to the project from now on
-      --simple            Continue without skills, hooks, MCP servers, instruction
+  -A, --agent <name>      Continue as an agent definition
+  -i, --attach <path>     Put a file in the prompt field; repeatable
+  -R, --read-only         Let no command write to the project from now on
+  -S, --simple            Continue without skills, hooks, MCP servers, instruction
                           files, and agents
 
 Words that name several sessions list them and exit 2; a child session resumes by
@@ -4397,7 +4445,7 @@ Arguments:
           `servo session ls --running` prints it
 
 Options:
-  --all   End every running session, from every directory
+  -a, --all   End every running session, from every directory
 
 A session that another command has open, such as `servo run`, is named and goes on:
 end it where it runs. Exits 2 when a session could not be ended.
@@ -4418,9 +4466,9 @@ Arguments:
 Options:
       --steer          Give it to the turn that runs now, which reads it before its
                        next request to the model
-      --attach <path>  Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF,
+  -i, --attach <path>  Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF,
                        or a WAV or MP3 audio recording. Repeat it for more than one
-      --from <name>    Say where the message came from when it is not your own words,
+  -F, --from <name>    Say where the message came from when it is not your own words,
                        such as an issue or an email: `acme/app#7`, `mail`. The model
                        is told that it is not from you. At most 40 letters, digits,
                        and -_./#:
@@ -4446,10 +4494,10 @@ Arguments:
   <id>    A session id, or enough of one to name it, as `servo session ls` prints it
 
 Options:
-      --timeout <seconds>  Give up after this long and exit 124. The session goes on
+  -t, --timeout <seconds>  Give up after this long and exit 124. The session goes on
       --progress           Write what the session does from now on to stderr, as
                            `servo run` does
-      --json               Print one JSON object: session_id, reason, exit_code,
+  -j, --json               Print one JSON object: session_id, reason, exit_code,
                            answer, and result when the answer was held to a schema
 
 Exits as `servo run` would have: 0 when the last turn completed, 1 on a model or
@@ -4477,10 +4525,10 @@ Arguments:
                prints it
 
 Options:
-  --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
-  --here       Work in the session's own directory, and make no worktree
-  --files turn|now
-               Start with the files as the turn left them, or as they are now
+      --at <turn>  The turn to end on, counted from 1 (default: the latest finished)
+  -H, --here       Work in the session's own directory, and make no worktree
+      --files turn|now
+                   Start with the files as the turn left them, or as they are now
 
 Prints the new session's id, its worktree and branch, and how to resume it.
 ";
@@ -4497,8 +4545,8 @@ Arguments:
            prints it
 
 Options:
-  --yes    Do not ask
-  --undo   Reverse the last take. Its changes can be taken again
+  -y, --yes    Do not ask
+      --undo   Reverse the last take. Its changes can be taken again
 
 A fork that is open has to be closed first, and the session it was forked from cannot be
 running a turn. Submodules and `.servo.json` files are not taken.
@@ -4546,10 +4594,10 @@ Arguments:
   <id>          A session id, or enough of one to name it
 
 Options:
-  --out <file>  Write a file that only you can read, instead of standard output. A
-                file that exists is never overwritten
-  --json        Write the session's log instead, one JSON event on each line
-  --thinking    Include what the model thought, which --json always does
+  -o, --out <file>  Write a file that only you can read, instead of standard output.
+                    A file that exists is never overwritten
+  -j, --json        Write the session's log instead, one JSON event on each line
+      --thinking    Include what the model thought, which --json always does
 
 Secrets Servo knows are removed. Others can still be in it, so read it before you
 share it.
@@ -4595,8 +4643,8 @@ Arguments:
   <id>     A session id, or enough of one to name it
 
 Options:
-  --yes    Do not ask. Refused for a session you keep, and for one whose deletion could
-           lose the only copy of uncommitted work
+  -y, --yes    Do not ask. Refused for a session you keep, and for one whose deletion
+               could lose the only copy of uncommitted work
 
 Exits 1 when a session cannot be deleted, or when the answer is no.
 ";
@@ -4651,7 +4699,7 @@ Arguments:
   <seq>        The `seq` of that session's `model.response` event
 
 Options:
-  --json    Print one JSON report
+  -j, --json    Print one JSON report
 ";
 
 pub(crate) const SECRET_HELP: &str = "\
@@ -4674,7 +4722,7 @@ when each was last updated as a UTC date and time and how many whole days ago.
 Aliases: `list`.
 
 Options:
-  --json    Print one JSON object per secret, with its name and update time
+  -j, --json    Print one JSON object per secret, with its name and update time
 ";
 
 pub(crate) const SECRET_SET_HELP: &str = "\
@@ -4726,7 +4774,7 @@ the effective network policy, the writable and protected paths, whether hosted
 commands run outside containment, and the egress broker when one is used.
 
 Options:
-  --json    Print one versioned JSON object (schema_version 1)
+  -j, --json    Print one versioned JSON object (schema_version 1)
 ";
 
 pub(crate) const DOCTOR_HELP: &str = "\
@@ -4737,7 +4785,7 @@ Git, and diagnostic log without changing anything. It never reads secret values
 or keychain entries.
 
 Options:
-  --json                 Print one versioned JSON object (schema_version 1)
+  -j, --json             Print one versioned JSON object (schema_version 1)
   -d, --diagnostic       Print a bounded diagnostic bundle for a bug report
 
 Exit status is 1 when any check fails, and 0 otherwise.
@@ -4765,7 +4813,7 @@ why, and any project skills withheld because the project is not trusted.
 Aliases: `list`.
 
 Options:
-  --json    Print one versioned JSON object (schema_version 1)
+  -j, --json    Print one versioned JSON object (schema_version 1)
 ";
 
 pub(crate) const SKILL_LOAD_HELP: &str = "\
@@ -4799,7 +4847,7 @@ Show the canonical project root for the current directory and whether this
 project is trusted.
 
 Options:
-  --json    Print one JSON object with `root` and `trusted`
+  -j, --json    Print one JSON object with `root` and `trusted`
 ";
 
 pub(crate) const TRUST_GRANT_HELP: &str = "\
@@ -4825,8 +4873,8 @@ has no row.
 Aliases: `list`.
 
 Options:
-  --json    Print one JSON array of `root`, `status`, and `approvals`, the number
-            of approved MCP servers
+  -j, --json    Print one JSON array of `root`, `status`, and `approvals`, the number
+                of approved MCP servers
 ";
 
 pub(crate) const WORKTREE_HELP: &str = "\
@@ -4847,7 +4895,7 @@ the session open in it, and its uncommitted and unmerged counts.
 Aliases: `list`.
 
 Options:
-  --json    Print one JSON array
+  -j, --json    Print one JSON array
 ";
 
 pub(crate) const WORKTREE_RM_HELP: &str = "\
@@ -4859,7 +4907,7 @@ session is open in are never removed. A `worktree_remove` hook can block it.
 Aliases: `remove`, `delete`.
 
 Options:
-  --yes    Do not ask. Refused when uncommitted work or commits would be lost
+  -y, --yes    Do not ask. Refused when uncommitted work or commits would be lost
 ";
 
 pub(crate) const PERMISSIONS_HELP: &str = "\
@@ -4881,8 +4929,8 @@ MCP server is not asked what it does, so `manual` shows its command as asked.
 In `auto` nothing is sent to the reviewer.
 
 Options:
-  --mode <mode>   Decide in all, auto, or manual mode, over the configured one
-  --json          Print one JSON object
+  -P, --mode <mode>   Decide in all, auto, or manual mode, over the configured one
+  -j, --json          Print one JSON object
 ";
 
 pub(crate) const PROVIDER_HELP: &str = "\
@@ -4932,16 +4980,17 @@ reached or refuses the key, nothing is written and the command exits 1. Nothing 
 ever asked on the terminal, except for the key with --key-stdin.
 
 Options:
-  --name <name>      What to call it (default: the preset's name)
-  --api <api>        The API it speaks: chat_completions, messages, responses,
+  -n, --name <name>  What to call it (default: the preset's name)
+      --api <api>    The API it speaks: chat_completions, messages, responses,
                      generate_content, interactions, or systemone
   -m, --model <id>   A model of it to set up
-  --default          Start new sessions on that model
-  --reviewer         Have that model review commands in the permission mode auto.
+      --default      Start new sessions on that model
+      --reviewer     Have that model review commands in the permission mode auto.
                      With typesafe it is the newest Jev unless --model names another
-  --key-env <var>    Read the key from this environment variable
-  --key-stdin        Read the key from stdin and keep it in the keychain
-  --no-check         Add it without asking it anything
+  -k, --key-env <var>
+                     Read the key from this environment variable
+      --key-stdin    Read the key from stdin and keep it in the keychain
+      --no-check     Add it without asking it anything
 ";
 
 pub(crate) const PROVIDER_RM_HELP: &str = "\
@@ -4999,7 +5048,7 @@ The Agent Plugins you installed follow, each with its version, whether it is on 
 what it lacks, and where it came from.
 
 Options:
-  --json    Print one JSON object per plugin
+  -j, --json    Print one JSON object per plugin
 ";
 
 pub(crate) const PLUGIN_ADD_HELP: &str = "\
@@ -5044,7 +5093,7 @@ running session cannot run without. An Agent Plugin has its setting under
 `packages.overrides`.
 
 Options:
-  --json    Print one JSON object for the resulting plugin
+  -j, --json    Print one JSON object for the resulting plugin
 ";
 
 pub(crate) const PLUGIN_DISABLE_HELP: &str = "\
@@ -5057,7 +5106,7 @@ context policy the session is using, or the secret store a provider key in use
 is read from.
 
 Options:
-  --json    Print one JSON object for the resulting plugin
+  -j, --json    Print one JSON object for the resulting plugin
 ";
 
 pub(crate) const MCP_HELP: &str = "\
@@ -5087,8 +5136,8 @@ listed as shadowed. A server that cannot be started is a row with its reason, no
 a failed command. Aliases: `list`.
 
 Options:
-  --json    Print an array of objects: name, type, scope, source, status, and,
-            where they apply, error, tools, and shadowed_by
+  -j, --json    Print an array of objects: name, type, scope, source, status, and,
+                where they apply, error, tools, and shadowed_by
 ";
 
 pub(crate) const MCP_ENABLE_HELP: &str = "\
@@ -5098,7 +5147,7 @@ Turn a disabled server back on, by removing `disabled` from its entry. It applie
 with the next session, or after /reload in a running one.
 
 Options:
-  --scope <scope>   The file that holds the entry: user (default) or project
+  -s, --scope <scope>   The file that holds the entry: user (default) or project
 ";
 
 pub(crate) const MCP_DISABLE_HELP: &str = "\
@@ -5109,7 +5158,7 @@ started. Its login and its approval are kept. It applies with the next session,
 or after /reload in a running one.
 
 Options:
-  --scope <scope>   The file that holds the entry: user (default) or project
+  -s, --scope <scope>   The file that holds the entry: user (default) or project
 ";
 
 pub(crate) const MCP_TOOLS_HELP: &str = "\
@@ -5122,7 +5171,7 @@ Arguments:
   <name>    A server name, as `servo mcp ls` prints it
 
 Options:
-  --json    Print an array of objects: name, title, description, and input_schema
+  -j, --json    Print an array of objects: name, title, description, and input_schema
 ";
 
 pub(crate) const MCP_ADD_HELP: &str = "\
@@ -5139,17 +5188,17 @@ No option takes a secret value: store it with `servo secret set <name>`, then na
 it with `--env-secret`, `--header-secret`, or `--oauth-client-secret`.
 
 Options:
-      --scope SCOPE          Write to the `user` config (default), or to the
+  -s, --scope SCOPE          Write to the `user` config (default), or to the
                              trusted project's `.servo.json`
       --description TEXT     The server's line in the command index
-      --env KEY=VALUE        Set an environment variable for the program
+  -e, --env KEY=VALUE        Set an environment variable for the program
       --env-secret KEY=SECRET
                              Set one from a stored secret
-      --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
+  -t, --type TYPE            `stdio`, `http` (Streamable HTTP), or `sse` (legacy
                              HTTP+SSE); `http` when --url is given
-      --url URL              The server's address
+  -u, --url URL              The server's address
       --insecure             Allow a plain http URL, for a trusted local server
-      --header NAME=VALUE    Send a header with every request
+  -H, --header NAME=VALUE    Send a header with every request
       --header-secret NAME=SECRET
                              Send a header whose value is a stored secret
       --oauth-client-id ID   Use a pre-registered OAuth client
@@ -5177,8 +5226,8 @@ Arguments:
   <json>    The JSON as one quoted word. `-` reads it from stdin.
 
 Options:
-  --scope SCOPE    Write to the `user` config (default), or to the trusted
-                   project's `.servo.json`
+  -s, --scope SCOPE    Write to the `user` config (default), or to the trusted
+                       project's `.servo.json`
 ";
 
 pub(crate) const MCP_RM_HELP: &str = "\
@@ -5191,8 +5240,8 @@ with the next session, or after `/reload` in a running one. Aliases: `remove`,
 `delete`.
 
 Options:
-  --scope SCOPE    Remove from the `user` config (default), or from the project's
-                   `.servo.json`
+  -s, --scope SCOPE    Remove from the `user` config (default), or from the project's
+                       `.servo.json`
 ";
 
 pub(crate) const MCP_LOGIN_HELP: &str = "\
@@ -5292,12 +5341,13 @@ List every key the user config file sets, with its value as JSON. Project files,
 the environment, and `-c` are shown only with `--resolved`. Aliases: `list`.
 
 Options:
-  --resolved    List every key that any layer sets in this folder, with the value in
-                force and its source: a file, an environment variable, or `-c`,
-                which goes before `config`. What a project that is not trusted sets
-                is listed as waiting for trust. Defaults are not listed.
-  --json        Print one JSON object per key, with `key` and `value`, and with
-                `--resolved` also `source` and `waits_for_trust`
+      --resolved    List every key that any layer sets in this folder, with the value
+                    in force and its source: a file, an environment variable, or
+                    `-c`, which goes before `config`. What a project that is not
+                    trusted sets is listed as waiting for trust. Defaults are not
+                    listed.
+  -j, --json        Print one JSON object per key, with `key` and `value`, and with
+                    `--resolved` also `source` and `waits_for_trust`
 ";
 
 pub(crate) const CONFIG_UNSET_HELP: &str = "\

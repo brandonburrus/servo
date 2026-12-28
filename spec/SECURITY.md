@@ -108,6 +108,7 @@ A new one is added here, with what it protects:
 | Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when its config or an agent definition changes or it has a skill with a new name, and at each start after a no |
 | Approve this MCP server? | A program that runs outside the sandbox | Once for each definition |
 | Run again with more access? | The sandbox's limits | When a command was refused and failed |
+| Let this job listen on a port? | The sandbox's limits: other programs of this computer can reach the job | Once for each port in a session or a project, and never for a port in the owner's config |
 | Run this line without the sandbox? | A stored secret that a `!` line reads | Each time the owner types such a line |
 | Answer this MCP server? | What the owner tells a server, or opens for it | Each time a server asks |
 | Go on with the backup model? | The conversation, which another provider would get | Only when the owner set the switch to ask |

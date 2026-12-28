@@ -961,8 +961,8 @@ Future domains, owned by existing roadmap slices, are:
   `args` (`F53`, deferred; both are rejected).
 - **Agent Plugins** (`F183`): the user-only `packages.overrides.<package>`, with `disabled` and `env`, under `experimental` until the first release that has it.
   `packages.auto_update` (default `false`) and `packages.min_age_days` (default 7) are planned ([Agent Plugins](agent-plugins.md#updates)).
-- **Updates**: the user-only `update.check`, on by default
-  ([distribution and updates](distribution.md#the-daily-check)).
+- **Updates**: the user-only `update.check`, on by default, and `update.auto`, off by default and unreleased
+  ([distribution and updates](distribution.md#automatic-updates)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).
@@ -970,8 +970,8 @@ Future domains, owned by existing roadmap slices, are:
   open, both maps from a site to `"allow"` or `"deny"`; and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
   "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
-- **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and `sandbox.network.connect`, empty by
-  default ([executors](executors.md#listening-on-this-computer)).
+- **Local ports in the sandbox** (`F166`, experimental until released): the user-only lists `sandbox.network.listen` and
+  `sandbox.network.connect`, empty by default, each an array of ports from 1 to 65535 ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** the user-only
   `tui.editing_mode` (`S300`, [vim-style editing](vim-editing.md)) and the dedicated
   `~/.servo/keybinds.json` already ship (`F93`/`S299`, with the `/keybinds`

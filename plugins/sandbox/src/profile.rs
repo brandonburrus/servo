@@ -56,6 +56,7 @@ impl Profile {
         tag: &str,
         grant: Option<&Capabilities>,
         own_state: Option<&Path>,
+        listen: &[u16],
     ) -> String {
         let tagged = format!("(with message {})", quote(tag));
         let open = matches!(
@@ -263,6 +264,19 @@ impl Profile {
                  (allow network-outbound (remote unix-socket (path-literal {})))\n",
                 quote(DNS_SOCKET)
             ));
+        } else {
+            // TCP alone, because that is what `listen` looks at.
+            for port in listen {
+                out.push_str(&format!(
+                    "(allow network-bind (local tcp \"localhost:{port}\"))\n\
+                     (allow network-inbound (local tcp \"localhost:{port}\"))\n"
+                ));
+            }
+            for port in self.policy.connect_ports() {
+                out.push_str(&format!(
+                    "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+                ));
+            }
         }
         match self.policy.mode {
             NetworkMode::Open | NetworkMode::Off => {}

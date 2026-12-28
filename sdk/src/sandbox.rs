@@ -161,6 +161,14 @@ fn canonical_ip(address: IpAddr) -> IpAddr {
     }
 }
 
+fn local_host(host: &str) -> bool {
+    let host = normalize_host(host);
+    host == "localhost"
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| canonical_ip(address).is_loopback())
+}
+
 fn valid_host(host: &str) -> bool {
     if let Some(suffix) = host.strip_prefix("*.") {
         return valid_labels(suffix);
@@ -194,6 +202,13 @@ impl fmt::Display for HostPort {
     }
 }
 
+/// The most ports one job may name to listen on.
+pub const MAX_LISTEN_PORTS: usize = 4;
+/// The lowest port a job may listen on.
+pub const MIN_UNPRIVILEGED_PORT: u16 = 1024;
+/// Servo's own port until the web interface's `web.port` setting exists.
+pub const DEFAULT_WEB_PORT: u16 = 5470;
+
 /// The network policy a session runs under.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -208,6 +223,14 @@ pub struct NetworkPolicy {
     /// Hosts denied before the allowlist is consulted.
     #[serde(default)]
     pub deny: Vec<HostPort>,
+    /// Ports on this computer that jobs may listen on without asking. User
+    /// configuration only.
+    #[serde(default)]
+    pub listen: Vec<u16>,
+    /// Ports on this computer that commands may connect to. User configuration
+    /// only.
+    #[serde(default)]
+    pub connect: Vec<u16>,
 }
 
 impl NetworkPolicy {
@@ -217,11 +240,49 @@ impl NetworkPolicy {
         if self.deny.iter().any(|rule| rule.matches(host, port)) {
             return false;
         }
+        if port == DEFAULT_WEB_PORT && local_host(host) {
+            return false;
+        }
+        if self.connect_allows(host, port) {
+            return true;
+        }
         match self.mode {
             NetworkMode::Off => false,
             NetworkMode::Open => true,
             NetworkMode::Allowlist => self.allow.iter().any(|rule| rule.matches(host, port)),
         }
+    }
+
+    /// Whether a connection to this computer's `port` at `host` is allowed by
+    /// `sandbox.network.connect`.
+    ///
+    /// Only `localhost` and loopback IP literals count, and a deny rule always
+    /// wins. Servo's own port is refused even when it is listed.
+    #[must_use]
+    pub fn connect_allows(&self, host: &str, port: u16) -> bool {
+        if !self.connect.contains(&port) || port == DEFAULT_WEB_PORT {
+            return false;
+        }
+        local_host(host) && !self.local_denied(port)
+    }
+
+    /// Whether a deny rule covers a connection to this computer's `port`.
+    #[must_use]
+    pub fn local_denied(&self, port: u16) -> bool {
+        ["localhost", "127.0.0.1", "::1", "::ffff:127.0.0.1"]
+            .iter()
+            .any(|host| self.deny.iter().any(|rule| rule.matches(host, port)))
+    }
+
+    /// The connect-listed ports that are not refused by a deny rule or Servo's
+    /// own port, for the sandbox profile and the broker.
+    #[must_use]
+    pub fn connect_ports(&self) -> Vec<u16> {
+        self.connect
+            .iter()
+            .copied()
+            .filter(|port| *port != DEFAULT_WEB_PORT && !self.local_denied(*port))
+            .collect()
     }
 
     /// Whether any deny rule names a hostname this broker cannot inspect after
@@ -277,6 +338,8 @@ impl NetworkPolicy {
         with_mode => mode: NetworkMode,
         with_allow => allow: Vec<HostPort>,
         with_deny => deny: Vec<HostPort>,
+        with_listen => listen: Vec<u16>,
+        with_connect => connect: Vec<u16>,
     );
 }
 

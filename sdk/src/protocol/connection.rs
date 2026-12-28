@@ -53,7 +53,7 @@ pub use surface_env::SurfaceEnv;
 /// not work together: a new method or field does not move it. A new value of an enum does,
 /// unless its type has a variant for what it does not know, since the other side would
 /// drop the whole message it is in.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The most one line may hold, in bytes. A longer one ends the connection.
 pub const LINE_LIMIT: usize = 1024 * 1024;
@@ -967,6 +967,11 @@ pub enum Answer {
     Permission {
         permission_id: PermissionId,
         answer: PermissionAnswer,
+    },
+    /// The owner's answer to a grant request.
+    Grant {
+        grant_id: crate::protocol::GrantId,
+        decision: crate::protocol::GrantDecision,
     },
 }
 

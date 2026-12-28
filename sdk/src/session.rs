@@ -23,9 +23,9 @@ use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId,
-    PermissionMode, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort, SessionId,
-    SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
+    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
+    PermissionId, PermissionMode, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningEffort,
+    SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
@@ -401,6 +401,24 @@ pub trait SessionOps: SessionRef {
         ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
     }
 
+    /// Ask the owner to let one background job listen on `ports` of this
+    /// computer, and answer the ports it may use.
+    ///
+    /// The ports are validated, checked against `sandbox.network.listen` and the
+    /// owner's earlier answers, and the owner is asked for the rest. A session
+    /// that cannot grant ports refuses.
+    async fn grant_listen(
+        &self,
+        _ports: &[u16],
+        _command: &str,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        Err(crate::Error::Invalid(
+            "this session cannot allow a local port".to_owned(),
+        ))
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt
@@ -669,6 +687,13 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(
             "this session handle cannot forget a permission".to_owned(),
         ))
+    }
+    /// Answer the pending grant request named `grant_id`. One that is not pending
+    /// is refused, so a late or repeated answer grants nothing.
+    async fn resolve_grant(&self, grant_id: &GrantId, _decision: GrantDecision) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve grant {grant_id}"
+        )))
     }
     /// Answer the pending permission question named `permission_id`. One that is
     /// not pending is refused, so a late or repeated answer allows nothing.

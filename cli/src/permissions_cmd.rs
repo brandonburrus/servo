@@ -13,6 +13,7 @@ use servo_agent_sdk::{PermissionCause, PermissionMode, PermissionVerdict, PriceT
 
 use crate::args::{Fail, PermissionsArgs};
 use crate::out::Out;
+use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::{app, plugins, sandbox, table};
 
@@ -126,7 +127,11 @@ fn as_text(found: &Explanation) -> String {
         );
     }
     if !found.parts.is_empty() {
-        let headers = ["VERDICT", "ON", "BECAUSE"].map(str::to_owned).to_vec();
+        let headers = vec![
+            column("VERDICT", Gives::Nothing),
+            column("ON", Gives::Wraps),
+            column("BECAUSE", Gives::Wraps),
+        ];
         let rows = found
             .parts
             .iter()

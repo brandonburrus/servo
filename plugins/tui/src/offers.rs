@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use servo_agent_sdk::{
     CommandDoc, Completion, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
     PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry, StorageAdmin,
-    SwitchTo, Switched, WorktreeAdmin,
+    SwitchTo, Switched, UpdateAdmin, WorktreeAdmin,
 };
 
 use crate::commands::stored;
@@ -156,6 +156,10 @@ impl FrontendServices for Reading {
 
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.host.storage()
+    }
+
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.host.updates()
     }
 
     async fn switch_to(&self, _: SwitchTo) -> Result<Switched> {

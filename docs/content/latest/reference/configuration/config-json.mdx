@@ -180,11 +180,16 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `check` | Yes | boolean | `true` | Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks. | restart |
+| `auto` | Yes | boolean | `false` | Install the newer Servo that the daily look finds, also when `check` is off. Only a Servo that came from a release can replace itself. | restart |
 
 {/* /config */}
 
 A newer version is said once a day at most, in the terminal and not in the
-conversation. [`servo update`](/reference/commands/update/) installs it.
+conversation. [`servo update`](/reference/commands/update/) installs it, and so does
+[`/update`](/reference/slash-commands/update/).
+
+`auto` works only as `experimental.update.auto` in this version, and is refused
+outside [`experimental`](#experimental). `/update auto on` writes it there for you.
 
 ## `session`
 

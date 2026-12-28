@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::background::Passes as _;
 use crate::config::{CommandRule, PermissionsConfig};
-use crate::permissions::{Permissions, Surroundings};
+use crate::permissions::{ModelOnlyPlace, Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Desk, Gate, JobPasses};
 
@@ -32,6 +32,14 @@ impl Command for Tool {
             Some("look") => CommandEffect::Session,
             _ => CommandEffect::Acts,
         }
+    }
+
+    fn model_only(&self, argv: &[Option<String>]) -> bool {
+        argv.first().and_then(Option::as_deref) == Some("port")
+    }
+
+    fn has_model_only(&self) -> bool {
+        true
     }
 
     async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
@@ -123,6 +131,10 @@ impl World {
     }
 
     fn model_call(&self, settled: &[&str]) -> CallScope {
+        self.model_call_with(settled, Vec::new())
+    }
+
+    fn model_call_with(&self, settled: &[&str], model_only: Vec<ModelOnlyPlace>) -> CallScope {
         CallScope::for_model(
             &self.dispatcher,
             &CallId::from("call_1"),
@@ -132,6 +144,7 @@ impl World {
                 .iter()
                 .map(|line| line.split(' ').map(|word| Some(word.to_owned())).collect())
                 .collect(),
+            model_only,
             Vec::new(),
         )
     }
@@ -376,6 +389,7 @@ async fn an_interrupted_call_takes_its_question_with_it() {
         any_clock(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     );
     let held = token(scope.env());
     let interrupting = async {
@@ -548,6 +562,7 @@ async fn a_job_is_given_the_files_its_line_was_allowed() {
         &CancellationToken::new(),
         any_clock(),
         Vec::new(),
+        Vec::new(),
         vec![allowed.clone()],
     );
 
@@ -592,4 +607,46 @@ async fn a_nested_run_is_told_what_its_caller_may_do_and_nobody_else_is() {
             .to_string()
             .contains("did not say")
     );
+}
+
+fn port_place(all_known: bool) -> ModelOnlyPlace {
+    ModelOnlyPlace {
+        name: "tool".to_owned(),
+        argv: vec![Some("port".to_owned())],
+        all_known,
+        used: false,
+    }
+}
+
+#[tokio::test]
+async fn a_model_only_command_uses_one_place_on_its_own_line_once() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let scope = world.model_call_with(&[], vec![port_place(true)]);
+    let held = token(scope.env());
+
+    let first = world.invoke("tool port", &held).await;
+    assert_eq!(first.as_deref(), Ok("ran port for call_1"));
+    let second = world.invoke("tool port", &held).await;
+    assert!(second.expect_err("used").contains("already used"));
+    assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_model_only_command_is_refused_for_an_owner_or_a_job_or_unknown_arguments() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let own = CallScope::for_owner(
+        &world.dispatcher,
+        &CallId::from("shell_1"),
+        &CancellationToken::new(),
+    );
+    let refused = world.invoke("tool port", &token(own.env())).await;
+    assert!(
+        refused
+            .expect_err("owner")
+            .contains("model's own command line")
+    );
+
+    let job = world.model_call_with(&[], vec![port_place(false)]);
+    let refused = world.invoke("tool port", &token(job.env())).await;
+    assert!(refused.expect_err("unknown").contains("write it out"));
 }
