@@ -9,9 +9,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use servo_agent_core::{
-    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, ProjectTrustGate, Sources,
-    Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
-    project_config_files,
+    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, ProjectTrustGate, ProjectWalk,
+    Sources, Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository,
+    load_prompt_config_report, project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
 use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
@@ -202,6 +202,18 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             })
         }
     }
+}
+
+/// What the review that `config` was read under found in the project.
+///
+/// Nothing when a plugin is told which of the project's directories to look in: a start
+/// opens files there too, and is told of one that is new only by a walk of its own.
+pub(crate) fn walk_of(config: &LoadedConfig) -> ProjectWalk {
+    let plugins = config.sandbox_setup().plugins;
+    if plugins.values().any(|own| own.contains_key("project_dirs")) {
+        return ProjectWalk::default();
+    }
+    config.sources().walk()
 }
 
 /// The question's choices. Declining does as the user has set it, so its choice says what.
