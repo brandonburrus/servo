@@ -98,18 +98,19 @@ impl ConfiguredHandler {
 
     /// What the handler may answer, given whose config it is in.
     ///
-    /// A project may restrict commands and never loosen them, so when its handler
-    /// allows one the question goes to the owner, as if it had answered `ask`.
-    /// What it refuses stays refused. A sandbox rerun is not a command question:
-    /// an `allow` there grants only what the sandbox offered.
+    /// A project may restrict and never loosen, so when its handler allows a
+    /// command, or a sandbox rerun, the question goes to the owner, as if it had
+    /// answered `ask`. What it refuses stays refused.
     fn within_scope(&self, outcome: HookOutcome, payload: &HookPayload) -> HookOutcome {
         match outcome {
-            HookOutcome::Allow { reason }
-                if self.entry.scope == ConfigScope::Project
-                    && payload.kind.as_deref() == Some(COMMAND_PERMISSION_KIND) =>
-            {
+            HookOutcome::Allow { reason } if self.entry.scope == ConfigScope::Project => {
+                let subject = if payload.kind.as_deref() == Some(COMMAND_PERMISSION_KIND) {
+                    "a command"
+                } else {
+                    "more access"
+                };
                 HookOutcome::Ask {
-                    reason: format!("a project's handler cannot allow a command: {reason}"),
+                    reason: format!("a project's handler cannot allow {subject}: {reason}"),
                 }
             }
             outcome => outcome,
