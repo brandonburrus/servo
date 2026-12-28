@@ -534,6 +534,9 @@ pub struct Presentation {
     /// Whether an empty conversation shows a tip.
     #[serde(default = "with_tips")]
     pub tips: bool,
+    /// Whether new text fades in, and what is only news fades out.
+    #[serde(default = "with_motion")]
+    pub motion: bool,
     /// The most options a completion list shows at once, or 0 for no list.
     #[serde(default = "most_completions")]
     pub max_completions: u8,
@@ -561,6 +564,11 @@ fn with_tips() -> bool {
     true
 }
 
+/// What a peer that does not know the setting moves.
+fn with_motion() -> bool {
+    true
+}
+
 /// What a peer that does not know the setting draws.
 fn tinted() -> bool {
     true
@@ -578,6 +586,7 @@ impl Default for Presentation {
             thinking: ThinkingVerbosity::default(),
             max_width: widest(),
             tips: true,
+            motion: true,
             max_completions: most_completions(),
             key_names: KeyNames::default(),
             rows: Rows::default(),
@@ -596,6 +605,7 @@ impl Presentation {
         with_thinking => thinking: ThinkingVerbosity,
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
+        with_motion => motion: bool,
         with_max_completions => max_completions: u8,
         with_key_names => key_names: KeyNames,
         with_rows => rows: Rows,

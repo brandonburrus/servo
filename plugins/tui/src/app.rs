@@ -1592,6 +1592,10 @@ pub(crate) struct App {
     pub(crate) screen_height: u16,
     /// Whether the view was moved past the end of the transcript, which it still follows.
     pub(crate) past_end: bool,
+    /// The step of the work that stays on screen for a moment.
+    pub(crate) steps: crate::steps::Steps,
+    /// What the attention line says that goes away by itself.
+    pub(crate) passing: crate::passing::Passing,
     /// The number of the last row there is, on the last draw.
     pub(crate) furthest: usize,
     /// What an empty prompt asks.
@@ -1842,6 +1846,8 @@ impl App {
             line_width: 0,
             screen_height: 0,
             past_end: false,
+            steps: Default::default(),
+            passing: Default::default(),
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
             tips: Default::default(),
@@ -2046,6 +2052,7 @@ impl App {
         self.reads = std::mem::take(&mut from.reads);
         self.notice = from.notice.take();
         self.news = std::mem::take(&mut from.news);
+        self.passing = std::mem::take(&mut from.passing);
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -2338,6 +2345,9 @@ impl App {
         changed |= self.clock();
         changed |= self.expire_dictation_note();
         changed |= self.turning_images;
+        changed |= self.rendered.get_mut().fades();
+        changed |= self.paces();
+        changed |= self.news_passes();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -2380,6 +2390,12 @@ impl App {
         // measurement and the settle only takes the last one of them.
         if let Some(since) = self.thinking {
             self.tick_thought(now.duration_since(since));
+            // The line that its row shows can have stood long enough, with nothing new.
+            if self.look.motion
+                && let Some(at) = self.reply
+            {
+                self.touch(at);
+            }
         }
         let spin = self.ticks.is_multiple_of(SPIN_EVERY);
         self.tick_calls(now, spin);
@@ -3882,7 +3898,7 @@ impl App {
                 AsideOutcome::Stay => {}
                 AsideOutcome::Stop if pending => {
                     self.aside = None;
-                    self.aside_note = Some("Stopped the side question".to_owned());
+                    self.say("Stopped the side question".to_owned());
                 }
                 AsideOutcome::Close | AsideOutcome::Stop => self.put_aside_away(),
                 AsideOutcome::Copy(text) => {
@@ -3895,8 +3911,7 @@ impl App {
                     self.put_aside_away();
                     self.input.accept_dictation();
                     self.input.append_answer(&crate::clipboard::plain(&text).0);
-                    self.aside_note =
-                        Some("The answer is in your prompt. Nothing was sent".to_owned());
+                    self.say("The answer is in your prompt. Nothing was sent".to_owned());
                 }
                 AsideOutcome::Retry(line) => {
                     // As if it were typed again, so it waits for what a line would wait for.

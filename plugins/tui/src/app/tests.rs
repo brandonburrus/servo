@@ -10261,6 +10261,27 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
 }
 
+/// What needs nothing from the person fades out of the attention line, and what waits for them
+/// stays there.
+#[test]
+fn what_is_only_news_leaves_the_attention_line() {
+    let mut app = asking();
+    key(&mut app, KeyCode::Esc);
+    app.landed(Ok("because".to_owned()));
+    app.notice = Some("Simple start: hooks are off".to_owned());
+    app.say("Copied the answer".to_owned());
+    app.news_passes();
+    app.passing.pass();
+    app.aside_note = None;
+    let screen = drawn(&mut app, 100, 24);
+    assert!(screen.contains("/btw has your answer"), "{screen}");
+    assert!(!screen.contains("Simple start"), "{screen}");
+    app.aside_note = Some("Copied the answer".to_owned());
+    assert!(!drawn(&mut app, 100, 24).contains("Copied"));
+    app.say("Copied the answer".to_owned());
+    assert!(drawn(&mut app, 100, 24).contains("Copied the answer"));
+}
+
 fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedPayload {
     CommittedPayload::ModelChanged {
         provider: to.0.to_owned(),

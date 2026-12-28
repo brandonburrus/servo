@@ -4,6 +4,9 @@
 
 - Writing and sending a message [does not scroll the transcript](DESIGN.md#transcript-viewport), as the owner asked: steering used to bring a view back down to its
   newest row. A frame reaches the terminal in one write, as synchronized output, which costs nothing that can be measured.
+- A reply [fades in evenly](DESIGN.md#motion), a thought's line and a quick command stay long enough to be read, and news on the
+  [attention line](DESIGN.md#the-attention-line) fades out, as the owner chose from a mock. `tui.motion` turns it off, under `experimental` until release.
+- What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

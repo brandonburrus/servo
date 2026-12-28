@@ -532,12 +532,13 @@ impl Attended<'_> {
                     None => break,
                     // Nobody reports a key that is let go in another window.
                     Some(Input::FocusLost) => {
-                        self.shared.app().dictation_focus_lost();
+                        let mut app = self.shared.app();
+                        app.dictation_focus_lost();
+                        app.passing.looks(false);
+                        drop(app);
                         self.dirty = true;
                     }
-                    // Focus changes and other terminal-only reports are
-                    // dropped by the surface; they draw nothing.
-                    Some(_) => {}
+                    Some(Input::FocusGained) => self.shared.app().passing.looks(true),
                 },
                 // The answer to a box a command floated. The turn behind it is
                 // still being read and drawn by the arms around this one.
@@ -1067,7 +1068,7 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
-            Came::Copied(said) => self.shared.app().aside_note = Some(said),
+            Came::Copied(said) => self.shared.app().say(said),
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();

@@ -175,6 +175,9 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
+        fades: None,
+        passing: Box::leak(Box::default()),
+        holds: false,
         written: crate::written::Looks::default(),
         blocks: blocks.into(),
         prompt: "run the tests",

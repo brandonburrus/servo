@@ -881,6 +881,8 @@ pub struct TuiConfig {
     pub max_width: Option<u16>,
     /// Whether an empty conversation shows a tip. User-only.
     pub tips: bool,
+    /// Whether new text fades in, and what is only news fades out. User-only.
+    pub motion: bool,
     /// The most options the completion list shows at once, or 0 for no list. User-only.
     pub max_completions: u8,
     /// `auto`, `symbols` or `words`: how keys are named. User-only: it is how a person
@@ -912,6 +914,7 @@ impl Default for TuiConfig {
             thinking_verbosity: ThinkingVerbosity::default(),
             max_width: Some(DEFAULT_MAX_WIDTH),
             tips: true,
+            motion: true,
             max_completions: DEFAULT_MAX_COMPLETIONS,
             key_names: KeyNames::default(),
             components: Rows::default(),

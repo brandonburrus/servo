@@ -44,6 +44,21 @@ impl Palette {
         Self::new(theme, truecolor, plain)
     }
 
+    /// What tones can be mixed with where nothing is filled, or `None` where they are not
+    /// exact colors: on a terminal without 24-bit color, or with none at all.
+    #[must_use]
+    pub fn ground(&self) -> Option<Rgb> {
+        (!self.plain && !self.slots).then(|| self.page())
+    }
+
+    /// The page of the theme. One without a page of its own was still made for one of these.
+    fn page(&self) -> Rgb {
+        self.theme.page().unwrap_or(match self.theme.ground() {
+            Ground::Dark => (0x17, 0x15, 0x1c),
+            Ground::Paper => (0xff, 0xff, 0xff),
+        })
+    }
+
     /// The palette `theme` gets on a terminal that answers both questions.
     #[must_use]
     pub fn new(theme: Theme, truecolor: bool, plain: bool) -> Self {
@@ -155,11 +170,7 @@ impl Palette {
         let Some(tone) = tone.filter(|_| !self.plain && !self.slots) else {
             return Paint::Plain;
         };
-        // Without a page of its own the theme was still made for one of these.
-        let page = self.theme.page().unwrap_or(match self.theme.ground() {
-            Ground::Dark => (0x17, 0x15, 0x1c),
-            Ground::Paper => (0xff, 0xff, 0xff),
-        });
+        let page = self.page();
         let mixed = |page: u8, tone: u8| {
             ((u16::from(page) * (100 - TINT) + u16::from(tone) * TINT) / 100) as u8
         };

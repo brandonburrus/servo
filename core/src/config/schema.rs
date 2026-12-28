@@ -784,6 +784,17 @@ const TUI: Node = Node::Object(&[
         Node::Bool,
     ),
     entry(
+        "motion",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether the terminal fades new text in and old news out, and keeps a short step \
+             on screen long enough to read. A terminal without 24-bit color never fades.",
+        ),
+        Node::Bool,
+    ),
+    entry(
         "key_names",
         UserOnly,
         Reload,

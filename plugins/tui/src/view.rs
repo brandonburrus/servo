@@ -15,6 +15,7 @@
 //! block happened to be drawn last.
 
 mod cache;
+mod fade;
 pub(crate) mod permission;
 mod scroll;
 
@@ -22,7 +23,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
@@ -112,6 +113,12 @@ pub(crate) struct View<'a> {
     pub(crate) shell: bool,
     /// The most columns the conversation takes, or none for all there are.
     pub(crate) max_width: Option<u16>,
+    /// What text fades in from, when it does.
+    pub(crate) fades: Option<Rgb>,
+    /// What the attention line says that fades out in time.
+    pub(crate) passing: &'a crate::passing::Passing,
+    /// Whether a line of a thought stays long enough to be read.
+    pub(crate) holds: bool,
     /// How much of a thought shows while the model has it.
     pub(crate) thinking: ThinkingVerbosity,
     /// What the title line and the status line show, and what they are filled in with.
@@ -481,7 +488,7 @@ impl<'a> From<&'a App> for View<'a> {
             }
         };
         Self {
-            blocks: app.blocks.all(),
+            blocks: app.blocks_shown(),
             prompt,
             cursor: app.input.cursor(),
             recall: app
@@ -492,6 +499,9 @@ impl<'a> From<&'a App> for View<'a> {
             written,
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
+            fades: app.palette.ground().filter(|_| app.look.motion),
+            passing: &app.passing,
+            holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,
             facts: Facts::of(app),
@@ -2646,6 +2656,45 @@ fn window_rows(
     Drawn { spots, running }
 }
 
+/// The reply that is being written, or was last, with how many rows its words take.
+/// None when it is above `top`.
+fn words_written(
+    sheet: &mut Sheet<'_>,
+    view: &View<'_>,
+    top: Pos,
+) -> Option<(fade::Written, usize)> {
+    let block = view
+        .blocks
+        .rposition(|block| matches!(block, Block::Reply { .. }))?;
+    let unit = unit_of(sheet, block).filter(|&unit| unit >= top.unit)?;
+    let words = match view.blocks.get(block) {
+        Some(Block::Reply { text, .. }) => !text.trim().is_empty(),
+        _ => false,
+    };
+    let mut rows = 0;
+    let mut letters = 0;
+    if words {
+        let laid = sheet.shown(unit);
+        let from = laid.iter().position(turning).unwrap_or(0);
+        rows = laid.len() - from;
+        letters = laid[from..].iter().map(fade::letters).sum();
+    }
+    Some((fade::Written { block, letters }, rows))
+}
+
+/// The unit that `block` is in.
+fn unit_of(sheet: &Sheet<'_>, block: usize) -> Option<usize> {
+    let at = sheet.layout.partition_point(|unit| unit.end() <= block);
+    (at < sheet.layout.len()).then_some(at)
+}
+
+/// How many rows there are from `top` to the end of `block`, or none when it is above.
+fn rows_to(sheet: &mut Sheet<'_>, top: Pos, block: usize) -> Option<usize> {
+    let last = unit_of(sheet, block).filter(|&last| last >= top.unit)?;
+    let rows: usize = (top.unit..=last).map(|unit| sheet.shown(unit).len()).sum();
+    rows.checked_sub(top.row)
+}
+
 /// Turn the running reply's mark, which is patched into the row it already has.
 /// `lead` is how many rows of `visible` come before the transcript's own.
 fn turn_spinner(
@@ -2695,6 +2744,8 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     ink.pictures = view
         .pictures
         .and_then(|cell| pictures::Room::new(cell, frame.area().height));
+    ink.fades = view.fades;
+    ink.holds = view.holds;
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
@@ -2728,6 +2779,8 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         touched: view.touched,
     };
     let counting = view.frozen.is_some();
+    // The rows start over at a new width, and the words that are shown do not.
+    let mut fade = std::mem::take(&mut rendered.fade);
     let live_arrived = rendered.frame(view.blocks, &layout, settings, changed, counting);
     let Placement {
         live_bottom,
@@ -2789,6 +2842,19 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         rows[row] = Some(Hit::Newest);
     }
     let hits = Hits { area, rows };
+    let now = Instant::now();
+    let written = view
+        .fades
+        .filter(|_| kept.is_none() && (busy || fade.goes_on()))
+        .and_then(|_| words_written(&mut sheet, view, top));
+    fade.follow(written.map(|(written, _)| written), view.blocks.end(), now);
+    // Where the rows with its words are, when the last of them is in the window.
+    let fading = written
+        .filter(|_| fade.goes_on())
+        .and_then(|(written, rows)| {
+            let end = rows_to(&mut sheet, top, written.block)? + usize::from(marker);
+            (end <= height).then(|| (end.saturating_sub(rows).max(usize::from(marker)), end))
+        });
     let captured = sheet.anchor(top);
     let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
     if follow && !freeze {
@@ -2806,10 +2872,21 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     rendered.anchor = captured;
     rendered.top = top_row;
     rendered.lift = lift;
+    let page = view.fades;
     rendered.screen = frame.area().height;
     rendered.beyond = beyond;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
+    if let (Some((from, to)), Some(page)) = (fading, page) {
+        let words = Rect {
+            x: area.x + (MARK as u16).min(area.width),
+            y: area.y + from as u16,
+            width: area.width.saturating_sub(MARK as u16),
+            height: (to - from) as u16,
+        };
+        fade.paint(frame.buffer_mut(), words, page, now);
+    }
+    cache.borrow_mut().fade = fade;
     if let Some((stood, _)) = &stood {
         draw_cursor(frame, area, view.palette, |row| {
             hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
@@ -3228,11 +3305,20 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         false => prompt_adornment_pieces(view, slot),
     };
     // It stays under a screen too: it is about the whole time the surface is open.
-    let notice = view.notice.map(|notice| {
-        let style = view.palette.style(Role::Warn);
-        vec![Span::styled(notice.to_owned(), style)]
-    });
     let palette = view.palette;
+    let passes = |piece: Piece| -> Option<Piece> {
+        let said: String = piece.iter().map(|span| span.content.as_ref()).collect();
+        let strength = view.passing.strength(&said);
+        let fainter = |mut span: Span<'static>| {
+            span.style = fainter(span.style, view.fades, strength);
+            span
+        };
+        (strength > 0.0).then(|| piece.into_iter().map(fainter).collect())
+    };
+    let notice = view.notice.and_then(|notice| {
+        let style = palette.style(Role::Warn);
+        passes(vec![Span::styled(notice.to_owned(), style)])
+    });
     let waits = |said: String, action, verb: &str| -> Piece {
         let mut piece = vec![Span::styled(said, palette.style(Role::Warn))];
         if let Some(key) = view.keys.first(action) {
@@ -3287,15 +3373,18 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         left.push(vec![Span::styled(said, palette.style(Role::Warn))]);
     }
     if let Some((said, role)) = &view.aside_word {
-        left.push(vec![Span::styled(said.clone(), palette.style(*role))]);
+        left.extend(passes(vec![Span::styled(
+            said.clone(),
+            palette.style(*role),
+        )]));
     }
     if let Some(said) = view.on_backup.clone() {
-        left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
+        left.extend(passes(vec![Span::styled(said, palette.style(Role::Dim))]));
     }
     left.extend(notice);
     if !view.news.is_empty() {
         let piece = |cell: &BrowserCell| Span::styled(cell.text.clone(), palette.style(cell.tone));
-        left.push(view.news.iter().map(piece).collect());
+        left.extend(passes(view.news.iter().map(piece).collect()));
     }
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));
     let gap = if left.is_empty() { 0 } else { GAP };
@@ -3401,6 +3490,10 @@ struct Ink {
     page: Option<Rgb>,
     /// What the pictures of a message may take, in a terminal that shows them.
     pictures: Option<pictures::Room>,
+    /// What text fades in from, when it does.
+    fades: Option<Rgb>,
+    /// Whether a line of a thought stays long enough to be read.
+    holds: bool,
 }
 
 impl Ink {
@@ -3425,6 +3518,8 @@ impl Ink {
                 _ => None,
             },
             pictures: None,
+            fades: None,
+            holds: false,
         }
     }
 
@@ -5396,7 +5491,15 @@ struct ThoughtStream {
     arrived: usize,
     /// The fence open where the window begins, when the cut landed inside one.
     opening: Option<Fence>,
+    /// Where the line starts that its one row shows, and since when.
+    line: Option<(usize, Instant)>,
 }
+
+/// How long one line of a thought stays before a newer one takes its place.
+const LINE_HOLD: Duration = Duration::from_secs(1);
+
+/// How long a line of a thought takes to get its color.
+const LINE_FADE: Duration = Duration::from_millis(200);
 
 #[derive(Clone)]
 struct Fence {
@@ -5406,6 +5509,24 @@ struct Fence {
 }
 
 impl ThoughtStream {
+    /// The line of `reasoning` for a row of its own, and how long it has been there. That is
+    /// the newest one, unless it `holds` one that had no time to be read yet.
+    fn line<'a>(&mut self, reasoning: &'a str, holds: bool) -> (&'a str, Duration) {
+        let end = reasoning.trim_end().len();
+        let newest = reasoning[..end].rfind('\n').map_or(0, |at| at + 1);
+        let now = Instant::now();
+        let kept = self.line.filter(|&(start, since)| {
+            start == newest
+                || (holds
+                    && start < newest
+                    && reasoning.is_char_boundary(start)
+                    && now.duration_since(since) < LINE_HOLD)
+        });
+        let (start, since) = *self.line.insert(kept.unwrap_or((newest, now)));
+        let line = reasoning[start..].lines().next().unwrap_or_default();
+        (line, now.duration_since(since))
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
@@ -6061,22 +6182,36 @@ struct ReplyLook {
     thinking: ThinkingVerbosity,
 }
 
+/// `style` with `strength` of its color, where colors can fade into the `page`.
+fn fainter(style: Style, page: Option<Rgb>, strength: f32) -> Style {
+    match (page, style.fg) {
+        (Some(page), Some(Color::Rgb(r, g, b))) if strength < 1.0 => {
+            style.fg(fade::mixed((r, g, b), page, strength))
+        }
+        _ => style,
+    }
+}
+
 /// The row of a thought the model is having: the start of its newest line. That is how it
 /// goes on, sentence by sentence, without a row that never stands still.
-fn newest_thought(reasoning: &str, width: usize, ink: Ink) -> Line<'static> {
+///
+/// `shown` is that line, and how long it has been there.
+fn newest_thought(shown: (&str, Duration), width: usize, ink: Ink) -> Line<'static> {
     let mut row = heading("Thinking…", None, width, ink);
-    let said = reasoning
-        .lines()
-        .rev()
-        .map(|line| line.replace("**", ""))
-        .find(|line| !line.trim().is_empty());
+    let (line, age) = shown;
+    let said = Some(line.replace("**", "")).filter(|line| !line.trim().is_empty());
+    let mut style = ink.dim;
+    if age < LINE_FADE {
+        let strength = age.as_secs_f32() / LINE_FADE.as_secs_f32();
+        style = fainter(style, ink.fades, strength.max(0.12));
+    }
     let room = width.saturating_sub(row.width() + 1);
     if let Some(said) = said
         && room > 1
     {
         row.spans.push(Span::styled(
             format!(" {}", one_line(said.trim(), room)),
-            ink.dim,
+            style,
         ));
     }
     row
@@ -6140,7 +6275,11 @@ fn reply_lines(
     // for; once it stops, the row reports how long it took.
     let one_line = look.thinking == ThinkingVerbosity::Line && thinking && !expanded;
     let aside = match thinking {
-        true if one_line => Some(newest_thought(reasoning, width, ink)),
+        true if one_line => Some(newest_thought(
+            stream.line(reasoning, ink.holds),
+            width,
+            ink,
+        )),
         true => Some(heading(
             "Thinking…",
             (!hide_timers).then(|| elapsed(thought.unwrap_or_default().as_millis() as u64)),

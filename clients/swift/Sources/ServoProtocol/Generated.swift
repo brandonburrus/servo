@@ -15228,6 +15228,8 @@ extension Servo {
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
         public var maxWidth: Swift.Int?
+        /// Whether new text fades in, and what is only news fades out.
+        public var motion: Swift.Bool
         /// What the person is told while they look elsewhere, and how. A host from before it
         /// had this says nothing of it.
         public var notifications: Servo.Notifications?
@@ -15247,6 +15249,7 @@ extension Servo {
             keyNames: Servo.KeyNames = Servo.KeyNames.auto,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
+            motion: Swift.Bool = true,
             notifications: Servo.Notifications? = nil,
             submitWhileRunning: Servo.SubmitWhileRunning,
             thinking: Servo.ThinkingVerbosity = Servo.ThinkingVerbosity.line,
@@ -15259,6 +15262,7 @@ extension Servo {
             self.keyNames = keyNames
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
+            self.motion = motion
             self.notifications = notifications
             self.submitWhileRunning = submitWhileRunning
             self.thinking = thinking
@@ -15273,6 +15277,7 @@ extension Servo {
             case keyNames = "key_names"
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
+            case motion
             case notifications
             case submitWhileRunning = "submit_while_running"
             case thinking
@@ -15288,6 +15293,7 @@ extension Servo {
             keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
+            motion = try box.decodeIfPresent(Swift.Bool.self, forKey: .motion) ?? true
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
             submitWhileRunning = try box.decode(Servo.SubmitWhileRunning.self, forKey: .submitWhileRunning)
             thinking = try box.decodeIfPresent(Servo.ThinkingVerbosity.self, forKey: .thinking) ?? Servo.ThinkingVerbosity.line
@@ -15303,6 +15309,7 @@ extension Servo {
             if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
+            if motion != true { try box.encode(motion, forKey: .motion) }
             try box.encodeIfPresent(notifications, forKey: .notifications)
             try box.encode(submitWhileRunning, forKey: .submitWhileRunning)
             if thinking != Servo.ThinkingVerbosity.line { try box.encode(thinking, forKey: .thinking) }

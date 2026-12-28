@@ -185,8 +185,21 @@ the row under the completion cursor.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Motion is one spinner that turns, and nothing else moves: an arc in kitty and Ghostty, and elsewhere a wedge that
-  turns every 132 ms, four 33 ms ticks.
+- Two things move: one spinner that turns, an arc in kitty and Ghostty and elsewhere a wedge that turns every 132 ms, four
+  33 ms ticks, and text that [fades](#motion) as it comes or goes. Nothing slides, bounces or blinks.
+
+## Motion
+
+The owner chose each of these from a mock. `tui.motion` turns all of them off, and what fades then comes or goes at once.
+
+- **A reply fades in evenly.** What a model sends arrives in pieces of any size. Each piece is laid out at once, so no row moves
+  later, and shown over the next frames, all of it within about 0.16 s. Every letter then takes 250 ms to get its color. Keys do not wait for it.
+- **The newest line of a running thought stays for 1 s** before the next one takes its place, and that one fades in over 200 ms.
+- **A quick command stays for 0.9 s** in the condensed transcript before it folds. Of what ran meanwhile, only the newest is shown next, and the others are
+  counted. A reply, a question, or the end of the turn does not wait.
+- **News on the attention line** [fades out](#the-attention-line) over 600 ms.
+
+A fade mixes a color with the page's, so a terminal without 24-bit color, or with `NO_COLOR`, shows no fades. What stays for a while stays there too.
 
 ## Colors
 
@@ -1101,7 +1114,7 @@ agent's label in `AGENT`: `✦ Started agent 3 (reviewer)` or `✦ Told agent 3 
   ([ADR-0100](adr/0100-a-side-question-outlives-its-sidebar.md)). The attention line then says
   `/btw is still thinking` in `DIM`, and once it lands `/btw has your answer` in `STEER` or
   `/btw could not answer` in `WARN`, until `/btw` with nothing after it opens it again.
-- **What was done is said on the attention line until the next key**, in `DIM`: `Copied the
+- **What was done is said on the attention line until the next key**, or until it [fades](#the-attention-line), in `DIM`: `Copied the
   answer`, `The answer is in your prompt. Nothing was sent`, `Stopped the side question`.
 
 ### Owner question box
@@ -1831,6 +1844,10 @@ One row between the field and the status line, blank as a rule, for what needs t
 - What [automations](tech/automations.md#commands) ran since the last start, in `DIM` with what did not finish in `WARN`, until a line is sent.
 - The notice of a start, and that a backup model answers in place of the main one.
 - The adornments that a plugin puts below the field.
+
+**What is only news fades out** once it was there long enough to read: the notice, the automations, the backup model, and what was just done. That
+is 80 ms for each character, 3 s at least and 8 s at most, while the terminal is in front where it says so. What waits for the person
+stays until it is dealt with: an agent or a session that asks, a reviewer that does not answer, and the answer of a side question.
 
 What the person has to act on comes first. It stands under a screen too, without the adornments.
 

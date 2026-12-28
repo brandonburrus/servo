@@ -635,3 +635,20 @@ fn a_draft_that_is_dropped_gives_the_rows_back() {
     app.input.clear();
     assert_eq!(first_message(&mut app), before);
 }
+
+/// A line of a thought stays for a moment, and then the newest one takes its place.
+#[test]
+fn a_line_of_a_thought_stays_long_enough_to_be_read() {
+    let mut stream = super::ThoughtStream::default();
+    let first = "Look at the parser";
+    let both = "Look at the parser\nThen the tests\n";
+    assert_eq!(stream.line(first, true).0, first);
+    assert_eq!(stream.line(both, true).0, first, "it only just came");
+    assert_eq!(stream.line(both, false).0, "Then the tests");
+
+    let mut stream = super::ThoughtStream::default();
+    stream.line(first, true);
+    let long_ago = std::time::Instant::now().checked_sub(super::LINE_HOLD);
+    stream.line = Some((0, long_ago.expect("a clock that ran for a second")));
+    assert_eq!(stream.line(both, true).0, "Then the tests");
+}

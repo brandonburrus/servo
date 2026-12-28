@@ -613,6 +613,8 @@ pub(crate) struct Rendered {
     pub(super) top: usize,
     /// The rows of the terminal on the last draw, and none before the first.
     pub(super) screen: u16,
+    /// The words of the newest reply that are fading in.
+    pub(super) fade: super::fade::Fade,
     /// What the field and the dock have pushed up.
     pub(super) lift: super::Lift,
     /// Whether the last draw left a reader where the whole end was in view.
@@ -620,6 +622,11 @@ pub(crate) struct Rendered {
 }
 
 impl Rendered {
+    /// Whether the next frame shows more of the reply, though nothing came.
+    pub(crate) fn fades(&self) -> bool {
+        self.fade.goes_on()
+    }
+
     /// Keep the rows that the field pushed up where they are as it shrinks again.
     pub(crate) fn stays_up(&mut self) {
         self.lift.rose = 0;

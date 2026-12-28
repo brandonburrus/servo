@@ -5331,6 +5331,8 @@ export interface Presentation {
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */
   max_width?: number | null;
+  /** Whether new text fades in, and what is only news fades out. */
+  motion?: boolean;
   /**
    * What the person is told while they look elsewhere, and how. A host from before it
    * had this says nothing of it.

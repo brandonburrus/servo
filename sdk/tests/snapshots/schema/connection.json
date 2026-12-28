@@ -10447,6 +10447,11 @@
             "null"
           ]
         },
+        "motion": {
+          "default": true,
+          "description": "Whether new text fades in, and what is only news fades out.",
+          "type": "boolean"
+        },
         "notifications": {
           "$ref": "#/$defs/Notifications",
           "default": {

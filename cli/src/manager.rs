@@ -2493,6 +2493,7 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_thinking(tui.thinking_verbosity)
         .with_max_width(tui.max_width)
         .with_tips(tui.tips)
+        .with_motion(tui.motion)
         .with_max_completions(tui.max_completions)
         .with_key_names(tui.key_names)
         .with_rows(tui.components.clone())

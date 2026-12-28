@@ -18,13 +18,17 @@ pub(crate) struct Look {
     pub(crate) max_width: Option<u16>,
     pub(crate) thinking: ThinkingVerbosity,
     pub(crate) tips: bool,
+    /// Whether new text fades in, and what is only news fades out.
+    pub(crate) motion: bool,
     /// The most options a completion list shows at once. With none there is no list.
     pub(crate) max_completions: usize,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self::of(&Presentation::default())
+        // Off until the settings are read, so nothing that only draws once waits for a frame
+        // that never comes.
+        Self::of(&Presentation::default().with_motion(false))
     }
 }
 
@@ -37,6 +41,7 @@ impl Look {
             max_width: presentation.max_width,
             thinking: presentation.thinking,
             tips: presentation.tips,
+            motion: presentation.motion,
             max_completions: presentation.max_completions.into(),
         }
     }

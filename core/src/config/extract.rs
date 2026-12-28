@@ -1692,6 +1692,11 @@ fn extract_tui(
         tui.tips = tips;
     }
     if let Some(block) = merged.get("tui")
+        && let Some(motion) = bool_field(block, "motion", origins, &key("tui.motion"))?
+    {
+        tui.motion = motion;
+    }
+    if let Some(block) = merged.get("tui")
         && let Some(shown) = integer_field(
             block,
             "max_completions",
