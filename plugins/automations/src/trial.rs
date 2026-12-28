@@ -73,6 +73,10 @@ impl Automations {
         let (none, approved) = (Scripts::new(), listed.entry.approved.as_ref());
         let approved = approved.map(|approved| &approved.scripts);
         let scripts = seen.map(|seen| &seen.scripts).or(approved);
+        let gh = match listed.entry.approved.as_ref().map(|approved| &approved.gh) {
+            Some(Some(gh)) => Some(gh.clone()),
+            _ => self.gh_of(automation).await?,
+        };
         let store = &self.desk.store;
         let worked = store.read().map_err(|error| error.to_string())?.worked;
         let around = Around {
@@ -80,6 +84,7 @@ impl Automations {
             cwd: &automation.cwd,
             host: self.desk.host.as_ref(),
             scripts: scripts.unwrap_or(&none),
+            gh: gh.as_deref(),
             worked: &worked,
             now: now.timestamp(),
         };
@@ -142,6 +147,14 @@ impl Automations {
     }
 }
 
+/// The ID of an item, of which the hash of a commit is cut as git cuts it.
+pub(crate) fn short(id: &str) -> &str {
+    match id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        true => &id[..7],
+        false => id,
+    }
+}
+
 /// Each thing that was found with its state.
 fn each(found: &Tried) -> impl Iterator<Item = (&'static str, &RunItem)> {
     // A script says what is there also before anything is known. Its first check starts nothing.
@@ -152,14 +165,14 @@ fn each(found: &Tried) -> impl Iterator<Item = (&'static str, &RunItem)> {
 
 fn rows(found: &Tried) -> Vec<Vec<(Role, String)>> {
     let items = each(found).map(|(state, item)| {
-        let (tone, id) = match state {
-            "new" => (Role::User, Role::Accent),
-            _ => (Role::Dim, Role::Dim),
+        let (tone, id, title) = match state {
+            "new" => (Role::User, Role::Accent, Role::Prose),
+            _ => (Role::Dim, Role::Dim, Role::Dim),
         };
         vec![
             (tone, state.to_owned()),
-            (id, spelled_out(&item.id.replace('\n', " "))),
-            (Role::Prose, spelled_out(&item.title.replace('\n', " "))),
+            (id, spelled_out(&short(&item.id).replace('\n', " "))),
+            (title, spelled_out(&item.title.replace('\n', " "))),
         ]
     });
     let ignored = found.passed.iter().map(|why| {
@@ -179,8 +192,8 @@ fn said(check: &Check, found: &Tried, automation: &Automation) -> String {
         let cwd = automation.cwd.display();
         return format!("Files in {cwd} are changing right now. Try again in a moment.\n");
     }
-    let scripted = matches!(check.source, Source::Script(_));
-    match (found.first, scripted) {
+    let listed = matches!(check.source, Source::Script(_) | Source::GitHub(_));
+    match (found.first, listed) {
         (true, true) => format!("{all} found. The first check after it is on starts nothing.\n"),
         (true, false) => {
             "Nothing yet. It looks for what is new from the time it is turned on.\n".to_owned()

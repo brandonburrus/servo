@@ -198,6 +198,9 @@ pub(super) struct Run {
     /// Its last turn, and how that went once it is over.
     turn: Option<TurnId>,
     went: Option<Went>,
+    /// The jobs that ran before it, for one that began in a session that goes on. What it
+    /// started itself ends with it.
+    others: Option<BTreeSet<String>>,
 }
 
 impl Session {
@@ -221,7 +224,13 @@ impl Session {
             .tree
             .limit_next_run(&self.settings.session_id, terms.limits.into());
         self.run_limits = false;
-        self.hold_to(HeldRun::new(terms))
+        let jobs = self.shell.background();
+        let jobs = jobs.map(|background| background.active_ids());
+        self.hold_to(HeldRun::new(terms))?;
+        if let Some(run) = &mut self.run {
+            run.others = Some(jobs.unwrap_or_default().into_iter().collect());
+        }
+        Ok(())
     }
 
     /// Hold this session to `run` until it ends.
@@ -270,6 +279,7 @@ impl Session {
             time,
             turn: None,
             went: None,
+            others: None,
         });
         Ok(())
     }
@@ -347,23 +357,38 @@ impl Session {
             stopped_by: Some(out_of_time(most)),
         });
         self.place.agents.ask_all_to_stop(StopAgents::Owner);
-        self.stop_jobs();
+        let others = run.others.take();
+        self.stop_jobs(others.as_ref(), "the time of the run is up");
         self.end_run();
     }
 
-    /// Stop the jobs of a session that goes on, without a turn to tell the model of it.
-    fn stop_jobs(&self) {
+    /// Stop the jobs of a session that goes on, without a turn to tell the model of it. Those
+    /// among `others` go on too. `why` starts what is said of one that cannot be stopped.
+    fn stop_jobs(&self, others: Option<&BTreeSet<String>>, why: &'static str) {
         let Some(background) = self.shell.background() else {
             return;
         };
+        let jobs = others.map(|others| {
+            let mut jobs = background.active_ids();
+            jobs.retain(|job| !others.contains(job));
+            jobs
+        });
         background.call_off_wakes();
         let emitter = self.emitter.clone();
         // A job is given time to end by itself, which nobody has to wait for.
         tokio::spawn(async move {
-            if let Err(error) = background.stop_all().await {
+            let stopped = match jobs {
+                None => background.stop_all().await,
+                Some(jobs) => {
+                    let each = jobs.iter().map(|job| background.kill(job));
+                    let each = futures::future::join_all(each).await;
+                    each.into_iter().try_for_each(|one| one.map(drop))
+                }
+            };
+            if let Err(error) = stopped {
                 emitter.commit(CommittedPayload::Warning {
                     code: "background_jobs".to_owned(),
-                    message: format!("the time of the run is up, but {error}"),
+                    message: format!("{why}, but {error}"),
                     hint: Some("stop the jobs that /jobs still lists yourself".to_owned()),
                 });
             }
@@ -405,6 +430,10 @@ impl Session {
         let Some(went) = run.went else {
             return;
         };
+        if let Some(others) = &run.others {
+            self.place.agents.ask_all_to_stop(StopAgents::Owner);
+            self.stop_jobs(Some(others), "the run is over");
+        }
         let HeldRun {
             terms,
             check,

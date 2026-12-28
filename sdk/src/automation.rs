@@ -2,14 +2,16 @@
 //! anybody, and the small service that starts them.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
 
-use crate::Result;
 use crate::protocol::{
     AutomationRun, PermissionMode, ReasoningEffort, RunTells, RunTerms, SessionId, Sha256Hex,
+    TurnId,
 };
+use crate::{Decision, DecisionRequest, GitHubReader, GitHubRepository, Input, Result};
 
 /// Starts sessions for a plugin, and tells how they stand.
 ///
@@ -30,8 +32,14 @@ pub trait RunHost: Send + Sync {
     /// Start a session, and leave it to itself once it has its task.
     async fn start(&self, run: StartRun) -> Result<SessionId>;
 
-    /// How the run in `session` stands. One whose session is gone is an error.
-    async fn status(&self, session: &SessionId) -> Result<RunStatus>;
+    /// Have a run begin with `input` in a session that is there already, and leave it to
+    /// itself once it has the message. [`Error::Busy`](crate::Error::Busy) says that the
+    /// session is at work, or waits for the owner.
+    async fn send(&self, session: &SessionId, input: Input) -> Result<TurnId>;
+
+    /// How the run in `session` stands that began with the session, or else with `turn`. One
+    /// whose session is gone is an error.
+    async fn status(&self, session: &SessionId, turn: Option<&TurnId>) -> Result<RunStatus>;
 
     /// The same at a look, without what it cost. It is asked every few seconds, so it reads
     /// nothing that grows.
@@ -53,6 +61,22 @@ pub trait RunHost: Send + Sync {
 
     /// Run a check script once, and wait for it. An error means that it never began.
     async fn check(&self, script: CheckScript) -> Result<Checked>;
+
+    /// Ask the owner's model for small decisions, which can do nothing but answer.
+    async fn ask_model(&self, question: DecisionRequest) -> Result<ModelAnswer>;
+
+    /// The `gh` program that has the owner's login, for work in `cwd`. An error says why there
+    /// is none that can be used.
+    async fn gh(&self, cwd: &Path) -> Result<PathBuf>;
+
+    /// What reads `repository` with the login of `gh`, for work in `cwd`. An error says why
+    /// that is not one to be used any more.
+    async fn github(
+        &self,
+        cwd: &Path,
+        gh: &Path,
+        repository: &GitHubRepository,
+    ) -> Result<Arc<dyn GitHubReader>>;
 
     /// End the run in `session` and everything that it started.
     async fn stop(&self, session: &SessionId) -> Result<()>;
@@ -181,6 +205,8 @@ pub enum Checked {
 pub struct RunRequest {
     /// The folder it starts in.
     pub cwd: PathBuf,
+    /// The one that the run goes on in, with the model it has. Absent for a new one.
+    pub session: Option<SessionId>,
     /// Whether it gets a worktree of its own.
     pub worktree: bool,
     /// Absent for the owner's.
@@ -198,6 +224,7 @@ impl RunRequest {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
         Self {
             cwd: cwd.into(),
+            session: None,
             worktree: false,
             model: None,
             effort: None,
@@ -207,6 +234,7 @@ impl RunRequest {
     }
 
     with_fields!(
+        with_session => session: Option<SessionId>,
         with_worktree => worktree: bool,
         with_model => model: Option<String>,
         with_effort => effort: Option<ReasoningEffort>,
@@ -219,6 +247,8 @@ impl RunRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RunOutlook {
+    /// What lists call it, when it is one that is there already.
+    pub title: Option<String>,
     /// The mode it would have, with what its project asks for.
     pub permissions: PermissionMode,
     pub model: String,
@@ -228,24 +258,34 @@ pub struct RunOutlook {
     pub sandboxed: bool,
     /// The digest of the agent definition it would follow.
     pub agent_sha256: Option<Sha256Hex>,
+    /// The model that reviews its commands, when it has the mode `auto`.
+    pub reviewer: Option<String>,
+    /// The model that [`RunHost::ask_model`] asks.
+    pub small_model: String,
 }
 
 impl RunOutlook {
     #[must_use]
     pub fn new(permissions: PermissionMode, model: impl Into<String>) -> Self {
         Self {
+            title: None,
             permissions,
             model: model.into(),
             priced: false,
             sandboxed: false,
             agent_sha256: None,
+            reviewer: None,
+            small_model: String::new(),
         }
     }
 
     with_fields!(
+        with_title => title: Option<String>,
         with_priced => priced: bool,
         with_sandboxed => sandboxed: bool,
         with_agent_sha256 => agent_sha256: Option<Sha256Hex>,
+        with_reviewer => reviewer: Option<String>,
+        with_small_model => small_model: String,
     );
 }
 
@@ -382,6 +422,49 @@ pub enum RunGlance {
     NeedsYou,
     /// Nobody works on it now.
     Over,
+    /// Its session is not there any more.
+    Gone,
+}
+
+/// What a model answered to [`RunHost::ask_model`].
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ModelAnswer {
+    pub decision: Decision,
+    /// In millionths of a US dollar. What has no known price is left out.
+    pub cost_micros: u64,
+    pub tokens: u64,
+}
+
+impl ModelAnswer {
+    #[must_use]
+    pub fn new(decision: Decision) -> Self {
+        Self {
+            decision,
+            ..Self::default()
+        }
+    }
+
+    with_fields!(
+        with_cost_micros => cost_micros: u64,
+        with_tokens => tokens: u64,
+    );
+}
+
+/// A commit that was made in the checkout of a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunCommit {
+    /// Its whole hash.
+    pub id: String,
+    pub at: SystemTime,
+}
+
+impl RunCommit {
+    #[must_use]
+    pub fn new(id: impl Into<String>, at: SystemTime) -> Self {
+        Self { id: id.into(), at }
+    }
 }
 
 /// How a run stands.
@@ -395,6 +478,9 @@ pub struct RunStatus {
     pub tokens: u64,
     /// Whether something that it started is still at work, or could be.
     pub busy: bool,
+    /// The commits that were made in its checkout since it began, by it or by whoever else
+    /// works there.
+    pub commits: Vec<RunCommit>,
 }
 
 impl RunStatus {
@@ -405,6 +491,7 @@ impl RunStatus {
             cost_micros: 0,
             tokens: 0,
             busy: false,
+            commits: Vec::new(),
         }
     }
 
@@ -412,6 +499,7 @@ impl RunStatus {
         with_cost_micros => cost_micros: u64,
         with_tokens => tokens: u64,
         with_busy => busy: bool,
+        with_commits => commits: Vec<RunCommit>,
     );
 }
 

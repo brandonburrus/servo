@@ -198,8 +198,8 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    CheckScript, Checked, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus,
-    Runner, SeenSession, StartRun, check_variable,
+    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunItem, RunOutlook,
+    RunRequest, RunState, RunStatus, Runner, SeenSession, StartRun, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{

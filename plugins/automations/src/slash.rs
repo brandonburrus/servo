@@ -9,8 +9,8 @@ use jiff::ZonedDateTime;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserSource, BrowserView, FrontendServices,
     NoticeKind, OpenPage, Page, PageAction, PageAnswer, PageChoice, PagePart, PageQuestion,
-    QuestionLine, Result, Role, RunOutlook, SessionHandle, Sheet, SlashCommand, StoredSession,
-    SwitchTo, shown_path,
+    QuestionLine, Result, Role, RunItem, RunOutlook, SessionHandle, Sheet, SlashCommand,
+    StoredSession, SwitchTo, shown_path,
 };
 use tokio::time::MissedTickBehavior;
 
@@ -23,8 +23,9 @@ use crate::listing::{Form, plain_table, spelled_limits};
 use crate::log::Outcome;
 use crate::manage::{Automations, Listed, NotStarted, last, next};
 use crate::schedule::Schedule;
-use crate::state::Day;
-use crate::words::{clock, commands, field, own, past, times, uncolored};
+use crate::state::{Day, Fix};
+use crate::trial::short;
+use crate::words::{clock, commands, field, goes_to, own, past, times, trusts, uncolored};
 
 const SUMMARY: &str = "Show the tasks that start by themselves, and turn one on or off.";
 const DETAILS: &str = "Lists your automations: when each runs next, how its last run ended, and \
@@ -213,6 +214,7 @@ impl Shown {
         let waits = listed.entry.runs.iter().any(|run| run.needs_you);
         let (mark, tone, state) = match &listed.standing {
             _ if waits => ("?", Role::Warn, "A run waits for you"),
+            Standing::On(_) if listed.trouble().is_some() => ("!", Role::Warn, "On"),
             Standing::On(_) => ("●", Role::User, "On"),
             Standing::Off(..) => ("○", Role::Faint, "Off"),
             Standing::Changed(..) => ("!", Role::Warn, "Off, changed"),
@@ -286,6 +288,13 @@ impl Shown {
             Standing::Off(_, Some(why)) => parts.push(warn(format!("{}.", self.redacted(why)))),
             _ => {}
         }
+        if let Some(gave_up) = listed.gave_up() {
+            parts.push(PagePart::Field {
+                name: "Gave up".to_owned(),
+                value: self.redacted(&gave_up),
+                tone: Role::Warn,
+            });
+        }
         let automation = listed.standing.automation();
         if let Some(automation) = automation {
             let next = match &listed.standing {
@@ -346,6 +355,8 @@ impl Shown {
             commands(automation, outlook),
             field("Limits", spelled_limits(&automation.limits)),
         ];
+        settings.extend(trusts(automation, outlook));
+        settings.extend(goes_to(automation, outlook));
         settings.extend(own(automation, outlook));
         parts.extend(settings.into_iter().filter_map(|line| match line {
             QuestionLine::Field { name, value, warns } => Some(PagePart::Field {
@@ -360,8 +371,8 @@ impl Shown {
 
     /// The runs that have not ended, and then the last ones that have.
     fn runs(&self, listed: &Listed) -> Vec<PagePart> {
-        let entry = |mark: BrowserCell, at, text: String, cost: u64, session: Option<String>| {
-            let (name, value) = (past(at, &self.now), dollars(cost));
+        let entry = |mark: BrowserCell, at, text: String, cost: String, session: Option<String>| {
+            let (name, value) = (past(at, &self.now), cost);
             match session {
                 Some(id) => PagePart::Entry {
                     mark,
@@ -382,22 +393,55 @@ impl Shown {
                 false => (BrowserCell::new("●", Role::User), "It is at work"),
             };
             let session = run.session.as_ref().map(ToString::to_string);
-            let cost = run.counted.cost_micros;
-            entry(mark, run.started, said.to_owned(), cost, session)
+            let cost = tried(run.nth, run.counted.cost_micros);
+            let what = run.fix.as_ref().map(Fix::what);
+            let text = about(what, run.item.as_ref(), Some(said.to_owned()));
+            entry(mark, run.started, text.unwrap_or_default(), cost, session)
         });
         let ended = listed.log.iter().take(RUNS).map(|line| {
             let mark = match line.outcome {
                 Outcome::Completed => BrowserCell::new("✓", Role::User),
                 Outcome::Skipped | Outcome::Ignored => BrowserCell::new("–", Role::Faint),
-                Outcome::Stopped | Outcome::Failed => BrowserCell::new("×", Role::Alert),
+                Outcome::Stopped | Outcome::Failed | Outcome::GaveUp => {
+                    BrowserCell::new("×", Role::Alert)
+                }
             };
-            let said = line.why.as_ref().or(line.answer.as_ref()).cloned();
+            let said = about(line.what.clone(), line.item.as_ref(), line.how());
             let said = said.unwrap_or_else(|| line.outcome.said().to_owned());
             let session = line.session.as_ref().map(ToString::to_string);
-            entry(mark, line.at, said, line.cost_micros, session)
+            entry(
+                mark,
+                line.at,
+                said,
+                tried(line.nth, line.cost_micros),
+                session,
+            )
         });
         going.chain(ended).collect()
     }
+}
+
+/// What a run cost, after which try it was.
+fn tried(nth: Option<u32>, cost: u64) -> String {
+    match nth {
+        Some(nth) => format!("try {nth}   {}", dollars(cost)),
+        None => dollars(cost),
+    }
+}
+
+/// `how` a run went after `what` failed on GitHub that it is about, with the commit.
+fn about(what: Option<String>, item: Option<&RunItem>, how: Option<String>) -> Option<String> {
+    let Some(what) = what else {
+        return how;
+    };
+    let what = match item {
+        Some(item) => format!("{what} on {}", short(&item.id)),
+        None => what,
+    };
+    Some(match how {
+        Some(how) => format!("{what}: {how}"),
+        None => what,
+    })
 }
 
 impl BrowserSource for Shown {

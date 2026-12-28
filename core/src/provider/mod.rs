@@ -868,6 +868,11 @@ impl ConfiguredProviders {
         &self.config
     }
 
+    /// Servo's own folder, by the environment that the config is read with.
+    pub(crate) fn home(&self) -> Option<std::path::PathBuf> {
+        crate::config::servo_home(&self.env)
+    }
+
     /// Whether `model` answers questions and holds no conversation.
     pub(crate) fn decides(&self, model: &crate::config::ResolvedModel) -> bool {
         self.config

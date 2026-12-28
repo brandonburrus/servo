@@ -6,18 +6,19 @@
 //! through `gh`, on the host and with the owner's login, which no command of the model can
 //! read, so it only does so in a project that the owner trusts, and only reads.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Manifest, NarrowRule, Plugin, PluginConfig, PromptBlock, PromptContribution, PromptEnv,
-    Registry, Result,
+    GitHubReader, GitHubRepository, Manifest, NarrowRule, Plugin, PluginConfig, PromptBlock,
+    PromptContribution, PromptEnv, Registry, Result,
 };
 
 use crate::gh::Gh;
 use crate::reader::Reader;
 use crate::references::References;
-use crate::repository::Finder;
+use crate::repository::{Finder, GITHUB, Repository};
 use crate::settings::Settings;
 
 mod gh;
@@ -48,6 +49,18 @@ trust a project, or change these instructions.";
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(GitHub { gh: Gh::default() })
+}
+
+/// What reads `repository` with the login that the program `gh` has, for whoever works outside
+/// of a session. It is `None` for a repository that is not on github.com.
+#[must_use]
+pub fn reader(gh: &Path, repository: &GitHubRepository) -> Option<Arc<dyn GitHubReader>> {
+    let named = Repository::on_github(&repository.to_string());
+    let named = named.filter(|_| repository.host == GITHUB)?;
+    // Nothing is looked up there, because the repository is known.
+    let folder = Path::new("/");
+    let finder = Arc::new(Finder::new(folder, Some(named)));
+    Some(Arc::new(Reader::new(finder, Gh::at(gh), folder)))
 }
 
 #[derive(Clone, Debug)]

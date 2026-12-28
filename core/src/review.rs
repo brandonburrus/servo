@@ -82,6 +82,13 @@ impl ReviewSource {
         }
     }
 
+    /// The model that would review, as `provider/model`, or what keeps it from that, such as
+    /// a key that is missing. It may read the secret store.
+    pub fn check(&self) -> Result<String> {
+        let judge = self.start(None)?.judges.in_use();
+        Ok(format!("{}/{}", judge.choice.provider, judge.choice.model))
+    }
+
     /// Get the reviewer ready, its key included, or say what is missing. It may read
     /// the secret store.
     pub(crate) fn start(&self, parent: Option<&InheritedReview>) -> Result<Reviewing> {

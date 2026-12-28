@@ -1,26 +1,30 @@
 //! What the automations plugin asks of its host: runs in sessions of their own, how they
 //! stand and what they cost, a notification, and the service.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use servo_agent_core::connection::Waited;
 use servo_agent_core::host::{HostFiles, HostState};
 use servo_agent_core::{
-    EVENTS_FILE, LoadedConfig, NotifyDetached, ProjectConfigPolicy, SessionStore, sha256_hex,
-    storage,
+    EVENTS_FILE, LoadedConfig, NotifyDetached, ProjectConfigPolicy, ReviewSource, SessionStore,
+    SmallModel, sha256_hex, storage,
 };
 use servo_agent_plugin_budgeting::usage::{self, Query, Scope, SessionSource};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    CheckScript, Checked, ChildSpec, Error, Event, EventPayload, PermissionMode, PriceTable,
-    Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner, SeenSession,
-    SessionId, StartRun, WorktreeChoice,
+    CheckScript, Checked, ChildSpec, DecisionRequest, Error, Event, EventPayload, GitHubReader,
+    GitHubRepository, Input, ModelAnswer, PermissionMode, PriceTable, Result, RunCommit, RunGlance,
+    RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner, SeenSession, SessionDriver as _,
+    SessionId, StartRun, TurnId, WorktreeChoice,
 };
 
-use super::script;
 use super::service::Service;
+use super::{commits, runner, script};
 use crate::app::{self, Given};
 use crate::args::{Access, Fail};
 use crate::host::{self, Asked, Run, Start, StartedBy};
@@ -66,9 +70,19 @@ impl RunHost for Runs {
         }
     }
 
-    async fn status(&self, session: &SessionId) -> Result<RunStatus> {
-        let session = session.clone();
-        apart(move || status(&sessions::home()?, &session)).await
+    async fn send(&self, session: &SessionId, input: Input) -> Result<TurnId> {
+        let hosts = host::for_script().map_err(failed)?;
+        let reached = hosts.open_stored(session.clone(), Vec::new(), PROJECT);
+        let session = reached.await?.session;
+        let sent = session.send(input).await;
+        // It goes on without anybody, or was never begun.
+        let _ = session.leave().await;
+        sent
+    }
+
+    async fn status(&self, session: &SessionId, turn: Option<&TurnId>) -> Result<RunStatus> {
+        let (session, turn) = (session.clone(), turn.cloned());
+        apart(move || status(&sessions::home()?, &session, turn.as_ref())).await
     }
 
     fn glance(&self, session: &SessionId) -> RunGlance {
@@ -81,7 +95,13 @@ impl RunHost for Runs {
                 HostState::NeedsYou => RunGlance::NeedsYou,
                 HostState::Idle | HostState::Ending => RunGlance::Over,
             },
-            _ => RunGlance::Over,
+            _ => {
+                let there = SessionStore::new(&home).dir(session);
+                match there.is_ok_and(|dir| dir.join(EVENTS_FILE).exists()) {
+                    true => RunGlance::Over,
+                    false => RunGlance::Gone,
+                }
+            }
         }
     }
 
@@ -102,6 +122,45 @@ impl RunHost for Runs {
 
     async fn check(&self, check: CheckScript) -> Result<Checked> {
         script::check(check).await.map_err(failed)
+    }
+
+    async fn ask_model(&self, question: DecisionRequest) -> Result<ModelAnswer> {
+        let model = apart(|| {
+            let given = Given::default();
+            let prepared = app::prepare_from(&owners()?, &given, None, None, None)?;
+            Ok(SmallModel::new(prepared.providers()))
+        });
+        let asked = model.await?.ask(question).await?;
+        Ok(ModelAnswer::new(asked.decision)
+            .with_cost_micros(asked.cost_micros)
+            .with_tokens(asked.tokens))
+    }
+
+    async fn gh(&self, cwd: &Path) -> Result<PathBuf> {
+        let cwd = cwd.to_path_buf();
+        apart(move || {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let found = runner::gh(&cwd, &sessions::home()?, &path);
+            found.map_err(|why| Fail::new(why, "install gh from https://cli.github.com"))
+        })
+        .await
+    }
+
+    async fn github(
+        &self,
+        cwd: &Path,
+        gh: &Path,
+        repository: &GitHubRepository,
+    ) -> Result<Arc<dyn GitHubReader>> {
+        let (cwd, at) = (cwd.to_path_buf(), gh.to_path_buf());
+        let still = move || {
+            let folder = at.parent().unwrap_or(&at).as_os_str().to_owned();
+            let found = runner::gh(&cwd, &sessions::home()?, &folder);
+            found.map_err(|why| Fail::new(why, "turn the automation on again"))
+        };
+        apart(still).await?;
+        servo_agent_plugin_github::reader(gh, repository)
+            .ok_or_else(|| Error::Invalid(format!("{repository} is not on github.com")))
     }
 
     async fn stop(&self, session: &SessionId) -> Result<()> {
@@ -140,10 +199,15 @@ struct Ready {
 impl Ready {
     fn read(run: &RunRequest) -> std::result::Result<Self, Fail> {
         let given = Given::default();
-        let cwd = Some(run.cwd.as_path());
-        if let Some(full) = storage::full(&sessions::home()?) {
+        let home = sessions::home()?;
+        if let Some(full) = storage::full(&home) {
             return Err(Fail::new(full, "free some space on it"));
         }
+        let there = run.session.as_ref();
+        let there = there.map(|id| There::read(&home, id, &run.cwd));
+        let there = there.transpose()?;
+        let cwd = there.as_ref().map_or(&run.cwd, |there| &there.cwd);
+        let cwd = Some(cwd.as_path());
         let follows = run
             .agent
             .as_deref()
@@ -152,7 +216,10 @@ impl Ready {
         let model = follows.as_ref().and_then(|spec| spec.model.clone());
         let loaded = app::read_at(cwd, PROJECT, &given)?;
         let owners = app::read_at(cwd, ProjectConfigPolicy::UserOnly, &given)?;
-        let model = model.or_else(|| run.model.clone());
+        let model = match &there {
+            Some(there) => Some(there.model.clone()),
+            None => model.or_else(|| run.model.clone()),
+        };
         let prepared = app::prepare_from(&loaded, &given, model.as_deref(), None, None)?;
         let model = &prepared.config.model;
         let prices = prepared.config.price_table();
@@ -163,9 +230,28 @@ impl Ready {
             owners.permissions().mode,
             loaded.permissions().mode,
         );
+        let priced = prices.get(&model.provider, &model.id).is_some();
+        let reviewer = match mode {
+            // Nobody is there to hear at its first command that it cannot be asked.
+            PermissionMode::Auto => {
+                let plugins = prepared.plugins.contributions();
+                // A run always has a limit, in dollars when they can be counted.
+                let source = ReviewSource::new(prepared.providers(), plugins, priced);
+                Some(source.check().map_err(|error| {
+                    Fail::new(
+                        error.message(),
+                        "servo permissions says who reviews commands",
+                    )
+                })?)
+            }
+            _ => None,
+        };
         let outlook = RunOutlook::new(mode, format!("{}/{}", model.provider, model.id))
-            .with_priced(prices.get(&model.provider, &model.id).is_some())
+            .with_title(there.and_then(|there| there.title))
+            .with_priced(priced)
             .with_sandboxed(sandboxed)
+            .with_reviewer(reviewer)
+            .with_small_model(SmallModel::new(prepared.providers()).name())
             .with_agent_sha256(follows.as_ref().map(digest));
         Ok(Self { outlook, follows })
     }
@@ -235,6 +321,43 @@ impl Ready {
     }
 }
 
+/// A session that a run is to go on in.
+struct There {
+    cwd: PathBuf,
+    model: String,
+    title: Option<String>,
+}
+
+impl There {
+    /// Read the session `id`, for an automation that works in `cwd`.
+    fn read(home: &Path, id: &SessionId, cwd: &Path) -> std::result::Result<Self, Fail> {
+        let store = SessionStore::new(home);
+        let used = store.model_in_use(id).map_err(sessions::fail)?;
+        let own = store.cwd_of(id).unwrap_or_else(|| cwd.to_path_buf());
+        // One that an automation started can have a worktree. The page that the owner approved
+        // names the folder of theirs.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if real(&own) != real(cwd) && !store.is_of_automation(id) {
+            return Err(Fail::new(
+                format!("the session {id} works in {}", own.display()),
+                "write that folder as cwd, or name another session",
+            ));
+        }
+        Ok(Self {
+            title: title_of(&store, id, &own),
+            model: format!("{}/{}", used.provider, used.model),
+            cwd: own,
+        })
+    }
+}
+
+/// What lists call the session `id`, which works in `cwd`.
+fn title_of(store: &SessionStore, id: &SessionId, cwd: &Path) -> Option<String> {
+    let listed = store.list_here(&cwd.to_string_lossy()).ok()?;
+    let mut entries = listed.entries.into_iter();
+    entries.find(|meta| meta.id == *id)?.title
+}
+
 /// The mode of a run whose file asks for `asked`, where the owner's own is `owners` and that
 /// with what the project says is `here`. A project can only be stricter.
 fn mode(
@@ -260,14 +383,23 @@ fn digest(spec: &ChildSpec) -> servo_agent_sdk::Sha256Hex {
     sha256_hex(spec.to_string().as_bytes())
 }
 
-/// How the run in `session` stands: by its log, and by its host while that says more.
-fn status(home: &Path, session: &SessionId) -> std::result::Result<RunStatus, Fail> {
+/// How the run in `session` stands that began with it, or with `turn`: by its log, and by its
+/// host while that says more.
+fn status(
+    home: &Path,
+    session: &SessionId,
+    turn: Option<&TurnId>,
+) -> std::result::Result<RunStatus, Fail> {
     let store = SessionStore::new(home);
     // Before the log, so that one that ends in between is known by its log to have.
     let host = HostFiles::new(home).find(session).ok().flatten();
     let held = store.holder(session).ok().flatten().is_some();
     let log = store.committed(session).map_err(sessions::fail)?;
-    let run = through_run(&log);
+    let log = match turn {
+        Some(turn) => from_run_of(&log, turn),
+        None => &log,
+    };
+    let run = through_run(log);
     let alive = host.as_ref().map(|host| host.state);
     let state = match (run, alive) {
         (Some(run), _) => ended(session, run, &Waited::Finished(None)),
@@ -275,20 +407,49 @@ fn status(home: &Path, session: &SessionId) -> std::result::Result<RunStatus, Fa
         (None, Some(_)) => RunState::Working,
         // It is about to have a host, or that is about to be gone.
         (None, None) if held => RunState::Working,
-        (None, None) => ended(session, &log, &Waited::Lost),
+        (None, None) => ended(session, log, &Waited::Lost),
     };
     let after = run.map_or(&[][..], |run| &log[run.len()..]);
-    let (cost_micros, tokens) = spent(&store, session)?;
+    let all = with_agents(&store, session);
+    let (cost_micros, tokens) = spent(&store, &all)?;
     let working = matches!(alive, Some(HostState::Working | HostState::NeedsYou));
     let watched = host.is_some_and(|host| host.surfaces > 0);
-    // What the owner went on with is theirs.
+    // What the owner went on with is theirs. A run that began with a message has its session
+    // end what it started.
     let taken = after
         .iter()
         .any(|event| matches!(event.payload, EventPayload::UserMessage { .. }));
+    let busy = run.is_some() && turn.is_none() && working && !watched && !taken;
     Ok(RunStatus::new(state)
         .with_cost_micros(cost_micros)
         .with_tokens(tokens)
-        .with_busy(run.is_some() && working && !watched && !taken))
+        .with_busy(busy)
+        .with_commits(made(&store, &all, log)))
+}
+
+/// `log` from where the run began that has `turn`, or nothing while that is not in it.
+fn from_run_of<'a>(log: &'a [Event], turn: &TurnId) -> &'a [Event] {
+    let is = |event: &Event| matches!(&event.payload, EventPayload::TurnStarted { turn_id } if turn_id == turn);
+    let Some(at) = log.iter().position(is) else {
+        return &[];
+    };
+    let begins = |event: &Event| matches!(event.payload, EventPayload::RunStarted { .. });
+    &log[log[..at].iter().rposition(begins).unwrap_or(at)..]
+}
+
+/// The commits that were made in the checkouts of `sessions` since `log` began.
+fn made(store: &SessionStore, sessions: &[SessionId], log: &[Event]) -> Vec<RunCommit> {
+    let began = log.iter().find_map(|event| event.ts());
+    let began = began.and_then(|ts| ts.parse::<Timestamp>().ok());
+    let Some(began) = began.and_then(|at| SystemTime::try_from(at).ok()) else {
+        return Vec::new();
+    };
+    let folders = sessions.iter().filter_map(|session| store.cwd_of(session));
+    let folders: BTreeSet<_> = folders.collect();
+    let folders = folders.iter();
+    folders
+        .flat_map(|folder| commits::since(folder, began))
+        .collect()
 }
 
 /// The sessions of `cwd` that are open, are among `known`, or have changed since `since`.
@@ -354,8 +515,8 @@ fn stop(log: &[Event]) -> Option<String> {
     Some(by.reason.clone()).filter(|reason| !reason.is_empty())
 }
 
-/// What `session` and its agents cost so far, in millionths of a dollar, and their tokens.
-fn spent(store: &SessionStore, session: &SessionId) -> std::result::Result<(u64, u64), Fail> {
+/// `session` and its agents.
+fn with_agents(store: &SessionStore, session: &SessionId) -> Vec<SessionId> {
     let mut all = vec![session.clone()];
     let mut from = 0;
     for _ in 0..DEEPEST {
@@ -372,7 +533,12 @@ fn spent(store: &SessionStore, session: &SessionId) -> std::result::Result<(u64,
         }
         from = to;
     }
-    let sources = all.iter().filter_map(|id| {
+    all
+}
+
+/// What `sessions` cost so far, in millionths of a dollar, and their tokens.
+fn spent(store: &SessionStore, sessions: &[SessionId]) -> std::result::Result<(u64, u64), Fail> {
+    let sources = sessions.iter().filter_map(|id| {
         let log = store.dir(id).ok()?.join(EVENTS_FILE);
         Some(SessionSource {
             id: id.to_string(),

@@ -7,11 +7,13 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    CheckScript, Checked, Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook,
-    RunRequest, RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun,
+    CheckScript, Checked, DecisionRequest, Error, GitHubReader, GitHubRepository, Input,
+    ModelAnswer, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
+    RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun, TurnId,
 };
 
 use super::{Desk, Kept, Standing, start_of};
+use crate::check::github::tests::Hub;
 use crate::check::script::Scripts;
 use crate::log::{By, Outcome};
 use crate::state::{Approved, Entry, State, Store};
@@ -37,6 +39,16 @@ pub(crate) struct FakeHost {
     pub(crate) runner: Mutex<Option<Runner>>,
     pub(crate) checked: Mutex<Vec<Checked>>,
     pub(crate) checks: Mutex<Vec<CheckScript>>,
+    /// What was sent to which session, and why nothing can be.
+    pub(crate) sent: Mutex<Vec<(String, Input)>>,
+    pub(crate) busy: Mutex<bool>,
+    /// What the model that picks a session was asked, and what it says, one after another.
+    pub(crate) asked: Mutex<Vec<DecisionRequest>>,
+    pub(crate) answers: Mutex<Vec<ModelAnswer>>,
+    /// What GitHub answers.
+    pub(crate) hub: Hub,
+    /// Whether its commands have a sandbox.
+    pub(crate) sandboxed: Mutex<bool>,
     /// The service, and why it cannot be had.
     pub(crate) service: Mutex<bool>,
     pub(crate) no_service: Mutex<Option<String>>,
@@ -75,6 +87,10 @@ impl RunHost for FakeHost {
         let mode = run.permissions.unwrap_or(PermissionMode::Manual);
         Ok(RunOutlook::new(mode, "test/model")
             .with_priced(!*self.unpriced.lock().expect("unpriced"))
+            .with_sandboxed(*self.sandboxed.lock().expect("sandboxed"))
+            .with_title(run.session.as_ref().map(|_| "Release notes".to_owned()))
+            .with_reviewer((mode == PermissionMode::Auto).then(|| "test/small".to_owned()))
+            .with_small_model("test/small".to_owned())
             .with_agent_sha256(self.agent.lock().expect("agent").clone()))
     }
 
@@ -90,7 +106,19 @@ impl RunHost for FakeHost {
         Ok(SessionId::from(id))
     }
 
-    async fn status(&self, session: &SessionId) -> Result<RunStatus> {
+    async fn send(&self, session: &SessionId, input: Input) -> Result<TurnId> {
+        if *self.busy.lock().expect("busy") {
+            return Err(Error::Busy("it is at work".to_owned()));
+        }
+        let mut sent = self.sent.lock().expect("sent");
+        sent.push((session.to_string(), input));
+        let mut status = self.status.lock().expect("status");
+        let of = status.get_mut(session.as_str()).expect("its session");
+        of.state = RunState::Working;
+        Ok(TurnId::new(format!("turn_{}", sent.len())))
+    }
+
+    async fn status(&self, session: &SessionId, _: Option<&TurnId>) -> Result<RunStatus> {
         let status = self.status.lock().expect("status");
         let status = status.get(session.as_str()).cloned();
         status.ok_or_else(|| Error::Other("its session is gone".to_owned()))
@@ -101,8 +129,31 @@ impl RunHost for FakeHost {
         match status.get(session.as_str()).map(|status| &status.state) {
             Some(RunState::Working) => RunGlance::Working,
             Some(RunState::NeedsYou) => RunGlance::NeedsYou,
-            _ => RunGlance::Over,
+            Some(_) => RunGlance::Over,
+            None => RunGlance::Gone,
         }
+    }
+
+    async fn ask_model(&self, question: DecisionRequest) -> Result<ModelAnswer> {
+        self.asked.lock().expect("asked").push(question);
+        let mut answers = self.answers.lock().expect("answers");
+        match answers.is_empty() {
+            true => Err(Error::Other("there is no model".to_owned())),
+            false => Ok(answers.remove(0)),
+        }
+    }
+
+    async fn gh(&self, _: &Path) -> Result<PathBuf> {
+        Ok(PathBuf::from("/usr/bin/gh"))
+    }
+
+    async fn github(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &GitHubRepository,
+    ) -> Result<Arc<dyn GitHubReader>> {
+        Ok(Arc::new(self.hub.clone()))
     }
 
     async fn sessions(
@@ -221,6 +272,7 @@ impl Office {
             text,
             agent_sha256: None,
             scripts,
+            gh: Some(PathBuf::from("/usr/bin/gh")),
         };
         let on = self.desk.turn_on("news", approved, &clock(at));
         on.expect("turned on");
@@ -559,4 +611,117 @@ async fn a_removed_automation_is_kept_until_its_run_ends() {
 fn an_answer_is_cut_at_a_whole_character() {
     assert_eq!(start_of("aé", 2), "a");
     assert_eq!(start_of("aé", 9), "aé");
+}
+
+#[tokio::test]
+async fn one_that_continues_goes_on_in_its_session() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "goes_to: continue\ntell: always\n", "28 08:00");
+    office.tick("28 09:00").await;
+    office.host.is(1, done("First.", 40_000));
+    office.tick("28 10:00").await;
+    assert_eq!(office.host.count(), 1);
+    {
+        let sent = office.host.sent.lock().expect("sent");
+        let (session, input) = &sent[0];
+        assert_eq!(
+            (session.as_str(), input.text.as_str()),
+            ("sess_1", "Read it.")
+        );
+        let terms = input.terms.as_ref().expect("terms");
+        assert_eq!(terms.tells, Some(RunTells::Always));
+        assert_eq!(terms.max_active_ms, Some(3_600_000));
+        assert_eq!(terms.permissions, Some(PermissionMode::Manual));
+        let of = terms.automation.as_ref().expect("its automation");
+        assert_eq!(of.name, "news");
+    }
+    // The session's cost counts the run before, which this one did not spend.
+    office.host.is(1, done("Second.", 100_000));
+    office.tick("28 10:05").await;
+    let log = office.desk.store.read_log("news").expect("a log");
+    let costs: Vec<_> = log.iter().map(|line| line.cost_micros).collect();
+    assert_eq!(costs, [40_000, 60_000]);
+    assert_eq!(office.state().day.spent.cost_micros, 100_000);
+
+    // The owner is at work there, so the next one waits.
+    office.host.is(1, RunStatus::new(RunState::Working));
+    office.tick("28 11:00").await;
+    office.host.is(1, done("", 100_000));
+    *office.host.busy.lock().expect("busy") = true;
+    office.tick("28 11:01").await;
+    assert_eq!(office.entry().line.len(), 1);
+    assert!(office.entry().runs.is_empty());
+    *office.host.busy.lock().expect("busy") = false;
+    office.tick("28 11:02").await;
+    assert_eq!(office.host.sent.lock().expect("sent").len(), 2);
+
+    // One that is gone gets a successor.
+    office.host.is(1, done("", 100_000));
+    office.tick("28 11:03").await;
+    office.host.status.lock().expect("status").clear();
+    office.tick("28 12:00").await;
+    assert_eq!(office.host.count(), 2);
+    let run = &office.entry().runs[0];
+    let note = run.note.as_deref().expect("a note");
+    assert!(note.contains("is gone"), "{note}");
+}
+
+#[tokio::test]
+async fn a_new_session_starts_when_the_settings_change() {
+    let office = Office::new();
+    office.turn_on(HOURLY, "goes_to: continue\n", "28 08:00");
+    office.tick("28 09:00").await;
+    office.host.is(1, done("", 0));
+    office.tick("28 09:01").await;
+    office.turn_on(HOURLY, "goes_to: continue\ntell: never\n", "28 09:01");
+    office.tick("28 10:01").await;
+    assert_eq!(office.host.count(), 1, "that is no setting of a session");
+    assert_eq!(office.host.sent.lock().expect("sent").len(), 1);
+    office.host.is(1, done("", 0));
+    office.tick("28 10:02").await;
+    office.turn_on(HOURLY, "goes_to: continue\nmodel: test/other\n", "28 10:02");
+    office.tick("28 11:02").await;
+    assert_eq!(office.host.count(), 2);
+}
+
+#[tokio::test]
+async fn a_session_that_waits_for_the_owner_holds_the_next_run_as_long_as_it_asks() {
+    for (on_ask, held) in [("wait", true), ("refuse", false), ("30m", false)] {
+        let office = Office::new();
+        let more = format!("goes_to: continue\non_ask: {on_ask}\n");
+        office.turn_on(HOURLY, &more, "28 08:00");
+        office.tick("28 09:00").await;
+        office.host.is(1, RunStatus::new(RunState::NeedsYou));
+        office.tick("28 10:00").await;
+        office.tick("28 10:40").await;
+        let count = if held { 1 } else { 2 };
+        assert_eq!(office.host.count(), count, "{on_ask}");
+    }
+}
+
+#[tokio::test]
+async fn a_named_session_is_the_one_and_has_to_be_there() {
+    let office = Office::new();
+    let more = "goes_to: continue\nsession: sess_mine\n";
+    office.turn_on(HOURLY, more, "28 08:00");
+    let entry = office.entry();
+    let standing = office.desk.standing("news", Some(&entry)).expect("a file");
+    let news = standing.automation().expect("it can be read").clone();
+    let why = office
+        .desk
+        .outlook(&news)
+        .await
+        .expect_err("it is not there");
+    assert_eq!(why, "there is no session sess_mine");
+    let mut status = office.host.status.lock().expect("status");
+    status.insert("sess_mine".to_owned(), done("", 5));
+    drop(status);
+    office.tick("28 09:00").await;
+    assert_eq!(office.host.count(), 0);
+    assert_eq!(office.host.sent.lock().expect("sent")[0].0, "sess_mine");
+
+    // The owner's own words in it are not in the way of `Run now`, but its work is.
+    let now = clock("28 09:10");
+    let run = office.desk.start(&news, super::Start::ByOwner, &now).await;
+    assert_eq!(run.expect("a state"), Err(Kept::Held));
 }

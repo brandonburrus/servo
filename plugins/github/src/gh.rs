@@ -38,7 +38,7 @@ impl Default for Gh {
 }
 
 impl Gh {
-    #[cfg(test)]
+    /// The one at this path.
     pub(crate) fn at(program: impl Into<OsString>) -> Self {
         Self {
             program: program.into(),

@@ -109,3 +109,21 @@ async fn a_script_that_fails_says_all_that_it_said() {
     );
     assert!(trial.text.is_empty(), "{}", trial.text);
 }
+
+#[tokio::test]
+async fn a_trial_on_github_lists_what_is_there() {
+    let office = Office::new();
+    let hub = &office.host.hub;
+    let id = "9b1f02c".to_owned() + &"0".repeat(33);
+    hub.pull("ada", &id, "28 07:00", "ada", &["Lint"]);
+    let on = "github: { repo: ada/news, event: ci_failed }";
+    office.turn_on(on, "", "28 08:00");
+    let desk = office.desk.clone();
+    let trial = test(&Automations { desk }, PLAIN).await;
+    assert_eq!(
+        trial.text,
+        "1 found. The first check after it is on starts nothing.\n\nSTATE  ID       TITLE\n\
+         first  9b1f02c  #7 Fix the timer: Lint failed\n"
+    );
+    assert_eq!(office.host.count(), 0);
+}

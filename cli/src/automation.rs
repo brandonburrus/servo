@@ -18,6 +18,7 @@ use crate::verbs::{self, Verb};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{sessions, style};
 
+mod commits;
 pub(crate) mod host;
 mod links;
 mod runner;

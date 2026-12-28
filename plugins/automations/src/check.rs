@@ -4,7 +4,7 @@
 //! What a check found before is kept in a file of its own for each automation, because the
 //! service reads the state every few seconds and this grows.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,12 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{RunHost, RunItem, SessionId};
 
+use self::github::Watch;
 use self::script::{Script, Scripts};
 use crate::schedule::{duration, spelled};
-use crate::state::{StateError, Store, Worked};
+use crate::state::{Fix, StateError, Store, Worked};
 
 mod files;
 mod git;
+pub(crate) mod github;
 pub(crate) mod script;
 mod sessions;
 
@@ -35,6 +37,9 @@ pub(crate) const AHEAD: SignedDuration = SignedDuration::from_hours(24);
 
 /// How long after a check that has to wait a moment it is asked again.
 const SOON: SignedDuration = SignedDuration::from_secs(10);
+
+/// How long after GitHub could not be asked with the owner's login it is asked again.
+const LOGIN: SignedDuration = SignedDuration::from_hours(1);
 
 /// The most new items that one check takes. The rest are new again at the next one.
 const TAKEN: usize = 20;
@@ -61,6 +66,8 @@ pub(crate) enum Source {
     Files { paths: Vec<String> },
     /// Whether a session of the owner's has ended.
     Session,
+    /// What happens in a repository on GitHub.
+    GitHub(Watch),
     /// What a script prints.
     Script(Script),
 }
@@ -78,6 +85,7 @@ impl Check {
         let source = match kind {
             "check" => script::read(&value, &mut rest, home),
             "git" => git::read(value),
+            "github" => github::read(value),
             "files" => files::read(value),
             "session" => sessions::read(&value),
             _ => return None,
@@ -110,6 +118,7 @@ impl Check {
             Source::Git { branch } => format!("New commits on {branch}"),
             Source::Files { paths } => format!("When {} changes", paths.join(", ")),
             Source::Session => "When a session ends".to_owned(),
+            Source::GitHub(watch) => watch.short(),
             Source::Script(script) => format!("When {} finds something", script.file),
         }
     }
@@ -129,6 +138,7 @@ impl Check {
             Source::Git { branch } => format!("when {branch} has new commits"),
             Source::Files { paths } => format!("when files change that match {}", paths.join(", ")),
             Source::Session => "when a session of yours in the folder ends".to_owned(),
+            Source::GitHub(watch) => watch.when(),
             Source::Script(script) => format!("when {} finds something new", script.file),
         }
     }
@@ -140,6 +150,7 @@ impl Check {
             Source::Git { branch } => format!("git {branch}"),
             Source::Files { paths } => format!("files {}", paths.join("\n")),
             Source::Session => "session".to_owned(),
+            Source::GitHub(watch) => watch.key(),
             // A change to the script does not make what it found new.
             Source::Script(script) => format!("check {}", script.file),
         }
@@ -152,11 +163,30 @@ impl Check {
         }
     }
 
+    pub(crate) fn github(&self) -> Option<&Watch> {
+        match &self.source {
+            Source::GitHub(watch) => Some(watch),
+            _ => None,
+        }
+    }
+
+    /// What started a run for one of its items, in words that go on from "because of".
+    fn trigger(&self) -> &'static str {
+        match &self.source {
+            Source::Git { .. } => "new commits on a branch",
+            Source::Files { .. } => "files that changed",
+            Source::Session => "the end of a session",
+            Source::GitHub(watch) => watch.trigger(),
+            Source::Script(_) => "something that a check script found",
+        }
+    }
+
     async fn ask(&self, place: &Place<'_>, before: Option<&Known>) -> Result<Found, Missed> {
         let found = match &self.source {
             Source::Git { branch } => git::ask(place, branch, before),
             Source::Files { paths } => files::ask(place, paths, before),
             Source::Session => sessions::ask(place, before).await,
+            Source::GitHub(watch) => return github::ask(place, watch, before).await,
             Source::Script(script) => return script::ask(place, script, before).await,
         };
         found.map_err(Missed::Problem)
@@ -171,6 +201,8 @@ pub(crate) struct Around<'a> {
     pub(crate) cwd: &'a Path,
     pub(crate) host: &'a dyn RunHost,
     pub(crate) scripts: &'a Scripts,
+    /// The program that has the owner's login on GitHub.
+    pub(crate) gh: Option<&'a Path>,
     /// When runs of any automation worked, and where.
     pub(crate) worked: &'a [Worked],
     pub(crate) now: Timestamp,
@@ -183,6 +215,7 @@ struct Place<'a> {
     host: &'a dyn RunHost,
     /// The scripts of the automation, as they were approved.
     scripts: &'a Scripts,
+    gh: Option<&'a Path>,
     /// Whether the owner only tries it.
     trial: bool,
     /// When runs of any automation worked, and where.
@@ -199,6 +232,7 @@ impl<'a> Place<'a> {
             cwd,
             host,
             scripts,
+            gh,
             worked,
             now,
         } = around;
@@ -207,6 +241,7 @@ impl<'a> Place<'a> {
             cwd,
             host,
             scripts,
+            gh,
             trial,
             worked,
             now,
@@ -239,6 +274,12 @@ struct Found {
     seen: Vec<RunItem>,
     /// What it left out because an automation did it, in words.
     passed: Vec<String>,
+    /// How many more that are not new were there, and were not read.
+    unread: usize,
+    /// The branches that some of the items are about, by the ID of the item.
+    fixes: BTreeMap<String, Fix>,
+    /// How the branches stand of the repository that it looked at.
+    branches: Option<Branches>,
     /// What it knows now.
     known: Known,
     /// Whether it has to look again in a moment.
@@ -251,10 +292,25 @@ impl Found {
             items: Vec::new(),
             seen: Vec::new(),
             passed: Vec::new(),
+            unread: 0,
+            fixes: BTreeMap::new(),
+            branches: None,
             known,
             unsettled: false,
         }
     }
+}
+
+/// How the branches of a repository stand whose checks were looked at, each by its
+/// [`Fix::key`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Branches {
+    /// Such as `owner/name`.
+    pub(crate) repository: String,
+    /// Those whose checks have passed.
+    pub(crate) passing: BTreeSet<String>,
+    /// All there are, when all were seen.
+    pub(crate) there: Option<BTreeSet<String>>,
 }
 
 /// Why a check came to nothing.
@@ -262,6 +318,8 @@ impl Found {
 enum Missed {
     /// It could not be asked.
     Problem(String),
+    /// The owner's login on GitHub cannot be used, which they have to see to.
+    Login(String),
     /// Its script failed, and the end of what that said.
     Failed { why: String, said: String },
     /// There is no network for its script.
@@ -280,6 +338,9 @@ enum Known {
     Files(BTreeMap<PathBuf, files::Stamp>),
     /// The sessions that were open.
     Sessions(Vec<SessionId>),
+    /// What was there on GitHub.
+    #[serde(rename = "github")]
+    GitHub(github::Ids),
     /// The items that the script printed, the oldest first.
     Script(Vec<String>),
 }
@@ -311,6 +372,13 @@ pub(crate) struct Last {
 }
 
 impl Last {
+    /// Why the owner's login on GitHub could not be used, in a few words.
+    pub(crate) fn login(&self) -> Option<&str> {
+        let why = self.problem.as_deref()?;
+        why.starts_with(github::NO_LOGIN)
+            .then(|| why.split(" to ").next().unwrap_or(why))
+    }
+
     pub(crate) fn words(&self) -> String {
         if let Some(why) = &self.problem {
             return why.clone();
@@ -342,10 +410,20 @@ impl Memories {
     }
 }
 
+/// Something new, which a run is to be about.
+pub(crate) struct Thing {
+    pub(crate) item: RunItem,
+    /// What kind of thing it is, in words that go on from "because of".
+    pub(crate) trigger: &'static str,
+    /// The branch that is to be fixed.
+    pub(crate) fix: Option<Fix>,
+}
+
 /// What all checks of an automation that were due came to.
 pub(crate) struct Look {
-    pub(crate) items: Vec<RunItem>,
+    pub(crate) items: Vec<Thing>,
     pub(crate) passed: Vec<String>,
+    pub(crate) branches: Vec<Branches>,
     /// Why one could not be asked.
     pub(crate) problem: Option<String>,
     /// Why the automation cannot go on.
@@ -361,6 +439,7 @@ pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories)
     let mut look = Look {
         items: Vec::new(),
         passed: Vec::new(),
+        branches: Vec::new(),
         problem: None,
         stop: None,
         next: None,
@@ -369,11 +448,15 @@ pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories)
     let now = around.now;
     for check in checks {
         let every = SignedDuration::try_from(check.every).unwrap_or(SignedDuration::MAX);
+        let most = match check.github() {
+            Some(_) => every.max(LOGIN),
+            None => every,
+        };
         let after = |time: SignedDuration| now.checked_add(time).unwrap_or(Timestamp::MAX);
         let key = check.key();
         let memory = before.checks.get(&key);
         // A time further off than one step is from before the clock was set back.
-        let waits = memory.filter(|memory| now < memory.next && memory.next <= after(every));
+        let waits = memory.filter(|memory| now < memory.next && memory.next <= after(most));
         let memory = match waits {
             Some(memory) => memory.clone(),
             None => {
@@ -387,9 +470,9 @@ pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories)
                     failures: 0,
                 };
                 match check.ask(&place, known).await {
-                    Ok(found) => {
+                    Ok(mut found) => {
                         kept.last.new = found.items.len();
-                        kept.last.found = kept.last.new + found.seen.len();
+                        kept.last.found = kept.last.new + found.seen.len() + found.unread;
                         kept.last.first = known.is_none();
                         kept.known = Some(found.known);
                         // One that is unsettled has not taken anything in yet.
@@ -397,8 +480,14 @@ pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories)
                             kept.at = memory.map_or(now, |memory| memory.at);
                             kept.next = after(SOON);
                         }
-                        look.items.extend(found.items);
+                        let mut fixes = std::mem::take(&mut found.fixes);
+                        look.items.extend(found.items.into_iter().map(|item| Thing {
+                            fix: fixes.remove(&item.id),
+                            trigger: check.trigger(),
+                            item,
+                        }));
                         look.passed.extend(found.passed);
+                        look.branches.extend(found.branches);
                     }
                     Err(missed) => {
                         kept.failures = memory.map_or(0, |memory| memory.failures);
@@ -408,6 +497,10 @@ pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories)
                         }
                         kept.last.problem = Some(match missed {
                             Missed::Problem(why) => why,
+                            Missed::Login(why) => {
+                                kept.next = kept.next.max(after(LOGIN));
+                                why
+                            }
                             Missed::Offline => "there was no network".to_owned(),
                             Missed::Changed(why) => {
                                 look.stop.get_or_insert(why.clone());
@@ -481,7 +574,9 @@ pub(crate) async fn try_out(
             first: known.is_none(),
             unsettled: found.unsettled,
         }),
-        Err(Missed::Problem(why) | Missed::Changed(why)) => untried(why, String::new()),
+        Err(Missed::Problem(why) | Missed::Login(why) | Missed::Changed(why)) => {
+            untried(why, String::new())
+        }
         Err(Missed::Failed { why, said }) => untried(why, said),
         Err(Missed::Offline) => untried("there is no network".to_owned(), String::new()),
     }
