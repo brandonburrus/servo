@@ -19,6 +19,8 @@ mod pull;
 mod settings;
 mod slash;
 mod start;
+#[cfg(test)]
+mod testing;
 mod track;
 mod words;
 mod work;

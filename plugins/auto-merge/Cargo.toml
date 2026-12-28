@@ -24,7 +24,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "r
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.
-servo-agent-sdk = { workspace = true, features = ["host"] }
+servo-agent-sdk = { workspace = true, features = ["host", "process"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
 

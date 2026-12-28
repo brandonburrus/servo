@@ -261,8 +261,10 @@ impl Store {
             args.extend([tip.as_str(), name]);
         }
         let said = exchange.run(ctx, HAS, &args).await?;
-        let mut lines = said.lines();
-        if lines.next() == Some("all") {
+        let missing: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("no ")).collect();
+        // A bundle has no name for a commit that is there already.
+        wanted.retain(|(_, _, name)| missing.contains(name));
+        if wanted.is_empty() {
             return Ok(());
         }
         let file = exchange.dir.join("in");
@@ -270,7 +272,7 @@ impl Store {
         let mut args = vec!["bundle", "create", "--quiet", &file];
         args.extend(wanted.iter().map(|(there, ..)| there.as_str()));
         let mut known = Vec::new();
-        for tip in lines.filter(|line| is_id(line)) {
+        for tip in said.lines().filter(|line| is_id(line)) {
             if self.has(tip).await {
                 known.push(format!("^{tip}"));
             }
@@ -653,7 +655,7 @@ git bundle create --quiet --version=2 "$EXCHANGE/out" "refs/heads/$branch" ${not
 echo "$tip bundle"
 "#;
 
-/// Names each commit as asked, or says which commits there are.
+/// Names each commit as asked, and says which are missing, and then which others there are.
 const HAS: &str = r#"
 set -eu
 all=yes
@@ -662,11 +664,11 @@ for ((at = 1; at < $#; at += 2)); do
   if git cat-file -e "${!at}^{commit}" 2>/dev/null; then
     git update-ref "${!name}" "${!at}"
   else
+    echo "no ${!name}"
     all=
   fi
 done
-if [ -n "$all" ]; then echo all; exit 0; fi
-echo some
+if [ -n "$all" ]; then exit 0; fi
 git for-each-ref --count=200 --sort=-committerdate --format='%(objectname)' refs/heads refs/remotes
 "#;
 
