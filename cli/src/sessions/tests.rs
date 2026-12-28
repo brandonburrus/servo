@@ -276,6 +276,32 @@ fn a_fork_is_listed_as_forked() {
 }
 
 #[test]
+fn an_agent_is_listed_as_an_agent() {
+    let parent = meta(
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        Some("write the store"),
+        "2026-01-02T03:04:05.000Z",
+    );
+    let mut agent = meta(
+        "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        Some("review the plan"),
+        "2026-01-01T00:00:00.000Z",
+    );
+    agent.parent_id = Some(parent.id.clone());
+    let mut untitled = agent.clone();
+    untitled.id = SessionId::from("c");
+    untitled.title = None;
+    let metas = [parent, agent, untitled];
+    assert_eq!(
+        table(&rows(&metas, &Running::default()), false),
+        "LAST-ACTIVITY     STATUS  BRANCH  TITLE                    ID\n\
+             2026-01-02 03:04  idle    -       write the store          01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    -       review the plan (agent)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    -       (agent)                  c\n"
+    );
+}
+
+#[test]
 fn a_turn_that_did_not_complete_is_named_in_the_fork_line() {
     assert_eq!(ended(TurnReason::Completed), "");
     assert_eq!(ended(TurnReason::Interrupted), " (interrupted)");

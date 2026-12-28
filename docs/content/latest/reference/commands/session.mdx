@@ -118,6 +118,10 @@ The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
 from.
 
+It marks an agent with `(agent)` in the same way. An agent works in the folder of the
+session that started it, whose ID `--json` has as `parent_id`. That session is the one to
+resume: an agent that is still running [opens inside it](#resume-an-agent).
+
 ## Which sessions are here
 
 `servo session ls` without `--all` or `--running`, and a resume without an id, cover the

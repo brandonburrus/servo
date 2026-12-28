@@ -609,13 +609,19 @@ fn ended(reason: TurnReason) -> &'static str {
     }
 }
 
-/// What a listing says about a fork, after its title.
+/// What a listing says about a fork or an agent, after its title.
 ///
 /// A fork starts with its source's first message, so without this the two rows
-/// would read the same. Where it came from is `forked_from` in `--json`, not a
-/// row's width.
+/// would read the same, and an agent works in the folder of the session that started it, so
+/// its row could be taken for that one's. Where each came from is `forked_from` and
+/// `parent_id` in `--json`, not a row's width.
 pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
-    meta.forked_from.as_ref().map(|_| "(forked)".to_owned())
+    let mark = match (&meta.forked_from, &meta.parent_id) {
+        (Some(_), _) => "(forked)",
+        (None, Some(_)) => "(agent)",
+        (None, None) => return None,
+    };
+    Some(mark.to_owned())
 }
 
 /// The listing as a table, header included: an empty one still says what the
