@@ -8,6 +8,7 @@ use tokio::net::TcpListener;
 use super::*;
 use crate::config::{ModelCatalog, Sources, load};
 use crate::provider::{ChatCompletionsFactory, SystemOneFactory};
+use crate::session::Providers as _;
 
 /// A server that answers each request with the next of `replies`, after `wait`.
 async fn serve(replies: Vec<(u16, Value)>, wait: Duration) -> String {
@@ -156,6 +157,38 @@ async fn a_decision_model_is_not_offered() {
         .config()
         .resolve_reviewer(&reviewer, &providers.env);
     assert_eq!(endpoint.expect("an endpoint").api, "systemone");
+}
+
+/// The provider's own mark is enough, without a word about it in the config, and also when it
+/// was read after the config was.
+#[tokio::test]
+async fn a_model_listed_for_decisions_is_neither_offered_nor_taken() {
+    let list = json!({"data": [{"id": "old"}, {"id": "judge-1", "type": "decision"}]});
+    let url = serve(vec![(200, list)], Duration::ZERO).await;
+    let (_dir, providers) = configured(&one_provider(&url), &json!({}));
+
+    let offers = providers
+        .offer(asked("acme/old", 10))
+        .await
+        .expect("offers");
+
+    let models = &offers.providers[0].models;
+    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["old"]);
+    let refused = providers.resolve("acme/judge-1").err().expect("refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("acme/judge-1 is a decision model"),
+        "{refused}"
+    );
+    let judge = ResolvedModel {
+        provider: "acme".to_owned(),
+        id: "judge-1".to_owned(),
+    };
+    let endpoint = providers.config().model_endpoint(&judge, &providers.env);
+    let refused = providers.lazy_provider(judge, endpoint.expect("an endpoint"));
+    assert!(refused.is_err(), "nor as a backup or for summaries");
 }
 
 #[tokio::test]

@@ -246,6 +246,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             text: text.trim_start_matches(['>', '^']).to_owned(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            excerpts: Vec::new(),
             steering: text.starts_with('>'),
             front: text.starts_with('^'),
             from: None,

@@ -63,6 +63,13 @@ pub struct SessionMeta {
     pub forked_from: Option<ForkedFrom>,
     pub status: SessionStatus,
     pub servo_version: String,
+    /// Where it was started. Absent for a session from before this was recorded, and for an
+    /// agent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SessionSource>,
+    /// Whether it is a chat, which belongs to no project. One that was moved is none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 impl SessionMeta {
@@ -97,8 +104,39 @@ impl SessionMeta {
             forked_from,
             status,
             servo_version,
+            source: None,
+            chat: false,
         }
     }
+
+    #[must_use]
+    pub fn as_chat(mut self, chat: bool) -> Self {
+        self.chat = chat;
+        self
+    }
+
+    #[must_use]
+    pub fn with_source(mut self, source: Option<SessionSource>) -> Self {
+        self.source = source;
+        self
+    }
+}
+
+/// Where a session was started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SessionSource {
+    /// An app, over `servo rpc`.
+    App,
+    Terminal,
+    /// `servo run`.
+    Run,
+    Automation,
+    /// One that this version does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Where a fork was cut from: the session it copied and the turn it ends on.

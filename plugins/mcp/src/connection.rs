@@ -15,7 +15,7 @@ use rmcp::model::{
     ReadResourceResult, Task, TaskStatus, Tool,
 };
 use rmcp::service::{Peer, ServiceError};
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_sdk::{ConfigScope, GivenServers, SecretsHandle};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -342,6 +342,8 @@ pub(crate) struct Server {
     lock_dir: Option<PathBuf>,
     pid_dir: Option<PathBuf>,
     elicitation: Arc<ElicitationBridge>,
+    /// What an editor gives the session now.
+    given: GivenServers,
     shelf: Arc<Shelf>,
     /// What the server suggested for each place of an address that was asked about.
     suggested: Mutex<BTreeMap<String, Vec<String>>>,
@@ -449,6 +451,7 @@ impl Server {
             lock_dir: None,
             pid_dir: None,
             elicitation: Arc::new(ElicitationBridge::default()),
+            given: GivenServers::default(),
             delays: RETRY_DELAYS.to_vec(),
             failure_cache: FAILURE_CACHE,
             state: AsyncMutex::new(State::default()),
@@ -460,6 +463,11 @@ impl Server {
 
     pub(crate) fn with_elicitation(mut self, elicitation: Arc<ElicitationBridge>) -> Self {
         self.elicitation = elicitation;
+        self
+    }
+
+    fn with_given(mut self, given: GivenServers) -> Self {
+        self.given = given;
         self
     }
 
@@ -479,6 +487,8 @@ impl Server {
     }
 
     fn with_cache_dir(mut self, cache_dir: Option<&Path>) -> Self {
+        // Nothing of what an editor gives is written to a file.
+        let cache_dir = cache_dir.filter(|_| self.entry.given.is_none());
         self.shelf = Arc::new(Shelf::new(cache_dir, &self.entry.def));
         self
     }
@@ -509,6 +519,14 @@ impl Server {
     /// The state lock is only held while inspecting or installing the connection;
     /// one caller performs the attempt and the others wait to share its result.
     async fn ready(&self, cwd: &Path) -> Result<(Peer<RoleClient>, u64), McpError> {
+        if let Some(server) = &self.entry.given
+            && !self.given.has(server)
+        {
+            return Err(McpError::connect(
+                self.name(),
+                "the editor that it came from has closed the session",
+            ));
+        }
         let mut shutdown = self.shutdown.subscribe();
         let epoch = *shutdown.borrow();
         let mut state = self.state.lock().await;
@@ -1142,7 +1160,7 @@ fn stdio_cwd(entry: &Entry, cwd: &Path) -> Result<PathBuf, McpError> {
             cwd.join(configured)
         });
     }
-    if entry.scope == ConfigScope::User {
+    if entry.scope == ConfigScope::User || entry.given.is_some() {
         return entry.default_cwd.clone().ok_or_else(|| {
             McpError::config(
                 "a user-scope stdio MCP server has no neutral working directory",
@@ -1206,6 +1224,7 @@ impl Connections {
         starter: Arc<dyn Starter>,
         elicitation: Arc<ElicitationBridge>,
     ) -> Self {
+        let given = resolved.given;
         let project_root = resolved.project_root;
         let lock_dir = resolved.lock_dir;
         let pid_dir = resolved.pid_dir;
@@ -1217,6 +1236,7 @@ impl Connections {
             .filter(|(_, entry)| !entry.def.disabled)
             .map(|(name, entry)| {
                 let server = Server::new(entry, secrets.clone(), Arc::clone(&starter))
+                    .with_given(given.clone())
                     .with_project_root(project_root.clone())
                     .with_lock_dir(lock_dir.clone())
                     .with_pid_dir(pid_dir.clone())

@@ -72,6 +72,10 @@ impl SlashCommand for Help {
         "Find a command, agent, or skill, or read about one command"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     async fn completions(
         &self,
         args: &str,
@@ -548,6 +552,10 @@ impl SlashCommand for New {
         "Start a fresh session in this directory and switch to it"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Starts a session with a log of its own in this directory.\n\n\
          - Nothing is carried over: the model starts from an empty conversation\n\
@@ -581,6 +589,10 @@ impl SlashCommand for Copy {
 
     fn summary(&self) -> &str {
         "Copy the last reply to the clipboard"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn usage(&self) -> &str {
@@ -697,6 +709,10 @@ impl SlashCommand for GoTo {
 
     fn summary(&self) -> &str {
         "See what your sessions are doing, and go to one"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     async fn completions(
@@ -1133,6 +1149,10 @@ impl SlashCommand for Diff {
         "Show the files that changed, and how"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens the files that changed, on the last turn unless a view is named. Nothing in \
          it changes a file.\n\n\
@@ -1200,6 +1220,10 @@ impl SlashCommand for Cost {
         "Show what this session and its agents have spent"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens what this session and every agent below it have spent so far. It follows along \
          while they work.\n\n\
@@ -1240,6 +1264,10 @@ impl SlashCommand for Used {
         "Show what you have used, in this session, this project, or all sessions"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens the requests, tokens, and cost of each model, and of each day.\n\n\
          - `Tab` goes between this session, this project, and all sessions, agents included\n\
@@ -1278,6 +1306,10 @@ impl SlashCommand for Keybinds {
 
     fn summary(&self) -> &str {
         "Show, search, and change the keys of this surface"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn details(&self) -> &str {
@@ -1326,6 +1358,10 @@ impl SlashCommand for Changelog {
 
     fn summary(&self) -> &str {
         "See what changed in this version and every earlier one"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn details(&self) -> &str {
@@ -1387,6 +1423,10 @@ impl SlashCommand for Themes {
 
     fn summary(&self) -> &str {
         "Show or change the theme the surface is drawn in"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn usage(&self) -> &str {
@@ -1589,6 +1629,10 @@ impl SlashCommand for Detach {
         "Leave the session running"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Leaves at once, also while a turn, an agent, or a background job is still going, and \
          says how to come back."
@@ -1629,6 +1673,10 @@ impl SlashCommand for Quit {
 
     fn summary(&self) -> &str {
         "Leave the surface"
+    }
+
+    fn opens(&self) -> bool {
+        true
     }
 
     fn details(&self) -> &str {

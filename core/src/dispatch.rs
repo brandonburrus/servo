@@ -1745,6 +1745,13 @@ impl QuestionHost for ModelQuestionHost {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid("the owner declined to answer".to_owned()))
             }
+            Ok(Ok(QuestionReply::Unavailable)) => {
+                attempt.finish(QuestionOutcome::Declined);
+                Err(Error::Invalid(
+                    "nobody can answer a question on this surface: ask it in your reply instead"
+                        .to_owned(),
+                ))
+            }
             Err(_) => {
                 attempt.finish(QuestionOutcome::Cancelled);
                 Err(Error::Invalid("the question was cancelled".to_owned()))

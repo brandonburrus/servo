@@ -1,6 +1,8 @@
 //! Configured values and credential patterns stripped from free-form content.
 
 use opentelemetry::{KeyValue, StringValue, Value};
+use servo_agent_sdk::GivenServers;
+use servo_agent_sdk::protocol::connection::ServerReached;
 use servo_agent_sdk::redaction::{MARKER, MIN_EXACT_LEN, PatternRedactor};
 
 use crate::plugins::RedactionBoundary;
@@ -210,6 +212,34 @@ fn ordered(mut values: Vec<String>) -> Vec<String> {
     values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     values.dedup();
     values
+}
+
+/// What must not get out of the servers that clients gave a session: every header value, and
+/// each variable whose name says that it is a secret.
+#[must_use]
+pub fn given_server_secrets(given: &GivenServers) -> Vec<String> {
+    let mut secrets = Vec::new();
+    for server in given.servers() {
+        match server.reached {
+            ServerReached::Stdio { env, .. } => {
+                let env = env.into_iter();
+                secrets.extend(
+                    env.filter(|(name, _)| is_secret_env_name(name))
+                        .map(|(_, value)| value),
+                );
+            }
+            ServerReached::Http { headers, .. } | ServerReached::Sse { headers, .. } => {
+                for value in headers.into_values() {
+                    // The key alone, without a scheme such as `Bearer`.
+                    let key = value.split_once(' ').map(|(_, key)| key.trim().to_owned());
+                    secrets.extend(key);
+                    secrets.push(value);
+                }
+            }
+            _ => {}
+        }
+    }
+    secrets
 }
 
 fn is_secret_env_name(name: &str) -> bool {

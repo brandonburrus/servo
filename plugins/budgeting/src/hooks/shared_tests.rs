@@ -424,3 +424,16 @@ async fn a_reply_with_no_usage_names_the_options_when_only_the_run_is_limited() 
         }
     }
 }
+
+/// No config holds it, and only an app can change it.
+#[tokio::test]
+async fn a_budget_the_person_set_says_how_to_get_past_it() {
+    let rig = Rig::new(
+        Limits::default(),
+        vec![SpendLimit::chosen(None, DOLLAR)],
+        false,
+    );
+    *rig.account.used.lock().unwrap() = Spend::new(1, 0, 1_000_000_000_000);
+    let reason = "budget reached: $1.00 of $1.00";
+    assert_eq!(rig.ask(1).await, stopped_request(reason, RAISE_CHOSEN));
+}

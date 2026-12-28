@@ -207,10 +207,7 @@ impl Screen {
             .iter()
             .map(|row| row.iter().collect::<String>().trim_end().to_owned())
             .map(|row| match cfg!(target_os = "macos") {
-                true => row
-                    .replace('⌃', "Ctrl+")
-                    .replace('⌥', "Option+")
-                    .replace('⇧', "Shift+"),
+                true => row.replace('⌃', "Ctrl+").replace('⌥', "Option+"),
                 false => row,
             })
             .collect::<Vec<_>>()

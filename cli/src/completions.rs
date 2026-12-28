@@ -369,7 +369,7 @@ fn sub_commands(parent: HelpTopic, typed: &str) -> Vec<Candidate> {
     let verbs = || {
         verbs::VERBS
             .iter()
-            .filter(move |verb| verb.parent == parent)
+            .filter(move |verb| verb.parent == parent && verbs::is_listed(verb))
     };
     let named = |name: &str, verb: &Verb| Candidate::new(name, about::command(page, verb.name));
     let names = verbs().map(|verb| named(verb.name, verb)).collect();

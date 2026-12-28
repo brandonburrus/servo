@@ -66,6 +66,9 @@ impl Plugin for Worktree {
         // directly: a host that supplies different paths must not have `/worktree`
         // check the wrong root and hide worktrees it should offer to remove.
         let host = config.host();
+        if host.is_chat() {
+            return Ok(());
+        }
         let root = host
             .servo_home()
             .and_then(|servo_home| settings.root_dir(host.home(), servo_home).ok());
