@@ -308,6 +308,14 @@ Hint: end it with servo session stop 01K3TA..., then resume it with --read-only
   Hint: resume it with that version, or end it with servo session stop 01K3TA...
   ```
 
+- **It is an agent at work.** An agent runs in the session that started it, so the command
+  names the session to open:
+
+  ```text
+  Error: Locked: session 01K3TB... is an agent that runs in session 01K3TA... (pid 4242)
+  Hint: servo session resume 01K3TA... opens that session, and /agents there shows it
+  ```
+
 - **`servo run` works in it.** Nothing can join that session. The command says which process
   has it.
 

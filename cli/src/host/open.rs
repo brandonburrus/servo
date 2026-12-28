@@ -399,11 +399,48 @@ impl Hosts {
     /// Why the session `id` cannot be opened while another process has it.
     async fn held(&self, id: &SessionId) -> Result<Error> {
         let pid = self.holder(id).await?;
+        if let Some(pid) = pid
+            && let Some(top) = self.runs_agent(id, pid).await?
+        {
+            let agent = Fail::new(
+                format!("session {id} is an agent that runs in session {top} (pid {pid})"),
+                format!(
+                    "servo session resume {top} opens that session, and /agents there shows it"
+                ),
+            );
+            return Ok(Error::Locked(agent.message()));
+        }
         let locked = StoreError::SessionLocked {
             id: id.clone(),
             pid,
         };
         Ok(Error::Locked(sessions::fail(locked).message().to_owned()))
+    }
+
+    /// The session above the agent `id` whose host is the process `pid`, which has the agent
+    /// too. An agent has no host of its own, and somebody can also have opened it by itself.
+    async fn runs_agent(&self, id: &SessionId, pid: u32) -> Result<Option<SessionId>> {
+        let (home, id) = (self.home.clone(), id.clone());
+        let above = move || {
+            let stored = SessionStore::new(&home).list(None)?.entries;
+            let hosts = HostFiles::new(&home);
+            let parent = |id: &SessionId| {
+                let meta = stored.iter().find(|meta| meta.id == *id)?;
+                meta.parent_id.clone()
+            };
+            // Bounded, because a log that was tampered with can name its parents in a circle.
+            let mut above = std::iter::successors(parent(&id), parent).take(stored.len());
+            Ok::<_, StoreError>(above.find(|above| {
+                let host = hosts.find(above).ok().flatten();
+                host.is_some_and(|host| host.pid == pid)
+            }))
+        };
+        blocking(
+            "the session that runs the agent could not be looked for",
+            above,
+        )
+        .await
+        .map_err(failed)
     }
 }
 

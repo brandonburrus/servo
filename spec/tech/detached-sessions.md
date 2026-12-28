@@ -506,8 +506,10 @@ session's lock.
    again when the lock is free. In trials all 35 pairs of clients that opened one session together
    reached the same host.
 
-**A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo.
-`resume`, `send`, `wait`, and `stop` say which process holds it, and change nothing.
+**A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo, or
+is an agent, which runs in the host of the session at the top. `resume`, `send`, `wait`, and `stop` say
+which process holds it, and change nothing. For an agent that runs, `resume`, `send`, and `wait` name the
+session whose host has it, and how to open that one.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
 up a provider. The terminal draws, settles both beside its loop, and only then starts a host. A key that
