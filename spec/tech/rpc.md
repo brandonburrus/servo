@@ -351,7 +351,7 @@ shows the same conversation.
 | `state` | `live` or `done`. A `done` one can still change, such as the `counts` of a command |
 | `seq` | The first and last event it was made from, once they are in the log. An inspector finds the events with it |
 | `text` | A plain line that says what it is. A surface that does not know a `kind` shows this |
-| `folds`, `counts` | Whether it may be folded together with its neighbors, and what it adds to their one line, such as 1 command |
+| `folds`, `counts` | Whether it may be folded together with its neighbors, and what it adds to their one line, such as 1 command. `counts.memories` says how many [memories](memory.md#in-the-transcript) were loaded, saved, and so on |
 
 | Kind | Holds |
 |---|---|
