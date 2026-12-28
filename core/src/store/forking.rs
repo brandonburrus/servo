@@ -1,4 +1,5 @@
 use servo_agent_sdk::STORAGE_FILE;
+use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::TurnId;
 use servo_agent_sdk::protocol::ForkWorkspace;
 
@@ -339,6 +340,7 @@ impl SessionStore {
                     forked_from,
                     parent_id,
                     depth,
+                    source: started,
                     ..
                 } if !named => {
                     if let Some(below) = &child {
@@ -349,6 +351,11 @@ impl SessionStore {
                     changed = true;
                     *session_id = id.clone();
                     *forked_from = Some(from.clone());
+                    // A person made the fork, whatever started what it was cut from.
+                    *started = started.filter(|started| {
+                        child.is_none()
+                            && matches!(started, SessionSource::App | SessionSource::Terminal)
+                    });
                 }
                 EventPayload::ToolFinished {
                     outcome:
@@ -510,6 +517,18 @@ impl SessionStore {
                 seq,
                 ts.clone(),
                 CommittedPayload::PermissionModeChanged { mode },
+            ));
+            rewritten.push(true);
+        }
+        // A person's fork is held to the budget its source had. An agent's is part of what
+        // the session above it may spend.
+        if let Some(cost_micros) = crate::spending::chosen(&read.events).filter(|_| child.is_none())
+        {
+            seq += 1;
+            copied.push(Event::committed(
+                seq,
+                ts.clone(),
+                CommittedPayload::BudgetChanged { cost_micros },
             ));
             rewritten.push(true);
         }

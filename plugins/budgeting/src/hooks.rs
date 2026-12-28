@@ -24,6 +24,7 @@ use servo_agent_sdk::{
 };
 
 use crate::UNCHECKABLE_PREFIX;
+use crate::UNPRICED_CHOSEN_SUFFIX;
 use crate::UNPRICED_COST_PREFIX;
 use crate::UNPRICED_COST_SUFFIX;
 use crate::UNPRICED_GIVEN_SUFFIX;
@@ -113,12 +114,14 @@ fn uncounted(limits: &[SpendLimit]) -> Option<&'static str> {
     if !limit_size(limits) {
         return None;
     }
-    let only_the_run = limits
-        .iter()
-        .filter(|limit| limit.cap.limits_size())
-        .all(|limit| limit.run);
-    Some(if only_the_run {
+    let all = |which: fn(&SpendLimit) -> bool| {
+        let mut sized = limits.iter().filter(|limit| limit.cap.limits_size());
+        sized.all(which)
+    };
+    Some(if all(|limit| limit.run) {
         "--max-tokens and --max-cost"
+    } else if all(|limit| limit.chosen) {
+        "the session's budget"
     } else {
         "budgeting.limits.tokens and budgeting.limits.cost"
     })
@@ -243,6 +246,8 @@ fn uncheckable_cost(
         (UNPRICED_RUN_SUFFIX, RERUN_PRICED)
     } else if limit.given {
         (UNPRICED_GIVEN_SUFFIX, PRICE)
+    } else if limit.chosen {
+        (UNPRICED_CHOSEN_SUFFIX, PRICE_CHOSEN)
     } else {
         (UNPRICED_COST_SUFFIX, PRICE)
     };
@@ -269,6 +274,12 @@ const RERUN_COST: &str = "run it again with a higher --max-cost, or without it";
 const RERUN_PRICED: &str = "set a price for the model under \
                             providers.<id>.models.<model>.pricing, or run it again without \
                             --max-cost";
+/// A budget that the person set is in the session's log and in no config.
+const RAISE_CHOSEN: &str = "give the session a higher budget, or none, in the app that set it";
+/// [`PRICE`] for that budget.
+const PRICE_CHOSEN: &str = "set a price for the model under \
+                            providers.<id>.models.<model>.pricing, or take the budget off the \
+                            session in the app that set it";
 /// Raising a cost cap does nothing for a model with no price.
 const PRICE: &str = "set a price for the model under providers.<id>.models.<model>.pricing or \
                      remove budgeting.limits.cost, then resume the session with servo run -r";
@@ -279,7 +290,11 @@ const CHECK_LOG: &str = "check that the session log is readable, or remove the l
 /// How a person goes on after `reached`.
 fn hint(reached: &LimitReached) -> &'static str {
     if !reached.run {
-        return if reached.given { RESTART } else { RAISE };
+        return match (reached.given, reached.chosen) {
+            (true, _) => RESTART,
+            (_, true) => RAISE_CHOSEN,
+            _ => RAISE,
+        };
     }
     match reached.kind {
         SpendKind::Requests => RERUN_REQUESTS,

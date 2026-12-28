@@ -5934,6 +5934,8 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         files: vec![
             servo_agent_sdk::MentionedFile::new("src/main.rs", 120),
             servo_agent_sdk::MentionedFile::new("notes.txt", 1),
+            servo_agent_sdk::MentionedFile::new("src/limit.rs", 5)
+                .with_range(Some(servo_agent_sdk::LineRange::new(22, 26))),
             servo_agent_sdk::MentionedFile::new("#123", 4)
                 .with_kind(MentionKind::Issue)
                 .with_title(Some("Crash on \u{202e}startup".to_owned())),
@@ -5949,10 +5951,14 @@ fn the_files_a_line_named_are_a_row_each_under_it() {
         marks: Vec::new(),
         agents: Vec::new(),
     }];
-    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 16);
+    let drawn = drawn_at(&view(&blocks, &Status::Idle), 48, 17);
     assert!(drawn.contains("◆ explain the entrypoint"), "{drawn}");
     assert!(drawn.contains("File · src/main.rs, 120 lines"), "{drawn}");
     assert!(drawn.contains("File · notes.txt, 1 line\n"), "{drawn}");
+    assert!(
+        drawn.contains("File · src/limit.rs, lines 22-26"),
+        "{drawn}"
+    );
     assert!(drawn.contains("Issue · #123 Crash on"), "{drawn}");
     assert!(!drawn.contains('\u{202e}'), "{drawn}");
     assert!(drawn.contains("PR · #45 Add a retry"), "{drawn}");

@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::mention::{GithubState, MentionKind};
+use crate::mention::{GithubState, LineRange, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
@@ -19,6 +19,7 @@ use crate::protocol::{
     UnsentInput,
 };
 use crate::protocol::{MemoryCounts, MemoryTouch};
+use crate::warning::Warning;
 
 /// How many blocks a page has when nobody says.
 pub const VIEW_LIMIT: usize = 200;
@@ -329,6 +330,9 @@ pub struct NamedFile {
     /// How an issue or a pull request stood when the message was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<GithubState>,
+    /// Which lines of a file they are, when a person selected them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<LineRange>,
 }
 
 fn is_file(kind: &MentionKind) -> bool {
@@ -348,12 +352,14 @@ impl NamedFile {
             lines,
             title,
             state: None,
+            range: None,
         }
     }
 
     with_fields!(
         with_kind => kind: MentionKind,
         with_state => state: Option<GithubState>,
+        with_range => range: Option<LineRange>,
     );
 }
 
@@ -815,6 +821,8 @@ pub enum NoteAbout {
     Model,
     Effort,
     Mode,
+    /// What the session may cost.
+    Budget,
     Name,
     Compaction,
     /// The session started to work by itself, such as after a job ended.
@@ -1009,6 +1017,9 @@ pub struct ViewMoment {
     pub queue: ViewQueue,
     /// The `seq` of the last event in the log.
     pub position: u64,
+    /// What there was to say of how the session started, for a client that did not see it start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
 }
 
 impl ViewMoment {
@@ -1018,8 +1029,11 @@ impl ViewMoment {
             page,
             queue,
             position,
+            warnings: Vec::new(),
         }
     }
+
+    with_fields!(with_warnings => warnings: Vec<Warning>);
 }
 
 /// The messages that wait. None of them is a block until a turn reads it.

@@ -15,9 +15,9 @@ use servo_agent_sdk::{
     MsgId, NoticeKind, PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId,
     QuestionOutcome, ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall,
     ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers,
-    display_safe, ended_caption, hook_caption, hook_words, is_memory_alone, is_opening_text,
-    is_skill_name, memory_sentence, memory_touches, model_error_hint, outside_words, skill_turns,
-    split_mentions, wake_caption,
+    display_safe, ended_caption, format_usd, hook_caption, hook_words, is_memory_alone,
+    is_opening_text, is_skill_name, memory_sentence, memory_touches, model_error_hint,
+    outside_words, skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -464,6 +464,9 @@ impl Fold {
                 let mode: &PermissionMode = mode;
                 let text = format!("Permission mode: {}", mode.as_str());
                 self.set(NoteAbout::Mode, text, Vec::new());
+            }
+            EventPayload::BudgetChanged { cost_micros } => {
+                self.set(NoteAbout::Budget, budget_words(*cost_micros), Vec::new());
             }
             EventPayload::SessionRenamed {
                 title,
@@ -1820,6 +1823,7 @@ fn said_by_owner(
         )
         .with_kind(file.kind)
         .with_state(file.state)
+        .with_range(file.range)
     });
     let skills = skill_turns(&text).into_iter().map(safe).collect();
     let message = typed.map_or(written.as_str(), |typed| typed);
@@ -1870,5 +1874,13 @@ fn line_or(text: &str, other: &str) -> String {
     match line.is_empty() {
         true => other.to_owned(),
         false => line,
+    }
+}
+
+/// What the session may cost from here on.
+fn budget_words(cost_micros: Option<u64>) -> String {
+    match cost_micros {
+        Some(micros) => format!("Budget: {}", format_usd(micros as f64 / 1.0e6)),
+        None => "Budget: no limit".to_owned(),
     }
 }

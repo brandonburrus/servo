@@ -18,6 +18,7 @@ use servo_agent_core::{
     PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError,
     StoredLog, TuiConfig,
 };
+use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     HookOutcome, HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened,
@@ -140,6 +141,8 @@ struct Inner {
     /// What the command line asked of the first session opened: a flag is about the
     /// session it was typed for.
     first: Mutex<First>,
+    /// Where the sessions after the first are started, which is where that one was.
+    source: Mutex<Option<SessionSource>>,
     /// Whether a session was opened at all.
     opened: OnceLock<()>,
     /// The handles [`Sessions::close`] is ending or has ended, so closing one
@@ -349,6 +352,7 @@ impl Manager {
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
                 first: Mutex::default(),
+                source: Mutex::default(),
                 opened: OnceLock::new(),
             }),
         }
@@ -371,12 +375,20 @@ impl Manager {
 
     /// The same manager, opening its first session as `first` says.
     pub(crate) fn starting_with(self, first: First) -> Self {
+        *self.sessions_source() = first.source;
         *self
             .inner
             .first
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = first;
         self
+    }
+
+    fn sessions_source(&self) -> MutexGuard<'_, Option<SessionSource>> {
+        self.inner
+            .source
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// What the first session is to be, for whoever opens it: the ones after it are
@@ -1326,6 +1338,7 @@ impl Manager {
         } = opts;
         let policy = self.policy();
         let mut first = first;
+        first.source = first.source.or(*self.sessions_source());
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());
             let overrides = self.given().clone();

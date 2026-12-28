@@ -238,3 +238,29 @@ fn a_state_has_a_name_and_the_color_of_github() {
     let (open, merged, closed) = (Role::GithubOpen, Role::GithubMerged, Role::GithubClosed);
     assert_eq!(colors, [open, Role::Dim, merged, closed, merged, Role::Dim]);
 }
+
+#[test]
+fn lines_that_were_selected_are_read_back_with_where_they_are() {
+    let old = Excerpt::new("a b.rs", 4, 4, "gone").with_old(true);
+    let sent = format!(
+        "Why?{}{}{}",
+        excerpt_block(&Excerpt::new("a.rs", 2, 3, "two\nthree\n"), true),
+        excerpt_block(&old, false),
+        mention_block("a.rs", "one"),
+    );
+    let (line, files) = split_mentions(&sent).expect("a line with files");
+    assert_eq!(line, "Why?");
+    let range = |first, last| Some(LineRange::new(first, last));
+    assert_eq!(
+        files,
+        [
+            MentionedFile::new("a.rs", 2)
+                .with_range(range(2, 3).map(|range| range.with_changed(true))),
+            MentionedFile::new("a b.rs", 1)
+                .with_range(range(4, 4).map(|range| range.with_old(true))),
+            MentionedFile::new("a.rs", 1),
+        ]
+    );
+    assert_eq!(LineRange::new(2, 3).to_string(), "2-3");
+    assert_eq!(split_mentions("w\n\n<file path=\"a\"/>\n</file>"), None);
+}

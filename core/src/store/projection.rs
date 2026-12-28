@@ -141,6 +141,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             depth,
             forked_from,
             servo_version,
+            source,
             ..
         } => {
             if let Some(ts) = event.ts() {
@@ -154,6 +155,7 @@ pub(super) fn apply(meta: &mut SessionMeta, named: &mut bool, event: &Event) {
             meta.depth = *depth;
             meta.forked_from = forked_from.clone();
             meta.servo_version = safe_string(servo_version.clone());
+            meta.source = *source;
         }
         EventPayload::SessionMoved { to, .. } => {
             meta.cwd = safe_string(to.clone());

@@ -24,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Completions, Error, NameSign, Reference, Result, SessionId, SlashCommandEntry, Warning,
-    mention_block, reference_block,
+    Completions, Error, Excerpt, NameSign, Reference, Result, SessionId, SlashCommandEntry,
+    Warning, mention_block, reference_block,
 };
 
+mod excerpts;
 mod files;
 pub(crate) mod index;
 mod skills;
@@ -61,6 +62,15 @@ pub(crate) struct Folder {
     pub(crate) protected: Vec<PathBuf>,
 }
 
+impl Folder {
+    /// Its root and what is protected, with links followed. No root when it is gone.
+    fn resolved(&self) -> (Option<PathBuf>, Vec<PathBuf>) {
+        let protected = self.protected.iter();
+        let protected = protected.map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()));
+        (self.root.canonicalize().ok(), protected.collect())
+    }
+}
+
 /// Where the names in the first message of a session are read, when it was typed in the
 /// session this one takes the place of: a session can move to a worktree of its own for
 /// its first message, and the person who typed that saw the files of the checkout.
@@ -87,6 +97,8 @@ pub(crate) struct Elsewhere {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Names {
     pub(crate) expand: Vec<Range<usize>>,
+    /// The lines of files that go with it.
+    pub(crate) excerpts: Vec<Excerpt>,
     /// `None` for where the session works.
     pub(crate) elsewhere: Option<Elsewhere>,
 }
@@ -160,6 +172,20 @@ impl Lookup {
             expand,
             elsewhere.map_or(&self.skills, |it| &it.skills),
         )
+    }
+
+    /// Refuse `excerpts` that a message may not carry. This waits for the disk.
+    pub(crate) async fn check_excerpts(
+        &self,
+        excerpts: &[Excerpt],
+        elsewhere: Option<&Elsewhere>,
+    ) -> Result<()> {
+        if excerpts.is_empty() {
+            return Ok(());
+        }
+        let folder = elsewhere.map_or_else(|| self.folder().clone(), |it| it.folder.clone());
+        let excerpts = excerpts.to_vec();
+        crate::session::blocking(move || excerpts::check(&excerpts, &folder)).await
     }
 
     /// The session is sent something now by whoever moved it, and what they send after it
@@ -357,28 +383,25 @@ pub(crate) fn moved(text: &str, changed: &str, expand: &[Range<usize>]) -> Vec<R
 }
 
 /// `text` with what `skills` have for the model before it, the files `expand` names after
-/// it, then what its numbers stand for, and what to say about the ones that cannot be read. Those in `referred` were read
+/// it, with the lines of `excerpts` ahead of them, then what its numbers stand for, and what to say about the ones that cannot be read. Those in `referred` were read
 /// already, each in its place in `expand`. This waits for the disk.
 pub(crate) fn read(
     text: String,
     skills: &[String],
     expand: &[Range<usize>],
+    excerpts: &[Excerpt],
     mut referred: Vec<Option<Referred>>,
     folder: &Folder,
 ) -> Read {
-    let root = folder.root.canonicalize().ok();
-    let protected: Vec<PathBuf> = folder
-        .protected
-        .iter()
-        .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
-        .collect();
-    let mut blocks = String::new();
+    let (root, protected) = folder.resolved();
+    let mut blocks = excerpts::blocks(excerpts, root.as_deref(), &protected);
     // After the files, wherever they are named.
     let mut references = String::new();
     let mut full = false;
     let mut read: Vec<PathBuf> = Vec::new();
     let mut unread = Unread::default();
-    let mut total = 0;
+    // They are checked to fit when the message comes, so the files have what is left.
+    let mut total: usize = excerpts.iter().map(|excerpt| excerpt.text.len()).sum();
     let mut named: Vec<Reference> = Vec::new();
     referred.resize_with(expand.len(), || None);
     for (range, referred) in expand.iter().zip(referred) {

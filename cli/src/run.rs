@@ -15,6 +15,7 @@ use std::time::Duration;
 use servo_agent_core::{Attachment, AttachmentError, MAX_ATTACHMENT_BYTES, ReasoningProfile};
 use servo_agent_core::{Inherited, LastReply, ProjectContent, RunTrust, TuiConfig};
 use servo_agent_core::{LockedDir, ProjectConfigPolicy, Session, SinkError, StoreError};
+use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::protocol::{AnswerError, AnswerResult};
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
@@ -205,6 +206,7 @@ pub(crate) async fn run(
             name,
             base,
             run_as: run_as.map(Arc::new),
+            source: Some(SessionSource::Run),
             ..First::default()
         });
     let opened = if resuming {

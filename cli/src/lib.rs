@@ -71,6 +71,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig, TuiStart};
+use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
     ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
@@ -837,6 +838,7 @@ fn surface(
             name: terminal.name,
             base: terminal.base,
             agent: terminal.agent,
+            source: Some(SessionSource::Terminal),
             ..assemble::First::default()
         }),
     );

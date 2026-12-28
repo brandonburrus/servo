@@ -442,6 +442,7 @@ struct Host {
     /// Held by a test for as long as the agents cannot be listed.
     listing: Arc<tokio::sync::Mutex<()>>,
     owner: Arc<Owner>,
+    tree: servo_agent_core::Tree,
 }
 
 #[derive(Default)]
@@ -521,6 +522,10 @@ impl Host {
             let found = ResumeFindings::default();
             Session::resume(settings, prompt, provider, shell, emitter, &stored, found)
         };
+        let mut place = servo_agent_core::Place::default();
+        place.tree = servo_agent_core::Tree::new();
+        let tree = place.tree.clone();
+        session.join(place);
         let jobs = Arc::new(Jobs::default());
         let names = Arc::<Mutex<Vec<String>>>::default();
         let listing = Arc::<tokio::sync::Mutex<()>>::default();
@@ -571,7 +576,17 @@ impl Host {
             names,
             listing,
             owner,
+            tree,
         }
+    }
+
+    /// Have something here that keeps the session to its limits.
+    fn kept_to_limits(&self) {
+        let (cap, prices) = (
+            servo_agent_sdk::SpendCap::default(),
+            servo_agent_sdk::PriceTable::new(),
+        );
+        self.tree.configure(&self.session.id(), cap, prices);
     }
 
     /// The host's end of a new connection, and the stream a client holds.
@@ -753,6 +768,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         parent_id: None,
         depth: 0,
         automation: None,
+        source: None,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),

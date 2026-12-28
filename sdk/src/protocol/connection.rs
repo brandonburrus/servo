@@ -27,6 +27,7 @@ use crate::frontend::{
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
+use crate::mention::Excerpt;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
@@ -175,6 +176,7 @@ methods! {
         Interrupt => "interrupt" -> EmptyResult,
         RunShell => "shell" -> ShellStarted,
         Set => "set" -> EmptyResult,
+        SetBudget => "budget.set" -> EmptyResult,
         Reload => "reload" -> ReloadReport,
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
@@ -568,6 +570,10 @@ pub struct SendInput {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// Lines of files that the person selected: see
+    /// [`Input::excerpts`](crate::Input::excerpts). An agent takes none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
     /// Whether it goes ahead of the messages that already wait, as in
     /// [`Input::front`](crate::Input::front): a person who edits the one that is next
     /// gets it back where it was. An agent reads its messages in the order they come,
@@ -597,6 +603,7 @@ impl SendInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            excerpts: Vec::new(),
             front: false,
             from: None,
             typed: None,
@@ -607,6 +614,7 @@ impl SendInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
         with_front => front: bool,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
@@ -644,6 +652,49 @@ impl RetryTurn {
     }
 }
 
+/// Set what this session and its agents may cost in all, in place of
+/// `budgeting.limits.cost`. The log keeps it for a resume, and [`ReadSpendingTotals`] says
+/// what it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetBudget {
+    /// US dollars, above zero. Absent or `null` for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+}
+
+impl SetBudget {
+    #[must_use]
+    pub fn new(cost_micros: Option<u64>) -> Self {
+        Self {
+            cost: cost_micros.map(|micros| micros as f64 / MICROS_PER_USD),
+        }
+    }
+
+    /// The limit in millionths of a US dollar.
+    ///
+    /// # Errors
+    ///
+    /// It is no amount above zero.
+    pub fn cost_micros(&self) -> Result<Option<u64>, String> {
+        let Some(cost) = self.cost else {
+            return Ok(None);
+        };
+        let micros = (cost * MICROS_PER_USD).round();
+        // Up to what a float holds exactly, which is nine billion dollars.
+        if (1.0..=9.0e15).contains(&micros) {
+            Ok(Some(micros as u64))
+        } else {
+            Err(format!(
+                "{cost} is no budget: use an amount above zero, or null for none"
+            ))
+        }
+    }
+}
+
+const MICROS_PER_USD: f64 = 1.0e6;
+
 /// Send a message into the turn that is running, or as a turn of its own when none
 /// can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +708,9 @@ pub struct SteerInput {
     /// As for [`SendInput::expand`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// As for [`SendInput::excerpts`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
     /// As for [`SendInput::from`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
@@ -676,6 +730,7 @@ impl SteerInput {
             text: text.into(),
             attachments: Vec::new(),
             expand: Vec::new(),
+            excerpts: Vec::new(),
             from: None,
             typed: None,
             send_id: None,
@@ -685,6 +740,7 @@ impl SteerInput {
     with_fields!(
         with_attachments => attachments: Vec<AttachmentId>,
         with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
         with_send_id => send_id: Option<QueueId>,
@@ -746,6 +802,9 @@ pub struct Taken {
     /// Where in `text` its names are, as they were sent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expand: Vec<Range<usize>>,
+    /// The lines of files that went with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excerpts: Vec<Excerpt>,
 }
 
 impl Taken {
@@ -755,10 +814,14 @@ impl Taken {
             text: text.into(),
             attachments,
             expand: Vec::new(),
+            excerpts: Vec::new(),
         }
     }
 
-    with_fields!(with_expand => expand: Vec<Range<usize>>);
+    with_fields!(
+        with_expand => expand: Vec<Range<usize>>,
+        with_excerpts => excerpts: Vec<Excerpt>,
+    );
 }
 
 /// Drop a message that nobody has read yet, or that was not sent.

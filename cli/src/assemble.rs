@@ -26,8 +26,8 @@ use servo_agent_core::{
 use servo_agent_core::{EventSink, ProjectConfigPolicy, ProjectWalk};
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, AutomationRun, ChildSpec, Error, OnAsk, OpenOptions,
-    PermissionMode, ReasoningEffort, RunTerms, SessionId, SpendCap, SpendLimit, SpendLimits,
-    Warning,
+    PermissionMode, ReasoningEffort, RunTerms, SessionId, SessionSource, SpendCap, SpendLimit,
+    SpendLimits, Warning,
 };
 use servo_agent_sdk::{
     CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped,
@@ -673,6 +673,8 @@ pub(crate) struct First {
     pub(crate) run: Option<RunTerms>,
     /// The automation that starts it.
     pub(crate) automation: Option<AutomationRun>,
+    /// Where it is started. The sessions after it in this process are from there too.
+    pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
     pub(crate) last_answer: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
@@ -999,6 +1001,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         run_as,
         run,
         automation,
+        source,
         last_answer,
         ..
     } = first;
@@ -1204,6 +1207,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         parent_id: None,
         depth: 0,
         automation,
+        source,
         approval: Some(approval),
         parent_redaction: None,
         asks,
@@ -1520,7 +1524,7 @@ impl SessionRefresher for CliRefresher {
         let read_denied = prepared.attachment_read_denied();
         let hosted_names = wired.hosted.clone();
         let shared_approval = wired.approval.clone();
-        let spend_cap = prepared.plugins.spend_cap().unwrap_or_default();
+        let spend_cap = prepared.plugins.spend_cap();
         let prices = prepared.config.price_table();
         let mut hooks = prepared.plugins.session_hooks(self.role.held());
         let mut hook_timeouts =
@@ -1533,7 +1537,7 @@ impl SessionRefresher for CliRefresher {
         let review = self
             .permissions
             .own
-            .then(|| prepared.review_source(&self.limits(spend_cap)));
+            .then(|| prepared.review_source(&self.limits(spend_cap.unwrap_or_default())));
         if let Some(review) = &review {
             self.permissions
                 .held

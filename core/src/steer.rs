@@ -104,6 +104,7 @@ impl Accepted {
     pub(crate) fn names(&self) -> Names {
         Names {
             expand: self.input.expand.clone(),
+            excerpts: self.input.excerpts.clone(),
             elsewhere: self.elsewhere.clone(),
         }
     }

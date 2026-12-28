@@ -44,6 +44,7 @@ fn created(id: &SessionId) -> Event {
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
         },
     )
 }

@@ -347,6 +347,7 @@ impl World {
             parent_id: parent,
             depth,
             automation: None,
+            source: None,
             cwd: cwd.display().to_string(),
             model: "talk".to_owned(),
             provider: "talk".to_owned(),

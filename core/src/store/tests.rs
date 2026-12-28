@@ -173,6 +173,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
         },
     )
 }
@@ -4296,6 +4297,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         text: "first".to_owned(),
         attachments: Vec::new(),
         expand: Vec::new(),
+        excerpts: Vec::new(),
         steering: false,
         front: false,
         from: None,
@@ -5482,5 +5484,26 @@ fn a_saved_output_is_opened_only_from_the_sessions_own_folder() {
         let link = outputs.join("bash-3.txt");
         std::os::unix::fs::symlink(home.path().join("bash-2.txt"), &link).expect("a link");
         read(&link).expect_err("it leads elsewhere");
+    }
+}
+
+/// What an agent spends is part of what the session above it may, so its copy of that
+/// session's log says nothing of a budget.
+#[test]
+fn a_persons_fork_has_the_budget_its_source_had_last() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let last = store.committed(&source).expect("the log").len() as u64;
+    let budget = |offset: u64, cost_micros| {
+        let payload = CommittedPayload::BudgetChanged { cost_micros };
+        Event::committed(last + offset, "2026-12-09T10:00:09.000Z", payload)
+    };
+    append(&dir, &jsonl(&[budget(1, Some(9)), budget(2, Some(4))]));
+
+    let once = store.fork(&source, Some(1)).expect("a fork");
+    let twice = store.fork(&once.id, None).expect("a fork of it");
+    for forked in [once.id, twice.id] {
+        let events = store.committed(&forked).expect("its log");
+        assert_eq!(crate::spending::chosen(&events), Some(Some(4)));
     }
 }

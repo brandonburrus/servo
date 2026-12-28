@@ -10,7 +10,7 @@ use servo_agent_sdk::protocol::rpc::{
 };
 use servo_agent_sdk::{
     EmptyResult, Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _,
-    Warning,
+    SessionSource, Warning,
 };
 
 use super::passing::{Raw, Stance};
@@ -183,6 +183,7 @@ impl App {
         let start = Start {
             effort,
             permissions: mode,
+            source: Some(SessionSource::App),
             ..self.library.start_in(session, dir.as_deref())
         };
         Ok(Ok((start, warning)))
