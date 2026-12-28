@@ -2639,13 +2639,13 @@ fn a_change_is_the_only_one_when_every_other_file_is_as_it_was() {
     let before = content();
     std::fs::write(&file, "two").expect("written");
     let after = content();
-    assert!(before.changed_only(&after, &file, Some("one"), "two"));
-    assert!(!before.changed_only(&after, &file, Some("other"), "two"));
-    assert!(!before.changed_only(&after, &file, Some("one"), "three"));
-    assert!(!before.changed_only(&after, &file, None, "two"));
+    assert!(before.changed_only(&after, &file, Some("one"), Some("two")));
+    assert!(!before.changed_only(&after, &file, Some("other"), Some("two")));
+    assert!(!before.changed_only(&after, &file, Some("one"), Some("three")));
+    assert!(!before.changed_only(&after, &file, None, Some("two")));
     std::fs::write(&skill, "new").expect("written");
-    assert!(!before.changed_only(&content(), &file, Some("one"), "two"));
-    assert!(after.changed_only(&content(), &skill, None, "new"));
+    assert!(!before.changed_only(&content(), &file, Some("one"), Some("two")));
+    assert!(after.changed_only(&content(), &skill, None, Some("new")));
 }
 
 /// The files trust covers in a project that has exactly `files`.

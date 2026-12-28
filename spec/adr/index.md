@@ -116,7 +116,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089, amended by 0118 | 2026-12-26 |
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
 | 0108 | [A chat is a session in a folder of its own](0108-a-chat-is-a-session-in-a-folder-of-its-own.md) | Proposed, amends 0079 | 2026-12-26 |
-| 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Proposed, amends 0043, amended by 0124 | 2026-12-27 |
+| 0109 | [An edit that the owner makes in an app keeps the project's trust](0109-an-edit-in-an-app-keeps-trust.md) | Accepted, amends 0043, amended by 0124 | 2026-12-27 |
 | 0110 | [Servo can sign in to GitHub itself, and only to read](0110-servo-signs-in-to-github.md) | Proposed, amends 0099, amended by 0122 | 2026-12-27 |
 | 0111 | [Waiting is a command of its own, and a job's end is told once](0111-waiting-is-a-command-of-its-own.md) | Accepted, amends 0036, 0056 | 2026-12-26 |
 | 0112 | [The browser is a part of the Mac app](0112-the-browser-is-a-part-of-the-mac-app.md) | Proposed, amends 0086, 0088 | 2026-12-27 |

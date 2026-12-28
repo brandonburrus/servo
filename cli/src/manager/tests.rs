@@ -2064,7 +2064,7 @@ async fn an_answer_about_a_project_that_has_changed_is_refused() {
     let checkouts = Checkouts::untrusted();
     let manager = asking(&checkouts);
 
-    checkouts.edit_skill();
+    checkouts.add_skill();
     let refused = manager.answer_startup(true).await.expect_err("changed");
 
     assert!(refused.to_string().contains("changed"), "{refused}");

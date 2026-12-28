@@ -4,6 +4,7 @@
 //! asks the person, and says what happened.
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::protocol::SessionId;
@@ -28,20 +29,26 @@ pub trait StorageAdmin: Send + Sync + 'static {
 }
 
 /// What stored sessions take on disk.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StorageReport {
     /// The bytes all stored sessions take.
     pub total: u64,
     /// The most they may take, when there is a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
     /// What the total is made of, in the order to show it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<StoragePart>,
     /// What the host keeps that the limit does not count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<StoragePart>,
     /// The memory that the running parts of the host use now, which is not on the disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<StoragePart>,
     /// The largest sessions, the largest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub largest: Vec<StoredSize>,
     /// What the next cleanup removes, or why it removes nothing, in a sentence.
     pub next: String,
@@ -66,12 +73,14 @@ impl StorageReport {
 }
 
 /// One row of a [`StorageReport`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StoragePart {
     /// What it is called.
     pub name: String,
     /// The space it takes, or `None` when that could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
     /// What there is to say about it, such as how many sessions have some. Often empty.
     pub note: String,
@@ -92,12 +101,14 @@ impl StoragePart {
 }
 
 /// What one session takes, with its agents.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StoredSize {
     /// The session.
     pub id: SessionId,
     /// What it is called, when it has a title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// All it takes.
     pub bytes: u64,
@@ -131,20 +142,26 @@ impl StoredSize {
 }
 
 /// What to trim. The default is what the host does by itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
 #[non_exhaustive]
 pub struct TrimRequest {
     /// What to remove, by name, in place of what the person's settings list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<String>,
     /// Trim the sessions unused for this many days, whatever the settings say about
     /// age and size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older_than_days: Option<u64>,
     /// Trim this session and its agents, and no other, however recent it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionId>,
     /// Remove nothing, and answer what would go.
     pub preview: bool,
     /// The sessions that a preview named as [`TrimReport::deleted`] and that the person has
     /// agreed to delete. No other is deleted whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delete: Vec<SessionId>,
 }
 
@@ -165,18 +182,23 @@ impl TrimRequest {
 }
 
 /// What trimming removed, or would.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct TrimReport {
     /// The sessions something went from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub freed: Vec<TrimmedSession>,
     /// Sessions something could not be removed from, and why.
-    pub failed: Vec<(SessionId, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<StoredProblem>,
     /// The sessions that are deleted whole, with their conversations. That happens only when
     /// the person has set `session.storage.over_limit` to `delete` and trimming is not enough.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deleted: Vec<TrimmedSession>,
     /// Sessions that would be deleted, and stay because they hold work, with what it is.
-    pub holding: Vec<(SessionId, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holding: Vec<StoredProblem>,
     /// The space all stored sessions take after it.
     pub total: u64,
 }
@@ -193,10 +215,22 @@ impl TrimReport {
 
     with_fields!(
         with_freed => freed: Vec<TrimmedSession>,
-        with_failed => failed: Vec<(SessionId, String)>,
         with_deleted => deleted: Vec<TrimmedSession>,
-        with_holding => holding: Vec<(SessionId, String)>,
     );
+
+    /// Name the sessions that something could not be removed from, each with why.
+    #[must_use]
+    pub fn with_failed(mut self, failed: Vec<(SessionId, String)>) -> Self {
+        self.failed = StoredProblem::all(failed);
+        self
+    }
+
+    /// Name the sessions that stay, each with the work that it holds.
+    #[must_use]
+    pub fn with_holding(mut self, holding: Vec<(SessionId, String)>) -> Self {
+        self.holding = StoredProblem::all(holding);
+        self
+    }
 
     /// Whether nothing goes.
     #[must_use]
@@ -211,29 +245,65 @@ impl TrimReport {
     }
 }
 
+/// Why something of a session stays.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StoredProblem {
+    pub id: SessionId,
+    /// What went wrong, or the work that it holds.
+    pub why: String,
+}
+
+impl StoredProblem {
+    fn all(named: Vec<(SessionId, String)>) -> Vec<Self> {
+        let named = named.into_iter();
+        named.map(|(id, why)| Self { id, why }).collect()
+    }
+}
+
+/// The files of one kind that went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TrimmedKind {
+    /// Such as `outputs`, or what a session that is deleted whole is called.
+    pub kind: String,
+    pub bytes: u64,
+}
+
 /// What went from one session and its agents.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct TrimmedSession {
     /// The session.
     pub id: SessionId,
     /// What it is called, when it has a title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// The space that was freed, by kind.
-    pub kinds: Vec<(String, u64)>,
+    pub kinds: Vec<TrimmedKind>,
 }
 
 impl TrimmedSession {
     /// What was freed from `id`, by kind.
     #[must_use]
     pub fn new(id: SessionId, title: Option<String>, kinds: Vec<(String, u64)>) -> Self {
-        Self { id, title, kinds }
+        let kinds = kinds.into_iter();
+        Self {
+            id,
+            title,
+            kinds: kinds
+                .map(|(kind, bytes)| TrimmedKind { kind, bytes })
+                .collect(),
+        }
     }
 
     /// The space that was freed.
     #[must_use]
     pub fn bytes(&self) -> u64 {
-        self.kinds.iter().map(|(_, bytes)| bytes).sum()
+        self.kinds.iter().map(|kind| kind.bytes).sum()
     }
 }
 

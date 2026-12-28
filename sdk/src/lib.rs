@@ -23,6 +23,7 @@
 
 /// `with_<field>` builders for the fields a `#[non_exhaustive]` type's `new` or
 /// `Default` leaves unset. Declared first so every module below can use it.
+#[cfg(any(feature = "plugin", feature = "protocol"))]
 macro_rules! with_fields {
     ($($(#[$meta:meta])* $name:ident => $field:ident: $ty:ty),+ $(,)?) => {$(
         #[doc = concat!("The same value with `", stringify!($field), "` set.")]
@@ -45,6 +46,8 @@ mod attachment;
 mod attention;
 #[cfg(feature = "plugin")]
 mod background;
+#[cfg(feature = "plugin")]
+mod base_env;
 #[cfg(feature = "plugin")]
 mod browser;
 #[cfg(feature = "plugin")]
@@ -89,6 +92,8 @@ mod name_source;
 mod names;
 #[cfg(feature = "plugin")]
 mod offers;
+#[cfg(feature = "plugin")]
+pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
 #[cfg(feature = "plugin")]
@@ -185,6 +190,8 @@ pub use background::{
     BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP, WakeReason,
     WakeRequest,
 };
+#[cfg(feature = "plugin")]
+pub use base_env::BASE_ENV;
 #[cfg(feature = "plugin")]
 pub use browser::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSheets, BrowserSource,
@@ -288,11 +295,12 @@ pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
     DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR, KEPT_FILE,
     KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
-    OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE,
-    SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE,
-    UNSAVED_FILE, USAGE_DIR, WORKTREES_DIR, attachment_read_denied, default_read_deny,
-    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE,
+    RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
+    THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE,
+    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
+    network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -382,8 +390,8 @@ pub use spending::{
 pub use status::StatusContribution;
 #[cfg(feature = "plugin")]
 pub use storage::{
-    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredSize, TrimReport, TrimRequest,
-    TrimmedSession, parse_size, readable_size,
+    StorageAdmin, StoragePart, StorageReport, StorageRoom, StoredProblem, StoredSize, TrimReport,
+    TrimRequest, TrimmedKind, TrimmedSession, parse_size, readable_size,
 };
 #[cfg(feature = "protocol")]
 pub use telling::{

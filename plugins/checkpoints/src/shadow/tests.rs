@@ -168,6 +168,118 @@ fn a_checkout_gets_a_shadow_repository_of_its_own() {
     }
 }
 
+/// What git reads from the shadow's own config for `key`, one value a line.
+fn configured(fx: &Fixture, key: &str) -> Vec<String> {
+    let config = fx.plugin_dir.join("repo/config");
+    let config = config.to_str().expect("a path");
+    let values = run(&fx.root, &["config", "--file", config, "--get-all", key]);
+    values.lines().map(str::to_owned).collect()
+}
+
+fn settings_with(patterns: &[&str]) -> Settings {
+    Settings {
+        max_history: 7,
+        max_file_size: 4096,
+        exclude: patterns
+            .iter()
+            .map(|pattern| (*pattern).to_owned())
+            .collect(),
+    }
+}
+
+/// A session's first message waits for it, and each process takes time to start.
+#[test]
+fn opening_a_shadow_takes_few_git_runs() {
+    let fx = Fixture::new();
+    let runs = |settings: &Settings| {
+        let before = git::runs();
+        Shadow::open(&fx.plugin_dir, &fx.root, Some(settings))
+            .expect("opens")
+            .expect("a checkout");
+        git::runs() - before
+    };
+    // The object format, the repository, the person's ignore file, and a look for a state
+    // that the new patterns apply to.
+    assert_eq!(runs(&settings_with(&["a", "b", "c"])), 4);
+    assert_eq!(runs(&settings_with(&["a", "b", "c"])), 1);
+    assert_eq!(runs(&settings_with(&["d"])), 2);
+}
+
+#[test]
+fn every_exclude_pattern_is_kept_as_it_was_written() {
+    let fx = Fixture::new();
+    let patterns = [
+        "*.log",
+        "with space/ ",
+        "\\#hash",
+        "a;b # c",
+        "say \"hi\"",
+        "[servo]",
+        "tab\there",
+        "-dash",
+        "é",
+    ];
+    for patterns in [&patterns[..], &patterns[..2], &[]] {
+        let settings = settings_with(patterns);
+        Shadow::open(&fx.plugin_dir, &fx.root, Some(&settings)).expect("opens");
+
+        let kept = Shadow::open(&fx.plugin_dir, &fx.root, None)
+            .expect("opens")
+            .expect("a checkout");
+
+        assert_eq!(kept.exclude, settings.exclude);
+        assert_eq!((kept.max_history, kept.max_file_size), (7, 4096));
+    }
+}
+
+#[test]
+fn a_shadow_that_was_configured_key_by_key_takes_the_new_settings() {
+    let fx = Fixture::new();
+    fx.open(100);
+    let config = fx.plugin_dir.join("repo/config");
+    let text = fs::read_to_string(&config).expect("config");
+    let (made_by_git, _) = text.split_once(KEPT_BELOW).expect("what Servo writes");
+    fs::write(
+        &config,
+        format!(
+            "{made_by_git}[core]\n\tautocrlf = false\n[servo]\n\tconfigured = true\n\t\
+             maxhistory = 3\n\tmaxfilesize = 9\n\texclude = old\n\texclude = older\n"
+        ),
+    )
+    .expect("write");
+    let kept = Shadow::open(&fx.plugin_dir, &fx.root, None)
+        .expect("opens")
+        .expect("a checkout");
+    assert_eq!((kept.max_history, kept.max_file_size), (3, 9));
+    assert_eq!(kept.exclude, ["old", "older"]);
+
+    Shadow::open(&fx.plugin_dir, &fx.root, Some(&settings_with(&["new"]))).expect("opens");
+
+    assert_eq!(configured(&fx, "servo.exclude"), ["new"]);
+    let kept = Shadow::open(&fx.plugin_dir, &fx.root, None)
+        .expect("opens")
+        .expect("a checkout");
+    assert_eq!((kept.max_history, kept.max_file_size), (7, 4096));
+}
+
+/// A Servo that died after `git init` leaves the config that git wrote.
+#[test]
+fn a_shadow_that_was_never_configured_is_configured_by_the_next_opener() {
+    let fx = Fixture::new();
+    fx.open(100);
+    let config = fx.plugin_dir.join("repo/config");
+    let text = fs::read_to_string(&config).expect("config");
+    let (made_by_git, _) = text.split_once(KEPT_BELOW).expect("what Servo writes");
+    fs::write(&config, made_by_git).expect("write");
+
+    Shadow::open(&fx.plugin_dir, &fx.root, None).expect("opens");
+
+    assert_eq!(
+        configured(&fx, "core.hooksPath").last().map(String::as_str),
+        Some("/dev/null")
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_shadow_repository_is_private_to_the_user() {

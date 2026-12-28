@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::json::sorted;
+use servo_agent_sdk::packages::PackageWarning;
 use servo_agent_sdk::{
     CACHE_DIR, CommandSpec, ConfigScope, HostContext, LOCKS_DIR, PluginConfig, SettingsLayer,
     Sha256Hex,
@@ -17,6 +18,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::error::McpError;
+use crate::packaged::{self, Packaged};
 
 /// The longest server name: `mcp-<name>` is a command name, and those stop at 32.
 pub const MAX_NAME_LEN: usize = 28;
@@ -165,6 +167,8 @@ pub struct ServerDef {
     /// Whether the entry is kept and the server is not used. It is not part of
     /// [`to_json`](Self::to_json), so turning a server off and on keeps its approval.
     pub disabled: bool,
+    /// What it really starts from, when an Agent Plugin brings it.
+    pub packaged: Option<Packaged>,
 }
 
 impl ServerDef {
@@ -721,6 +725,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         start,
         timeout_s,
         disabled,
+        packaged: None,
     })
 }
 
@@ -992,6 +997,8 @@ pub struct Resolved {
     pub servers: BTreeMap<String, Entry>,
     /// The definitions that lost, in the order they were read.
     pub shadowed: Vec<Shadowed>,
+    /// Why servers of Agent Plugins are not among them.
+    pub left_out: Vec<PackageWarning>,
     /// The project root exposed to servers as an MCP root.
     pub project_root: Option<PathBuf>,
     /// Where processes coordinate credential refreshes, when the host names a home.
@@ -1106,6 +1113,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             }
         }
     }
+    packaged::add(&mut resolved, host);
     Ok(resolved)
 }
 

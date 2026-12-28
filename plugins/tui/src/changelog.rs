@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::protocol::rpc::{ReleaseNote, ReleaseNotes};
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     Page, PagePart, Sheet,
@@ -87,6 +88,24 @@ fn releases(notes: &str) -> Vec<Release> {
         }
     }
     releases
+}
+
+/// The releases of `notes`, the Markdown of a changelog, for a surface that is not this one.
+#[must_use]
+pub fn release_notes(notes: &str) -> Vec<ReleaseNotes> {
+    let releases = releases(notes).into_iter().map(|release| {
+        let sections = release.sections.into_iter();
+        let entries = sections.flat_map(|section| {
+            let entries = section.entries.into_iter();
+            entries.map(move |entry| {
+                let breaking = section.name == "Breaking" || entry.words.starts_with("Breaking:");
+                ReleaseNote::new(section.name.clone(), entry.marked, entry.body)
+                    .with_breaking(breaking)
+            })
+        });
+        ReleaseNotes::new(release.version, release.date, entries.collect())
+    });
+    releases.collect()
 }
 
 /// The release a heading such as `[0.14.0] - 2026-12-25` begins.

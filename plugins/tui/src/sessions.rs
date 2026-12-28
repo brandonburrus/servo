@@ -682,7 +682,7 @@ impl Screen {
                     id,
                     title,
                     dir,
-                    input,
+                    input: *input,
                     steer,
                     draft,
                 })))

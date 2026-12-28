@@ -57,6 +57,7 @@ UNTESTED_PATHS = (
     ".claude/",
     ".github/ISSUE_TEMPLATE/",
     ".impeccable/",
+    "clients/",
     "docs/",
     "evals/",
     "fuzz/",

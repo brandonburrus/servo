@@ -165,6 +165,11 @@ pub trait BlobStore: Send + Sync + fmt::Debug {
     fn size(&self, blob: &BlobRef) -> Result<u64> {
         self.read(blob).map(|bytes| bytes.len() as u64)
     }
+
+    /// Open the output of a command that a result says was saved at `path`.
+    fn output(&self, _path: &str) -> Result<std::fs::File> {
+        Err(Error::Other("this session saves no output".to_owned()))
+    }
 }
 
 impl BlobStore for crate::OpenSession {
@@ -180,6 +185,11 @@ impl BlobStore for crate::OpenSession {
 
     fn size(&self, blob: &BlobRef) -> Result<u64> {
         self.blob_size(blob)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+
+    fn output(&self, path: &str) -> Result<std::fs::File> {
+        self.open_output(path)
             .map_err(|error| Error::Other(error.to_string()))
     }
 }

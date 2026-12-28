@@ -354,7 +354,11 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     let mut project_layers = Vec::new();
     let mut gated_keys: Vec<Vec<String>> = Vec::new();
     for path in sources.project_files() {
-        if let Some(layer) = files::read_project_layer(&path)? {
+        let layer = match &sources.instead {
+            Some((instead, text)) if *instead == path => files::project_layer(&path, text)?,
+            _ => files::read_project_layer(&path)?,
+        };
+        if let Some(layer) = layer {
             for key in &layer.gated {
                 if !gated_keys.contains(key) {
                     gated_keys.push(key.clone());

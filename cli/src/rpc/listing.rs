@@ -18,6 +18,7 @@ use servo_agent_sdk::protocol::rpc::{
 };
 use servo_agent_sdk::{Error, Result, SessionId};
 
+use super::workspaces::{self, Roots};
 use crate::manager::failed;
 use crate::sessions;
 use crate::sessions::running::{self, Running};
@@ -36,10 +37,10 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    pub(super) fn new(home: PathBuf) -> Self {
+    pub(super) fn new(home: PathBuf, index: Arc<SessionIndex>) -> Self {
         Self {
             home,
-            index: Arc::default(),
+            index,
             told: Arc::default(),
         }
     }
@@ -102,13 +103,18 @@ fn change(before: &Rows, now: Rows) -> Option<SessionsChanged> {
 fn rows(home: &Path) -> Result<Rows> {
     let found = HostFiles::new(home).list();
     let found = found.map_err(|error| failed(running::unread(&error)))?;
+    let mut roots = Roots::default();
     let hosts = found.hosts.into_iter().filter_map(|host| {
         let now = now(&host)?;
         // A folder that JSON cannot name would keep all of the others from the app.
         host.cwd.to_str()?;
         let untouched = now.state == RunState::Idle && host.title.is_none();
         let id = host.session.clone();
-        (!untouched).then(|| (id, RunningRow::new(host.session, host.cwd, host.title, now)))
+        (!untouched).then(|| {
+            let root = roots.of(&host.cwd);
+            let row = RunningRow::new(host.session, host.cwd, host.title, now);
+            (id, row.with_root(Some(root)))
+        })
     });
     Ok(hosts.collect())
 }
@@ -152,6 +158,16 @@ fn page(home: &Path, index: &SessionIndex, asked: &ListSessions) -> Result<Sessi
     listed.entries.retain(|meta| {
         (archived.contains(&meta.id) && running.of(&meta.id).is_none()) == asked.archived
     });
+    let mut roots = Roots::default();
+    // Whoever names a folder asks for what is there, hidden or not.
+    if asked.cwd.is_none() {
+        let hidden = workspaces::hidden(home, &listed.entries, &mut roots);
+        listed.entries.retain(|meta| {
+            hidden.is_empty()
+                || !hidden.contains(&roots.of(Path::new(&meta.cwd)))
+                || running.of(&meta.id).is_some()
+        });
+    }
     let from = match &asked.after {
         Some(after) => {
             let mut entries = listed.entries.iter();
@@ -170,7 +186,9 @@ fn page(home: &Path, index: &SessionIndex, asked: &ListSessions) -> Result<Sessi
         .map(|meta| {
             let branch = git::branch_at(Path::new(&meta.cwd));
             let running = running.of(&meta.id).and_then(now);
+            let root = roots.of(Path::new(&meta.cwd));
             SessionRow::new(meta)
+                .with_root(Some(root))
                 .with_branch(branch)
                 .with_running(running)
                 .with_archived(asked.archived)

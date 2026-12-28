@@ -85,6 +85,7 @@ impl Slash {
                 .filter(|slash| {
                     let name = &slash.doc.name;
                     CommandSpec::is_valid_spelling(name)
+                        || CommandSpec::is_valid_packaged_spelling(name)
                         || CommandSpec::is_valid_sourced_spelling(name)
                 })
                 .map(|slash| stand_in(session, slash.clone()))
