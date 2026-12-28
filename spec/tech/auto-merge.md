@@ -278,7 +278,18 @@ settings of that pull request, and it can change them, stop, continue, and merge
 - **The session's pull requests stand under the prompt field**, at the right end of the [attention line](../DESIGN.md#the-attention-line): `PRs: #309, #312, #298`, drafts first, then open, merged, and
   closed ones, each by number. They are [all that belong to the session](#which-pull-requests), followed or not, and those that have been merged or closed since. Without one nothing is
   drawn. What needs the owner comes first: in a narrow terminal the last numbers give way to `+2`. It is a `BelowRight` prompt adornment.
-- **Their states** come from the reading of [pull requests by branch](github.md#pull-requests-by-branch), which is asked for after each turn and every 5 minutes while a surface is attached. A followed one
+- **A mark after an open one or a draft says how it stands**, after a space. A pull request can have one for its checks and one for its comments, in this order:
+
+  | Mark | Tone | Means |
+  |---|---|---|
+  | `✗` | `ALERT` | A check failed, also while others run |
+  | `◜◝◞◟` | `ACCENT` | Checks run and none has failed. It turns as [the readout's](../DESIGN.md#the-readout) does |
+  | `✓` | `USER` | It is [ready](#ready), so never a draft |
+  | `❝2` | `WARN` | Two review threads are open, whoever wrote them |
+
+  Without a mark something else is in the way, such as a missing review, and the progress page says what.
+- **Their states** come from the reading of [pull requests by branch](github.md#pull-requests-by-branch), which is asked for after each turn and every 5 minutes while a surface is attached, with the
+  checks and the number of open threads. While checks run, it is asked for every 30 seconds. A followed one
   is [asked about more often](#while-it-is-on).
 - **A pull request's number has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, a merged one
   is GitHub's purple (`#a371f7`, `#8250df`), and a closed one its red (`#f85149`, `#cf222e`). The three are new roles of the palette, and `ansi` has `Green`, `Magenta`, and `Red` for them. A draft is also called one in words.
@@ -328,7 +339,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Area | Cases |
 |---|---|
 | Settings | First time, with and without words; `configure` while one is followed; a project that sets a key; each word; an unknown one |
-| Under the prompt | No pull request; each state and the order; more than fit; beside something that needs the owner; GitHub can't be asked |
+| Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later; one by somebody else that the model checked out |
 | Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
