@@ -637,7 +637,10 @@ nonisolated struct Composer {
                 string: marker,
                 attributes: Look.attributes(Look.text(size), Look.dim, height: height))
             let box = TextBox(mark, width: 200)
-            layout.marks.append((box, CGPoint(x: x - 0.6 * size - box.size.width, y: y)))
+            // A long number comes closer to the text before it sticks out of the column.
+            let own = x - box.size.width
+            let left = min(max(own - 0.6 * size, x - (1.55 * size).rounded()), own - 4)
+            layout.marks.append((box, CGPoint(x: left, y: y)))
         }
 
         private mutating func write(
