@@ -89,6 +89,9 @@ nonisolated enum Look {
 
     /// The fonts that the app brings, as long as it runs. Whether they are there.
     private static let hasFonts: Bool = {
+        // macOS draws text about a third heavier than the font is. It reads this before the first
+        // text is drawn.
+        UserDefaults.standard.register(defaults: ["AppleFontSmoothing": 0])
         let files = Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts")
         guard let files, !files.isEmpty else { return false }
         for file in files { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
