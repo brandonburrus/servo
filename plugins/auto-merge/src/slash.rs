@@ -446,13 +446,8 @@ async fn write(config: &dyn ConfigAdmin, settings: Settings) -> Said<()> {
     ];
     for (key, value) in keys {
         let place = format!("{ID}.{key}");
-        // A setting is under `experimental` until the release that has it.
-        if config.config_set(&place, &value).await.is_err() {
-            let set = config
-                .config_set(&format!("experimental.{place}"), &value)
-                .await;
-            set.map_err(|error| format!("Your defaults were not saved: {error}"))?;
-        }
+        let set = config.config_set(&place, &value).await;
+        set.map_err(|error| format!("Your defaults were not saved: {error}"))?;
     }
     Ok(())
 }

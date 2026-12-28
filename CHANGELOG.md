@@ -7,6 +7,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
+### Added
+
+- **Keep going until a goal is met.** `/goal all tests pass` has Servo start turn
+  after turn until that is true. The model has to show evidence, a second look
+  compares it with what ran and changed, and you can add a check of your own, such
+  as `cargo test`. At $5 or 50 turns Servo asks whether to go on. `goals.limits` in
+  your config changes both.
+- **Memory between sessions.** The model keeps short notes about you and your
+  project, such as a port or a decision, and later sessions start with them. Each
+  one shows in the conversation when it is saved. Look through, edit, or remove them
+  with `/memory` or `servo memory`. They stay in your home folder. With
+  `memory.approve` set to `model`, each waits for your yes, and
+  `servo plugin disable memory` turns all of it off.
+- **Automations.** Ask for a task at set times, such as every weekday at 9, and
+  Servo starts it by itself, with every window closed. You see the whole automation
+  before you turn it on, and `/automation` or `servo automation` shows its runs. A
+  run that has a question waits for you. A run may cost $2, one automation $10 a
+  day, and all of them together $25 a day unless you change that.
+- **Take a pull request to its merge.** `/auto-merge` watches the pull requests of
+  your session on GitHub, has the model fix failed checks, conflicts, and review
+  comments, and pushes the fixes. You choose whether it never merges, asks first, or
+  merges by itself. It needs `gh`, signed in. The pull requests of a session also
+  stand under the prompt, with a mark for their state.
+- **Hooks of Agent Plugins run.** They can stop a command, give the model text, or
+  keep it working, and can never approve a command. Servo shows the exact command of
+  each hook before you install the plugin.
+- **Update your Agent Plugins.** `servo plugin update` shows what differs, with what
+  runs outside the sandbox first, and asks. A new version has to be known for 7 days
+  before Servo takes it, and `--latest` takes it now. With `packages.auto_update`
+  Servo looks once a day by itself. It is off by default.
+- **Agent Plugins on the `/plugin` page.** Add one with `a`, update it with `u`,
+  remove it with `x`, and change its settings with `s`, without leaving the session.
+- **Move through the conversation.** `Ctrl+O` puts a cursor in it. The arrow keys go
+  from item to item, `Enter` opens and closes one, `c` copies it, and `Esc` goes back
+  to your draft. `/` searches the whole session.
+- **Click in the terminal.** A click opens an item in the conversation, places the
+  cursor in the prompt, and selects a row of a list. On a question about permission
+  or trust a click only marks the answer, and `Enter` chooses it.
+- **Your own context files.** `~/.servo/AGENTS.md` and `~/.servo/CONTEXT.md` apply to
+  every project. The project's own files win where they differ.
+- **MCP servers from `.mcp.json`.** Servo reads the file that Claude Code uses in a
+  project. Its servers load once you trust the project and approve each one.
+- **A config that other tools can share.** `~/.agents/servo.json` takes the same
+  settings as `~/.servo/config.json`, which wins over it.
+- **Markdown in the prompt field.** What you type has the colors of a reply, and code
+  in a fence is highlighted. The model gets your text exactly as you typed it.
+- **Wait for a time.** The model can use `wake --in 10m` to look again later at
+  something outside your computer, such as a review. `/jobs` lists it.
+- **More of `servo rpc` for apps.** An app can now search, rename, keep, pin, archive,
+  delete, export, and fork sessions, read their records, record speech, and retry a
+  turn that failed.
+
+### Changed
+
+- **Breaking: `Ctrl+O` browses.** It used to open the newest output. In
+  `keybinds.json` the action `transcript.toggle_output` is now `transcript.browse`,
+  and the keys of the cursor are in the new context `browse`.
+- **Breaking: shorter paths in output.** Commands print paths in your home folder with
+  `~`. Scripts should use `--json`, which still has whole paths.
+- **Breaking: plugins must be rebuilt for 0.23.** Plugins and applications built
+  against `servo-agent-sdk` 0.22 need to depend on 0.23 and be rebuilt to work with
+  this release.
+- **Mac keys as symbols.** On a Mac the terminal shows `⌃O` instead of `Ctrl+O`. Set
+  `tui.key_names` to `words` to have the words back.
+- **Faster starts in large projects.** Servo checks the files it already knows first
+  and looks through the rest of a trusted project once the session is ready. A new
+  skill, agent, or `.servo.json` elsewhere in the project is asked about at the next
+  start.
+- **The model knows how to start agents.** The first message that names an agent with
+  `@` also brings the help of `agent start`.
+
+### Removed
+
+- **Breaking: `agent run` is gone.** `agent start` is the one way for the model to
+  start an agent, and the answer comes to the session as a message. Change skills and
+  instructions that name `agent run`.
+
+### Fixed
+
+- **The branch in the title row stays current.** It follows a checkout made outside
+  Servo.
+- **Questions after a turn stay on screen.** One that came right when a turn ended
+  could vanish.
+- **Long output is complete on a busy machine.** The end of what a command printed
+  could be missing.
+- **`/reload` before the first message.** It now applies changed `tui` settings.
+
+### Security
+
+- **Breaking: a project's hook can't allow reruns.** When the sandbox refuses a
+  command, only a `permission_request` hook in your own config can allow it to run
+  again with more access. A project's hook can still refuse, and otherwise you are
+  asked. Move such a hook from `.servo.json` to your config.
+
 ## [0.22.0] - 2026-12-28
 
 ### Added
@@ -2072,7 +2168,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/brandonburrus/servo/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/brandonburrus/servo/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/brandonburrus/servo/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/brandonburrus/servo/compare/v0.19.0...v0.20.0
