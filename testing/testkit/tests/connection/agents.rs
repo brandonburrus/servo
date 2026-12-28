@@ -1009,6 +1009,7 @@ async fn a_secret_in_a_task_or_a_glob_is_not_told() {
             glob: CommandGlob::parse(&format!("login {SECRET}")).unwrap(),
             verdict: PermissionVerdict::Deny,
             source: None,
+            from_project: false,
         }],
         ..PermissionsConfig::default()
     };

@@ -441,6 +441,7 @@ async fn always_is_refused_where_an_entry_asked() {
         glob: CommandGlob::parse("touch").unwrap(),
         verdict: PermissionVerdict::Ask,
         source: None,
+        from_project: false,
     };
     let host = asking_with(Some(Arc::clone(&config)), vec![rule]);
     let (one, _two, id) = both_asked(&host, "touch made").await;
