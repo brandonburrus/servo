@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+- The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
+  [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
+  [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed and lists files
+  above the code, and a workspace has all its settings on one page. The panel also gets [terminals](tech/mac-app.md#terminals)
+  ([ADR-0134](adr/0134-terminals-in-the-mac-app-are-the-owners.md)) and the [pull requests](tech/mac-app.md#the-pull-requests-view) of the repository, which it only reads.
+  `servo rpc` has the planned calls for both.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to

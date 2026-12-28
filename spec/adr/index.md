@@ -141,3 +141,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0131 | [A trusted project's skills are trusted by name](0131-skills-are-trusted-by-name.md) | Accepted, amends 0043, 0072, 0105 | 2026-12-28 |
 | 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
 | 0133 | [The owner can have updates installed without being asked](0133-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |
+| 0134 | [Terminals in the Mac app are the owner's, and Servo sees nothing of them](0134-terminals-in-the-mac-app-are-the-owners.md) | Proposed | 2026-12-28 |

@@ -29,7 +29,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`. `sessions.open` does not take `on_lost`,
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, `pulls.list`, and `pulls.read`. `sessions.open` does not take `on_lost`,
 `mcp_servers`, or `chat` yet, a row has no `attended`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
 planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
@@ -193,6 +193,11 @@ A workspace is such a `root` with what the owner calls it.
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
+- **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`,
+  `base`, `author`, `updated_at`, `checks` (`none`, `running`, `passed`, or `failed`), and `asks_me`, whether it waits for this login's review. `more` says that there are others,
+  and `repository`, `why`, and `reason` are those of `workspaces.pulls`.
+- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, checks, reviews, comments, and files.
+  Neither call changes anything at GitHub.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
 - **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
@@ -368,7 +373,7 @@ shows the same conversation.
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
-| `warning`, `failure` | The text, its hint, and whether it can be tried again |
+| `warning`, `failure` | The text, its hint, and whether it can be tried again. A failure has its `cause` too: `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`, `no_model`, `limit` for a budget, or another word that an app treats as unknown. With it come the `provider` and `model` it is about |
 | `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
 
 - **The host goes through the whole log when a client opens the view** and keeps an index of the blocks, not the blocks, because
@@ -410,6 +415,9 @@ shows the same conversation.
 | `send_id?` in `send` and `steer` | An ID the client made. A second message with it is not sent, and gets the answer of the first, also after the session was closed. The message has it as its `queue_id`, in the log, in the queue, and in its block. Its files have to be uploaded again |
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
+| `turn.retry` | Goes on with the newest turn, which failed, from what the log has and without a new message, with the model and settings chosen by then. `compact` compacts first. Refused with `busy` while a turn runs, and with `not_available` when the newest turn did not fail |
+| `permission.covers` | Takes the `permission_id`, which of its `items`, and a `glob`. Answers whether the glob covers that command, by the rules that will use it, or why it is not a valid one. An app does not match globs itself |
+| `answer` to a question with choices, in the owner's own words | `context` without a choice. The model hears that none was chosen, and the words |
 | `warnings` in the answer to `open` | What startup had to say |
 
 `output.read`, `blob.read`, and `send_id` are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
@@ -479,6 +487,8 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |
 | Voice | Each status; two processes; the helper killed; a closed input while it records |
+| Pull requests | Each `why`; more than 100 open; one with no checks, 300 files, and a comment on a line that is gone; a number that does not exist; neither call sends a request that writes |
+| Failures | Each `cause`; `turn.retry` after a fixed key, a restart, and a second failure, with every message in the log once; refused in each case |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
 | Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
