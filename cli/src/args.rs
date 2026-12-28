@@ -744,7 +744,21 @@ pub(crate) enum PluginArgs {
     Enable { name: String, json: bool },
     Disable { name: String, json: bool },
     Add(AddPackage),
+    Update(UpdatePackages),
     Rm { name: String, yes: bool },
+}
+
+/// `servo plugin update [<name>]`: Agent Plugins to bring to another version.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UpdatePackages {
+    /// Every one without it.
+    pub(crate) name: Option<String>,
+    /// `--latest`: the newest version, however young.
+    pub(crate) latest: bool,
+    /// `--yes`: update without asking.
+    pub(crate) yes: bool,
+    /// `--install-packages`: fetch the npm packages it needs without asking.
+    pub(crate) install_packages: bool,
 }
 
 /// `servo plugin add <source> [<name>]`: an Agent Plugin to install.
@@ -960,6 +974,7 @@ pub(crate) enum HelpTopic {
     PluginEnable,
     PluginDisable,
     PluginAdd,
+    PluginUpdate,
     PluginRm,
     Sandbox,
     SandboxStatus,
@@ -3687,6 +3702,35 @@ pub(crate) fn plugin_add(line: &mut Line<'_>) -> Result<Command, Fail> {
     })))
 }
 
+/// `servo plugin update [<name>]`.
+pub(crate) fn plugin_update(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut asked = UpdatePackages::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("latest") => asked.latest = true,
+            Short('y') | Long("yes") => asked.yes = true,
+            Long("install-packages") => asked.install_packages = true,
+            Value(value) => {
+                let text = value.into_string().map_err(|_| {
+                    Fail::new(
+                        "a plugin name has to be text",
+                        "see servo plugin update --help",
+                    )
+                })?;
+                if asked.name.replace(text).is_some() {
+                    return Err(Fail::new(
+                        "only one plugin name is accepted",
+                        "pass one Agent Plugin from servo plugin ls, or none for all of them",
+                    ));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Plugin(PluginArgs::Update(asked)))
+}
+
 /// `servo plugin rm <name>`.
 pub(crate) fn plugin_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
     let (parser, topic) = (&mut *line.parser, line.verb.topic);
@@ -5247,12 +5291,14 @@ pub(crate) const PLUGIN_HELP: &str = "\
 Usage: servo plugin <cmd>
 
 The plugins that are part of Servo, and the Agent Plugins you installed. An Agent
-Plugin is a folder of skills, commands, agents, and MCP servers, in the format of
+Plugin is a folder of skills, commands, agents, hooks, and MCP servers, in the format of
 Claude Code or of the Agent Plugins specification. Without a command, list them.
 
 Sub-commands:
   ls [options]             List every plugin, whether it is on, and what it adds (alias: list)
   add <source> [<name>]    Install an Agent Plugin
+  update [<name>] [options]
+                           Bring Agent Plugins to a newer version
   rm <name> [options]      Remove an Agent Plugin (aliases: remove, delete)
   enable <name> [options]  Turn a plugin on in the user config
   disable <name> [options] Turn a plugin off in the user config
@@ -5293,6 +5339,27 @@ names, and about fetching the npm packages it needs.
 
 Options:
   -y, --yes             Install without asking. It gives the plugin no variable and
+                        fetches no npm packages
+  --install-packages    Fetch the npm packages the plugin needs without asking
+";
+
+pub(crate) const PLUGIN_UPDATE_HELP: &str = "\
+Usage: servo plugin update [<name>] [options]
+
+Bring an Agent Plugin, or all of them, to a newer version. Servo shows what changes,
+with what runs outside the sandbox first, and asks before it installs anything.
+
+Servo takes a new version only once it has known it for `packages.min_age_days`,
+which is 7 unless you change it. That leaves time for a harmful one to be found. A
+plugin that you added at a tag or a commit stays there. One from a folder is copied
+from it again.
+
+If the files of a plugin were changed after you approved it, this gets the approved
+ones back.
+
+Options:
+  --latest              Take the newest version, however young it is
+  -y, --yes             Update without asking. It gives the plugin no variable and
                         fetches no npm packages
   --install-packages    Fetch the npm packages the plugin needs without asking
 ";

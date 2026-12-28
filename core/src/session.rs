@@ -3411,6 +3411,7 @@ impl Session {
         let mut payload = HookPayload::new(point);
         payload.session_id = Some(self.settings.session_id.to_string());
         payload.cwd = Some(self.settings.cwd.clone());
+        payload.depth = Some(self.settings.depth).filter(|depth| *depth > 0);
         payload
     }
 

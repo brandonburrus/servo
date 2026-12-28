@@ -405,6 +405,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Plugin(PluginArgs::Update(asked)) => match packages::update::run(&asked) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Plugin(PluginArgs::Rm { name, yes }) => match packages::rm(&name, yes) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

@@ -10,6 +10,9 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
+  the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
+  agent is given. Only `/plugin` (`S846`) is left.
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
@@ -50,6 +53,8 @@
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.
+- Only a `permission_request` hook in the user's config can [allow a sandbox rerun](tech/executors.md#escalation-on-denial), as for a command. A
+  project's hook can still refuse one. By owner decision.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
   counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
   owner is to be trusted by its name, so that an edit does not ask again.

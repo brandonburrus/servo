@@ -19,6 +19,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::BASE_ENV;
 use servo_agent_sdk::json::sorted;
+use servo_agent_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
 use crate::table::{Gives, printable};
@@ -179,27 +180,10 @@ fn add_in(
     if !asked.yes
         && let Some(ask) = ask.as_deref_mut()
     {
-        for variable in offered {
-            let question = format!("Let {name} read the variable {variable} of your environment?");
-            if agrees(ask, &question)? {
-                granted.push(variable);
-            }
-        }
+        granted = grants(ask, &name, offered)?;
     }
-    let wants_packages = match (&candidate.contents().dependencies, ask) {
-        (None, _) => false,
-        (Some(_), _) if asked.install_packages => true,
-        (Some(needed), Some(ask)) if !asked.yes => {
-            let count = needed.direct.len();
-            let these = if count == 1 { "package" } else { "packages" };
-            let question = format!(
-                "Fetch the {count} npm {these} listed above, and everything they depend on?"
-            );
-            agrees(ask, &question)?
-        }
-        _ => false,
-    };
-    if wants_packages {
+    let ask = ask.filter(|_| !asked.yes);
+    if wants_packages(candidate.contents(), asked.install_packages, ask)? {
         writeln!(out, "Fetching the npm packages").map_err(unwritten)?;
         if let Err(error) = candidate.install_dependencies(&installer_env(&context.sources.env)) {
             return refuse(&fail(&error));
@@ -233,6 +217,44 @@ fn add_in(
         writeln!(out, "{}", style::stdout(hint)).map_err(unwritten)?;
     }
     Ok(0)
+}
+
+/// Which of `variables` the package `name` may have.
+fn grants(
+    ask: &mut dyn FnMut(&str) -> io::Result<String>,
+    name: &str,
+    variables: Vec<String>,
+) -> Result<Vec<String>, Fail> {
+    let mut granted = Vec::new();
+    for variable in variables {
+        let question = format!("Let {name} read the variable {variable} of your environment?");
+        if agrees(ask, &question)? {
+            granted.push(variable);
+        }
+    }
+    Ok(granted)
+}
+
+/// Whether the npm packages that `contents` needs may be fetched. Only an answer to this
+/// question, or `allowed`, says so.
+fn wants_packages(contents: &Contents, allowed: bool, ask: Option<Ask<'_>>) -> Result<bool, Fail> {
+    let Some(needed) = &contents.dependencies else {
+        return Ok(false);
+    };
+    match ask {
+        _ if allowed => Ok(true),
+        None => Ok(false),
+        Some(ask) => {
+            let count = needed.direct.len();
+            let these = if count == 1 { "package" } else { "packages" };
+            agrees(
+                ask,
+                &format!(
+                    "Fetch the {count} npm {these} listed above, and everything they depend on?"
+                ),
+            )
+        }
+    }
 }
 
 /// The refusal when the source is a list of plugins and none was named.
@@ -280,10 +302,19 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
         let _ = writeln!(text, "{}", printable(description));
     }
     text.push('\n');
-    for (label, value) in origin_lines(candidate) {
+    for (label, value) in origin_lines(candidate.origin(), candidate.date()) {
         let _ = writeln!(text, "{label:<8} {}", printable(&value));
     }
-    servers(&mut text, contents);
+    section(
+        &mut text,
+        "MCP servers, which are not in the sandbox:",
+        &servers(contents).concat(),
+    );
+    section(
+        &mut text,
+        "Hooks, which are not in the sandbox:",
+        &hooks(contents).concat(),
+    );
     section(
         &mut text,
         "Programs that commands in a session can call by name:",
@@ -320,12 +351,15 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
         "Variables that its servers name:",
         &variables(context, contents),
     );
+    section(&mut text, "Not loaded:", &left_out(candidate));
+    text.push('\n');
+    text
+}
+
+/// What is in a package and Servo does not load, each with the reason.
+fn left_out(candidate: &Candidate) -> Vec<String> {
     let findings = candidate.findings();
-    let mut left_out: Vec<String> = contents
-        .skipped
-        .iter()
-        .map(|skipped| format!("{}: {}", skipped.what, skipped.why))
-        .collect();
+    let mut left_out = skipped(candidate.contents());
     left_out.extend(
         (findings.submodules.iter())
             .map(|path| format!("{path}: it is another repository, which is not fetched")),
@@ -334,13 +368,18 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
         (findings.lfs_files.iter())
             .map(|path| format!("{path}: its content is in Git LFS, which is not fetched")),
     );
-    section(&mut text, "Not loaded:", &left_out);
-    text.push('\n');
-    text
+    left_out
 }
 
-fn origin_lines(candidate: &Candidate) -> Vec<(&'static str, String)> {
-    let (address, at, commit, listed) = match candidate.origin() {
+fn skipped(contents: &Contents) -> Vec<String> {
+    let skipped = contents.skipped.iter();
+    skipped
+        .map(|skipped| format!("{}: {}", skipped.what, skipped.why))
+        .collect()
+}
+
+fn origin_lines(origin: &Origin, date: Option<jiff::Timestamp>) -> Vec<(&'static str, String)> {
+    let (address, at, commit, listed) = match origin {
         Origin::Folder(folder) => return vec![("From", folder.display().to_string())],
         Origin::Repository {
             address,
@@ -366,44 +405,70 @@ fn origin_lines(candidate: &Candidate) -> Vec<(&'static str, String)> {
     }
     let commit = elsewhere.map_or(commit, |elsewhere| &elsewhere.commit);
     // Whoever made the commit chose its date.
-    let date = candidate.date().map_or_else(String::new, |date| {
-        format!(", dated {}", date.strftime("%Y-%m-%d"))
-    });
+    let date = date.map_or_else(String::new, |date| format!(", dated {}", day(date)));
     lines.push(("Commit", format!("{commit}{date}")));
     lines
 }
 
-fn servers(text: &mut String, contents: &Contents) {
-    let mut lines = Vec::new();
-    for server in &contents.servers {
-        match &server.transport {
-            Transport::Stdio(stdio) => {
-                let words = [&stdio.command].into_iter().chain(&stdio.args);
-                let line: Vec<String> = words.map(|part| word(part)).collect();
-                lines.push(format!("{} runs {}", server.command, line.join(" ")));
-                if let Some(cwd) = &stdio.cwd {
-                    lines.push(format!("  in {}", word(cwd)));
-                }
-                for (name, value) in &stdio.env {
-                    lines.push(format!("  with {name}={}", word(value)));
-                }
-                if packages::fetches_newest(stdio) {
-                    lines.push(
-                        "  This gets its code from the network when it starts, and no version \
-                         is fixed, so what runs can change"
-                            .to_owned(),
-                    );
-                }
+/// What each server runs or connects to: a line, and those that belong to it.
+fn servers(contents: &Contents) -> Vec<Vec<String>> {
+    let servers = contents.servers.iter();
+    let lines = servers.map(|server| match &server.transport {
+        Transport::Stdio(stdio) => {
+            let words = [&stdio.command].into_iter().chain(&stdio.args);
+            let line: Vec<String> = words.map(|part| word(part)).collect();
+            let mut lines = vec![format!("{} runs {}", server.command, line.join(" "))];
+            if let Some(cwd) = &stdio.cwd {
+                lines.push(format!("  in {}", word(cwd)));
             }
-            Transport::Http(http) => {
-                lines.push(format!("{} connects to {}", server.command, http.url));
-                for (name, value) in &http.headers {
-                    lines.push(format!("  with the header {name}: {value}"));
-                }
+            for (name, value) in &stdio.env {
+                lines.push(format!("  with {name}={}", word(value)));
             }
+            if packages::fetches_newest(stdio) {
+                lines.push(
+                    "  This gets its code from the network when it starts, and no version is \
+                     fixed, so what runs can change"
+                        .to_owned(),
+                );
+            }
+            lines
         }
-    }
-    section(text, "MCP servers, which are not in the sandbox:", &lines);
+        Transport::Http(http) => {
+            let mut lines = vec![format!("{} connects to {}", server.command, http.url)];
+            for (name, value) in &http.headers {
+                lines.push(format!("  with the header {name}: {value}"));
+            }
+            lines
+        }
+    });
+    lines.collect()
+}
+
+/// What each hook runs, as [`servers`] has it.
+fn hooks(contents: &Contents) -> Vec<Vec<String>> {
+    let hooks = contents.hooks.iter();
+    let lines = hooks.map(|hook| {
+        let line = match &hook.program {
+            PackageProgram::Shell(line) => line.clone(),
+            PackageProgram::Direct { program, args } => {
+                let words = [program].into_iter().chain(args);
+                let words: Vec<String> = words.map(|part| word(part)).collect();
+                words.join(" ")
+            }
+        };
+        let mut lines = vec![format!("{} runs {line}", hook.event.as_str())];
+        if let Some(only) = &hook.only {
+            lines.push(format!("  only for the command {only}"));
+        }
+        if !hook.starts.is_empty() {
+            lines.push(format!("  only at {}", hook.starts.join(", ")));
+        }
+        if hook.in_background {
+            lines.push("  in the background, so it cannot refuse anything".to_owned());
+        }
+        lines
+    });
+    lines.collect()
 }
 
 /// `part` of a command line, quoted when it would not read as one word.
@@ -606,6 +671,7 @@ pub(crate) fn listing(sources: &Sources, json: bool) -> Result<Vec<String>, Fail
         table::column("AGENT PLUGIN", Gives::Nothing),
         table::column("VERSION", Gives::Nothing),
         table::column("STATE", Gives::Wraps),
+        table::column("CHECKED", Gives::Nothing).extra(),
         table::column("SOURCE", Gives::Start),
     ];
     let body = rows.iter().map(|row| {
@@ -613,6 +679,7 @@ pub(crate) fn listing(sources: &Sources, json: bool) -> Result<Vec<String>, Fail
             row.installed.name.clone(),
             version_of(row),
             state_of(row),
+            checked_of(row),
             source_of(&row.installed.origin),
         ]
     });
@@ -628,18 +695,38 @@ fn version_of(row: &Status) -> String {
     written.or_else(commit).unwrap_or_else(|| "-".to_owned())
 }
 
+/// The day of the last look for another version.
+fn checked_of(row: &Status) -> String {
+    let checked = row.installed.checked_at.as_deref();
+    let checked = checked.and_then(|at| at.parse::<jiff::Timestamp>().ok());
+    checked.map_or_else(|| "-".to_owned(), day)
+}
+
+/// The day of `at`.
+fn day(at: jiff::Timestamp) -> String {
+    at.strftime("%Y-%m-%d").to_string()
+}
+
 /// Whether it loads, and what it lacks.
 fn state_of(row: &Status) -> String {
     let state = match row.state {
         State::On => "on".to_owned(),
         State::Off => return "off".to_owned(),
-        State::Changed => return "off, its files changed; remove it and add it again".to_owned(),
+        State::Changed => {
+            return format!(
+                "off, its files changed; servo plugin update {} gets the approved ones",
+                row.installed.name
+            );
+        }
         State::PartlyApproved(1) => "on, but for 1 part you have not approved".to_owned(),
         State::PartlyApproved(count) => {
             format!("on, but for {count} parts you have not approved")
         }
     };
     let mut state = vec![state];
+    if row.installed.waits() {
+        state.push("an update waits for your yes".to_owned());
+    }
     if row.installed.dependencies_installed == Some(false) {
         state.push("its npm packages are missing".to_owned());
     }
@@ -689,11 +776,16 @@ fn row_json(row: &Status) -> String {
         "source": source_of(&installed.origin),
         "commit": installed.commit(),
         "installed_at": installed.installed_at,
+        "updated_at": installed.updated_at,
+        "checked_at": installed.checked_at,
+        "update_waits": installed.waits(),
         "npm_packages_installed": installed.dependencies_installed,
         "missing_variables": row.missing,
     }))
     .to_string()
 }
+
+pub(crate) mod update;
 
 #[cfg(test)]
 mod tests;

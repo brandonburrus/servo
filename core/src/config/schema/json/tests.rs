@@ -46,9 +46,10 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
             .is_empty(),
         "{path} has no description"
     );
-    let (mut node, mut schema) = (&entry.node, schema);
+    let (mut node, mut schema, mut path) = (&entry.node, schema, path.to_owned());
     while let Node::Map(inner) = node {
         (node, schema) = (inner, &schema["additionalProperties"]);
+        path.push_str(".*");
     }
     if let Node::Object(fields) | Node::OpenObject(fields) = node {
         for field in *fields {
