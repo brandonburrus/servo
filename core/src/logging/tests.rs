@@ -217,6 +217,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
                 choices: vec!["Staging".to_owned(), "Production".to_owned()],
                 multiple: true,
                 allow_blank: false,
+                own_words: false,
             },
         );
         handle.observe(

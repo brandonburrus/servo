@@ -52,6 +52,10 @@ impl Progress {
         (done * 100).checked_div(total).unwrap_or(100)
     }
 
+    pub(crate) fn bytes(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+
     fn set(&self, bytes: u64) {
         self.done.store(bytes, Ordering::Relaxed);
     }
@@ -153,6 +157,16 @@ impl Store {
             }
             tokio::time::sleep(LOOK_AGAIN).await;
         }
+    }
+
+    /// Whether somebody holds the lock `name` now.
+    pub(crate) fn is_held(&self, name: &str) -> bool {
+        std::fs::File::open(self.dir.join(name)).is_ok_and(|file| {
+            matches!(
+                Flock::lock(file, FlockArg::LockSharedNonblock),
+                Err((_, Errno::EWOULDBLOCK))
+            )
+        })
     }
 
     /// Delete all of it, and say how many bytes that was.

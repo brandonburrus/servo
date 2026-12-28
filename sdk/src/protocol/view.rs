@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, ContentPart, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint, MsgId,
-    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
+    CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
+    MsgId, PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
     QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 
@@ -632,6 +632,9 @@ pub struct QuestionBlock {
     pub multiple: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    /// Whether the owner may answer in their own words instead of with a choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_words: bool,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -649,6 +652,7 @@ impl QuestionBlock {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
             outcome: None,
         }
     }
@@ -823,6 +827,16 @@ pub struct WarningBlock {
 pub struct FailureBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// What went wrong with the model, in the words of `error_kind` in `model.error`:
+    /// `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,
+    /// `no_model`, and others. Absent when it was not the model that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<ErrorKind>,
+    /// The provider and the model that it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Whether the same message can go through when it is sent again as it is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retryable: bool,

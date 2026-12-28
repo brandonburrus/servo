@@ -36,7 +36,7 @@ use crate::assemble::{self, Built, First, Installed, Opening, Request};
 use crate::child::check_limits_kept;
 use crate::config;
 use crate::forks;
-use crate::forks::take::{Fork, Log};
+use crate::forks::take::{self, Fork, Log};
 use crate::logging::LoggingCell;
 use crate::plugins;
 use crate::projects::Projects;
@@ -1640,38 +1640,13 @@ impl Manager {
         session: &SessionId,
         work: impl FnOnce(&Fork<'_>, Log<'_>) -> std::result::Result<Taken, Fail> + Send + 'static,
     ) -> Result<Taken> {
-        let id = session.clone();
         let here = {
             let registry = self.registry()?;
-            registry.get(&id).and_then(|open| open.session.upgrade())
+            registry
+                .get(session)
+                .and_then(|open| open.session.upgrade())
         };
-        let mut away = None;
-        if here.is_none() {
-            let hosts = crate::host::for_script().map_err(failed)?;
-            away = hosts.running(&id).await?;
-        }
-        let open = here.or_else(|| away.clone().map(|away| away as Arc<dyn SessionHandle>));
-        let runtime = tokio::runtime::Handle::current();
-        let done = self.on_blocking_pool("the files of the fork", move |manager| {
-            let (store, _) = sessions::store().map_err(failed)?;
-            let Some(open) = open else {
-                let (fork, log) = Fork::closed(&store, &id, manager.given()).map_err(failed)?;
-                return work(&fork, log).map_err(failed);
-            };
-            let write = |take| {
-                let written = runtime.block_on(open.record_take(take));
-                written.map_err(|error| Fail::new(error.message(), "try again"))
-            };
-            // No turn can add to what is read from here on.
-            let log = Log::running(&store, &id, &write).map_err(failed)?;
-            let fork = Fork::stored(&store, &id, manager.given()).map_err(failed)?;
-            work(&fork, log).map_err(failed)
-        });
-        let done = done.await;
-        if let Some(away) = away {
-            let _ = away.leave().await;
-        }
-        done
+        take::with(self.given(), session, here, work).await
     }
 }
 

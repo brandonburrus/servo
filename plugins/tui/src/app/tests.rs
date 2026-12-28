@@ -7551,6 +7551,7 @@ fn owner_question_full(
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         allow_blank,
+        own_words: false,
     })
 }
 

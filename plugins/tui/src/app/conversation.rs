@@ -1304,6 +1304,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                ..
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {

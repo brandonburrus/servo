@@ -140,6 +140,7 @@ impl Terminal {
             recording: 1,
             language: "en".to_owned(),
             limit_s,
+            levels: false,
         })
         .await;
     }
@@ -381,4 +382,45 @@ fn the_terminal_app_is_called_what_the_settings_call_it() {
     assert_eq!(terminal(Some("Apple_Terminal")), "Terminal");
     assert_eq!(terminal(Some("tmux")), "your terminal app");
     assert_eq!(terminal(None), "your terminal app");
+}
+
+#[test]
+fn a_level_goes_from_silence_to_the_loudest_in_even_steps_for_the_ear() {
+    assert_eq!(super::level(&[]), 0);
+    assert_eq!(super::level(&[0; 160]), 0);
+    assert_eq!(super::level(&[i16::MIN; 160]), 100);
+    // A tenth as loud is 20 dB less, wherever it starts.
+    assert_eq!(super::level(&[3277; 160]), 67);
+    assert_eq!(super::level(&[-328; 160]), 33);
+}
+
+#[tokio::test]
+async fn how_loud_it_is_is_said_only_when_asked_for_and_not_too_often() {
+    let mut loudness = super::Loudness::default();
+    assert_eq!(loudness.took(&[0; 160]), Some(0));
+    assert_eq!(loudness.took(&[i16::MIN; 160]), None);
+    tokio::time::sleep(super::METER).await;
+    assert_eq!(loudness.took(&[0; 160]), Some(100), "the loudest since");
+
+    let mut terminal = Terminal::with(&Program::hearing(&["Add"]), Case::default()).await;
+    terminal
+        .order(&Order::Start {
+            recording: 1,
+            language: "en".to_owned(),
+            limit_s: 60,
+            levels: true,
+        })
+        .await;
+    terminal.mouth.say(vec![3277; 160]).await;
+    let level = Report::Level {
+        recording: 1,
+        level: 67,
+    };
+    loop {
+        // The program can be ready before anything is heard.
+        match terminal.report().await {
+            Report::Ready { .. } => {}
+            report => break assert_eq!(report, level),
+        }
+    }
 }

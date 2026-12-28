@@ -269,6 +269,7 @@ fn question() -> CommittedPayload {
         choices: vec!["This".to_owned(), "That".to_owned()],
         multiple: false,
         allow_blank: false,
+        own_words: false,
     }
 }
 

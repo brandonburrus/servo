@@ -10,8 +10,8 @@ use servo_agent_sdk::view::{
     ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_sdk::{
-    AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, Event, EventPayload,
-    ExecOutcome, FinishReason, GrantId, InvocationId, ModelNames, MsgId, NoticeKind,
+    AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, ErrorKind, Event,
+    EventPayload, ExecOutcome, FinishReason, GrantId, InvocationId, ModelNames, MsgId, NoticeKind,
     PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId, QuestionOutcome,
     ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall, ToolCallDelta,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers, display_safe,
@@ -91,6 +91,8 @@ pub(crate) struct Fold {
     /// The model in use, and the event that last said which one the owner chose.
     model: String,
     main: Option<(u32, String)>,
+    /// The event that said last which provider and model are asked, and which.
+    asked: Option<(u32, String, String)>,
     /// Whether anybody has said anything. What is set before that is how the session starts.
     begun: bool,
     /// The call that the reviewer held back, until the owner is asked about it.
@@ -403,12 +405,17 @@ impl Fold {
         match payload {
             EventPayload::SessionCreated {
                 provider, model, ..
-            } => self.chosen(format!("{provider}/{model}")),
+            } => {
+                self.asks(provider, model);
+                self.chosen(format!("{provider}/{model}"));
+            }
             EventPayload::SessionResumed {
                 model: Some(model),
                 provider,
                 ..
             } => {
+                let known = self.asked.as_ref().map(|(_, provider, _)| provider.clone());
+                self.asks(&provider.clone().or(known).unwrap_or_default(), model);
                 let model = match provider {
                     Some(provider) => format!("{provider}/{model}"),
                     None => model.clone(),
@@ -429,6 +436,7 @@ impl Fold {
                 from,
                 ..
             } => {
+                self.asks(provider, model);
                 let model = format!("{provider}/{model}");
                 if reason.is_owner() {
                     self.set(
@@ -553,7 +561,13 @@ impl Fold {
                 reason,
                 stopped_by,
             } => self.turn_finished(turn_id, *reason, stopped_by.as_ref()),
-            EventPayload::ModelRequest { req_id, .. } => {
+            EventPayload::ModelRequest {
+                req_id,
+                provider,
+                model,
+                ..
+            } => {
+                self.asks(provider, model);
                 self.unwritten();
                 self.request = Some(Request {
                     seq: self.now,
@@ -590,11 +604,24 @@ impl Fold {
                 let mut failure = FailureBlock::default();
                 failure.hint = Some(model_error_hint(error_kind, *status).to_owned());
                 failure.retryable = passes(error_kind.as_str(), *status);
+                failure.cause = Some(ErrorKind::new(safe(error_kind.as_str())));
+                let mut said_by = 0;
+                if let Some((seq, provider, model)) = &self.asked {
+                    said_by = *seq;
+                    failure.provider = Some(safe(provider));
+                    failure.model = Some(safe(model));
+                }
                 let text = format!("the model failed: {}", safe(message));
-                self.add(BlockKind::Failure(failure), text);
+                let order = self.here(0);
+                self.put(order, BlockKind::Failure(failure), text, &[said_by]);
             }
             _ => self.done(payload),
         }
+    }
+
+    /// From this event on, `model` of `provider` is asked.
+    fn asks(&mut self, provider: &str, model: &str) {
+        self.asked = Some((self.now, provider.to_owned(), model.to_owned()));
     }
 
     /// The commands, and what was asked and said about them.
@@ -713,6 +740,7 @@ impl Fold {
                 choices,
                 multiple,
                 allow_blank,
+                own_words,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
                     self.facts.entry(order).or_default().inside.questions += 1;
@@ -724,6 +752,7 @@ impl Fold {
                 asked.choices = choices.iter().map(|choice| safe(choice)).collect();
                 asked.multiple = *multiple;
                 asked.allow_blank = *allow_blank;
+                asked.own_words = *own_words;
                 let text = line(&asked.question);
                 let order = self.ask(BlockKind::Question(asked), text);
                 self.questions.insert(question_id.clone(), order);
@@ -1780,6 +1809,7 @@ fn passes(kind: &str, status: Option<u16>) -> bool {
         ErrorKind::QUOTA
         | ErrorKind::INVALID_KEY
         | ErrorKind::INVALID_REQUEST
+        | ErrorKind::NO_MODEL
         | ErrorKind::CONTEXT_LENGTH => false,
         ErrorKind::HTTP_STATUS => status.is_some_and(|it| it == 408 || it == 429 || it >= 500),
         _ => true,

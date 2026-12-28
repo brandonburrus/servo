@@ -2463,6 +2463,10 @@
           "type": "boolean",
           "default": false
         },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
         "question": {
           "type": "string"
         },

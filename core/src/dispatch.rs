@@ -1689,9 +1689,7 @@ impl QuestionHost for ModelQuestionHost {
         let (mut receiver, mut attempt) = self.wiring.owner.begin_question_with_choices(
             question_id.clone(),
             self.call_id.clone(),
-            request.choices.clone(),
-            request.multiple,
-            request.allow_blank,
+            &request,
             self.emitter.clone(),
             release,
         )?;
@@ -1704,6 +1702,7 @@ impl QuestionHost for ModelQuestionHost {
             choices: request.choices,
             multiple: request.multiple,
             allow_blank: request.allow_blank,
+            own_words: request.own_words,
         });
         if self.emitter.failure().is_some() {
             return Err(Error::Invalid(
