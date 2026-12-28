@@ -82,7 +82,9 @@ import XCTest
     }
 
     /// Every row below the other, as the table has them.
-    private func picture(_ rows: [Row], width: CGFloat, dark: Bool) async -> NSBitmapImageRep {
+    private func picture(
+        _ rows: [Row], width: CGFloat, dark: Bool, remedies: [Failed.Remedy] = [.tryAgain]
+    ) async -> NSBitmapImageRep {
         let composer = Composer(width: width - 2 * Look.margin)
         for row in rows {
             for code in composer.lay(.init(row: row)).plain {
@@ -94,7 +96,7 @@ import XCTest
         var y: CGFloat = 10
         for row in rows {
             let layout = composer.lay(
-                .init(row: row, cost: "$0.40", remedies: [.tryAgain]))
+                .init(row: row, cost: "$0.40", remedies: remedies))
             let view = RowView(frame: CGRect(x: 0, y: y, width: width, height: layout.height))
             view.show(layout)
             view.isUnderPointer = true
@@ -167,6 +169,37 @@ import XCTest
             let rect = piece.box.rects(of: NSRange(location: 2, length: 1), selecting: false)[0]
             let point = CGPoint(x: piece.origin.x + rect.minX + 1, y: piece.origin.y + rect.midY)
             XCTAssertEqual(layout.offset(at: point), piece.start + 2, piece.box.string)
+        }
+    }
+
+    func testAFailedTurnHasItsButton() async throws {
+        let transcript = Transcript()
+        transcript.replay([
+            block(
+                1,
+                .failure(
+                    .init(hint: "Compact it to go on, or begin a new session.", retryable: false)),
+                text: "The conversation is longer than the model can read")
+        ])
+        for (name, width, dark) in [
+            ("dark", 760.0, true), ("light", 760, false), ("narrow", 380, true),
+        ] {
+            let image = await picture(
+                transcript.rows, width: width, dark: dark, remedies: [.compact])
+            if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
+                try image.representation(using: .png, properties: [:])!
+                    .write(to: URL(filePath: folder).appending(path: "failed-\(name).png"))
+            }
+        }
+        for width in [704.0, 324] {
+            let layout = Composer(width: width)
+                .lay(.init(row: transcript.rows[0], remedies: [.compact]))
+            let button = try XCTUnwrap(layout.buttons.first { $0.press == .remedy(.compact) })
+            XCTAssertLessThanOrEqual(button.rect.maxX, width - 14)
+            for piece in layout.pieces {
+                let text = CGRect(origin: piece.origin, size: piece.box.size)
+                XCTAssertFalse(text.intersects(button.rect))
+            }
         }
     }
 

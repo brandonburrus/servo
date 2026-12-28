@@ -272,6 +272,25 @@ import XCTest
         try await picture(
             "card-permission", CGSize(width: 720, height: 270),
             Card(conversation: it, ask: permission("git push origin main --force-with-lease")))
+        let push = "git push origin main"
+        let run = "docker run --rm --volume /Users/me/api:/work registry.example.com/limiter:latest"
+        func item(_ start: Int, _ end: Int, _ glob: String) -> Servo.PermissionItem {
+            Servo.PermissionItem(
+                cause: .mode(.init(mode: .manual, source: "/tmp/config.json")), end: end,
+                kind: .command, start: start, suggested: glob, verdict: .ask)
+        }
+        let from = push.utf8.count + 4
+        let two = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .permission(
+                .init(
+                    items: [
+                        item(0, push.utf8.count, "git push"),
+                        item(from, from + run.utf8.count, run),
+                    ], line: "\(push) && \(run)", permissionId: Servo.PermissionId(rawValue: "p"))))
+        try await picture(
+            "card-rules", CGSize(width: 720, height: 330),
+            Card(conversation: it, ask: Ask(two) { _ in nil }!))
         let long = (1...40).map { "echo line \($0) of a long command" }.joined(separator: "\n")
         try await picture(
             "card-long", CGSize(width: 720, height: 460),
@@ -296,6 +315,17 @@ import XCTest
         try await picture(
             "card-question", CGSize(width: 720, height: 260),
             Card(conversation: it, ask: Ask(question) { _ in nil }!))
+        let several = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .question(
+                .init(
+                    callId: Servo.CallId(rawValue: "c"),
+                    choices: ["Every request", "Only those that were refused", "The burst"],
+                    multiple: true, question: "What should the limiter count?",
+                    questionId: Servo.QuestionId(rawValue: "q"))))
+        try await picture(
+            "card-several", CGSize(width: 720, height: 300),
+            Card(conversation: it, ask: Ask(several) { _ in nil }!))
         try await picture(
             "card-trust", CGSize(width: 720, height: 280),
             NeedCard(
