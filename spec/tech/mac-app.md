@@ -261,6 +261,7 @@ opens the session there. The arrows and
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
   those of macOS.
+- **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
 - **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
   in the settings.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
@@ -414,6 +415,8 @@ keeps the answer, and `Put in message` copies it to the field. It can be asked w
 Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,
 strikethrough, and `#123` as a link in a project on GitHub.
 
+- **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
+  Links and code blocks have colors.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
   fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
