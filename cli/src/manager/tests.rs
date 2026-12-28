@@ -817,6 +817,7 @@ pub(crate) fn fresh(worktree: WorktreeChoice) -> Fresh {
     Fresh {
         worktree,
         unsaved: false,
+        chat: None,
         before: None,
         first: First::default(),
     }

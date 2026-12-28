@@ -26,8 +26,8 @@ use crate::manager::{
     ConfigAdmin, PluginAdmin, Presentation, ResumeTarget, SessionControl, SessionSurfaces,
     Sessions, WorktreeAdmin, WorktreeChoice,
 };
-use crate::mention::GithubState;
 use crate::page_actions::OpenPage;
+use crate::protocol::GithubState;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;

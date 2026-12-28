@@ -189,8 +189,9 @@ pub use shell::{
 pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, ForkPlace, ForkPoint, LOCK_FILE, Listed,
-    LockedDir, META_FILE, ModelInUse, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionIndex,
-    SessionStore, Skipped, StoreError, TurnLock, UnsavedRun,
+    LockedDir, META_FILE, ModelInUse, NewChat, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR,
+    SessionIndex, SessionStore, Skipped, StoreError, TurnLock, UnsavedRun, chats_folder,
+    copy_files, is_chat, is_in_chats,
 };
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,

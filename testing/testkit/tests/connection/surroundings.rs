@@ -1,7 +1,7 @@
 //! What `state` and the greeting say about the session, and changing the mode.
 
 use servo_agent_sdk::PermissionMode;
-use servo_agent_sdk::protocol::connection::Set;
+use servo_agent_sdk::protocol::connection::{Set, SetBudget};
 
 use super::*;
 
@@ -118,4 +118,33 @@ async fn a_turn_started_when_it_did_however_often_it_is_told() {
     assert_eq!(told, 1, "a turn that goes on is not news");
     let ended = early.state.activity.unwrap().last_turn.expect("it ended");
     assert_eq!(ended.reason, TurnReason::Completed);
+}
+
+#[tokio::test]
+async fn a_budget_is_kept_in_the_log_and_one_that_is_no_amount_is_refused() {
+    let host = Host::start();
+    let surface = host.join().await;
+    let refused = surface.client.call(SetBudget::new(Some(0))).await;
+    let refused = refused.expect_err("nothing could be spent").to_string();
+    assert!(refused.contains("above zero"), "{refused}");
+    let off = surface.client.call(SetBudget::new(Some(5_000_000))).await;
+    let off = off.expect_err("nothing would hold it");
+    assert!(matches!(off, Error::NotAvailable(_)), "{off}");
+
+    host.kept_to_limits();
+    let set = surface.client.call(SetBudget::new(Some(5_000_000))).await;
+    set.expect("it can be set");
+    assert!(host.sink.committed().is_empty(), "nothing was said yet");
+    surface.send("go").await;
+    host.model.say(0, "went").await;
+    let budgets: Vec<_> = host
+        .sink
+        .committed()
+        .into_iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::BudgetChanged { cost_micros } => Some(cost_micros),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(budgets, [Some(5_000_000)]);
 }

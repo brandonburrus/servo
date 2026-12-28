@@ -27,7 +27,7 @@ In the field tables, `?` after a name means that the field can be absent.
 | [Messages](#messages) | [`user.message`](#usermessage), [`outside.message`](#outsidemessage), [`developer.message`](#developermessage) |
 | [Waiting messages](#waiting-messages) | [`message.queued`](#messagequeued), [`message.withdrawn`](#messagewithdrawn), [`queue.changed`](#queuechanged), [`steer.refused`](#steerrefused), [`steering.requeued`](#steeringrequeued) |
 | [Turns and runs](#turns-and-runs) | [`turn.started`](#turnstarted), [`turn.finished`](#turnfinished), [`run.started`](#runstarted), [`run.result`](#runresult), [`run.ended`](#runended) |
-| [Model choice](#model-choice) | [`model.changed`](#modelchanged), [`model.backup_skipped`](#modelbackup_skipped), [`reasoning.changed`](#reasoningchanged) |
+| [Model choice](#model-choice) | [`model.changed`](#modelchanged), [`model.backup_skipped`](#modelbackup_skipped), [`reasoning.changed`](#reasoningchanged), [`budget.changed`](#budgetchanged) |
 | [Model requests](#model-requests) | [`model.request`](#modelrequest), [`model.delta`](#modeldelta), [`model.response`](#modelresponse), [`model.retry`](#modelretry), [`model.error`](#modelerror), [`thinking.dropped`](#thinkingdropped), [`model.side_request`](#modelside_request), [`model.unfinished`](#modelunfinished) |
 | [Tool calls](#tool-calls) | [`tool.started`](#toolstarted), [`tool.output`](#tooloutput), [`tool.finished`](#toolfinished), [`tool.vetoed`](#toolvetoed) |
 | [Commands a person ran](#commands-a-person-ran) | [`shell.started`](#shellstarted), [`shell.output`](#shelloutput), [`shell.finished`](#shellfinished) |
@@ -89,6 +89,8 @@ The first record of a log.
 | `plugins` | A list of `{id, version}`. |
 | `system_prompt_sha256`, `system_prompt_blob` | The system prompt. |
 | `reasoning_effort?` | The stored [effort override](#reasoningchanged), not the configured default. |
+| `source?` | What started it: `app`, `terminal`, `run`, or `automation`. Absent when an older Servo made the session. |
+| `chat?` | `true` for a chat, which an app started in no project. Its folder is `app/chats/<session id>` of the Servo home. Once a `session.moved` follows, it is an ordinary session. |
 | `forked_from?` | `{session_id, turn, seq, workspace?}`. `workspace` is `{source, worktree?, branch?, start?, files}` and says [where the fork works](/reference/session-files/#forks). |
 
 #### `session.resumed`
@@ -241,6 +243,7 @@ unless it came from another process.
 | `expand?` | A list of `{start, end}`: the byte ranges of `text` that name a file with `@` or a skill with `/`. |
 | `typed?` | The line the person typed, when a command such as a skill's made `text` differ from it. |
 | `from?` | Where the text came from, when it is not the sender's own. It then becomes an `outside.message`. |
+| `excerpts?` | A list of `{path, first, last, text, old?}`: lines of files that go with it, as the person saw them. `old` marks lines that a change had removed. |
 
 Servo reads the files and skills in `expand` when the message's turn starts, so their
 content is in the `user.message` and not here.
@@ -366,6 +369,13 @@ The backup `provider` and `model` could not take over. `reason` says why.
 
 `reasoning_effort?` is the stored override, not the configured default. When it is absent,
 the override is cleared.
+
+#### `budget.changed`
+
+An app set what the session and its agents may cost in all. `cost_micros` is in millionths
+of a US dollar, and absent for no limit. The last one takes the place of
+[`budgeting.limits.cost`](/reference/built-in-plugins/budgeting/#settings), also after a
+resume.
 
 ### Model requests
 

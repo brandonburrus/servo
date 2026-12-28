@@ -319,6 +319,7 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
         host = host.with_servo_home(servo_home);
     }
     match sources.review() {
+        _ if sources.in_chats() => host = host.with_chat(),
         Ok(review) => {
             let root = review.content().root();
             host = host.with_project(root.as_path(), review.is_trusted());

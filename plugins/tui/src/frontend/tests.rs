@@ -1776,6 +1776,8 @@ impl Taking {
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
+                source: None,
+                chat: false,
             },
         );
         Arc::get_mut(&mut session)

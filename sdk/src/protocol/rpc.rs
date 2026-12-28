@@ -144,6 +144,7 @@ methods! {
         ReadCard => "sessions.card" -> SessionCard,
         ReadDeletion => "sessions.deletion" -> Deletion,
         DeleteSession => "sessions.delete" -> Deleted,
+        MakeProject => "sessions.make_project" -> EmptyResult,
         ExportSession => "sessions.export" -> SessionExported,
         ForkSession => "sessions.fork" -> ForkAnswer,
         ReadForkChanges => "sessions.fork_changes" -> ForkChanges,
@@ -544,6 +545,9 @@ pub struct RunningRow {
     /// As [`SessionRow::root`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<PathBuf>,
+    /// Whether it is a chat, which belongs to no project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
     pub running: Now,
 }
 
@@ -555,11 +559,12 @@ impl RunningRow {
             cwd,
             title,
             root: None,
+            chat: false,
             running,
         }
     }
 
-    with_fields!(with_root => root: Option<PathBuf>);
+    with_fields!(with_root => root: Option<PathBuf>, with_chat => chat: bool);
 }
 
 /// What changed among the sessions that run, after [`WatchSessions`].
@@ -636,12 +641,16 @@ pub enum Which {
 }
 
 /// A session that is to be made.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct StartSession {
-    /// The folder it works in.
-    pub cwd: PathBuf,
+    /// The folder it works in. A chat has one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+    /// Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -656,11 +665,17 @@ impl StartSession {
     #[must_use]
     pub fn new(cwd: PathBuf) -> Self {
         Self {
-            cwd,
-            model: None,
-            effort: None,
-            mode: None,
-            worktree: WorktreeChoice::default(),
+            cwd: Some(cwd),
+            ..Self::default()
+        }
+    }
+
+    /// A chat, in a folder of its own.
+    #[must_use]
+    pub fn chat() -> Self {
+        Self {
+            chat: true,
+            ..Self::default()
         }
     }
 
@@ -947,8 +962,42 @@ impl StopSession {
     }
 }
 
-/// An open session goes on as another, in another folder: a new one that got a worktree for
-/// its first message. The handle is now the other's, and the app joins it anew.
+/// Make a chat a project: a new folder with a copy of its files, where the session goes on.
+///
+/// A failure leaves the chat as it was. The owner is asked about trust at the next start only
+/// when the chat has files that trust is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct MakeProject {
+    pub id: SessionId,
+    /// The folder to make, which is not there yet.
+    pub path: PathBuf,
+    /// What the owner calls the project, when that is not the name of the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whether to make it a git repository, which has no commit yet.
+    #[serde(default)]
+    pub git: bool,
+}
+
+impl MakeProject {
+    #[must_use]
+    pub fn new(id: SessionId, path: PathBuf, git: bool) -> Self {
+        Self {
+            id,
+            path,
+            name: None,
+            git,
+        }
+    }
+
+    with_fields!(with_name => name: Option<String>);
+}
+
+/// An open session goes on in another folder: a new one that got a worktree for its first
+/// message, as another session, or a chat that was made a project, under the same `id`. The
+/// handle is now that one's, and the app joins it anew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]

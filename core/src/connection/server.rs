@@ -20,16 +20,16 @@ use servo_agent_sdk::protocol::connection::{
     Leave, NOT_GREETED, OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer,
     ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
     ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
-    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded,
-    SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
-    TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
+    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, SetBudget, ShellStarted,
+    SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop,
+    StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
     FrontendHost, Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession,
-    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, WarnParams, WatchFrom, Watched,
+    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, WarnParams, Warning, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -101,7 +101,15 @@ pub(super) struct Shared {
     attached: OnceLock<AttachedEnv>,
     /// What knows whether the session's log is whole.
     closer: OnceLock<Closer>,
+    /// What there was to say of how the session started.
+    startup: OnceLock<Vec<Warning>>,
     pub(super) register: Register,
+}
+
+impl Shared {
+    fn startup(&self) -> Vec<Warning> {
+        self.startup.get().cloned().unwrap_or_default()
+    }
 }
 
 impl std::fmt::Debug for Server {
@@ -135,6 +143,7 @@ impl Server {
                 place: placing::Place::default(),
                 attached: OnceLock::new(),
                 closer: OnceLock::new(),
+                startup: OnceLock::new(),
                 register: Register::default(),
             }),
         }
@@ -169,6 +178,12 @@ impl Server {
     pub fn closed_by(self, closer: Closer) -> Self {
         let _ = self.shared.closer.set(closer);
         self
+    }
+
+    /// Give each client that opens the session these `warnings` about how it started. The
+    /// first ones stay.
+    pub fn started_with(&self, warnings: Vec<Warning>) {
+        let _ = self.shared.startup.set(warnings);
     }
 
     /// Serve one client until it leaves or the session ends.
@@ -948,7 +963,9 @@ impl Served {
                 Err(error) => Some(answered::<Hello>(id, Err(error))),
             },
             Open::METHOD => self.start(id, params, None, |open: Open| async move {
-                session.watch(from(open)).await
+                let mut watched = session.watch(from(open)).await?;
+                watched.moment.warnings = shared.startup();
+                Ok(watched)
             }),
             ViewOpen::METHOD => self.view(id, params),
             ReadBlocks::METHOD => {
@@ -987,6 +1004,7 @@ impl Served {
                     let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
+                        .with_excerpts(sent.excerpts)
                         .with_front(sent.front)
                         .with_from(sent.from);
                     input.typed = sent.typed;
@@ -1005,6 +1023,7 @@ impl Served {
                     let mut input = files
                         .input(sent.text, &sent.attachments)?
                         .with_expand(sent.expand)
+                        .with_excerpts(sent.excerpts)
                         .with_from(sent.from);
                     input.typed = sent.typed;
                     input.send_id = sent.send_id;
@@ -1031,7 +1050,9 @@ impl Served {
                 let attached = input.attachments;
                 let keep = move || attached.into_iter().map(|file| files.keep(file)).collect();
                 let kept = blocking(keep).await?;
-                Ok(Taken::new(input.text, kept).with_expand(input.expand))
+                Ok(Taken::new(input.text, kept)
+                    .with_expand(input.expand)
+                    .with_excerpts(input.excerpts))
             }),
             DropQueued::METHOD => self.run(id, params, |asked: DropQueued| async move {
                 session.drop_queued(&asked.queue_id).await?;
@@ -1055,6 +1076,10 @@ impl Served {
                     .await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
+            }),
+            SetBudget::METHOD => self.run(id, params, |set: SetBudget| async move {
+                let cost = set.cost_micros().map_err(Error::Invalid)?;
+                session.set_budget(cost).await.map(|()| EmptyResult::new())
             }),
             Attach::METHOD => self.run(
                 id,
@@ -1304,12 +1329,14 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    excerpts,
                     from,
                     send_id,
                     ..
                 } = asked.call;
                 let alone = attachments.is_empty()
                     && expand.is_empty()
+                    && excerpts.is_empty()
                     && from.is_none()
                     && send_id.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
@@ -1319,12 +1346,14 @@ impl Served {
                     text,
                     attachments,
                     expand,
+                    excerpts,
                     from,
                     send_id,
                     ..
                 } = asked.call;
                 let alone = attachments.is_empty()
                     && expand.is_empty()
+                    && excerpts.is_empty()
                     && from.is_none()
                     && send_id.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
@@ -1460,12 +1489,13 @@ impl Served {
             Ok(open) => open,
             Err(error) => return Some(answered::<ViewOpen>(id, Err(error))),
         };
-        let session = Arc::clone(&self.shared.session);
+        let shared = Arc::clone(&self.shared);
         self.go_on(Box::pin(async move {
-            match session.view(open.limit.unwrap_or(VIEW_LIMIT)).await {
+            let limit = open.limit.unwrap_or(VIEW_LIMIT);
+            match shared.session.view(limit).await {
                 Ok(viewed) => Done {
                     then: Then::FollowView(viewed.changes, viewed.pages),
-                    ..answered::<ViewOpen>(id, Ok(viewed.moment))
+                    ..answered::<ViewOpen>(id, Ok(viewed.moment.with_warnings(shared.startup())))
                 },
                 Err(error) => answered::<ViewOpen>(id, Err(RpcError::failed(&error))),
             }
@@ -1705,6 +1735,7 @@ fn keeps_place(method: &str) -> bool {
             | RetryTurn::METHOD
             | RunShell::METHOD
             | Set::METHOD
+            | SetBudget::METHOD
             | Reload::METHOD
             | Apply::METHOD
             | GiveServers::METHOD

@@ -212,7 +212,7 @@ fn every_flag_and_command_says_what_it_does() {
             assert!(!about.is_empty(), "{path:?} {}", flag.names[0]);
         }
     }
-    for verb in VERBS {
+    for verb in VERBS.iter().filter(|verb| verbs::is_listed(verb)) {
         let page = verbs::page(verb.parent).map_or("", |parent| parent.help);
         assert!(
             !about::command(page, verb.name).is_empty(),
@@ -292,6 +292,13 @@ fn help_completes_the_commands_that_have_a_page() {
     assert_eq!(offered("help session f"), ["fork"]);
     assert_eq!(offered("help session fork "), [""; 0]);
     assert_eq!(offered("help session --a"), [""; 0]);
+}
+
+#[test]
+fn the_command_for_apps_is_not_offered() {
+    assert!(!offered("").contains(&"rpc".to_owned()));
+    assert_eq!(offered("rp"), [""; 0]);
+    assert_eq!(offered("help rp"), [""; 0]);
 }
 
 #[test]

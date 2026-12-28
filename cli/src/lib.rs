@@ -73,8 +73,8 @@ use std::time::Duration;
 use servo_agent_core::{ConfigOverride, LoadedConfig, ProjectConfigPolicy, TuiConfig, TuiStart};
 use servo_agent_sdk::{
     ConfigAdmin, Error, Frontend, FrontendHost, FrontendStart, Plugin, PluginAdmin, PriceTable,
-    ResumeTarget, SessionControl, SessionId, SessionSurfaces, Sessions, WorktreeAdmin,
-    WorktreeChoice,
+    ResumeTarget, SessionControl, SessionId, SessionSource, SessionSurfaces, Sessions,
+    WorktreeAdmin, WorktreeChoice,
 };
 
 use app::Given;
@@ -852,6 +852,7 @@ fn surface(
             name: terminal.name,
             base: terminal.base,
             agent: terminal.agent,
+            source: Some(SessionSource::Terminal),
             ..assemble::First::default()
         }),
     );

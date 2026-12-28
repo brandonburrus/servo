@@ -88,6 +88,15 @@ impl SpendCap {
         *self == Self::default()
     }
 
+    /// A limit on cost alone, in millionths of a US dollar. `None` limits nothing.
+    #[must_use]
+    pub fn cost_micros(micros: Option<u64>) -> Self {
+        Self {
+            cost: micros.map(|micros| u128::from(micros) * COST_UNITS_PER_MICRO),
+            ..Self::default()
+        }
+    }
+
     /// Whether how large a request is decides if it fits.
     #[must_use]
     pub fn limits_size(&self) -> bool {
@@ -118,6 +127,9 @@ pub struct SpendLimit {
     /// Whether it is on what this process's run spends, so what was used before the
     /// run does not count toward it.
     pub run: bool,
+    /// Whether the person set it for that session alone, in place of the cost limit in its
+    /// config.
+    pub chosen: bool,
     pub cap: SpendCap,
 }
 
@@ -128,6 +140,20 @@ impl SpendLimit {
             above,
             given,
             run: false,
+            chosen: false,
+            cap,
+        }
+    }
+
+    /// A limit that the person set for one session. `above` is that session, when it is one
+    /// above the session that asks.
+    #[must_use]
+    pub const fn chosen(above: Option<SessionId>, cap: SpendCap) -> Self {
+        Self {
+            above,
+            given: false,
+            run: false,
+            chosen: true,
             cap,
         }
     }
@@ -140,6 +166,7 @@ impl SpendLimit {
             above,
             given: false,
             run: true,
+            chosen: false,
             cap,
         }
     }
@@ -201,6 +228,7 @@ impl SpendLimit {
             above: self.above.clone(),
             given: self.given,
             run: self.run,
+            chosen: self.chosen,
         }
     }
 }
@@ -233,6 +261,8 @@ pub struct LimitReached {
     pub given: bool,
     /// See [`SpendLimit::run`].
     pub run: bool,
+    /// See [`SpendLimit::chosen`].
+    pub chosen: bool,
 }
 
 impl fmt::Display for LimitReached {

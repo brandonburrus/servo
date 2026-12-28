@@ -10,8 +10,8 @@ use servo_agent_sdk::protocol::connection::{
     SessionState, SlashState, State, TurnEnd,
 };
 use servo_agent_sdk::{
-    AgentInfo, CommandDoc, FrontendHost, Presentation, PromptAdornment, PromptAdornmentEnv,
-    SandboxPosture, SessionHandle, SlashCommandEntry, StatusContribution,
+    AgentInfo, CHATS_DIR, CommandDoc, FrontendHost, Presentation, PromptAdornment,
+    PromptAdornmentEnv, SandboxPosture, SessionHandle, SlashCommandEntry, StatusContribution,
 };
 
 /// How long a branch is believed before it is read again. Nothing tells the host that
@@ -321,6 +321,10 @@ pub(super) fn redacted_agent(mut agent: AgentInfo, clean: impl Fn(&str) -> Strin
 /// Read out of the git directory rather than by running git, since it is read often. A
 /// worktree's `.git` is a file that names the directory its `HEAD` is in.
 fn branch_at(dir: &Path) -> Option<String> {
+    // A chat has none, also when the home folder is a repository.
+    if dir.parent().is_some_and(|chats| chats.ends_with(CHATS_DIR)) {
+        return None;
+    }
     let (root, dot) = dir
         .ancestors()
         .map(|at| (at, at.join(".git")))

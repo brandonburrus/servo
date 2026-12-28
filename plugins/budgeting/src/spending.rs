@@ -74,6 +74,8 @@ struct Log {
     requests: Vec<(RequestRecord, Option<MsgId>)>,
     messages: Vec<SpendingMessage>,
     started: Vec<Started>,
+    /// The cost limit that the person set for it, in millionths of a US dollar.
+    chosen: Option<Option<u64>>,
 }
 
 /// An agent, or a session that a plugin started.
@@ -109,6 +111,7 @@ impl Log {
                         | "outside.message"
                         | "agent.queued"
                         | "child.spawned"
+                        | "budget.changed"
                 )
             ) {
                 return Ok(());
@@ -155,6 +158,9 @@ impl Log {
                             told: vec![told],
                         }),
                     }
+                }
+                EventPayload::BudgetChanged { cost_micros } if !copied => {
+                    log.chosen = Some(cost_micros);
                 }
                 EventPayload::ChildSpawned {
                     child_id,
@@ -343,7 +349,10 @@ fn report(top: &SessionId, config: &Config, kept: &Mutex<Kept>) -> Result<Spendi
         tree.push(Counted {
             about: session.about,
             above: session.above,
-            limits: session.limits,
+            limits: match log.chosen {
+                Some(cost) => in_place(cost, session.limits),
+                None => session.limits,
+            },
             used,
         });
     }
@@ -477,6 +486,19 @@ fn configured(limits: &Limits) -> Vec<(SpendingLimitKind, u64)> {
     let cap = limits.cap();
     let cost = cap.cost.map(|cost| u64::try_from(cost).unwrap_or(u64::MAX));
     listed(cost, cap.requests, cap.tokens, limits.turns)
+}
+
+/// `limits` with the cost limit that the person set for the session in place of theirs.
+fn in_place(
+    cost_micros: Option<u64>,
+    limits: Vec<(SpendingLimitKind, u64)>,
+) -> Vec<(SpendingLimitKind, u64)> {
+    let cost = cost_micros.map(|micros| micros.saturating_mul(UNITS_PER_MICRO));
+    let chosen = cost.map(|cost| (SpendingLimitKind::Cost, cost));
+    let rest = limits
+        .into_iter()
+        .filter(|(kind, _)| *kind != SpendingLimitKind::Cost);
+    chosen.into_iter().chain(rest).collect()
 }
 
 /// The limits that a session was started with.
