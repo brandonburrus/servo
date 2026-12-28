@@ -1,5 +1,5 @@
-//! The names in a message that a plugin has, such as those of agents and of the resources of
-//! MCP servers.
+//! The names in a message that a plugin has, such as those of agents, of the resources of MCP
+//! servers, and of issues.
 
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    CompletionKind, Completions, LineName, NameSource, NamedLine, Reference, SessionOps,
+    CompletionKind, Completions, LineName, NameSign, NameSource, NamedLine, Reference, SessionOps,
 };
 
 use super::Name;
@@ -21,6 +21,16 @@ const COMPLETING: Duration = Duration::from_millis(500);
 /// How long one name may take to be read, before the message goes without it. Reading one
 /// can start the server it is from.
 const READING: Duration = Duration::from_secs(120);
+
+/// How long all the numbers of one message may take together: they are asked for at once,
+/// and the turn waits.
+const RESOLVING: Duration = Duration::from_secs(10);
+
+/// How many numbers one message may name.
+const NUMBERS: usize = 10;
+
+/// Why any more of them are not read.
+pub(super) const TOO_MANY: &str = "a line names at most 10 references";
 
 /// How long a source may take to say what the model has to know about its names.
 const NOTING: Duration = Duration::from_secs(5);
@@ -49,10 +59,14 @@ impl Sources {
             .clone()
     }
 
-    fn holding(&self, name: &str, quoted: bool) -> Option<Arc<dyn NameSource>> {
-        self.sources()
-            .into_iter()
-            .find(|source| holds(source, name, quoted))
+    /// Those whose names begin with `sign`.
+    fn signed(&self, sign: NameSign) -> impl Iterator<Item = Arc<dyn NameSource>> {
+        let sources = self.sources().into_iter();
+        sources.filter(move |source| source.sign() == sign)
+    }
+
+    fn holding(&self, sign: NameSign, name: &str, quoted: bool) -> Option<Arc<dyn NameSource>> {
+        self.signed(sign).find(|source| holds(source, name, quoted))
     }
 
     /// The names in `text` that sources hold, for each source that has any.
@@ -63,7 +77,7 @@ impl Sources {
                 continue;
             };
             let held = name.paths.iter().find_map(|path| {
-                let source = self.holding(path, name.quoted)?;
+                let source = self.holding(name.sign, path, name.quoted)?;
                 Some((source, LineName::new(*path, range.clone())))
             });
             let Some((source, name)) = held else {
@@ -102,7 +116,7 @@ impl Sources {
     /// Put what the sources have for `typed` around `files`, the files that finish it.
     /// A name that a source holds is no file's.
     pub(crate) async fn complete(&self, typed: &str, files: Completions) -> Completions {
-        let sources = self.sources();
+        let sources: Vec<_> = self.signed(NameSign::At).collect();
         if sources.is_empty() {
             return files;
         }
@@ -144,31 +158,98 @@ impl Sources {
         answer
     }
 
+    /// What the sources have for `typed` after a `#`. With none that names anything here there
+    /// is no list.
+    pub(crate) async fn complete_reference(&self, typed: &str) -> Completions {
+        let sources: Vec<_> = self.signed(NameSign::Hash).collect();
+        let asked = sources.iter().map(|source| {
+            let rows = AssertUnwindSafe(source.complete(typed)).catch_unwind();
+            tokio::time::timeout(COMPLETING, rows)
+        });
+        let mut answer = Completions::default().with_absent(true);
+        for offered in join_all(asked).await {
+            let offered = match offered {
+                Ok(Ok(offered)) => offered,
+                Ok(Err(_)) => continue,
+                Err(_) => Completions::default().with_reading(true),
+            };
+            if offered.absent {
+                continue;
+            }
+            answer.absent = false;
+            answer.reading |= offered.reading;
+            answer.problem = answer.problem.or(offered.problem);
+            answer.rows.extend(offered.rows);
+        }
+        answer.rows = super::index::bounded(answer.rows);
+        answer
+    }
+
     /// Read those of the names `expand` holds in `text` that a source holds, each in its
-    /// place.
+    /// place. A number is asked for once, however often it is named.
     pub(crate) async fn read(&self, text: &str, expand: &[Range<usize>]) -> Vec<Option<Referred>> {
-        let names = expand.iter().map(|range| async move {
-            let name = Name::at(text, range)?;
+        let mut numbers: Vec<&str> = Vec::new();
+        let names = expand.iter().map(|range| {
+            let name = Name::at(text, range);
+            let number = name.as_ref().filter(|name| name.sign == NameSign::Hash);
+            if let Some(number) = number.map(|name| name.paths[0])
+                && !numbers.contains(&number)
+            {
+                numbers.push(number);
+            }
+            name
+        });
+        let names: Vec<Option<Name<'_>>> = names.collect();
+        let asked = numbers.iter().take(NUMBERS);
+        let asked = asked.map(|number| self.read_one(NameSign::Hash, number, false));
+        let paths = names.iter().map(|name| async move {
+            let name = name.as_ref().filter(|name| name.sign == NameSign::At)?;
             let mut last = None;
-            for path in name.paths {
-                let Some(source) = self.holding(path, name.quoted) else {
-                    continue;
-                };
-                let read = AssertUnwindSafe(source.resolve(path)).catch_unwind();
-                let read = match tokio::time::timeout(READING, read).await {
-                    Ok(Ok(Ok(None))) => return Some(Ok(None)),
-                    Ok(Ok(Ok(Some(reference)))) => return Some(checked(reference)),
-                    Ok(Ok(Err(error))) => crate::permissions::plain_error(&error),
-                    Ok(Err(_)) => format!("the {} plugin failed to read it", source.id()),
-                    Err(_) => format!("reading it took over {} seconds", READING.as_secs()),
-                };
-                // The spelling with its punctuation is tried first, and says less than
-                // the one without it.
-                last = Some(Err(read));
+            for path in &name.paths {
+                match self.read_one(name.sign, path, name.quoted).await {
+                    // The spelling with its punctuation is tried first, and says less than
+                    // the one without it.
+                    Some(Err(why)) => last = Some(Err(why)),
+                    Some(read) => return Some(read),
+                    None => {}
+                }
             }
             last
         });
-        join_all(names).await
+        let (asked, mut read) = tokio::join!(join_all(asked), join_all(paths));
+        // Where one of them names nothing, none does, and too many are only words.
+        let names_any = asked
+            .iter()
+            .any(|read| !matches!(read, None | Some(Ok(None))));
+        for (name, read) in names.iter().zip(&mut read) {
+            let Some(name) = name.as_ref().filter(|name| name.sign == NameSign::Hash) else {
+                continue;
+            };
+            let at = numbers.iter().position(|number| *number == name.paths[0]);
+            *read = match at.and_then(|at| asked.get(at)) {
+                Some(read) => read.clone(),
+                None => names_any.then(|| Err(TOO_MANY.to_owned())),
+            };
+        }
+        read
+    }
+
+    /// What the source that holds `name` reads it as, if one does.
+    async fn read_one(&self, sign: NameSign, name: &str, quoted: bool) -> Option<Referred> {
+        let source = self.holding(sign, name, quoted)?;
+        let limit = match sign {
+            NameSign::Hash => RESOLVING,
+            _ => READING,
+        };
+        let read = AssertUnwindSafe(source.resolve(name)).catch_unwind();
+        Some(match tokio::time::timeout(limit, read).await {
+            Ok(Ok(Ok(None))) => Ok(None),
+            Ok(Ok(Ok(Some(reference)))) => checked(reference),
+            Ok(Ok(Err(error))) => Err(crate::permissions::plain_error(&error)),
+            Ok(Err(_)) => Err(format!("the {} plugin failed to read it", source.id())),
+            Err(_) if sign == NameSign::Hash => Err("timed out".to_owned()),
+            Err(_) => Err(format!("reading it took over {} seconds", limit.as_secs())),
+        })
     }
 }
 

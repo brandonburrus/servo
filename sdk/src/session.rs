@@ -549,6 +549,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot complete the name of a file".to_owned(),
         ))
     }
+
+    /// What the project numbers, such as its issues, that finishes `typed`, the digits a
+    /// person typed after a `#`.
+    ///
+    /// Each value is a number without its `#`. The answer waits for nothing that has to be
+    /// fetched, as for [`complete`](Self::complete), and is [`absent`](Completions::absent)
+    /// where a `#` names nothing.
+    async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
+        Ok(Completions::default().with_absent(true))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for

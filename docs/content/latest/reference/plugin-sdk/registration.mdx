@@ -17,6 +17,7 @@ pub enum NarrowCheck {
     Limit,
     DefaultOn,
     UserOnly,
+    ProjectOnly,
 }
 
 #[non_exhaustive]
@@ -31,6 +32,7 @@ impl NarrowRule {
     pub const fn limit_from(key: &'static str, default: u64) -> Self;
     pub const fn default_on(key: &'static str) -> Self;
     pub const fn user_only(key: &'static str) -> Self;
+    pub const fn project_only(key: &'static str) -> Self;
 }
 
 #[non_exhaustive]
@@ -112,6 +114,8 @@ which plugins are enabled, including for a disabled plugin:
   or set it to `true`; setting it to `false` while it is on is an error.
 - `UserOnly` marks a key that only user config may set. A project layer that
   sets it at all is an error.
+- `ProjectOnly` marks a key that only a project may set, for a value that is true
+  of one project. User config or a `-c` override that sets it is an error.
 
 User layers establish the effective base unchecked. Each project layer is compared
 against the effective value so far, so a nearer project file can only tighten what a

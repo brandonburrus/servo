@@ -38,6 +38,7 @@ pub(crate) enum Look {
     Gone,
     Older(u64, Option<HistoryPage>),
     Files(Completions),
+    Numbers(Completions),
 }
 
 /// What a preview is waiting for. Dropping it lets go of the session.
@@ -52,6 +53,7 @@ pub(super) struct Looking {
     running: Option<(Arc<dyn SessionHandle>, EventStream)>,
     older: Option<BoxFuture<'static, (u64, Option<HistoryPage>)>>,
     files: Asking,
+    numbers: Asking,
 }
 
 impl Looking {
@@ -102,10 +104,14 @@ impl Looking {
             let session = Arc::clone(session);
             async move { session.complete(&typed).await.unwrap_or_default() }.boxed()
         });
-        match offered {
+        let files = match offered {
             Some(offered) => app.files.offer(self.files.typed(), offered),
             None => self.files.is_waiting() && app.files.asked(),
-        }
+        };
+        let typed = app.wants_numbers();
+        let ask = |typed| crate::numbers::ask(session, typed);
+        let offered = self.numbers.follow(typed.as_deref(), ask);
+        offered.is_some_and(|offered| app.numbers.offer(self.numbers.typed(), offered)) || files
     }
 
     pub(super) fn runs(&self) -> bool {
@@ -142,6 +148,7 @@ impl Looking {
             item = item => item.map_or(Look::Gone, |item| Look::Item(Box::new(item))),
             (before, page) = crate::agents::due(&mut self.older) => Look::Older(before, page),
             files = self.files.landed() => Look::Files(files),
+            numbers = self.numbers.landed() => Look::Numbers(numbers),
         }
     }
 
@@ -154,6 +161,7 @@ impl Looking {
             Look::Read(Ok(seen)) => {
                 self.older = None;
                 self.files = Asking::default();
+                self.numbers = Asking::default();
                 match seen {
                     Seen::Runs(app, session, events) => {
                         self.running = Some((session, events));
@@ -183,6 +191,10 @@ impl Looking {
                 true
             }
             Look::Files(offered) => preview.app_mut().files.offer(self.files.typed(), offered),
+            Look::Numbers(offered) => preview
+                .app_mut()
+                .numbers
+                .offer(self.numbers.typed(), offered),
         }
     }
 }

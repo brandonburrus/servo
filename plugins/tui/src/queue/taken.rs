@@ -63,6 +63,12 @@ pub(super) struct Taken {
 }
 
 impl Taken {
+    /// The lines that a turn has still to begin with.
+    pub(super) fn opening(&self) -> impl Iterator<Item = &Returned> {
+        let lines = self.lines.iter().filter(|taken| !taken.steering);
+        lines.map(|taken| &taken.line)
+    }
+
     /// Nothing that was said until now is about the line that is sent next.
     pub(super) fn forget(&mut self) {
         self.said.clear();

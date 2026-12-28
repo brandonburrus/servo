@@ -589,6 +589,9 @@ you will never come back to.
 servo run --no-session "suggest a name for this branch"
 ```
 
+Its tokens stay in [`servo usage`](/reference/commands/usage/#deleted-sessions), which has no text
+from the run and says how to remove them.
+
 While the run goes on, `servo session ls` and `servo usage` leave it out, and no other
 command can resume, fork, or inspect it. `--no-session` with `--resume`, `--detach`, or
 `--name` exits `2`.

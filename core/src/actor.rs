@@ -961,6 +961,10 @@ impl SessionOps for Driven {
     async fn complete(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
         Ok(self.names.complete(typed).await)
     }
+
+    async fn complete_reference(&self, typed: &str) -> Result<servo_agent_sdk::Completions> {
+        Ok(self.names.sources.complete_reference(typed).await)
+    }
 }
 
 #[async_trait]

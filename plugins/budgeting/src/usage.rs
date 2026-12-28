@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use servo_agent_sdk::kept::KeptUsage;
 use servo_agent_sdk::protocol::{CacheTtl, TurnId};
 use servo_agent_sdk::{Estimated, PriceTable, Pricing};
 
@@ -93,6 +94,8 @@ pub enum Scope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub scope: Scope,
+    /// What is kept of the deleted sessions the scope covers, and of what no session used.
+    pub deleted: Vec<KeptUsage>,
     /// Count only requests sent on this UTC day or later.
     pub since: Option<Day>,
     /// Whether the report may show, and be priced by, what the provider's cache
@@ -236,6 +239,8 @@ pub struct Report {
     since: Option<Day>,
     /// The sessions whose logs were read.
     sessions: usize,
+    /// The deleted sessions that are counted.
+    deleted: usize,
     rows: Vec<Row>,
     total: Figures,
     /// Requests on a model neither the config nor the catalog has a price for.
@@ -272,6 +277,12 @@ impl Report {
     #[must_use]
     pub fn sessions(&self) -> usize {
         self.sessions
+    }
+
+    /// How many deleted sessions are counted.
+    #[must_use]
+    pub fn deleted(&self) -> usize {
+        self.deleted
     }
 
     /// The per-day, per-model rows, in day and model order.
@@ -369,10 +380,7 @@ impl Report {
                 line
             }
             Heading::All => {
-                let mut line = format!(
-                    "Usage across all {}",
-                    counted(self.sessions as u64, "session")
-                );
+                let mut line = format!("Usage across all {}", self.counted_sessions());
                 if let Some(since) = since {
                     line.push_str(&format!(" since {since}"));
                 }
@@ -381,7 +389,7 @@ impl Report {
             Heading::Here { root } => {
                 let mut line = format!(
                     "Usage across {} in {}",
-                    counted(self.sessions as u64, "session"),
+                    self.counted_sessions(),
                     printable(root)
                 );
                 if let Some(since) = since {
@@ -389,6 +397,15 @@ impl Report {
                 }
                 line
             }
+        }
+    }
+
+    /// `212 sessions and 38 deleted ones`.
+    fn counted_sessions(&self) -> String {
+        let stored = counted(self.sessions as u64, "session");
+        match self.deleted {
+            0 => stored,
+            deleted => format!("{stored} and {}", counted(deleted as u64, "deleted one")),
         }
     }
 
@@ -462,6 +479,7 @@ impl Report {
                 "session": session,
                 "since": self.since.as_ref().map(Day::as_str),
                 "sessions": self.sessions,
+                "deleted_sessions": self.deleted,
             },
             "rows": self.rows.iter().map(|row| {
                 let mut object = json!({"day": row.day, "model": row.model});
@@ -633,10 +651,7 @@ impl Tally {
         }
         self.requests += u64::from(record.counted());
         let usage = record.usage.unwrap_or_default();
-        if record
-            .usage
-            .is_some_and(|usage| ledger::says_nothing(&usage))
-        {
+        if record.usage.is_some_and(|usage| usage.says_nothing()) {
             self.no_usage += 1;
         }
         let cost = self.accumulate(usage, record.cache_ttl, price);
@@ -766,6 +781,51 @@ impl Tally {
     }
 }
 
+/// The rows and the total, while they are added up.
+#[derive(Default)]
+struct Sums {
+    rows: BTreeMap<(String, String), Tally>,
+    total: Tally,
+}
+
+impl Sums {
+    /// Add `record` of the session at `index`, unless `query` is about later days.
+    fn add(
+        &mut self,
+        query: &Query,
+        prices: &PriceTable,
+        index: usize,
+        mut record: ledger::RequestRecord,
+    ) {
+        // The log's day is the UTC date of the request, so a plain comparison
+        // of the two `YYYY-MM-DD` strings is the calendar's order.
+        if query
+            .since
+            .as_ref()
+            .is_some_and(|since| record.day.as_str() < since.as_str())
+        {
+            return;
+        }
+        // Stripped before anything is tallied, so the count, the hit rate, and
+        // the cost all read a request that reported no cache tokens: the cost
+        // is the input rate for all of the input, the same whether it hit or not.
+        if !query.cache_visible
+            && let Some(usage) = record.usage.as_mut()
+        {
+            usage.cached_tokens = None;
+            usage.cache_write_tokens = None;
+        }
+        let price = prices.get(&record.provider, &record.model);
+        let key = (
+            record.day.clone(),
+            format!("{}/{}", record.provider, record.model),
+        );
+        let row = self.rows.entry(key).or_default();
+        row.record(index, &record, price.as_ref());
+        self.total.record(index, &record, price.as_ref());
+    }
+}
+
 /// Report on `query`, pricing every request at `prices`.
 #[must_use]
 pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
@@ -793,8 +853,7 @@ pub fn report_while(
         }
     };
 
-    let mut rows: BTreeMap<(String, String), Tally> = BTreeMap::new();
-    let mut total = Tally::default();
+    let mut sums = Sums::default();
     let mut sessions = 0;
     let mut unreadable = Vec::new();
     for (index, source) in sources.iter().enumerate() {
@@ -812,40 +871,27 @@ pub fn report_while(
             }
         };
         sessions += 1;
-        for mut record in ledger.requests {
-            // The log's day is the UTC date of the request, so a plain comparison
-            // of the two `YYYY-MM-DD` strings is the calendar's order.
-            if query
-                .since
-                .as_ref()
-                .is_some_and(|since| record.day.as_str() < since.as_str())
-            {
-                continue;
-            }
-            // Stripped before anything is tallied, so the count, the hit rate, and
-            // the cost all read a request that reported no cache tokens: the cost
-            // is the input rate for all of the input, the same whether it hit or not.
-            if !query.cache_visible
-                && let Some(usage) = record.usage.as_mut()
-            {
-                usage.cached_tokens = None;
-                usage.cache_write_tokens = None;
-            }
-            let model = format!("{}/{}", record.provider, record.model);
-            let price = prices.get(&record.provider, &record.model);
-            let key = (record.day.clone(), model);
-            rows.entry(key)
-                .or_default()
-                .record(index, &record, price.as_ref());
-            total.record(index, &record, price.as_ref());
+        for record in ledger.requests {
+            sums.add(query, prices, index, record);
         }
     }
+    for (index, usage) in query.deleted.iter().enumerate() {
+        for record in ledger::kept(usage) {
+            sums.add(query, prices, sources.len() + index, record);
+        }
+    }
+    let Sums { rows, total } = sums;
 
     Outcome {
         report: Report {
             heading,
             since: query.since.clone(),
             sessions,
+            deleted: query
+                .deleted
+                .iter()
+                .filter(|it| it.session.is_some())
+                .count(),
             rows: rows
                 .into_iter()
                 .map(|((day, model), tally)| Row {
