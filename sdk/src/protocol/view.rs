@@ -17,6 +17,7 @@ use crate::protocol::{
     PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionOutcome, QueueId,
     QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
+use crate::protocol::{MemoryCounts, MemoryTouch};
 
 /// How many blocks a page has when nobody says.
 pub const VIEW_LIMIT: usize = 200;
@@ -217,6 +218,9 @@ pub struct Counts {
     pub commands: u64,
     #[serde(skip_serializing_if = "is_zero")]
     pub skills: u64,
+    /// What became of memories.
+    #[serde(skip_serializing_if = "MemoryCounts::is_empty")]
+    pub memories: MemoryCounts,
     /// Questions that a command asked the owner.
     #[serde(skip_serializing_if = "is_zero")]
     pub questions: u64,
@@ -481,6 +485,9 @@ pub struct CommandBlock {
     /// The first of the Servo commands that it ran, such as those of an MCP server.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub servo: Vec<ServoCommand>,
+    /// What it did to memories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<MemoryTouch>,
 }
 
 /// How far a command is, or how it ended.

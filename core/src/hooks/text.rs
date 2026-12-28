@@ -37,6 +37,17 @@ impl HookText {
         })
     }
 
+    /// What the plugin text `name` gives a conversation to begin with.
+    pub(crate) fn opening(name: &str, text: &str) -> Option<Self> {
+        let text = text.trim();
+        (!text.is_empty()).then(|| Self {
+            event: HookPoint::SessionStart,
+            handler: name.to_owned(),
+            name: plain_name(name),
+            text: cut(text),
+        })
+    }
+
     /// The content of its `hook.context`, which
     /// [`hook_words`](servo_agent_sdk::hook_words) reads the text from.
     pub(crate) fn framed(&self) -> String {

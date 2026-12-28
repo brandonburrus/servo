@@ -27,6 +27,7 @@ mod backup;
 mod cache_key;
 mod every_api;
 mod hook_texts;
+mod opening_texts;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -10635,6 +10636,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),
+        opening_texts: Vec::new(),
         approval: None,
         permissions: None,
         review: None,

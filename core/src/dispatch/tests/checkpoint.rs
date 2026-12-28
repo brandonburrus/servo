@@ -9,7 +9,7 @@ use servo_agent_sdk::{
 use super::*;
 use crate::background::Passes as _;
 use crate::config::{CommandRule, PermissionsConfig};
-use crate::permissions::{ModelOnlyPlace, Permissions, Surroundings};
+use crate::permissions::{LineInput, ModelOnlyPlace, Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Desk, Gate, JobPasses};
 
@@ -614,6 +614,7 @@ fn port_place(all_known: bool) -> ModelOnlyPlace {
         name: "tool".to_owned(),
         argv: vec![Some("port".to_owned())],
         all_known,
+        input: LineInput::Unwritten,
         used: false,
     }
 }
@@ -629,6 +630,27 @@ async fn a_model_only_command_uses_one_place_on_its_own_line_once() {
     let second = world.invoke("tool port", &held).await;
     assert!(second.expect_err("used").contains("already used"));
     assert_eq!(world.questions(), 0);
+}
+
+#[tokio::test]
+async fn a_model_only_command_reads_only_what_its_line_writes_out() {
+    let world = World::new(&config(PermissionMode::All, &[]), true);
+    let place = ModelOnlyPlace {
+        input: LineInput::Written("the words\n".to_owned()),
+        ..port_place(true)
+    };
+    let scope = world.model_call_with(&[], vec![place]);
+    let held = token(scope.env());
+    let give = async |stdin: &[u8]| {
+        said(&call_with(&world.dispatcher, "tool", &["port"], &held, Some(stdin)).await)
+    };
+
+    let piped = give(b"other words\n").await.expect_err("piped");
+    assert!(piped.contains("here-document"), "{piped}");
+    assert_eq!(
+        give(b"the words\n").await.as_deref(),
+        Ok("ran port for call_1")
+    );
 }
 
 #[tokio::test]

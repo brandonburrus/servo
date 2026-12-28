@@ -93,6 +93,8 @@ mod names;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
+mod opening_text;
+#[cfg(feature = "plugin")]
 pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
@@ -287,6 +289,8 @@ pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
 };
 #[cfg(feature = "plugin")]
+pub use opening_text::OpeningText;
+#[cfg(feature = "plugin")]
 pub use page_actions::{
     OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
     PageQuestion,
@@ -319,8 +323,8 @@ pub use plugin::{
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
     RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource,
-    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
-    RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
+    RegisteredOpeningText, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
+    RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
     RegisteredSlashCommandSource, RegisteredSpendingSource, RegisteredStatus, RegisteredUndoCheck,
     Registry, SettingsLayer,
 };
@@ -380,7 +384,7 @@ pub use session::{
     PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
     SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
     TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed, WatchFrom, Watched,
-    counts_as_request,
+    WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

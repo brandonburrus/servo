@@ -55,6 +55,8 @@ pub(crate) use git::hardened_git_env;
 pub(crate) use history::{Before, Flag, History, Who};
 pub use inherit::Inherited;
 pub(crate) use inherit::METHOD_INHERIT;
+#[cfg(test)]
+pub(crate) use line::LineInput;
 pub use lineage::Lineage;
 pub(crate) use policy::{Allowed, Policy};
 pub(crate) use refused::{Refused, sort as sort_refused};

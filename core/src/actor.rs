@@ -1000,6 +1000,10 @@ impl SessionOps for Driven {
         self.hosted.read_only()
     }
 
+    fn work_origin(&self) -> Option<servo_agent_sdk::WorkOrigin> {
+        self.hosted.work_origin()
+    }
+
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         self.hosted.allowed_by_name(argv)
     }
