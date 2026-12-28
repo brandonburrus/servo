@@ -31,7 +31,7 @@ use crate::agents::AgentTable;
 use crate::attached_env::Lent;
 use crate::clock::now_ms;
 use crate::plugins::RedactionBoundary;
-use crate::shell::{DRAIN, take_text};
+use crate::shell::{Closing, take_text};
 use crate::supervisor::Supervisor;
 
 /// How long a job that was sent KILL may take to be observed exiting.
@@ -2364,7 +2364,7 @@ async fn supervise(
     let mut reader_done = false;
     let drain = tokio::time::sleep(Duration::from_millis(0));
     tokio::pin!(drain);
-    let mut drain_armed = false;
+    let mut closing: Option<Closing> = None;
 
     loop {
         if exited.is_some() && reader_done {
@@ -2380,19 +2380,25 @@ async fn supervise(
                 }
                 exited = Some(result);
                 if !reader_done {
-                    drain.as_mut().reset(tokio::time::Instant::now() + DRAIN);
-                    drain_armed = true;
+                    let begun = closing.insert(Closing::new());
+                    drain.as_mut().reset(begun.end());
                 }
-            }
-            _ = &mut drain, if drain_armed && !reader_done => {
-                reader_done = true;
             }
             read = output.read(&mut buffer), if !reader_done => match read {
                 Ok(0) | Err(_) => {
                     reader_done = true;
                 }
-                Ok(count) => log.write(&buffer[..count], redaction.as_mut()).await,
+                Ok(count) => {
+                    log.write(&buffer[..count], redaction.as_mut()).await;
+                    if let Some(closing) = closing.as_mut() {
+                        reader_done = !closing.read();
+                        drain.as_mut().reset(closing.end());
+                    }
+                }
             },
+            _ = &mut drain, if closing.is_some() && !reader_done => {
+                reader_done = true;
+            }
         }
     }
 
