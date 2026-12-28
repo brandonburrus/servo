@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Web search
 
-**Status**: Planned. The owner chose the default, the strategies, and the halt on 2026-12-27. The [boxes](#the-boxes) and the new crate wait for approval · **Owner**: @brandonburrus
+**Status**: Planned. The owner chose the default, the strategies, and the halt, and approved the [boxes](#the-boxes), on 2026-12-27. The new crate waits for approval · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F56`) · **Decisions**: [ADR-0129](../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)
 
 The `search` plugin gives the model one command, `search`, which returns web pages that match a query. It works without a
@@ -171,7 +171,7 @@ The command stays in the prompt's index, since taking it out would change the ca
 
 ### The boxes
 
-They use the [owner question box](../DESIGN.md#owner-question-box), without its context field. These are mocks for the owner to approve.
+They use the [owner question box](../DESIGN.md#owner-question-box), without its context field. The owner approved these mocks.
 
 #### The first search
 
