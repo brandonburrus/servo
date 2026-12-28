@@ -61,6 +61,8 @@ nonisolated final class RowLayout: @unchecked Sendable {
     var plain: [(text: String, language: String)] = []
     /// The slabs that the pieces were made from, for the next one of the same row.
     var slabs: [(slab: Slab, boxes: [TextBox])] = []
+    /// Whether the last of them was still growing.
+    var grows = false
     /// The code in it, with the colors it has so far.
     var codes: [NSAttributedString] = []
     /// Text that is not selected with the rest, such as the markers of a list.
@@ -175,6 +177,8 @@ nonisolated struct Composer {
         var y: CGFloat = 0
         /// The shapes beside the quotes that the last slab is in.
         var bars: [Int] = []
+        /// Whether text is still added to its end.
+        var grows = false
         var left: CGFloat { width - x }
 
         // MARK: Blocks
@@ -183,6 +187,7 @@ nonisolated struct Composer {
             _ block: Servo.Block, isOpen: Bool, cost: String?, remedies: [Failed.Remedy]
         ) {
             let isLive = block.state == .live
+            grows = isLive
             let since = isLive ? block.at.flatMap(Sidebar.date) : nil
             switch block.content {
             case .user(let it): message(it.message, files: it.attachments.map(\.name))
@@ -495,9 +500,13 @@ nonisolated struct Composer {
 
         mutating func markdown(_ text: String, dim: Bool = false) {
             let slabs = Rich.slabs(text)
+            let isGrowing = grows
+            defer { grows = isGrowing }
+            layout.grows = grows
             bars = []
             for (at, slab) in slabs.enumerated() {
                 if at > 0 { y += space(before: slab, after: slabs[at - 1]) }
+                grows = isGrowing && at == slabs.count - 1
                 let boxes = kept(slab, at: at)
                 let first = layout.pieces.count
                 draw(slab, boxes: boxes, dim: dim)
@@ -517,6 +526,8 @@ nonisolated struct Composer {
             guard let old, old.slabs.indices.contains(at), old.slabs[at].slab == slab else {
                 return nil
             }
+            // Only the last one that grew has lines that may break in other places now.
+            if old.grows, at == old.slabs.count - 1, !grows { return nil }
             // Its colors may have come since.
             if case .code = slab.content { return nil }
             return old.slabs[at].boxes
@@ -526,8 +537,8 @@ nonisolated struct Composer {
             if after.isAlertName { return 0 }
             if slab.isTight { return 5 }
             return switch slab.content {
-            case .heading(_, let level): level < 3 ? 22 : 18
-            default: 12
+            case .heading(_, let level): level == 2 ? 20 : level > 2 ? 16 : 14
+            default: 14
             }
         }
 
@@ -546,6 +557,7 @@ nonisolated struct Composer {
                 bars.append(layout.shapes.count - 1)
             }
             x += CGFloat(slab.quotes) * 14 + CGFloat(min(slab.indent, 8)) * 22
+            if slab.indent > 0 { x += 3 }
             let color = dim || slab.quotes > 0 && slab.alert == nil ? Look.dim : Look.ink
             switch slab.content {
             case .paragraph(let prose):
@@ -561,7 +573,7 @@ nonisolated struct Composer {
                     prose, Look.text(size), color, height, box: boxes?.first,
                     lead: slab.marker.map { indented(slab) + $0 + " " })
             case .heading(let prose, let level):
-                let sizes: [(CGFloat, CGFloat)] = [(19, 28), (17, 26), (15, 24)]
+                let sizes: [(CGFloat, CGFloat)] = [(23, 30), (18, 26), (15, 24)]
                 let (size, height) = sizes[min(max(level, 1), 3) - 1]
                 marker(slab, size: size, height: height, color: color)
                 write(
@@ -591,7 +603,7 @@ nonisolated struct Composer {
         private func marker(_ slab: Slab, size: CGFloat, height: CGFloat, color: NSColor) {
             guard let marker = slab.marker else { return }
             if marker == "☑" || marker == "☐" {
-                let box = CGRect(x: x - 21, y: y + (height - 14) / 2, width: 14, height: 14)
+                let box = CGRect(x: x - 24, y: y + (height - 15) / 2, width: 15, height: 15)
                 layout.shapes.append(
                     marker == "☑"
                         ? .icon("checkmark.square.fill", box, Look.button)
@@ -602,30 +614,38 @@ nonisolated struct Composer {
                 string: marker,
                 attributes: Look.attributes(Look.text(size), Look.dim, height: height))
             let box = TextBox(mark, width: 200)
-            layout.marks.append((box, CGPoint(x: x - max(box.size.width + 6, 16), y: y)))
+            layout.marks.append((box, CGPoint(x: x - 9 - box.size.width, y: y)))
         }
 
         private mutating func write(
             _ prose: Prose, _ font: NSFont, _ color: NSColor, _ height: CGFloat, box: TextBox?,
             lead: String?
         ) {
-            let box = box ?? Pen.box(prose, font, color, height, width: left)
+            let box =
+                box
+                ?? Pen.box(
+                    prose, font, color, height, width: left, isWhole: !grows)
             layout.add(.init(box: box, origin: CGPoint(x: x, y: y), lead: lead ?? ""))
             y += max(box.size.height, height)
         }
 
         static func box(
-            _ prose: Prose, _ font: NSFont, _ color: NSColor, _ height: CGFloat, width: CGFloat
+            _ prose: Prose, _ font: NSFont, _ color: NSColor, _ height: CGFloat, width: CGFloat,
+            isWhole: Bool = true
         ) -> TextBox {
-            let text = NSMutableAttributedString(
-                string: prose.text, attributes: Look.attributes(font, color, height: height))
+            var plain = Look.attributes(font, color, height: height)
+            if isWhole, let style = plain[.paragraphStyle] as? NSMutableParagraphStyle {
+                // No word stands alone on the last line. While text grows, words would jump.
+                style.lineBreakStrategy = .pushOut
+            }
+            let text = NSMutableAttributedString(string: prose.text, attributes: plain)
             var chips: [NSRange] = []
             for span in prose.spans {
                 let range = NSRange(span.range)
                 let look = span.look
                 var own = font
                 if look.isCode {
-                    own = Look.mono(font.pointSize - 1.5, bold: look.isStrong)
+                    own = Look.mono(font.pointSize * 0.87, bold: look.isStrong)
                     chips.append(range)
                     // Room for its ground, so that it doesn't touch what is beside it.
                     for at in [range.location - 1, NSMaxRange(range) - 1] where at >= 0 {

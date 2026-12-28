@@ -449,6 +449,7 @@ strikethrough, and `#123` as a link in a project on GitHub.
 
 - **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
   Links and code blocks have colors.
+- **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
   fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it

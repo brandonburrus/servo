@@ -288,7 +288,7 @@ import XCTest
     }
 
     func testTheGroundOfCodeIsAsWideEverywhere() {
-        let code = NSAttributedString(string: "burst", attributes: [.font: Look.mono(13.5)])
+        let code = NSAttributedString(string: "burst", attributes: [.font: Look.mono(15 * 0.87)])
         let wide = code.size().width + 2 * TextBox.chipRoom
         for text in ["`burst`", "`burst`, now", "now `burst`", "now `burst` then", "(`burst`)"] {
             let transcript = Transcript()
@@ -296,7 +296,9 @@ import XCTest
             let box = Composer(width: 640).lay(.init(row: transcript.rows[0])).pieces[0].box
             let grounds = box.grounds(of: box.chips[0])
             XCTAssertEqual(grounds.count, 1, text)
-            XCTAssertEqual(grounds[0].width, wide, accuracy: 0.1, text)
+            // At the edge of the text it goes out less.
+            let less = text.hasPrefix("`") ? TextBox.chipRoom - TextBox.chipEdge : 0
+            XCTAssertEqual(grounds[0].width, wide - less, accuracy: 0.1, text)
             XCTAssertEqual(grounds[0].midY, 12, text)
         }
     }

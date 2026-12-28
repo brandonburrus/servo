@@ -67,9 +67,11 @@ nonisolated final class TextBox: @unchecked Sendable {
     }
 
     /// How far the ground of code in a sentence goes past it, at each side.
-    static let chipRoom: CGFloat = 3
+    static let chipRoom: CGFloat = 5
+    /// The same at the edge of the text, and where the code goes on in another line.
+    static let chipEdge: CGFloat = 3
     /// The kerning after the character before such code, and after its last one.
-    static let chipGap: CGFloat = 4
+    static let chipGap: CGFloat = 5
 
     /// The grounds of `chip`, one on each line that it is on.
     func grounds(of chip: NSRange) -> [CGRect] {
@@ -78,12 +80,15 @@ nonisolated final class TextBox: @unchecked Sendable {
         let endsLine = next >= length || (string as NSString).character(at: next) == 10
         return rects.enumerated().map { at, rect in
             // A rectangle has half of the kerning at its ends, unless a line starts or ends there.
-            let left = at == 0 && rect.minX > 0 ? Self.chipGap / 2 : 0
-            let right = at == rects.count - 1 && !endsLine ? Self.chipGap / 2 : 0
-            let high: CGFloat = 19
+            let starts = at == 0 && rect.minX > 0
+            let ends = at == rects.count - 1
+            let left = starts ? Self.chipRoom - Self.chipGap / 2 : Self.chipEdge
+            let right =
+                !ends ? Self.chipEdge : Self.chipRoom - (endsLine ? 0 : Self.chipGap / 2)
+            let high: CGFloat = 21
             return CGRect(
-                x: rect.minX + left - Self.chipRoom, y: rect.midY - high / 2,
-                width: rect.width - left - right + 2 * Self.chipRoom, height: high)
+                x: rect.minX - left, y: rect.midY - high / 2,
+                width: rect.width + left + right, height: high)
         }
     }
 
