@@ -33,6 +33,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S878** — Offer a session's records and requests, and voice input, to an app.
   - [x] **S880** — List and write the agent definitions of the owner and of a trusted project, say what the card about a session shows, set the budget of one session, fork one and bring a fork's changes over, export one, and read the changelog, for an app.
   - [x] **S965** — Say why a turn failed, try it again without a new message, tell whether an edited permission glob covers the command, and take an answer in the owner's own words to a question with choices, for an app.
+  - [ ] **S981** — List, look at, approve, update, and remove Agent Plugins, and list, check, save, and sign in to MCP servers, for an app ([spec](../../tech/rpc.md#about-agent-plugins-and-mcp-servers)).
   - [x] **S721** — Generate Swift and TypeScript types from the schema, with a name for every event, block, and call, and compile and try them in CI.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
