@@ -540,7 +540,7 @@ pub(crate) fn drop_fork(id: &SessionId, given: &Given) {
     let dropped = store().and_then(|(store, _)| {
         let locked = store.lock_only(id).map_err(fail)?;
         forks::drop_worktree(&store, id, given);
-        store.remove(locked).map_err(fail)
+        store.remove(locked).map(|_| ()).map_err(fail)
     });
     if dropped.is_err() {
         crate::style::say(crate::style::stderr(format_args!(

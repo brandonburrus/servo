@@ -10,6 +10,7 @@ use crate::title::TITLE_CHARS;
 
 mod deleting;
 mod ending;
+mod keeping;
 mod unsaved;
 
 fn store() -> (tempfile::TempDir, SessionStore) {

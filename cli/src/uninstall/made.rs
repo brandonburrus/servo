@@ -9,8 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
-    AUTOMATIONS_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR,
-    LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, WORKTREES_DIR,
+    AUTOMATIONS_DIR, CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX,
+    LOCKS_DIR, LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, USAGE_DIR,
+    WORKTREES_DIR,
 };
 
 use crate::automation::service::LOG_FILE;
@@ -42,12 +43,14 @@ const FOLDERS: &[Folder] = &[
                     name,
                     "update"
                         | "update-check"
+                        | "usage"
                         | "automations"
                         | "automations-service"
                         | "automations-installing"
                 ) || is_hex(name, 64)
             })
     }),
+    (USAGE_DIR, |name| name == KEPT_FILE),
     (CACHE_DIR, |name| {
         let files = [
             "storage.json",

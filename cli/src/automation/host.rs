@@ -323,6 +323,7 @@ fn spent(store: &SessionStore, session: &SessionId) -> std::result::Result<(u64,
     });
     let query = Query {
         scope: Scope::All(sources.collect()),
+        deleted: Vec::new(),
         since: None,
         cache_visible: true,
     };

@@ -131,7 +131,7 @@ impl Question {
             agents => format!("{}, ", counted(agents, "agent")),
         };
         let goes = format!(
-            "{}, {agents}{}, last used {}. Its cost leaves servo usage.",
+            "{}, {agents}{}, last used {}. Its cost stays in servo usage.",
             counted(deletion.messages, "message"),
             readable_size(deletion.bytes),
             ago(&deletion.last_used, now_ms)
