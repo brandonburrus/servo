@@ -13,6 +13,7 @@ use servo_agent_core::{
     Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository, load_prompt_config_report,
     project_config_files,
 };
+use servo_agent_sdk::protocol::rpc::TrustNeed;
 use servo_agent_sdk::{StartupQuestion, Warning};
 
 use crate::app;
@@ -38,11 +39,28 @@ pub(crate) struct Question {
     /// project as it then is.
     sources: Sources,
     content: ProjectContent,
+    /// Why it is not trusted, when that is not plain.
+    why: Option<String>,
+    /// The keys of its config that need trust.
+    keys: Vec<String>,
     ask: StartupQuestion,
     deny: TrustDenyBehavior,
 }
 
 impl Question {
+    /// What the question is about, for an app that asks it in its own words.
+    pub(crate) fn need(&self) -> TrustNeed {
+        let files = self.content.files().into_iter().map(str::to_owned);
+        TrustNeed::new(
+            self.content.root().as_path().to_path_buf(),
+            self.content.digest().as_str(),
+        )
+        .with_why(self.why.clone())
+        .with_files(files.collect())
+        .with_keys(self.keys.clone())
+        .with_opens_without(self.deny == TrustDenyBehavior::NoConfig)
+    }
+
     /// The question the surface shows.
     pub(crate) fn question(&self) -> StartupQuestion {
         self.ask.clone()
@@ -124,11 +142,14 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                     loaded,
                 });
             };
-            let why = because(why.as_deref().map(briefly).as_deref());
+            let reason = why.as_deref().map(briefly);
+            let why = because(reason.as_deref());
             Ok(Inspection {
                 question: Some(Question {
                     sources: sources.clone(),
                     content: review.content().clone(),
+                    why: reason,
+                    keys: Vec::new(),
                     ask: StartupQuestion::new(
                         format!("Project {root} is not trusted{why}."),
                         "Trust this project?",
@@ -146,7 +167,8 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
             let root = gate.root().clone();
             let review = reviewed.review().map_err(trust_fail)?;
             let keys = gate.named_keys();
-            let why = because(gate.why().map(briefly).as_deref());
+            let reason = gate.why().map(briefly);
+            let why = because(reason.as_deref());
             // More than a look at `deny_behavior`: this read has the project's other keys, and
             // a mistake in those is refused here, before anybody is asked to trust it.
             let skipped_sources = reviewed
@@ -157,6 +179,8 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
                 question: Some(Question {
                     sources: sources.clone(),
                     content: review.content().clone(),
+                    why: reason,
+                    keys: gate.keys().to_vec(),
                     ask: StartupQuestion::new(
                         // The keys come first: the box cuts from the end, and the reason
                         // can run long with what the repository called its files.

@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-28
+
+- [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
+  messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
+  `sessions.present`, and `attended` are still to come.
+
 ## 2026-12-27
 
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,

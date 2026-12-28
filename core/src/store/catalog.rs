@@ -549,6 +549,15 @@ impl SessionStore {
         self.list_where(Some(&mut known), |_| true)
     }
 
+    /// What [`list_here`](Self::list_here) finds, for a process that asks again and again.
+    pub fn list_here_again(&self, cwd: &str, index: &SessionIndex) -> Result<Listed, StoreError> {
+        let mut listed = self.list_again(index)?;
+        let mut wanted = here(cwd);
+        listed.entries.retain(|meta| wanted(&meta.cwd));
+        listed.unsaved.retain(|meta| wanted(&meta.cwd));
+        Ok(listed)
+    }
+
     /// The sessions started anywhere in the checkout `cwd` is in, newest activity
     /// first, or those started in `cwd` itself outside a repository.
     ///
@@ -556,16 +565,7 @@ impl SessionStore {
     /// repository cloned inside this one. A session whose directory is gone is in no
     /// checkout: nothing says which one it was in.
     pub fn list_here(&self, cwd: &str) -> Result<Listed, StoreError> {
-        let Some(here) = resume::checkout(Path::new(cwd)) else {
-            return self.list(Some(cwd));
-        };
-        // Many sessions share a directory, and finding its checkout reads the disk.
-        let mut in_checkout = BTreeMap::new();
-        self.list_where(None, |stored| {
-            *in_checkout
-                .entry(stored.to_owned())
-                .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(&here))
-        })
+        self.list_where(None, here(cwd))
     }
 
     /// The walk behind every listing, over the sessions whose directory is `wanted`. What is in
@@ -776,5 +776,20 @@ fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreE
             })?;
             Ok(created.then(|| rebuilt.finish().0))
         }
+    }
+}
+
+/// Whether a stored folder is in the checkout that `cwd` is in, or outside a repository is
+/// `cwd` itself.
+fn here(cwd: &str) -> impl FnMut(&str) -> bool {
+    let checkout = resume::checkout(Path::new(cwd));
+    let (cwd, resolved) = (cwd.to_owned(), fs::canonicalize(cwd).ok());
+    // Many sessions share a directory, and finding its checkout reads the disk.
+    let (mut in_checkout, mut resolved_stored) = (BTreeMap::new(), BTreeMap::new());
+    move |stored| match &checkout {
+        Some(here) => *in_checkout
+            .entry(stored.to_owned())
+            .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(here)),
+        None => same_workspace(stored, &cwd, resolved.as_deref(), &mut resolved_stored),
     }
 }
