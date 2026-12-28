@@ -21,6 +21,7 @@ use super::{
 };
 use crate::app::permission::glob::{Field, Fit};
 use crate::app::permission::{Ask, Read, Stage};
+use crate::clicks::Press;
 use crate::keymap::KeyAction;
 use crate::palette_style::PaletteStyle;
 
@@ -49,6 +50,8 @@ pub(crate) type Row = Vec<Span<'static>>;
 /// The part of the box that answers.
 struct Foot {
     rows: Vec<Row>,
+    /// The answer that each of the rows is, when it is one that can be given now.
+    answers: Vec<(usize, usize)>,
     /// The rows that must stay on screen: the ones the keyboard is on.
     focus: Range<usize>,
     /// Where the caret is, when a field is being typed into.
@@ -58,6 +61,7 @@ struct Foot {
 /// The box as it is drawn.
 struct Plan {
     rows: Vec<Row>,
+    answers: Vec<(usize, usize)>,
     caret: Option<(usize, usize)>,
     read: Read,
 }
@@ -89,6 +93,9 @@ pub(super) fn draw(
     let width = area.width as usize;
     let border = view.palette.style(Role::Dim);
     let plan = plan(view, ask, question_inner(width), rows.max(1));
+    for (row, answer) in plan.answers {
+        view.press(super::inside_box(area), row, Press::Choice(answer));
+    }
     let mut drawn = vec![edge(view, ask, width)];
     let blank = std::iter::repeat_with(Row::new);
     for row in plan.rows.into_iter().chain(blank).take(rows) {
@@ -254,9 +261,16 @@ fn plan(view: &View<'_>, ask: &Ask, inner: usize, rows: usize) -> Plan {
     let caret = foot
         .caret
         .map(|(row, column)| (drawn.len() + row.saturating_sub(first), column));
+    let ahead = drawn.len();
+    let on_screen = |(row, answer): (usize, usize)| {
+        let row = row.checked_sub(first).filter(|row| *row < answering)?;
+        Some((ahead + row, answer))
+    };
+    let answers = foot.answers.into_iter().filter_map(on_screen).collect();
     drawn.extend(foot.rows.into_iter().skip(first).take(answering));
     Plan {
         rows: drawn,
+        answers,
         caret,
         read,
     }
@@ -485,7 +499,12 @@ fn globs(ask: &Ask, inner: usize, palette: &Palette, air: usize, entries: bool) 
             caret = Some((start + row, column + 2));
         }
     }
-    Foot { rows, focus, caret }
+    Foot {
+        rows,
+        answers: Vec::new(),
+        focus,
+        caret,
+    }
 }
 
 /// The entry `field` becomes in the user config, spelled as the file holds it.
@@ -504,6 +523,7 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
         rows.push(Row::new());
     }
     let mut focus = 0..0;
+    let mut answers = Vec::new();
     for (index, answer) in ask.answers.iter().enumerate() {
         if !whole && index > 0 {
             let said = match index {
@@ -513,6 +533,7 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
             rows.push(vec![Span::styled(said, dim)]);
             continue;
         }
+        answers.push((rows.len(), index));
         let picked = index == ask.pick && !reasoning;
         if picked {
             focus = rows.len()..rows.len() + 1;
@@ -552,7 +573,12 @@ fn answers(ask: &Ask, inner: usize, palette: &Palette, air: usize, whole: bool) 
             focus = start + row..start + row + 1;
         }
     }
-    Foot { rows, focus, caret }
+    Foot {
+        rows,
+        answers,
+        focus,
+        caret,
+    }
 }
 
 fn label(answer: PermissionDecision) -> &'static str {

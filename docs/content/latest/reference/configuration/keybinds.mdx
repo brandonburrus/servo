@@ -43,8 +43,12 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Backspace` | Delete the character before the cursor. |
 | `Delete` | Delete the character at the cursor. |
 | `Ctrl+W` | Delete the word before the cursor. |
-| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle collapse expanded output, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
+| `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle close everything you opened in the conversation, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
 | `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
+
+This page writes keys in words. On a Mac the terminal draws them as symbols: `⌃` is `Ctrl`,
+`⌥` is `Option` or `Alt`, and `⇧` is `Shift`, so `Ctrl+Shift+Up` is `⌃⇧Up`. Set
+[`tui.key_names`](/reference/configuration/terminal/#tui) to `"words"` to see words there.
 
 A key held with more modifiers than a binding names does what the nearest
 binding does, so `Alt+Left` moves the cursor like `Left` and `Alt+Shift+Up`
@@ -151,7 +155,37 @@ action to it, and it does that in both.
 | `Ctrl+B` / `Ctrl+F` | Scroll up or down by a full page. |
 | `Ctrl+Home` | Jump to the top of the transcript. |
 | `Ctrl+End` | Follow the newest output again. Scrolling down goes on past the end, until one row is left. |
-| `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
+| `Ctrl+O` | [Browse the conversation](#browse-the-conversation) item by item. |
+
+### Browse the conversation
+
+`Ctrl+O` moves the keyboard into the conversation and highlights the newest item in view.
+These keys work until you go back:
+
+| Key | Action |
+|---|---|
+| `Up` / `Down`, `k` / `j` | Go to the item before or after. An item taller than the view scrolls by half a page first. |
+| `Shift+Up` / `Shift+Down` | Go to your previous or next message. |
+| `Enter`, `Ctrl+O` | Open or close the item. |
+| `Right`, `l` | Open a folded line such as `Ran 3 commands`, or go into an open one. |
+| `Left`, `h` | Close the item, or go to the folded line it belongs to. |
+| `c` | Copy the item: a message or reply as Markdown, or a command's output. |
+| `/` | Find words in the conversation. `Enter` ends typing, and `Esc` cancels. |
+| `n` / `N` | Go to the next match down or up, and on from the other end. |
+| `Esc` | End the search, or go back to the prompt. It never stops a running turn. |
+| `Ctrl+C` | Stop the running turn. When there is none, go back to the prompt. |
+
+The other [scrolling keys](#scrolling-everywhere) still scroll. The view holds still while
+you browse, and new rows are counted at the bottom. Going back restores your draft and the
+place you were reading.
+
+Items stay open until you close them, and `Esc` on an empty prompt with nothing running
+closes them all.
+
+A search starts at the newest match and covers the whole session, older messages that are
+not on screen yet included. While Servo still reads those, the count says `4 of 8 so far`.
+It covers the part of a command's output that Servo keeps loaded, which for a long output
+is its end. A match inside a closed item opens the item, and going on closes it again.
 
 ### Scrolling everywhere
 
@@ -177,9 +211,23 @@ it moves the box instead:
   box, the wheel still scrolls the transcript. It never changes the choice in an
   approval, permission, or trust question.
 
-Servo has no click or drag actions. While it holds the mouse, most terminals still let you select
-text with `Shift` held (`Option` on some macOS terminals); `/copy` copies the
-last reply without selecting.
+### Clicking
+
+In a terminal that reports the mouse, a click does what the keys do:
+
+| Click on | What happens |
+|---|---|
+| An item in the conversation | It opens or closes. |
+| The prompt | The cursor goes there. |
+| A row of a list, table, picker, or completion list | The row is selected. Another click takes it, as `Enter` does. |
+| A view, a scope, or a part of the path | It opens. |
+| A key on the status line, such as `Ctrl+O Browse` | The same as pressing the key. |
+| An answer to a question from the model | It is selected. Another click sends it. Where you can choose several, each click checks or clears one. |
+| An answer about permission, approval, trust, a proposed automation, a push by `/auto-merge`, a goal at its limit, leaving, or deleting a session | It is selected and nothing else. Press `Enter` to choose it. |
+| A key that installs or updates an Agent Plugin, or approves a memory | Nothing. Press the key. |
+
+While Servo holds the mouse, most terminals still let you select text with `Shift` held
+(`Option` on some macOS terminals). `/copy` copies the last reply without selecting.
 
 ### Open a link
 
@@ -307,7 +355,7 @@ When a refused command asks to run again, the question takes the prompt's place.
 | `Ctrl+Shift+Up` / `Ctrl+Shift+Down` | Scroll the transcript by one row. |
 | `Ctrl+B` / `Ctrl+F` | Scroll the transcript by a full page. |
 | `Ctrl+Home` / `Ctrl+End` | Jump to the top of the transcript, or follow the newest output again. |
-| `Ctrl+O` | Open or close the newest expandable command output, reasoning, or reply in view. |
+| `Ctrl+O` | [Browse the conversation](#browse-the-conversation). The question waits until you go back with `Esc`. |
 | `Home` / `End`, `Ctrl+A` | Move the cursor in the prompt draft, which is not on screen while the question is up. |
 
 The question takes exactly the keys listed for it, so `Shift+Up` scrolls the
@@ -489,7 +537,7 @@ except while you type a search or a task.
 | [Scrolling keys](#scrolling-everywhere) | Scroll what stands beside the list, or move the selection when nothing does. |
 
 In a conversation, the [prompt](#prompt) and transcript keys work on that agent:
-`Enter` sends it your message, `Ctrl+O` expands, and the scrolling keys scroll.
+`Enter` sends it your message, `Ctrl+O` browses, and the scrolling keys scroll.
 `Esc` goes back to the list. `Ctrl+C` clears what you typed, or closes the screen
 when there is nothing to clear. A line that starts with `/` or `!`, and an `@`
 mention, reach the agent as you typed them.
@@ -734,7 +782,7 @@ each action is a key or a list of keys:
   another key, list both.
 - `[]` leaves the action with no key.
 - Actions the file does not name keep their default keys.
-- The contexts are `prompt`, `transcript`, `completion`, `picker`, `approval`,
+- The contexts are `prompt`, `transcript`, `browse`, `completion`, `picker`, `approval`,
   `question`, `aside`, `force_stop`, `agents`, `diff`, `cost`, `usage`, and `sessions`.
   The tables below list every action in each.
 
@@ -753,7 +801,7 @@ A key is modifiers and one key joined with `+`, in any order and in any case:
 | Characters | A single character such as `a`, `/`, or `7`. Write `space` and `plus` for those two. |
 
 `shift` cannot be combined with a character, because a character's case is the
-character: a capital letter is a different key that no binding names. A letter
+character: write a capital letter by itself, such as `N`. A letter
 held with `ctrl` or `alt` is always the lowercase letter, since a terminal
 cannot tell `Ctrl+Shift+A` from `Ctrl+A`. `Enter` with `Ctrl` or `Shift` reaches
 Servo only on a terminal that reports modifiers; elsewhere it arrives as a plain
@@ -791,13 +839,13 @@ changed: naming it in the file is a warning.
 | `clear_queue` | `ctrl+x` | | Drop every message that is queued or not sent. |
 | `sessions` | `ctrl+g` | | Open the list of sessions. |
 | `interrupt` | `ctrl+c` | Fixed | Interrupt a running turn; when idle, clear the draft, or exit on an empty prompt. |
-| `cancel` | `esc` | Fixed | Interrupt a running turn, or collapse expanded output when idle. |
+| `cancel` | `esc` | Fixed | Interrupt a running turn, or close everything you opened in the conversation when idle. |
 
 #### `transcript`
 
 | Action | Default keys | Fixed | Does |
 |---|---|---|---|
-| `toggle_output` | `ctrl+o` | | Open or close the newest expandable output in view. |
+| `browse` | `ctrl+o` | | Browse the conversation item by item. |
 | `scroll_half_page_up` | `shift+up`, `ctrl+u` | | Scroll up by half a page. |
 | `scroll_half_page_down` | `shift+down`, `ctrl+d` | | Scroll down by half a page. |
 | `scroll_line_up` | `ctrl+shift+up` | | Scroll up by one row. |
@@ -806,6 +854,23 @@ changed: naming it in the file is a warning.
 | `page_down` | `pagedown`, `ctrl+f` | | Scroll down by a full page. |
 | `top` | `ctrl+home` | | Jump to the top of the transcript. |
 | `follow` | `ctrl+end` | | Follow the newest output again. |
+
+#### `browse`
+
+| Action | Default keys | Fixed | Does |
+|---|---|---|---|
+| `previous` | `up`, `k` | | Go to the previous item. |
+| `next` | `down`, `j` | | Go to the next item. |
+| `previous_message` | `shift+up` | | Go to your previous message. |
+| `next_message` | `shift+down` | | Go to your next message. |
+| `toggle` | `enter`, `ctrl+o` | | Open or close the item. |
+| `open` | `right`, `l` | | Open the item, or go into it. |
+| `close` | `left`, `h` | | Close the item, or go out of it. |
+| `copy` | `c` | | Copy the item. |
+| `find` | `/` | | Find words in the conversation. |
+| `next_match` | `n` | | Go to the next match. |
+| `previous_match` | `N` | | Go to the previous match. |
+| `back` | `esc` | Fixed | End the search, or go back to the prompt. |
 
 #### `completion`
 

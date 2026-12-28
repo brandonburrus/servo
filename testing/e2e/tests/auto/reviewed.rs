@@ -76,11 +76,12 @@ fn a_line_that_cannot_be_read_is_flagged_without_a_review() {
 fn starting_an_agent_is_not_reviewed_and_its_commands_are() {
     let world = World::scripted(
         vec![
-            to("go", runs("agent run 'do it'")),
+            to("go", runs("agent start 'do it'")),
             to("do it", runs("touch made")),
             to("do it", runs("touch published")),
             to("do it", says("did it")),
             to("go", says("done")),
+            to("go", says("noted")),
         ],
         [on("published").yes(PUBLISHES)],
     );

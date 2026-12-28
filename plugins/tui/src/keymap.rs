@@ -13,9 +13,10 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use servo_agent_sdk::PageKey;
+use servo_agent_sdk::{KeyNames, PageKey};
 
 /// The cap the surface draws for the Alt key: a Mac keyboard calls it Option, and a
 /// hint that names a key the reader cannot find on theirs teaches nothing.
@@ -24,6 +25,36 @@ pub(crate) const ALT: &str = if cfg!(target_os = "macos") {
 } else {
     "Alt"
 };
+
+/// Whether keys are named with symbols. All that a process draws is for one keyboard, so
+/// every key is asked this and no caller has to be told.
+static SYMBOLS: AtomicBool = AtomicBool::new(false);
+
+/// Name keys the way the person has it from here on.
+pub(crate) fn name_keys(names: KeyNames) {
+    let symbols = match names {
+        KeyNames::Symbols => true,
+        // Tests read the same words wherever they run.
+        KeyNames::Auto => cfg!(target_os = "macos") && !cfg!(test),
+        _ => false,
+    };
+    SYMBOLS.store(symbols, Ordering::Relaxed);
+}
+
+/// Apple's symbols, each with how a binding writes it.
+const SYMBOLS_OF: [(&str, &str); 3] = [("⌃", "ctrl+"), ("⌥", "alt+"), ("⇧", "shift+")];
+
+/// The caps of a key that a screen names itself, as they are drawn: `["Ctrl", "R"]`.
+pub(crate) fn caps(written: &[&str]) -> Vec<String> {
+    let key = match written {
+        ["Ctrl", key] => key.chars().next(),
+        _ => None,
+    };
+    match key {
+        Some(ch) => Key::ctrl(ch.to_ascii_lowercase()).caps(),
+        None => written.iter().map(|cap| (*cap).to_owned()).collect(),
+    }
+}
 
 /// The modifiers a binding can carry. A keypress can hold more (Super, Hyper, Meta
 /// on a terminal that reports them), and those stay part of the key it is: no
@@ -40,6 +71,8 @@ pub(crate) enum Context {
     Prompt,
     /// The conversation above it, scrolled while the line is still being written.
     Transcript,
+    /// The conversation while the cursor is in it.
+    Browse,
     /// The list of commands the field opens.
     Completion,
     /// A box a command offers rows in, and the question asked before leaving.
@@ -73,6 +106,7 @@ impl Context {
         match self {
             Self::Prompt => "prompt",
             Self::Transcript => "transcript",
+            Self::Browse => "browse",
             Self::Completion => "completion",
             Self::Picker => "picker",
             Self::Approval => "approval",
@@ -92,6 +126,7 @@ impl Context {
         match self {
             Self::Prompt => "Prompt",
             Self::Transcript => "Transcript",
+            Self::Browse => "Transcript cursor",
             Self::Completion => "Completion list",
             Self::Picker => "Picker",
             Self::Approval => "Approval question",
@@ -110,6 +145,7 @@ impl Context {
         [
             Self::Prompt,
             Self::Transcript,
+            Self::Browse,
             Self::Completion,
             Self::Picker,
             Self::Approval,
@@ -147,7 +183,8 @@ impl Context {
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker
+            Self::Browse
+                | Self::Picker
                 | Self::Aside
                 | Self::ForceStop
                 | Self::Agents
@@ -224,7 +261,7 @@ actions! {
     EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
     EditLastQueued, Prompt, "edit_last_queued", "Edit newest waiting message", ["alt+down"], false;
     ClearQueue, Prompt, "clear_queue", "Drop waiting messages", ["ctrl+x"], false;
-    ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
+    Browse, Transcript, "browse", "Browse the conversation", ["ctrl+o"], false;
     ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
     ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;
     ScrollLineUp, Transcript, "scroll_line_up", "Scroll line up", ["ctrl+shift+up"], false;
@@ -233,6 +270,18 @@ actions! {
     PageDown, Transcript, "page_down", "Page down", ["pagedown", "ctrl+f"], false;
     Top, Transcript, "top", "Jump to top", ["ctrl+home"], false;
     Follow, Transcript, "follow", "Follow newest", ["ctrl+end"], false;
+    BrowsePrevious, Browse, "previous", "Previous item", ["up", "k"], false;
+    BrowseNext, Browse, "next", "Next item", ["down", "j"], false;
+    BrowsePreviousMessage, Browse, "previous_message", "Your previous message", ["shift+up"], false;
+    BrowseNextMessage, Browse, "next_message", "Your next message", ["shift+down"], false;
+    BrowseToggle, Browse, "toggle", "Open or close", ["enter", "ctrl+o"], false;
+    BrowseOpen, Browse, "open", "Open, or go into it", ["right", "l"], false;
+    BrowseClose, Browse, "close", "Close, or go out of it", ["left", "h"], false;
+    BrowseCopy, Browse, "copy", "Copy", ["c"], false;
+    BrowseFind, Browse, "find", "Find", ["/"], false;
+    BrowseNextMatch, Browse, "next_match", "Next match", ["n"], false;
+    BrowsePreviousMatch, Browse, "previous_match", "Previous match", ["N"], false;
+    BrowseBack, Browse, "back", "Back to the prompt", ["esc"], true;
     CompletionPrevious, Completion, "previous", "Previous row", ["up", "shift+tab"], false;
     CompletionNext, Completion, "next", "Next row", ["down", "tab"], false;
     Complete, Completion, "complete", "Select row", ["enter"], false;
@@ -382,7 +431,8 @@ impl Key {
     /// and any case, such as `ctrl+shift+up`. `plus` and `space` name the keys that
     /// cannot be written as themselves.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let text = text.trim().to_lowercase();
+        let written = text.trim();
+        let text = written.to_lowercase();
         if text.is_empty() {
             return Err("a key cannot be empty".to_owned());
         }
@@ -429,6 +479,10 @@ impl Key {
                 None => {
                     let mut chars = name.chars();
                     match (chars.next(), chars.next()) {
+                        // A letter alone is the one it is written as: `N` is `Shift+n`.
+                        (Some(ch), None) if modifiers.is_empty() => {
+                            KeyCode::Char(written.chars().next().unwrap_or(ch))
+                        }
                         (Some(ch), None) => KeyCode::Char(ch),
                         _ => return Err(format!("{name} is not a key this surface knows")),
                     }
@@ -442,6 +496,15 @@ impl Key {
             ));
         }
         Ok(Self { code, modifiers })
+    }
+
+    /// The keypress it is.
+    pub(crate) fn event(self) -> KeyEvent {
+        match (self.code, self.modifiers) {
+            // As terminals send it.
+            (KeyCode::Tab, KeyModifiers::SHIFT) => KeyEvent::new(KeyCode::BackTab, self.modifiers),
+            (code, modifiers) => KeyEvent::new(code, modifiers),
+        }
     }
 
     /// A character with nothing held that changes it: what typing is made of.
@@ -538,9 +601,23 @@ impl Key {
         }
     }
 
-    /// The caps joined as a chord is read: `Ctrl+Shift+Up`.
+    /// The key as it is taught: `Ctrl+Shift+Up`, or `⌃⇧Up` where keys are named with
+    /// symbols.
     pub(crate) fn spelled(self) -> String {
         self.caps().join("+")
+    }
+
+    /// `ch` held with Ctrl.
+    pub(crate) fn ctrl(ch: char) -> Self {
+        Self {
+            code: KeyCode::Char(ch),
+            modifiers: KeyModifiers::CONTROL,
+        }
+    }
+
+    /// Whether a modifier is held with it.
+    pub(crate) fn is_chord(self) -> bool {
+        !self.modifiers.is_empty()
     }
 
     /// Whether this is `Esc`, however it is held.
@@ -562,8 +639,46 @@ impl Key {
             || self.modifiers.is_empty()
     }
 
-    /// The caps the status row draws, one string each: `["Ctrl", "Shift", "Up"]`.
+    /// What the status row draws, a string for each cap: `["Ctrl", "Shift", "Up"]`. Symbols
+    /// are written against the key, so with those it is one: `["⌃⇧Up"]`.
     pub(crate) fn caps(self) -> Vec<String> {
+        match SYMBOLS.load(Ordering::Relaxed) {
+            true => vec![self.in_symbols()],
+            false => self.in_words(),
+        }
+    }
+
+    /// The key that is drawn as `caps`, whichever way keys are named: a click on one is
+    /// that key.
+    pub(crate) fn drawn_as(caps: &[String]) -> Option<Self> {
+        let drawn = caps.join("+");
+        let mut key = drawn.as_str();
+        let mut written = String::new();
+        while let Some((symbol, name)) = SYMBOLS_OF
+            .iter()
+            .find(|(symbol, _)| key.starts_with(symbol))
+        {
+            written.push_str(name);
+            key = &key[symbol.len()..];
+        }
+        Self::parse(&(written + key)).ok()
+    }
+
+    /// The modifiers as Apple's symbols, in Apple's order, and the key.
+    pub(crate) fn in_symbols(self) -> String {
+        let held = [
+            (KeyModifiers::CONTROL, "⌃"),
+            (KeyModifiers::ALT, "⌥"),
+            (KeyModifiers::SHIFT, "⇧"),
+        ];
+        let held = held
+            .iter()
+            .filter(|(held, _)| self.modifiers.contains(*held));
+        held.map(|(_, symbol)| *symbol).collect::<String>() + &self.name()
+    }
+
+    /// A cap for each modifier, by its name, and one for the key.
+    pub(crate) fn in_words(self) -> Vec<String> {
         let mut caps = Vec::new();
         if self.modifiers.contains(KeyModifiers::CONTROL) {
             caps.push("Ctrl".to_owned());
@@ -574,7 +689,13 @@ impl Key {
         if self.modifiers.contains(KeyModifiers::SHIFT) {
             caps.push("Shift".to_owned());
         }
-        caps.push(match self.code {
+        caps.push(self.name());
+        caps
+    }
+
+    /// The key alone, whatever is held with it.
+    fn name(self) -> String {
+        match self.code {
             KeyCode::Enter => "Enter".to_owned(),
             KeyCode::Esc => "Esc".to_owned(),
             KeyCode::Tab => "Tab".to_owned(),
@@ -596,8 +717,7 @@ impl Key {
             KeyCode::Char(ch) if self.is_typing() => ch.to_string(),
             KeyCode::Char(ch) => ch.to_uppercase().collect(),
             other => format!("{other:?}"),
-        });
-        caps
+        }
     }
 }
 
@@ -814,6 +934,12 @@ impl Keymap {
     /// held with a key is ignored when the key itself is bound.
     pub(crate) fn picker(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Picker], Key::of(event), false)
+    }
+
+    /// What a key does while the cursor is in the transcript: exactly the key, since the ones
+    /// that scroll it are the same with something held. `Esc` goes back however it is held.
+    pub(crate) fn browse(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.exact_or_bare(Context::Browse, event, &[KeyCode::Esc])
     }
 
     /// What a key does to a floated answer. It is a box like the picker's, with

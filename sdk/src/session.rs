@@ -110,10 +110,6 @@ pub struct ChildSpec {
     /// session asks counts.
     #[serde(default)]
     pub max_running: Option<usize>,
-    /// The caller waits for the agent and takes its answer itself, so nothing is
-    /// delivered.
-    #[serde(default)]
-    pub awaited: bool,
     /// What the agent works for, when that is not the session it is started from. Every
     /// ending of it goes there, and nothing is delivered to the session.
     #[serde(skip)]
@@ -151,7 +147,6 @@ impl ChildSpec {
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
             max_running: None,
-            awaited: false,
             assignment: None,
             step: None,
             job: None,
@@ -170,7 +165,6 @@ impl ChildSpec {
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
         with_max_running => max_running: Option<usize>,
-        with_awaited => awaited: bool,
         with_assignment => assignment: Option<Assignment>,
         with_step => step: Option<String>,
         with_job => job: Option<String>,

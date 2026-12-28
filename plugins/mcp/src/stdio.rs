@@ -59,6 +59,8 @@ impl StderrTail {
 pub(crate) struct Start<'a> {
     pub(crate) server: &'a str,
     pub(crate) program: &'a str,
+    /// The program as a message may name it, before its variables were filled in.
+    pub(crate) shown: &'a str,
     pub(crate) args: &'a [String],
     pub(crate) env: &'a [(String, String)],
     /// Whether it gets no more of this process's environment than [`BASE_ENV`].
@@ -76,6 +78,7 @@ pub(crate) async fn start(
     let Start {
         server,
         program,
+        shown,
         args,
         env,
         only_base_env,
@@ -96,7 +99,7 @@ pub(crate) async fn start(
     let (transport, stderr) = TokioChildProcess::builder(command)
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| StartError::Permanent(spawn_problem(program, &error)))?;
+        .map_err(|error| StartError::Permanent(spawn_problem(shown, &error)))?;
     pids::register(pid_dir, server, transport.id());
     let tail = Arc::new(StderrTail::default());
     let draining =

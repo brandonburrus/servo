@@ -1844,7 +1844,9 @@ fn a_failure_marks_the_turn_it_followed_as_stale() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1997,7 +1999,9 @@ fn what_a_command_says_is_a_new_revision() {
             window: 0,
             follow: true,
             height: 0,
-            command: None,
+            newest: None,
+            stood: None,
+            hits: crate::view::Hits::default(),
             near_first: false,
             reached: false,
             frozen: None,
@@ -2282,7 +2286,9 @@ fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3179,7 +3185,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         window: 0,
         follow: false,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3203,7 +3211,9 @@ fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3231,7 +3241,9 @@ fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3274,7 +3286,9 @@ fn a_wheel_notch_moves_two_rows() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3328,7 +3342,9 @@ fn a_delta_marks_only_the_reply_it_streams_into() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -3393,10 +3409,7 @@ fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
     std::fs::write(&path, &body).expect("the capture is written");
     let mut app = app();
     app.apply(started("c1"));
-    // The draw is what says which command the screen holds, and this test
-    // calls the toggle without one.
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     app.apply(event(CommittedPayload::ToolFinished {
         call_id: call("c1"),
         shell_reset: false,
@@ -3454,8 +3467,7 @@ fn a_capture_is_read_however_short_the_output_it_previews() {
         .with_binary(false),
         annotations: Vec::new(),
     }));
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
     assert!(tool.expanded);
@@ -3666,8 +3678,7 @@ fn a_replayed_capture_is_not_read_until_the_block_is_opened() {
         tool.output_head, note,
         "and its head, without opening the capture"
     );
-    app.command = Some(0);
-    app.toggle_output();
+    app.sets_open(Spot::Block(0), true);
     let tool = &tools(&app)[0];
     std::fs::remove_file(&path).ok();
     assert!(tool.expanded);
@@ -4164,7 +4175,9 @@ fn a_list_standing_open_does_not_take_the_shifted_arrows() {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -5507,7 +5520,9 @@ fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
         window: 0,
         follow: false,
         height: 10,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -5642,7 +5657,6 @@ fn a_command_is_opened_in_full_and_closed_again() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5657,8 +5671,9 @@ fn a_command_is_opened_in_full_and_closed_again() {
     assert_eq!(app.blocks.len(), 2, "closing a command drops no block");
 
     // The draw says the newest command is the one on screen.
-    app.command = Some(1);
+    app.newest = Some(Spot::Block(1));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert!(
         opened[1].expanded,
@@ -5670,6 +5685,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         "one with no file keeps what it has"
     );
 
+    key(&mut app, KeyCode::Esc);
     app.collapse();
     app.blocks = vec![Block::Tool(tool(
         "read",
@@ -5677,8 +5693,9 @@ fn a_command_is_opened_in_full_and_closed_again() {
         Some(path.display().to_string()),
     ))]
     .into();
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(0));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert_eq!(
         opened[0].output, "line one\nline two\nline three\n",
@@ -5686,6 +5703,8 @@ fn a_command_is_opened_in_full_and_closed_again() {
     );
     assert!(opened[0].output_whole, "a whole output says so");
 
+    key(&mut app, KeyCode::Esc);
+    assert!(tools(&app)[0].expanded, "it stays open on the way back");
     key(&mut app, KeyCode::Esc);
     assert!(
         tools(&app).iter().all(|tool| !tool.expanded),
@@ -5759,15 +5778,15 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))].into();
 
     // The reader scrolled back to the older command, which is what the
     // draw last said the transcript holds.
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(0));
     ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let opened = tools(&app);
     assert!(opened[0].expanded, "the one on screen opens");
     assert!(
@@ -5809,7 +5828,6 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let finish = || {
         event(CommittedPayload::TurnFinished {
@@ -5823,10 +5841,12 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     moved.blocks = vec![Block::Tool(tool("old"))].into();
     moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
     moved.blocks.push(Block::Tool(tool("below")));
-    moved.command = Some(2);
-    moved.apply(finish());
-    assert_eq!(moved.command, Some(1), "the block below moved up with it");
+    moved.newest = Some(Spot::Block(2));
     ctrl(&mut moved, 'o');
+    moved.apply(finish());
+    let below = Some(Spot::Block(1));
+    assert_eq!(moved.cursor, below, "the block below moved up with it");
+    key(&mut moved, KeyCode::Enter);
     let opened = tools(&moved);
     assert!(!opened[0].expanded, "the block above is not the target");
     assert!(opened[1].expanded, "the block that was on screen opens");
@@ -5834,13 +5854,13 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
     let mut restarted = app();
     restarted.blocks = vec![Block::Tool(tool("old"))].into();
     restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
-    restarted.command = Some(1);
+    restarted.newest = Some(Spot::Block(1));
     restarted.apply(finish());
-    assert_eq!(restarted.command, None, "the target went with its block");
+    assert_eq!(restarted.newest, None, "the item went with its block");
     ctrl(&mut restarted, 'o');
     assert!(
         tools(&restarted).iter().all(|tool| !tool.expanded),
-        "a stale target opens nothing"
+        "nothing opens"
     );
 }
 
@@ -5850,8 +5870,9 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
 fn a_retry_drops_the_targets_that_named_the_reply() {
     let mut app = app();
     app.apply(delta("Hello"));
-    app.expanded_reply = Some(0);
-    app.command = Some(0);
+    let reply = Spot::Block(0);
+    Arc::make_mut(&mut app.open).set(reply, true);
+    app.newest = Some(reply);
     app.apply(event(CommittedPayload::ModelRetry {
         req_id: ReqId::from("r1".to_owned()),
         attempt: 2,
@@ -5861,12 +5882,12 @@ fn a_retry_drops_the_targets_that_named_the_reply() {
         retry_in_ms: 1,
         message: None,
     }));
-    assert_eq!(app.expanded_reply, None);
-    assert_eq!(app.command, None);
+    assert!(!app.open.has(reply));
+    assert_eq!(app.newest, None);
 }
 
 #[test]
-fn opening_a_reply_or_command_closes_the_other_one() {
+fn several_items_are_open_at_once_until_escape_in_the_prompt() {
     let tool = |id: &str| Tool {
         memories: Vec::new(),
         shell: None,
@@ -5894,7 +5915,6 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         background_jobs: 0,
         mcp_calls: 0,
         agents_started: 0,
-        agents_completed: 0,
     };
     let mut app = app();
     app.blocks = vec![
@@ -5909,28 +5929,25 @@ fn opening_a_reply_or_command_closes_the_other_one() {
     ]
     .into();
 
-    app.command = Some(0);
+    app.newest = Some(Spot::Block(1));
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(0));
-    assert!(!tools(&app)[0].expanded);
-
-    app.command = Some(1);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Up);
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, None, "the reply closes for the command");
-    assert!(tools(&app)[0].expanded, "the command opens");
-
-    app.command = Some(0);
-    ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(0));
-    assert!(!tools(&app)[0].expanded, "the command closes for the reply");
+    let thought = Spot::Block(0);
+    assert!(app.open.has(thought), "ctrl-o opens the thought");
+    assert!(tools(&app)[0].expanded, "and the command stays open");
 
     ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, None, "ctrl-o toggles the open reply");
-    assert!(!tools(&app)[0].expanded);
+    assert!(!app.open.has(thought), "the same key closes it");
+    key(&mut app, KeyCode::Enter);
 
-    ctrl(&mut app, 'o');
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.expanded_reply, None, "escape closes it");
+    assert!(app.browse.is_none(), "the keyboard is with the prompt");
+    assert!(app.open.has(thought) && tools(&app)[0].expanded);
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.open.has(thought), "escape closes them all");
+    assert!(!tools(&app)[0].expanded);
 }
 
 #[test]
@@ -5965,7 +5982,9 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
             window: 0,
             follow: app.follow,
             height: app.viewport,
-            command: app.command,
+            newest: app.newest,
+            stood: None,
+            hits: crate::view::Hits::default(),
             near_first: false,
             reached: false,
             frozen: app.frozen.clone(),
@@ -5991,7 +6010,8 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     app.scroll = app.scroll.saturating_sub(2);
     draw(&mut app);
     assert!(app.frozen.is_some(), "scrolling back freezes the rows");
-    assert_eq!(app.command, Some(6), "the reply on screen is the target");
+    let reply = Spot::Block(6);
+    assert_eq!(app.newest, Some(reply), "the reply on screen is the newest");
 
     app.blocks.push(Block::User {
         text: "arrived later".to_owned(),
@@ -6006,23 +6026,22 @@ fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
     assert!(unseen > 0, "rows added behind the reader are counted");
     let scroll = app.scroll;
 
-    ctrl(&mut app, 'o');
-    assert_eq!(app.expanded_reply, Some(6));
+    app.sets_open(reply, true);
     assert!(
         app.frozen.is_none(),
         "the frozen copy is stale once expanded"
     );
     assert_eq!(app.frozen_high, 0);
-    assert_eq!(app.scroll, scroll);
     assert_eq!(app.unseen, unseen);
 
     draw(&mut app);
     assert!(app.frozen.is_some(), "the expanded rows are frozen again");
     assert_eq!(app.unseen, unseen, "the counter does not double-count");
-    assert_eq!(app.scroll, scroll);
+    assert_eq!(app.scroll, scroll + 2, "no further than to show it whole");
+    let scroll = app.scroll;
 
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.expanded_reply, None);
+    assert!(!app.open.has(reply));
     assert!(app.frozen.is_none(), "closing also drops the frozen rows");
     assert_eq!(app.scroll, scroll);
     assert_eq!(app.unseen, unseen);
@@ -6183,27 +6202,29 @@ fn only_the_turn_in_flight_has_a_current_action() {
     );
 }
 
-/// `Ctrl+O` opens one group and closes it on the same key; a running lone
-/// command is not something to open.
+/// The same key opens a group and closes it; a lone command that runs is in none.
 #[test]
-fn ctrl_o_toggles_an_expandable_group_but_not_a_running_command() {
+fn a_key_toggles_a_group_and_a_command_that_runs_is_none() {
     let mut app = condensed();
     app.apply(reply_event(Some("think"), "", Some(1_200)));
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "ok\n"));
     app.apply(turn_finished("t1"));
-    app.command = Some(0);
-    app.toggle_output();
-    assert_eq!(app.expanded_group, Some(0));
-    app.toggle_output();
-    assert_eq!(app.expanded_group, None);
+    let group = Spot::Group(0);
+    app.newest = Some(group);
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
+    assert!(app.open.has(group));
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.open.has(group));
 
     let mut running = condensed();
     running.apply(started("c1"));
-    running.command = Some(0);
-    running.toggle_output();
-    assert_eq!(running.expanded_group, None);
-    assert!(!tools(&running)[0].expanded);
+    running.newest = Some(Spot::Block(0));
+    ctrl(&mut running, 'o');
+    key(&mut running, KeyCode::Enter);
+    assert_eq!(*running.open, Opened::default());
+    assert!(tools(&running)[0].expanded, "what it says so far opens");
 }
 
 /// Removing any block of a group dirties the group from its head, and
@@ -6214,16 +6235,17 @@ fn removing_a_group_member_invalidates_the_whole_group() {
     app.apply(reply_event(Some("think"), "", Some(1_200)));
     app.apply(started("c1"));
     app.apply(finished("c1", Some(0), "ok\n"));
-    app.expanded_group = Some(0);
+    let group = Spot::Group(0);
+    Arc::make_mut(&mut app.open).set(group, true);
     app.dirty = app.blocks.len();
     app.remove_block(1);
     assert_eq!(app.dirty, 0, "the group head is rebuilt");
-    assert_eq!(app.expanded_group, Some(0));
+    assert!(app.open.has(group));
 
     app.dirty = app.blocks.len();
     app.remove_block(0);
     assert_eq!(app.dirty, 0);
-    assert_eq!(app.expanded_group, None);
+    assert!(!app.open.has(group));
 }
 
 #[test]
@@ -7291,7 +7313,10 @@ fn copying_the_answer_asks_for_the_answer_as_it_was_written() {
     app.landed(Ok("**because**".to_owned()));
     assert_eq!(
         pressed(&mut app, KeyCode::Char('c')),
-        Action::Copy("**because**".to_owned())
+        Action::Copy(Copying {
+            text: "**because**".to_owned(),
+            what: "the answer",
+        })
     );
     assert!(app.aside.is_some());
 }
@@ -7409,7 +7434,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -7435,7 +7462,9 @@ fn force_stop_confirm_waits_until_the_question_has_been_drawn() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -7582,7 +7611,7 @@ fn a_key_a_person_gave_the_close_action_closes_the_floated_answer() {
 fn a_key_the_field_or_the_transcript_has_does_not_reach_the_floated_answer() {
     let mut app = keyed(
         r#"{ "prompt": { "newline": "alt+n" },
-                 "transcript": { "toggle_output": "ctrl+q" },
+                 "transcript": { "browse": "ctrl+q" },
                  "picker": { "next": "n" } }"#,
     );
     app.input.insert("draft");
@@ -8016,7 +8045,7 @@ fn a_question_with_a_page_is_answered_with_what_is_selected_under_it() {
 }
 
 #[test]
-fn a_question_with_a_page_is_declined_with_escape_and_answered_with_two_clicks() {
+fn a_question_with_a_page_is_declined_with_escape_and_only_marked_by_clicks() {
     let mut app = app();
     ask(&mut app, paged_question("q1"));
     assert!(matches!(
@@ -8032,13 +8061,18 @@ fn a_question_with_a_page_is_declined_with_escape_and_answered_with_two_clicks()
     });
     let (column, row) = place.unwrap_or_else(|| panic!("no choice in\n{screen}"));
     let click = MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
+        kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
         column,
         row,
         modifiers: KeyModifiers::NONE,
     };
-    assert_eq!(app.click(&click).and_then(chosen), None);
-    assert_eq!(app.click(&click).and_then(chosen).as_deref(), Some("Save"));
+    for _ in 0..3 {
+        assert_eq!(app.click(&click).and_then(chosen), None);
+    }
+    assert_eq!(
+        chosen(pressed(&mut app, KeyCode::Enter)).as_deref(),
+        Some("Save")
+    );
 }
 
 /// A multi-select question needs at least one checked choice and answers
@@ -8730,8 +8764,8 @@ fn an_answer_in_another_shape_is_shown_whole() {
     assert!(!words.contains('\u{1b}'), "{words:?}");
 }
 
-/// A long answer folds to its first line as a command's output does, and `Ctrl+O`
-/// opens and closes it.
+/// A long answer folds to its first line as a command's output does, and opens and
+/// closes as that does.
 #[test]
 fn a_long_answer_folds_until_it_is_opened() {
     let mut app = app();
@@ -8741,23 +8775,27 @@ fn a_long_answer_folds_until_it_is_opened() {
          The second is a leak.\n[k3 agent 1 ends]",
         &["1"],
     ));
-    let toggle = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
     let folded = drawn(&mut app, 80, 24);
     assert!(folded.contains("reviewer agent answered"), "{folded}");
     assert!(folded.contains("Two bugs in the lexer."), "{folded}");
     assert!(folded.contains("(+ 2 lines)"), "{folded}");
     assert!(!folded.contains("The second is a leak."), "{folded}");
 
-    app.key(toggle);
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
     let open = drawn(&mut app, 80, 24);
     assert!(open.contains("The second is a leak."), "{open}");
     assert!(!open.contains("(+ 2 lines)"), "{open}");
 
-    app.key(toggle);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Esc);
     assert_eq!(drawn(&mut app, 80, 24), folded);
-    app.key(toggle);
-    drawn(&mut app, 80, 24);
-    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    ctrl(&mut app, 'o');
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Esc);
+    let still = drawn(&mut app, 80, 24);
+    assert!(still.contains("The second is a leak."), "{still}");
+    key(&mut app, KeyCode::Esc);
     assert_eq!(drawn(&mut app, 80, 24), folded, "Esc closes it too");
 }
 
@@ -9132,7 +9170,9 @@ fn answering(app: &mut App) {
         window: 0,
         follow: false,
         height: 20,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: crate::view::Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -9356,14 +9396,8 @@ fn a_call_that_started_agents_counts_them_and_not_itself() {
         ])),
         (2, 0, 0)
     );
-    // It prints the answer itself, so the agent has come and gone.
-    assert_eq!(
-        counted(rolled_up(&[("agent", &["run", "look"], 0)])),
-        (0, 1, 0)
-    );
     for (argv, exit) in [
         (["start", "look"].as_slice(), 2),
-        (&["run", "look"], 3),
         (&["start", "--help"], 0),
         (&["list"], 0),
         (&["wake"], 0),
@@ -10407,7 +10441,7 @@ fn a_page_to_look_through_passes_on_what_it_asks_for() {
         other => panic!("{:?}", other.is_ok()),
     };
 
-    assert!(app.wheel(&click(left, at, y)));
+    assert_eq!(app.click(&click(left, at, y)), Some(Action::None));
     assert_eq!(asked(), [Ask::Sheet(1, Sheet::Details)]);
     assert!(app.wheel(&click(MouseEventKind::ScrollUp, at, y)));
     assert_eq!(asked(), [Ask::Sheet(0, Sheet::Details)]);
@@ -10833,6 +10867,20 @@ fn news_of_a_workflow_is_said_once() {
         data: serde_json::Value::Null,
     }));
     assert_eq!(drawn(&mut app, 80, 24), shown);
+
+    // The cursor finds the line by its words and copies it.
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    drawn(&mut app, 80, 24);
+    chars(&mut app, "/finished in");
+    let found = drawn(&mut app, 80, 24);
+    assert!(found.contains("1 of 1"), "{found}");
+    pressed(&mut app, KeyCode::Enter);
+    drawn(&mut app, 80, 24);
+    let copied = app.key(KeyEvent::from(KeyCode::Char('c')));
+    let Action::Copy(copying) = copied else {
+        panic!("nothing was copied");
+    };
+    assert_eq!(copying.text, "Convert workflow finished in 2m");
 }
 
 /// A page can come up with a question already on it, and only the question is then seen.

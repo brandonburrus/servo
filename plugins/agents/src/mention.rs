@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, Completion, CompletionKind, Completions, NameSource, NamedLine, Reference, Result,
-    SessionOps,
+    AgentInfo, Completion, CompletionKind, Completions, NameNote, NameSource, NamedLine, Reference,
+    Result, SessionOps,
 };
 
 use crate::command::listed;
+use crate::pages;
 use crate::start::Agents;
 
 /// What stands above the agents a message names, for the model that reads it.
@@ -17,6 +18,14 @@ const NOTE_HEADER: &str = "The owner's message names these agents, and you do th
      Give each the part of the message meant for it, when that part is due, with what it needs to \
      know from this conversation. If the message has no task for one, take the task from the \
      conversation, or ask the owner when there is none.";
+
+/// The help of `agent start`, so that the model has its options without asking for them.
+fn manual() -> String {
+    format!(
+        "This is what `agent start --help` prints:\n\n{}",
+        pages::start()
+    )
+}
 
 /// The definitions a session can start agents from, as names for `@`.
 pub(crate) struct Mentions {
@@ -65,7 +74,7 @@ impl NameSource for Mentions {
         Ok(None)
     }
 
-    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String> {
+    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<NameNote> {
         let mut note = NOTE_HEADER.to_owned();
         for (name, times) in names(line) {
             let working = working(session.as_ref(), name).await.unwrap_or_default();
@@ -97,7 +106,7 @@ impl NameSource for Mentions {
             };
             note.push_str(&format!("\n- @{name}: {running}. {start}"));
         }
-        Some(note)
+        Some(NameNote::new(note).with_manual(manual()))
     }
 }
 

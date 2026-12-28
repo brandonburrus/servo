@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use servo_agent_core::host::HostFiles;
-use servo_agent_e2e::common::agents::{self, Workspace, never, runs, to, told};
+use servo_agent_e2e::common::agents::{self, Workspace, asks, never, runs, to, told};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::{Assert, Reply};
@@ -28,6 +28,8 @@ mod auto;
 mod auto_merge;
 #[path = "tui/backup.rs"]
 mod backup;
+#[path = "tui/browse.rs"]
+mod browse;
 #[path = "tui/composing.rs"]
 mod composing;
 #[path = "tui/cost.rs"]
@@ -52,6 +54,8 @@ mod permissions;
 mod providers;
 #[path = "tui/references.rs"]
 mod references;
+#[path = "tui/teaching.rs"]
+mod teaching;
 #[path = "tui/usage.rs"]
 mod usage;
 #[cfg(target_os = "linux")]
@@ -779,7 +783,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     surface.wait_for("\u{25c6} ask something slow");
     // The alternate-submit key is the status row's word for a turn still running (the
     // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
-    // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
+    // a key hint that is up either way — `Ctrl+O Browse` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for(&alternate_key());
 
@@ -1138,9 +1142,10 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
         "agents": { "max_running": 1, "allow_unenforced_read_only": true },
         "sandbox": { "mode": "none" },
     }));
-    // The lead waits on the digger and holds no slot, so the digger has the only one.
+    // The lead has ended its turn and holds no slot, so the digger has the only one.
     let mock = Mock::start(vec![
-        to("lead the way", runs("agent run --name digger 'dig here'")),
+        to("lead the way", runs("agent start --name digger 'dig here'")),
+        to("lead the way", says("the digger is at it")),
         to("dig here", stays("digger")),
     ]);
     let mut surface = over(&workspace, &[], &mock);
@@ -1191,7 +1196,7 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("Still running: 4 agents");
     assert_eq!(surface.stop_and_leave(), 0);
     assert!(!alive(&workspace, "digger"));
-    assert_eq!(mock.received(), 2, "what was queued never started");
+    assert_eq!(mock.received(), 3, "what was queued never started");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
@@ -1284,30 +1289,22 @@ fn the_owner_starts_a_defined_agent_from_the_list() {
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
-/// Interrupting is about the turn: the agent the turn waits on goes with it, and one
-/// that was sent off to work by itself does not.
+/// Interrupting is about the turn, and an agent works by itself.
 #[test]
-fn interrupting_a_turn_stops_the_agent_it_waits_on_and_no_other() {
+fn interrupting_a_turn_leaves_its_agents_at_work() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
         to("work alone", stays("alone")),
-        to("be waited on", stays("waited")),
-        runs("agent start --name alone 'work alone'\nagent run --name waited 'be waited on'"),
+        runs("agent start --name alone 'work alone'; sleep 60"),
     ]);
     let mut surface = over(&workspace, &[], &mock);
     surface.wait_until_ready();
-    surface.type_at("send two\r");
-    wait_until(&surface, "both agents at work", || {
-        alive(&workspace, "alone") && alive(&workspace, "waited")
-    });
+    surface.type_at("send one\r");
+    wait_until(&surface, "the agent at work", || alive(&workspace, "alone"));
 
     surface.type_at("\u{3}");
     surface.wait_until_idle();
-    wait_until(&surface, "the end of the agent it waited on", || {
-        !alive(&workspace, "waited")
-    });
     surface.type_at("/agents\r");
-    surface.wait_for("\u{2013} waited");
     surface.wait_for("\u{25c6} alone");
     assert!(alive(&workspace, "alone"));
     surface.type_at("\u{1b}");
@@ -1321,7 +1318,7 @@ fn interrupting_a_turn_stops_the_agent_it_waits_on_and_no_other() {
         "an interrupted session exits 3"
     );
     assert!(!alive(&workspace, "alone"));
-    assert_eq!(mock.received(), 3, "nothing asked the model again");
+    assert_eq!(mock.received(), 2, "nothing asked the model again");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 
@@ -1401,7 +1398,7 @@ fn holding_enter_on_quit_does_not_end_the_work() {
 fn a_resumed_session_lists_its_ended_agents_and_opens_their_transcripts() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        runs("agent run --name reader 'read the parser'"),
+        asks("ask --name reader 'read the parser'"),
         says("the parser is fine"),
         says("all good"),
     ]);
@@ -8062,6 +8059,10 @@ fn a_long_removal_report_opens_on_a_page_before_the_list() {
     surface.wait_until_ready();
     surface.type_at("/worktree new fix\r");
     surface.wait_for("Opened a new session in");
+    // A line sent before the session is there waits for it, and a list that a waiting line
+    // opens takes no `Enter` until a row is marked.
+    surface.wait_for("⤷ agents/fix");
+    surface.wait_until_idle();
     let worktree = home.join(".servo/worktrees/proj/agents/fix");
     for number in 0..12 {
         std::fs::write(worktree.join(format!("note-{number}")), "x").expect("a file");

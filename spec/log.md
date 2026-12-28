@@ -5,8 +5,16 @@
 - [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
   `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
   message of the owner. A project's workflows are trusted by name.
-- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S973` to `S975`): the check, agent and command steps, groups and loops, `/workflows`
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S976` to `S978`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
+  `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
+  a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way
+  to turn the symbols off, which is `tui.key_names`.
+- A detached run lets go of its command rules [before its end is in the log](tech/detached-sessions.md), and `/reload` before the first message takes the terminal's settings too.
+- `Ctrl+O` puts a [cursor in the conversation](tech/surfaces.md#transcript-cursor) that opens, copies, and searches (`F207`), in place of opening the newest block, which
+  the owner found clunky. Several blocks stay open at once, and members of a folded line open by themselves. The setting `transcript.toggle_output` is `transcript.browse`.
+- [Clicks](tech/surfaces.md#mouse) work everywhere in the terminal, by owner decision. They were evaluated and left out under `F28`. A click never answers a question about safety.
 - [Goals](tech/goals.md) (`F175`) are built: `/goal` keeps a session working until what the owner asked for is true, which their check and a second model
   decide ([ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)). Loops (`F176`) are parked by owner decision, since `wake --in`, automations, and goals cover what they were for.
 - The model can wait for [a time and nothing else](tech/wakes.md) with `wake --in 10m` (`F206`), for what no command can watch, such as a

@@ -54,7 +54,7 @@ use servo_agent_sdk::{
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::app::modal::{PageId, Row, Shown};
-use crate::app::{App, Block, Compactor};
+use crate::app::{App, Block, Compactor, Copying};
 use crate::clipboard::{self, Copied};
 use crate::editor::{self, Edited};
 use crate::fill::{self, Fill};
@@ -873,14 +873,14 @@ impl Shared {
         self.submitted.take_line()
     }
 
-    /// Copy an answer that is not in the conversation, and say what came of it in a few
-    /// words.
-    pub(crate) async fn copy_answer(&self, text: &str) -> String {
-        let (text, _) = clipboard::plain(text);
+    /// Copy something, and say what came of it in a few words.
+    pub(crate) async fn copy_words(&self, copying: &Copying) -> String {
+        let what = copying.what;
+        let (text, _) = clipboard::plain(&copying.text);
         match self.copy(&text).await {
-            Ok(Copied::Tool(_)) => "Copied the answer".to_owned(),
-            Ok(Copied::Terminal) => "Asked the terminal to copy the answer".to_owned(),
-            Err(error) => format!("Could not copy the answer: {error}"),
+            Ok(Copied::Tool(_)) => format!("Copied {what}"),
+            Ok(Copied::Terminal) => format!("Asked the terminal to copy {what}"),
+            Err(error) => format!("Could not copy {what}: {error}"),
         }
     }
 
@@ -1290,7 +1290,7 @@ pub(crate) fn named<'a>(
 impl FrontendServices for Shared {
     fn print(&self, markdown: &str) {
         seen::printed();
-        self.app().said(markdown);
+        self.app().said(&servo_agent_sdk::tilde_said(markdown));
         self.ask_for_frame();
     }
 

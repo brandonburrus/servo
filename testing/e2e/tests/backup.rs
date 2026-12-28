@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Workspace, kinds, runs, says, stderr, to};
+use servo_agent_e2e::common::agents::{Workspace, asks, kinds, runs, says, stderr, to};
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -85,7 +85,7 @@ fn a_run_that_should_ask_first_does_not_switch_and_says_why() {
 #[test]
 fn an_agent_goes_on_with_a_backup_and_the_session_that_started_it_does_not() {
     let main = Mock::start(vec![
-        to("start one", runs("agent run 'look around'")),
+        to("start one", asks("ask 'look around'")),
         to("look around", limited()),
         to("start one", says("all done")),
     ]);

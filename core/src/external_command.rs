@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::shell::{DEFAULT_GRACE, DRAIN};
+use crate::shell::{Closing, DEFAULT_GRACE};
 use crate::supervisor::{GuardFailure, GuardFailureKind, Supervisor};
 
 const CHUNK: usize = 8 * 1024;
@@ -339,17 +339,22 @@ impl ExternalCommand {
     /// Collect what an exited program left unread, up to [`DRAIN_LIMIT`].
     async fn drain(&self, relay: &mut Relay<'_>) -> Result<Vec<u8>> {
         let mut rest = Vec::new();
-        let window = tokio::time::sleep(DRAIN);
+        let mut closing = Closing::new();
+        let window = tokio::time::sleep_until(closing.end());
         tokio::pin!(window);
         while relay.open && rest.len() < DRAIN_LIMIT {
             tokio::select! {
                 biased;
-                _ = &mut window => break,
                 read = relay.output.read(&mut relay.buf) => {
                     let read = read.map_err(|error| self.output_error("read", &error))?;
                     relay.open = read > 0;
                     rest.extend_from_slice(&relay.buf[..read]);
+                    if !closing.read() {
+                        break;
+                    }
+                    window.as_mut().reset(closing.end());
                 }
+                _ = &mut window => break,
             }
         }
         Ok(rest)

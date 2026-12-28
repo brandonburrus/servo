@@ -505,3 +505,23 @@ fn a_model_for_a_role_is_only_chosen() {
     screen.offered(Ok(kept));
     shows(&screen, &["╭ Reviewer ─", "In use: anthropic/opus-5-6"]);
 }
+
+#[test]
+fn a_click_selects_a_model_then_takes_it() {
+    let mut screen = screen();
+    let clicks = |screen: &mut Models, words: &str| {
+        let (x, y) = crate::app::clicking::tests::place(&drawn(screen, 100, 34), words);
+        screen.click(x, y)
+    };
+    assert_eq!(clicks(&mut screen, "haiku-5-5"), Clicked::Moved);
+    shows(&screen, &["anthropic/haiku-5-5"]);
+    assert_eq!(
+        clicks(&mut screen, "haiku-5-5  "),
+        Clicked::code(KeyCode::Enter)
+    );
+    assert_eq!(clicks(&mut screen, "ollama"), Clicked::Missed, "a heading");
+    assert_eq!(
+        clicks(&mut screen, "/ to search"),
+        Clicked::code(KeyCode::Char('/'))
+    );
+}

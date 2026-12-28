@@ -765,31 +765,36 @@ fn uncoloured(text: &str) -> String {
     out
 }
 
+/// Prose of a page: spelled, with paths written from the home folder.
+fn said(text: &str) -> String {
+    spell(&servo_agent_sdk::tilde_said(text))
+}
+
 /// A part with everything a terminal would act on spelled out. A record and an
 /// output keep theirs as they are, since that is what is copied, and are spelled where
 /// they are drawn.
 fn spelled(part: PagePart) -> PagePart {
     match part {
         PagePart::Text { text, marker } => PagePart::Text {
-            text: spell(&text),
+            text: said(&text),
             marker: marker.map(|marker| one_line(&marker)),
         },
-        PagePart::Note { text } => PagePart::Note { text: spell(&text) },
-        PagePart::Markdown { text } => PagePart::Markdown { text: spell(&text) },
+        PagePart::Note { text } => PagePart::Note { text: said(&text) },
+        PagePart::Markdown { text } => PagePart::Markdown { text: said(&text) },
         PagePart::Heading {
             text,
             note,
             tone,
             counts,
         } => PagePart::Heading {
-            text: spell(&text),
-            note: note.map(|note| spell(&note)),
+            text: said(&text),
+            note: note.map(|note| said(&note)),
             tone,
             counts,
         },
         PagePart::Field { name, value, tone } => PagePart::Field {
             name: one_line(&name),
-            value: spell(&value),
+            value: said(&value),
             tone,
         },
         PagePart::Command { text } => PagePart::Command { text: spell(&text) },

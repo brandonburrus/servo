@@ -728,7 +728,7 @@ impl Menu {
     }
 
     /// The rows the box draws, in order.
-    fn visible(&self) -> &[Candidate] {
+    pub(crate) fn visible(&self) -> &[Candidate] {
         let end = (self.first + self.height()).min(self.rows.len());
         self.rows.get(self.first..end).unwrap_or_default()
     }

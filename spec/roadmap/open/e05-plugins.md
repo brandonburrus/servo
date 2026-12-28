@@ -40,9 +40,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S156** — Run agent and command steps in order, in parallel, for each entry, and if a condition holds, one run at a time in a session, with every start and end in the log.
   - [x] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
   - [x] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
-  - [x] **S974** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
-  - [x] **S975** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
-  - [x] **S973** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
+  - [x] **S977** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
+  - [x] **S978** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
+  - [x] **S976** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
   - [x] **S966** — Draw a run or a workflow as a diagram on `/workflows` and with `/workflows visualize`, from left to right, scrolling both ways.
   - [ ] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
   - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
@@ -88,13 +88,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S930** — Reflect in the background with `reflection.auto`, off by default and set with `/reflect auto [on|off]`, on sessions and context files, within `reflection.day_cost`, after naming the provider that gets the sessions. It is released only after `S932` (after `S929`).
   - [ ] **S931** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S928`).
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
-- [ ] **F195 — User-level context files** (P3) ([ADR-0125](../../adr/0125-user-level-context-files.md), [spec](../../tech/extensions.md))
-  - [ ] **S940** — Read `AGENTS.md` and `CONTEXT.md` from the Servo home as user-level context files, both loaded, before the workspace root's files, which win where they differ, under the same caps and deduplication.
-- [ ] **F196 — Project `.mcp.json` interoperability** (P3) ([ADR-0127](../../adr/0127-project-mcp-json-interoperability.md), [spec](../../tech/mcp.md))
-  - [ ] **S941** — Read the project root's `.mcp.json`, in Claude Code's format with its `${VAR}`, as the lowest MCP server source, skipping what Servo cannot run, under project trust, which it makes Servo ask for, and per-server approval, with Servo config overriding it and Servo never writing it, and write-protect it in the sandbox.
-- [ ] **F197 — Agent help on first mention** (P3) ([spec](../../tech/agent-mentions.md))
-  - [ ] **S942** — Preload the `agent start` help as a quiet harness message with the first agent-mention note in a conversation, and again only when it is no longer in context.
-- [ ] **F198 — Remove `agent run`** (P2) ([ADR-0128](../../adr/0128-no-agent-run.md), [spec](../../tech/subagents.md))
-  - [ ] **S943** — Remove `agent run` from the `agent` command, its summary, usage, help, and docs, and from the result delivery and permission paths; move the tests and e2e scenarios that used it to `agent start` and its results.
 - [ ] **F176 — Loops (deferred)** (M20) (P4)
   - [ ] **S800** — Parked by the owner on 2026-12-28, until a use turns up that nothing else covers. Looking at something again after a while is `wake --in` (`F206`), work that comes back every day is an automation (`F100`), and work that goes on until it is done is a goal (`F175`). What would be left is repeating a prompt in one conversation, which grows with each round.

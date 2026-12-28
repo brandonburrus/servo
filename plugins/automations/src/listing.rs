@@ -4,7 +4,7 @@ use std::fmt;
 
 use jiff::{Timestamp, ZonedDateTime};
 use serde_json::{Map, Value, json};
-use servo_agent_sdk::{QuestionLine, QuestionSection, Role};
+use servo_agent_sdk::{QuestionLine, QuestionSection, Role, shown_path};
 
 use crate::desk::Standing;
 use crate::file::{Asking, Automation, Missed, Tell};
@@ -190,7 +190,10 @@ impl Automations {
         let cost = dollars(day.spent.cost_micros);
         lines.push(field("Today", format!("{cost}, {runs}")));
         let file = self.desk.store.file(&listed.name);
-        lines.push(field("File", file.display().to_string()));
+        lines.push(field(
+            "File",
+            shown_path(&file, self.desk.host.user_home().as_deref()),
+        ));
         lines
     }
 

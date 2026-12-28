@@ -20,6 +20,10 @@ The contract is `spec/tech/mcp.md`; the decisions are ADR-0025 and ADR-0026.
   A worktree that inherits trust is handed its main checkout's approvals, whose
   digests anchor relative paths in the checkout, so `approved_in_checkout` also
   matches the definition anchored there. Changing anchoring changes both.
+- `project_file.rs` reads the project root's `.mcp.json`, the lowest layer, in Claude Code's
+  shape. What Servo cannot run is skipped with a warning and never stops a start. `${NAME}` is
+  filled only when a server connects: the digest, the page, and every message have the text as
+  written, and a filled value is never written, shown, or logged.
 - `plugin.rs` registers one `McpCommand` per effective approved server plus the
   `SessionStart` and `SessionEnd` hooks; an unapproved project server registers no
   command and starts nothing. `register` must stay passive (no connections): the host also

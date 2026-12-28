@@ -43,7 +43,7 @@ pub(super) fn laid_out<C: Into<Column>, T: Into<Cell>>(
     let safe = |cell: T| {
         let Cell { text, role } = cell.into();
         Cell {
-            text: printable(&text),
+            text: printable(&crate::style::paths(&text)),
             role,
         }
     };

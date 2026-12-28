@@ -143,8 +143,6 @@ struct Cell {
     /// This process has had its session open. Until then `below` is only what its log
     /// says, with nothing in it settled or told.
     opened: bool,
-    /// The caller that started it takes the answer.
-    awaited: bool,
     /// What it works for, when that is not the session that started it.
     assignment: Option<Assignment>,
     /// The hosted job it works for, whose limits count its spending too.
@@ -451,14 +449,7 @@ impl AgentTable {
 }
 
 impl Agent {
-    fn new(
-        number: u64,
-        label: String,
-        seat: Seat,
-        task: String,
-        spec: ChildSpawnSpec,
-        awaited: bool,
-    ) -> Self {
+    fn new(number: u64, label: String, seat: Seat, task: String, spec: ChildSpawnSpec) -> Self {
         let (changed, _) = watch::channel(AgentState::Queued);
         seat.stands(AgentState::Queued);
         Self {
@@ -477,7 +468,6 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
-                awaited,
                 assignment: None,
                 job: None,
                 silent: false,
@@ -514,7 +504,6 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
-                awaited: false,
                 assignment: None,
                 job: None,
                 silent: false,
@@ -747,7 +736,6 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         place.tree.seat(),
         spec.task.clone(),
         recorded,
-        spec.awaited,
     ));
     agent.cell().assignment.clone_from(&spec.assignment);
     agent.cell().job.clone_from(&spec.job);
@@ -1222,14 +1210,13 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     let place = hosting.place();
     // Nothing below asks the model, so the slot is somebody else's already.
     agent.seat.release();
-    let (spec, session, stopped, awaited, assignment) = {
+    let (spec, session, stopped, assignment) = {
         let mut cell = agent.cell();
         cell.open = None;
         (
             cell.spec.clone(),
             cell.session.clone(),
             cell.stopped,
-            cell.awaited,
             cell.assignment.clone(),
         )
     };
@@ -1239,8 +1226,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         AgentWork::default()
     };
     // One that finished before the stop reached it has an answer nobody has heard.
-    let reported = awaited
-        || spec.step.is_some()
+    let reported = spec.step.is_some()
         || (stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped);
     let id = agent.number.to_string();
     lineage.emitter.commit(CommittedPayload::AgentEnded {
@@ -1289,7 +1275,6 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         cell.ended_at_ms = Some(now_ms());
         cell.notes = work.facts;
         cell.files = work.files;
-        cell.awaited = false;
         cell.silent = silent;
     }
     agent.seat.stands(ending.state);

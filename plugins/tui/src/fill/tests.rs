@@ -198,3 +198,57 @@ fn a_short_terminal_keeps_the_open_input() {
     assert!(screen.contains("The file to work"), "{screen}");
     assert_eq!(drawn(&fill, 8, 4).1, None);
 }
+
+/// Click on the first place that says `words`.
+fn click(fill: &mut Fill, words: &str) -> (Clicked, Outcome) {
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).expect("a terminal");
+    let shown = terminal.draw(|frame| {
+        draw(frame, frame.area(), fill, &Palette::default());
+    });
+    let cells = &shown.expect("it draws").buffer.content;
+    let rows = cells.chunks(60).map(|row| {
+        let row = row.iter().map(|cell| cell.symbol());
+        row.collect::<String>()
+    });
+    let mut rows = rows.enumerate();
+    let row = rows.find_map(|(at, row)| row.contains(words).then_some(at));
+    fill.click(20, row.unwrap_or_else(|| panic!("no {words:?}")) as u16)
+}
+
+#[test]
+fn a_click_goes_to_an_input_and_picks_what_is_offered() {
+    let mut fill = open(improve());
+    typed(&mut fill, "ca");
+    fill.offer("ca", files(&["src/cart.rs", "src/cache.rs"]));
+    let moved = (Clicked::Moved, Outcome::Stay);
+    assert_eq!(click(&mut fill, "src/cache.rs"), moved);
+    assert_eq!(click(&mut fill, "The file to").0, Clicked::Missed);
+    let enter = Clicked::code(KeyCode::Enter);
+    assert_eq!(click(&mut fill, "src/cache.rs").0, enter);
+
+    assert_eq!(click(&mut fill, "focus"), moved);
+    assert_eq!(click(&mut fill, "       clarity"), moved);
+    assert_eq!(click(&mut fill, "       clarity").0, enter);
+    fill.key(&press(KeyCode::Enter));
+    assert_eq!(fill.input().expect("one").name, "rounds");
+
+    // What is wrong keeps the keyboard where it is.
+    typed(&mut fill, "many");
+    assert_eq!(click(&mut fill, "notes"), moved);
+    assert_eq!(fill.input().expect("one").name, "rounds");
+    fill.key(&KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    typed(&mut fill, "3");
+    let files = Outcome::Files("src/cache.rs".to_owned());
+    assert_eq!(click(&mut fill, "file"), (Clicked::Moved, files));
+}
+
+#[test]
+fn a_click_on_how_many_more_there_are_picks_nothing() {
+    let mut fill = open(improve());
+    typed(&mut fill, "a");
+    let many = ["a1", "a2", "a3", "a4", "a5", "a6", "a7"];
+    fill.offer("a", files(&many));
+    assert_eq!(click(&mut fill, "2 more").0, Clicked::Missed);
+    assert_eq!(click(&mut fill, "a5").0, Clicked::Moved);
+    assert_eq!(fill.picked, Some(4));
+}

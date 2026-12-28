@@ -977,7 +977,7 @@ The rest is as planned:
 | Addition | Purpose |
 |---|---|
 | A job that a plugin runs | A kind `workflow` beside commands and agents, with an ID, a stop at the session's end, and an end that is delivered as an agent's is. It keeps a headless run going. A plugin has nothing that outlives a command today |
-| An agent that answers to a plugin | Every ending goes to the run and none to the parent, recorded so that it holds after a restart. Today `awaited` covers only the first ending |
+| An agent that answers to a plugin | Every ending goes to the run and none to the parent, recorded so that it holds after a restart. Every ending goes to the parent today |
 | A link from an agent to the run it is a step of | Each child has plugin instances of its own, so a step's `workflow finish` has no way to the run today |
 | Files and images in a child's task and in later messages | Both are only text today, and the folder that a file goes to does not exist before the child starts |
 | Background commands | Standard input, standard output apart from standard error, no socket or token, and a temporary folder of its own in place of the session's, for `BackgroundProcesses` |

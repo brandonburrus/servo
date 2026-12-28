@@ -252,9 +252,9 @@ sessions and exits 2:
 ```text
 $ servo -r fix
 Error: "fix" matches the titles of 2 sessions
-  LAST-ACTIVITY     DIR                     TITLE                   ID
-  2026-12-20 10:33  /Users/you/shop         Fix the sandbox policy  01K3TA...
-  2026-12-18 09:12  /Users/you/shop-config  Fix the config schema   01K2QM...
+  LAST-ACTIVITY     DIR            TITLE                   ID
+  2026-12-20 10:33  ~/shop         Fix the sandbox policy  01K3TA...
+  2026-12-18 09:12  ~/shop-config  Fix the config schema   01K2QM...
 Hint: resume one by its id, or type more of its title
 ```
 
@@ -486,7 +486,7 @@ resumes it:
 ```text
 $ servo session fork 01J8 --at 2
 Forked 01J8Q2... at turn 2 into 01K3TA....
-Worktree: /home/you/.servo/worktrees/app/agents/quiet-otter-3f1
+Worktree: ~/.servo/worktrees/app/agents/quiet-otter-3f1
 Branch: agents/quiet-otter-3f1
 Files: as they are now
 Resume with: servo session resume 01K3TA...

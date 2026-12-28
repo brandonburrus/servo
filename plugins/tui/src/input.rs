@@ -1122,6 +1122,13 @@ impl Input {
         }
     }
 
+    /// Put the cursor at the byte `at`, or beside what cannot be gone into there.
+    pub(crate) fn goes_to(&mut self, at: usize) -> bool {
+        let moved = self.seek(at);
+        self.settle();
+        moved
+    }
+
     /// The start of the line the cursor is on.
     pub(crate) fn line_start(&mut self) -> bool {
         self.seek(self.start_of_line(self.cursor))

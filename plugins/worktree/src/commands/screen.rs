@@ -11,7 +11,9 @@ use servo_agent_sdk::{
     PageKey, PagePart, Role, Sheet,
 };
 
-use super::{Holder, LISTED, ignored_note, shown};
+use servo_agent_sdk::shown_path;
+
+use super::{Holder, LISTED, ignored_note};
 use crate::git::{self, Refusal};
 
 /// What the page is called.
@@ -184,7 +186,7 @@ impl Trees {
     fn details(&self, tree: &Tree) -> Vec<PagePart> {
         let entry = &tree.entry;
         let mut parts = vec![
-            PagePart::note(shown(&entry.path, self.home.as_deref())),
+            PagePart::note(shown_path(&entry.path, self.home.as_deref())),
             PagePart::text(""),
         ];
         // A session that has said nothing yet is in no list of the open ones.
@@ -358,7 +360,7 @@ impl BrowserSource for Trees {
         let says = |tree: usize| {
             let tree = &self.trees[tree];
             let path: &Path = &tree.entry.path;
-            let mut said = vec![tree.name(), shown(path, self.home.as_deref())];
+            let mut said = vec![tree.name(), shown_path(path, self.home.as_deref())];
             said.extend(tree.held.iter().map(Holder::called));
             said.iter().any(|said| said.to_lowercase().contains(&text))
         };

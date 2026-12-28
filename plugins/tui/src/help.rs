@@ -14,6 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
 use servo_agent_sdk::CommandDoc;
 
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{By, Context, Keymap};
 
 pub(crate) use draw::draw;
@@ -82,6 +83,7 @@ pub(crate) struct Screen {
     first: Cell<usize>,
     shape: Cell<Shape>,
     laid: RefCell<Option<Laid>>,
+    clicks: Clicks<Zone>,
 }
 
 impl Screen {
@@ -99,6 +101,7 @@ impl Screen {
             first: Cell::new(0),
             shape: Cell::default(),
             laid: RefCell::new(None),
+            clicks: Clicks::default(),
         }
     }
 
@@ -266,6 +269,47 @@ impl Screen {
             true if self.reading.get() || !shape.narrow => self.scroll_by(down, rows),
             _ => self.step(down, 1),
         }
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Clicked {
+        let Some((zone, _)) = self.clicks.at(x, y) else {
+            return Clicked::Missed;
+        };
+        match zone {
+            Zone::Row(row) if row == self.rows().1 => return Clicked::code(KeyCode::Enter),
+            Zone::Row(row) => {
+                match (&self.find, &mut self.item) {
+                    (Some(_), _) => self.hit = row,
+                    (None, Some(item)) => *item = row,
+                    (None, None) => self.topic = row,
+                }
+                self.scroll.set(0);
+            }
+            // What is in the topic is beside it.
+            Zone::Within(item) => {
+                self.item = Some(item);
+                self.first.set(0);
+                self.scroll.set(0);
+            }
+            Zone::Path(part) => {
+                let place = self.place();
+                self.reading.set(false);
+                self.scroll.set(0);
+                self.first.set(0);
+                self.find = None;
+                // The first is all of the help, and what is under it is in a topic.
+                let (topic, item) = match place {
+                    Some(Place::Item(topic, item, _)) => (topic, Some(item)),
+                    Some(Place::Sign(topic, _)) => (topic, None),
+                    None => (self.topic, self.item),
+                };
+                self.topic = topic;
+                self.item = item.filter(|_| part > 0);
+            }
+            Zone::Inside | Zone::Tab(_) | Zone::Find => return Clicked::Missed,
+        }
+        Clicked::Moved
     }
 
     /// Go into the topic, open the help of the row, or write it in the prompt.

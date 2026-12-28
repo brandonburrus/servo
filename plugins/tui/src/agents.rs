@@ -35,8 +35,9 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 
 use crate::app::vim::Field;
-use crate::app::{App, Modal, Standing, WHEEL, notch, plain};
+use crate::app::{Action, App, Modal, Standing, WHEEL, notch, plain};
 use crate::browser;
+use crate::clicks::Clicked;
 use crate::history::History;
 use crate::input::Input;
 use crate::input::vim::Hands;
@@ -82,6 +83,8 @@ pub(crate) enum Outcome {
     Stay,
     Close,
     Ask(Ask),
+    /// Copy this from the conversation that is open.
+    Copy(crate::app::Copying),
 }
 
 /// What the list asks before it does something.
@@ -271,6 +274,11 @@ impl Screen {
     pub(crate) fn standing_mut(&mut self) -> Option<&mut Standing> {
         let list = self.opened.is_none().then_some(&mut self.list)?;
         list.question_mut().map(|question| &mut question.standing)
+    }
+
+    /// The conversation that is open.
+    pub(crate) fn open_app(&self) -> Option<&App> {
+        self.opened.as_ref().map(|opened| &*opened.app)
     }
 
     /// The field of the conversation that is open.
@@ -489,14 +497,17 @@ impl Screen {
         ask.map_or(Outcome::Stay, Outcome::Ask)
     }
 
-    /// Take a click at a cell of the screen.
+    /// Take a click at a cell of the screen while the list is there.
     pub(crate) fn click(&mut self, event: &MouseEvent) -> Outcome {
-        if self.opened.is_some() {
-            return Outcome::Stay;
-        }
         self.opening = 0;
         let control = self.list.click(event.column, event.row);
         self.took(control)
+    }
+
+    /// Take a click while a conversation is open. `None` when the list is there.
+    pub(crate) fn click_open(&mut self, event: &MouseEvent) -> Option<Clicked> {
+        let opened = self.opened.as_mut()?;
+        Some(opened.app.clicked(event))
     }
 
     /// Put what is known of the agents now on the list. Says whether it says anything new.
@@ -576,6 +587,12 @@ impl Screen {
         let Some(opened) = &mut self.opened else {
             return Outcome::Stay;
         };
+        if opened.app.browses() {
+            return match opened.app.route(keymap, key) {
+                Action::Copy(copying) => Outcome::Copy(copying),
+                _ => Outcome::Stay,
+            };
+        }
         let Some(key) = &opened.app.vim_key(keymap, key, Field::Prompt) else {
             return Outcome::Stay;
         };
@@ -609,7 +626,11 @@ impl Screen {
 
     pub(crate) fn paste(&mut self, text: &str) {
         if let Some(opened) = &mut self.opened {
-            opened.app.input.paste(text);
+            if opened.app.browses() {
+                opened.app.paste(text);
+            } else {
+                opened.app.input.paste(text);
+            }
             return;
         }
         let asks = self.list.paste(text);

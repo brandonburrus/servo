@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
 use crate::browser::{Ask, Browser, Got};
+use crate::clicks::Clicked;
 use crate::fill::{self, Fill};
 use crate::form::{Answer, Form};
 use crate::help;
@@ -618,18 +619,72 @@ impl App {
         }
     }
 
-    /// Give a click to the page that is up. Says whether there was one to take it.
-    pub(super) fn modal_click(&mut self, event: &MouseEvent) -> bool {
-        let Some(Shown::Page { pager, heard, .. }) = self.modal.as_mut().map(|up| &mut up.shown)
-        else {
-            return false;
+    /// Take a click on what is up, which was on screen. An ask is a field, whose click the
+    /// view knows.
+    pub(super) fn click_modal(&mut self, event: &MouseEvent) -> Clicked {
+        let (x, y) = (event.column, event.row);
+        let Some(up) = self.modal.as_mut() else {
+            return Clicked::Missed;
         };
-        if pager.browser().is_none() && pager.flow().is_none() && pager.question().is_none() {
-            return false;
+        let settled = up.standing.settled();
+        match &mut up.shown {
+            Shown::Page { pager, heard, .. } => {
+                let control = pager.click(x, y);
+                pass(heard, pager, control);
+                Clicked::Moved
+            }
+            // One that came up under a line being typed takes a click as it takes an arrow.
+            Shown::Keybinds { editor, typing, .. } if settled || !*typing => {
+                *typing = false;
+                editor.click(x, y)
+            }
+            Shown::Help { screen, typing, .. } if settled || !*typing => {
+                *typing = false;
+                screen.click(x, y)
+            }
+            Shown::Models { screen, typing, .. } if settled || !*typing => {
+                *typing = false;
+                screen.click(x, y)
+            }
+            Shown::Form { form, typing, .. } if settled || !*typing => {
+                *typing = false;
+                form.click(x, y)
+            }
+            Shown::Inputs {
+                fill,
+                typing,
+                heard,
+            } if settled || !*typing => {
+                *typing = false;
+                let (clicked, outcome) = fill.click(x, y);
+                if let wanted @ fill::Outcome::Files(_) = outcome {
+                    let _ = heard.send(wanted);
+                }
+                clicked
+            }
+            _ => Clicked::Missed,
         }
-        let control = pager.click(event.column, event.row);
-        pass(heard, pager, control);
-        true
+    }
+
+    /// Take a click on a row of the list that is up.
+    pub(super) fn click_list(&mut self, row: usize) -> Clicked {
+        let Some(Modal {
+            shown: Shown::List { picker, heard },
+            standing,
+            ..
+        }) = &mut self.modal
+        else {
+            return Clicked::Missed;
+        };
+        if picker.typing && !standing.settled() {
+            return Clicked::Missed;
+        }
+        let [.., choose] = crate::picker::keys_of(picker.typing);
+        if picker.marks(row) {
+            return Clicked::key(self.keymap.first(choose));
+        }
+        let _ = heard.send(Row::Marked(row));
+        Clicked::Moved
     }
 
     fn ask_key(&mut self, keymap: &Keymap, key: &KeyEvent) {

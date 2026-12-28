@@ -16,6 +16,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Completions, FilledInputs, FormInput, InputForm, InputTakes, display_safe};
 
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::input::Input;
 use crate::keybinds::{fit_spans, tail_fit};
 use crate::keymap::Keymap;
@@ -54,6 +55,8 @@ pub(crate) struct Fill {
     files: Vec<String>,
     /// Whether it has yet to say, or is still reading the project.
     reading: bool,
+    /// Where the last draw put its rows.
+    clicks: Clicks<Zone>,
 }
 
 impl Fill {
@@ -70,6 +73,7 @@ impl Fill {
             first: 0,
             files: Vec::new(),
             reading: false,
+            clicks: Clicks::default(),
         };
         fill.go_to(at.unwrap_or(0));
         fill
@@ -217,10 +221,35 @@ impl Fill {
             }
             _ => self.edit(|input, keymap| input.edit_line(keymap, key)),
         }
+        self.asks_since(before)
+    }
+
+    /// Ask for files, when what is looked for is not what it was `before`.
+    fn asks_since(&self, before: (usize, Option<String>)) -> Outcome {
         match self.wanted() {
             Some(typed) if before != (self.at, Some(typed.clone())) => Outcome::Files(typed),
             _ => Outcome::Stay,
         }
+    }
+
+    /// Take a click: on another input it goes there, and on something offered it picks that,
+    /// or takes it when it is picked already.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> (Clicked, Outcome) {
+        let before = (self.at, self.wanted());
+        let clicked = match self.clicks.at(x, y) {
+            Some((Zone::Row(at), _)) if at != self.at && self.lets_go() => {
+                self.go_to(at);
+                Clicked::Moved
+            }
+            Some((Zone::Row(at), _)) if at != self.at => Clicked::Moved,
+            Some((Zone::Within(at), _)) if self.picked == Some(at) => Clicked::code(KeyCode::Enter),
+            Some((Zone::Within(at), _)) => {
+                self.picked = Some(at);
+                Clicked::Moved
+            }
+            _ => Clicked::Missed,
+        };
+        (clicked, self.asks_since(before))
     }
 
     /// Take what is typed or picked for the input that has the keyboard. Says whether there is
@@ -299,13 +328,17 @@ impl Fill {
         true
     }
 
-    /// Go to the next input or the one before, with what is typed kept when nothing is
-    /// against it.
+    /// Go to the next input or the one before, unless something is against what is typed.
     fn hop(&mut self, on: bool) {
         let len = self.form.inputs.len();
-        if len == 0 {
-            return;
+        if len > 0 && self.lets_go() {
+            self.go_to((self.at + if on { 1 } else { len - 1 }) % len);
         }
+    }
+
+    /// Keep what is typed before another input gets the keyboard. Says whether nothing is
+    /// against it.
+    fn lets_go(&mut self) -> bool {
         let typed = !self.text.text().trim().is_empty();
         let had = self.input().is_some_and(|input| !input.values.is_empty());
         let chooses = matches!(
@@ -313,10 +346,7 @@ impl Fill {
             Some(InputTakes::Choice { .. })
         );
         // A choice that only has the cursor on it was not made.
-        if (typed || had) && !chooses && !self.keep() {
-            return;
-        }
-        self.go_to((self.at + if on { 1 } else { len - 1 }) % len);
+        !(typed || had) || chooses || self.keep()
     }
 
     fn leave(&mut self) -> Outcome {
@@ -431,6 +461,23 @@ impl Fill {
             closed = lines.len() - 1;
         }
         (lines, open, closed, caret)
+    }
+
+    /// What a click on the row `line` is for, when the input that has the keyboard takes the
+    /// rows from `open` to `closed`.
+    fn zone(&self, line: usize, open: usize, closed: usize) -> Option<Zone> {
+        if line <= open {
+            return Some(Zone::Row(line));
+        }
+        if line > closed {
+            return Some(Zone::Row(self.at + line - closed));
+        }
+        // What is offered comes last, and under it how many more there are.
+        let left = self.offered().len() - self.first;
+        let shown = left.min(OFFERED);
+        let from = closed + 1 - shown - usize::from(left > shown);
+        let at = line.checked_sub(from).filter(|at| *at < shown)?;
+        Some(Zone::Within(self.first + at))
     }
 
     /// What an input that has not the keyboard is.
@@ -585,6 +632,17 @@ pub(crate) fn draw(
     let (lines, open, closed, caret) = fill.lines(width, palette);
     // The whole of the input that has the keyboard, and as much of the others as goes.
     let first = (closed + 1).saturating_sub(room).min(open);
+    fill.clicks.clear();
+    let inside = Rect {
+        y: area.y + 1,
+        height: room as u16,
+        ..area
+    };
+    for (row, line) in (first..lines.len()).take(room).enumerate() {
+        if let Some(zone) = fill.zone(line, open, closed) {
+            fill.clicks.add_row(inside, row, zone);
+        }
+    }
     let dim = palette.style(Role::Dim);
     let title = vec![
         Span::raw(" "),

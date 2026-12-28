@@ -1,5 +1,5 @@
-//! Starting an agent: the options `agent start`, `agent run`, and `/agents start`
-//! share, and how they, a definition, and the settings become one setup.
+//! Starting an agent: the options `agent start` and `/agents start` share,
+//! and how they, a definition, and the settings become one setup.
 
 use std::sync::Arc;
 
@@ -310,16 +310,14 @@ impl Agents {
         Ok(spec)
     }
 
-    /// Start an agent below `session`. One that is `awaited` answers whoever waits on
-    /// its handle and not the session.
+    /// Start an agent below `session`.
     pub(crate) async fn start(
         &self,
         session: &dyn SessionOps,
         options: Options,
         task: String,
-        awaited: bool,
     ) -> Result<Arc<dyn ChildHandle>> {
-        let spec = self.spec(session, options, task)?.with_awaited(awaited);
+        let spec = self.spec(session, options, task)?;
         session.start_child(spec).await
     }
 

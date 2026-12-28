@@ -77,6 +77,24 @@ pub fn read_user_config(sources: &Sources) -> Result<UserConfig, ConfigError> {
     })
 }
 
+/// The nearest of the user's own files that sets `key`, which can be the one tools share.
+pub fn user_file_setting(
+    sources: &Sources,
+    key: &[String],
+) -> Result<Option<PathBuf>, ConfigError> {
+    for path in sources.user_files().into_iter().rev() {
+        let (_, settings) = write::read(&path)?;
+        let mut here = Some(&settings);
+        for name in key {
+            here = here.and_then(|value| value.get(name));
+        }
+        if here.is_some() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
 /// Set `key` to `value` in the user config, writing only when `check` accepts
 /// the whole file the edit produces. Comments, trailing commas, key order, and
 /// the file mode are kept; a missing file and its directories are created
@@ -137,9 +155,13 @@ pub fn check_user_settings(
 ) -> Result<PromptSetup, ConfigError> {
     experimental::refuse_unreleased(settings, source)?;
     schema::check_layer(settings, source, false)?;
-    let nothing = Value::Object(Map::new());
-    let applied = experimental::apply(sources, &nothing, settings.clone(), source);
-    check_layered(sources, source, applied.value, applied.origins)
+    // What the shared file sets holds in the file that is checked too.
+    let mut below = sources.user_files();
+    below.retain(|path| Some(path) != sources.user_config.as_ref());
+    let mut layers = read_user_layers(sources, &below)?;
+    let applied = experimental::apply(sources, &layers.value, settings.clone(), source);
+    layers.add_user(source, false, applied.value, &applied.origins);
+    check_layers(sources, layers)
 }
 
 /// [`check_user_settings`] of settings whose `experimental` block was applied already.
@@ -151,38 +173,33 @@ pub(super) fn check_applied(
     schema::check_layer(settings, source, false)?;
     let mut origins = Origins::new();
     files::collect_origins(settings, &mut Vec::new(), source, &mut origins);
-    check_layered(sources, source, settings.clone(), origins)
+    // The candidate alone: no project layers, so its own block is the only layer.
+    let layers = Layers {
+        value: settings.clone(),
+        origins: origins.clone(),
+        sources: vec![files::LayerSource {
+            scope: ConfigScope::User,
+            shared: false,
+            path: source.to_path_buf(),
+            value: settings.clone(),
+            origins,
+        }],
+        skipped: Vec::new(),
+        waiting: Vec::new(),
+    };
+    check_layers(sources, layers)
 }
 
-fn check_layered(
-    sources: &Sources,
-    source: &Path,
-    settings: Value,
-    origins: Origins,
-) -> Result<PromptSetup, ConfigError> {
+fn check_layers(sources: &Sources, layers: Layers) -> Result<PromptSetup, ConfigError> {
     let env: BTreeMap<String, String> = sources
         .env
         .iter()
         .filter(|(name, _)| !ENV_OVERRIDES.contains(&name.as_str()))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    // The candidate file alone: no project layers, so its own block is the only layer.
-    let only = [files::LayerSource {
-        scope: ConfigScope::User,
-        path: source.to_path_buf(),
-        value: settings.clone(),
-        origins: origins.clone(),
-    }];
     let candidate = Sources {
         env,
         ..sources.clone()
-    };
-    let layers = Layers {
-        value: settings,
-        origins,
-        sources: only.to_vec(),
-        skipped: Vec::new(),
-        waiting: Vec::new(),
     };
     Ok(LoadedConfig::from_layers(candidate, layers)?.prompt_setup())
 }

@@ -44,6 +44,14 @@ pub(super) fn user_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf
     servo_home(env).map(|home| home.join("config.json"))
 }
 
+/// The user config that tools share: `~/.agents/servo.json`, which neither `SERVO_HOME`
+/// nor `SERVO_CONFIG` moves.
+pub(super) fn shared_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    env.get("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| Path::new(home).join(servo_agent_sdk::SHARED_CONFIG_FILE))
+}
+
 /// The directory servo keeps its own state in: sessions, and the default config.
 ///
 /// `SERVO_HOME` replaces it; an empty value counts as unset, as it does for the
@@ -242,6 +250,8 @@ pub(super) fn read_layer(
 #[derive(Clone)]
 pub(super) struct LayerSource {
     pub(super) scope: servo_agent_sdk::ConfigScope,
+    /// Whether it is the user config that tools share.
+    pub(super) shared: bool,
     pub(super) path: PathBuf,
     pub(super) value: Value,
     /// What set each key, which tells one under `experimental` from one at the root.

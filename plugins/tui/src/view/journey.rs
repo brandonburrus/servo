@@ -225,7 +225,7 @@ fn rows(buffer: &Buffer) -> (Vec<String>, u64) {
 }
 
 /// The hint every row of key hints carries, whatever else fits beside it.
-const HINTS_SHARE: &str = "Ctrl+O Expand";
+const HINTS_SHARE: &str = "Ctrl+O Browse";
 /// The hint before it, when the row has room for it.
 const NEWLINE_HINT: &str = "Shift+Enter Newline";
 
@@ -290,12 +290,12 @@ impl Surface {
                 self.count
             );
             assert_eq!(
-                (settled.top, settled.bottom, settled.follow, settled.command),
+                (settled.top, settled.bottom, settled.follow, settled.newest),
                 (
                     fresh_settled.top,
                     fresh_settled.bottom,
                     fresh_settled.follow,
-                    fresh_settled.command
+                    fresh_settled.newest
                 ),
                 "cached placement {} ({step})",
                 self.count
@@ -303,14 +303,14 @@ impl Surface {
         }
         let _ = writeln!(
             self.frames,
-            "== {} {step} [{}x{} top={} bottom={} follow={} opens={:?} unseen={} styles={styles:016x}]",
+            "== {} {step} [{}x{} top={} bottom={} follow={} newest={:?} unseen={} styles={styles:016x}]",
             self.count,
             self.width,
             self.height,
             settled.top,
             settled.bottom,
             settled.follow,
-            settled.command,
+            settled.newest,
             settled.unseen,
         );
         for row in &rows {
@@ -334,6 +334,8 @@ impl Surface {
 
     fn toggle(&mut self, step: &str) {
         self.key(KeyCode::Char('o'), KeyModifiers::CONTROL, step);
+        self.key(KeyCode::Enter, KeyModifiers::NONE, "enter");
+        self.key(KeyCode::Esc, KeyModifiers::NONE, "back");
     }
 
     fn resize(&mut self, width: u16, height: u16, step: &str) {
