@@ -10,7 +10,7 @@ use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserSource, BrowserView, FrontendServices,
     NoticeKind, OpenPage, Page, PageAction, PageAnswer, PageChoice, PagePart, PageQuestion,
     QuestionLine, Result, Role, RunOutlook, SessionHandle, Sheet, SlashCommand, StoredSession,
-    SwitchTo,
+    SwitchTo, shown_path,
 };
 use tokio::time::MissedTickBehavior;
 
@@ -24,7 +24,7 @@ use crate::log::Outcome;
 use crate::manage::{Automations, Listed, NotStarted, last, next};
 use crate::schedule::Schedule;
 use crate::state::Day;
-use crate::words::{clock, commands, field, folder, own, past, times, uncolored};
+use crate::words::{clock, commands, field, own, past, times, uncolored};
 
 const SUMMARY: &str = "Show the tasks that start by themselves, and turn one on or off.";
 const DETAILS: &str = "Lists your automations: when each runs next, how its last run ended, and \
@@ -342,7 +342,7 @@ impl Shown {
         let outlook =
             known.and_then(|(asked, outlook)| outlook.as_ref().filter(|_| asked == automation));
         let mut settings = vec![
-            field("Folder", folder(&automation.cwd, self.home.as_deref())),
+            field("Folder", shown_path(&automation.cwd, self.home.as_deref())),
             commands(automation, outlook),
             field("Limits", spelled_limits(&automation.limits)),
         ];

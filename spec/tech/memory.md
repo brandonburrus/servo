@@ -224,8 +224,6 @@ Points, marks of reflection, and the reasons that speak of them wait for [reflec
 }
 ```
 
-Until the feature is released, it stands under [`experimental`](config.md#experimental-settings).
-
 Both this and `memory.disabled` are user-only. A project can set nothing here.
 
 `approve` says whose changes wait for the owner:
@@ -258,7 +256,7 @@ What a call did to memories is a component of the Transcript Rollup, after `load
 - **On its own it says what the note holds**: `◌ Saved 1 memory: Staging is on port 8443`, or `◌ Loaded 1 memory: Staging is on port 8443`. This takes the place of the description that a group
   with one command has, because the owner wants to know what Servo will remember.
 - **`--everywhere` is said**: `◌ Saved 1 memory for every project: PR descriptions are three lines and a test plan`.
-- **`Ctrl+O`** opens the group as for any other, and shows each command with its output.
+- **Opening the group** works as for any other, and shows each command with its output.
 - **[`servo rpc`](rpc.md)** gives the same: a command block names each note it touched, and `counts.memories` adds them up.
 
 ### On the attention line

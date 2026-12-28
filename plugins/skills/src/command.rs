@@ -121,6 +121,8 @@ impl SkillCommand {
             let mut text = serde_json::to_string(&sorted(self.listing())).unwrap_or_default();
             text.push('\n');
             text
+        } else if self.audience == Audience::Person {
+            servo_agent_sdk::tilde_said(&self.table()).into_owned()
         } else {
             self.table()
         }

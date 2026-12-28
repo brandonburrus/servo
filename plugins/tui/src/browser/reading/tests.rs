@@ -247,3 +247,19 @@ fn code_is_colored_and_all_of_it_is_there() {
         .find(|span| span.content.contains("import"));
     assert_eq!(import.expect("the text").style, prose);
 }
+
+/// Prose has `~` for the home folder. A script is what will run, so it is shown as it is.
+#[test]
+fn code_keeps_the_home_folder_as_it_is_written() {
+    let home = servo_agent_sdk::home_dir().expect("a home");
+    let code = format!("open('{}/a')", home.display());
+    let palette = Palette::new(Theme::dark(), true, false);
+    let lines = vec![QuestionLine::code(&code, "python")];
+    let reading = asking(vec![QuestionSection::new("Script: a.py", lines)]);
+    let drawn = reading.lines(400, &palette);
+    let mut texts = drawn.iter().map(|line| {
+        let spans = line.iter().map(|span| span.content.as_ref());
+        spans.collect::<String>()
+    });
+    assert!(texts.any(|line| line == code));
+}

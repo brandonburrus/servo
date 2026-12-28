@@ -7480,6 +7480,26 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "KeyNames": {
+      "description": "How the terminal names the keys it teaches.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "The way the keyboards of the platform have it: symbols on a Mac, else words.",
+          "type": "string"
+        },
+        {
+          "const": "symbols",
+          "description": "Modifiers as Apple's symbols, such as `⌃⇧Up`.",
+          "type": "string"
+        },
+        {
+          "const": "words",
+          "description": "Modifiers in words, such as `Ctrl+Shift+Up`.",
+          "type": "string"
+        }
+      ]
+    },
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
       "type": "object"
@@ -8513,6 +8533,10 @@
             }
           ],
           "description": "The key that does it. One without a key is only in the list of all of them."
+        },
+        "key_only": {
+          "description": "Whether it lets something in or run, so that its key has to be pressed: a click on\nthe word for it does nothing. With `read_first` that is so anyway.",
+          "type": "boolean"
         },
         "label": {
           "description": "What it does, in a word or two, such as `Stop`.",
@@ -10128,6 +10152,11 @@
         "editing_mode": {
           "$ref": "#/$defs/EditingMode",
           "description": "How keys edit the line in the prompt field."
+        },
+        "key_names": {
+          "$ref": "#/$defs/KeyNames",
+          "default": "auto",
+          "description": "How the keys that the surface teaches are named."
         },
         "max_completions": {
           "default": 8,

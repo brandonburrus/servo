@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
+    Terminal, Workspace, asks, kinds, messages, printed, runs, says, stderr, text, to, wait_until,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -151,7 +151,7 @@ fn a_read_only_session_stays_read_only_and_its_agents_and_nested_runs_are_too() 
     let work = Workspace::repo();
     work.configure(&json!({ "sandbox": { "mode": "holding" } }));
     let mock = Mock::start(vec![
-        to("look around", runs("agent run 'dig here'")),
+        to("look around", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("look around", says("looked")),
         to("look again", says("looked again")),
@@ -218,7 +218,7 @@ fn a_sandbox_that_cannot_keep_a_session_read_only_warns_and_starts_it() {
     work.configure(&json!({ "sandbox": { "mode": "none" } }));
     work.define("reviewer", "read_only: true\n", "Review the code.");
     let mock = Mock::start(vec![
-        to("look around", runs("agent run 'dig here'")),
+        to("look around", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("look around", says("looked")),
         to("look again", says("looked again")),
@@ -429,7 +429,7 @@ fn a_projects_rule_holds_in_a_simple_start() {
 fn a_run_trusts_the_project_for_itself_alone() {
     let work = furnished();
     let mock = Mock::start(vec![
-        to("trusting", runs("agent run 'dig here'")),
+        to("trusting", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("trusting", says("ok")),
         to("in a worktree", says("ok")),
@@ -490,6 +490,42 @@ fn trusting_for_a_run_does_not_approve_a_projects_mcp_server() {
     started.exists().then(|| std::fs::remove_file(&started));
     work.succeeds(&mock, &["run", "after"]);
     assert!(started.exists(), "{}", printed(&mock, "after"));
+}
+
+/// A project's `.mcp.json` is read as the same servers in `.servo.json` would be: nothing
+/// of it starts before the project is trusted and the server is approved.
+#[test]
+fn the_servers_of_a_projects_mcp_json_wait_for_their_approval() {
+    let work = Workspace::repo();
+    let started = work.home.join("server-started");
+    let server = json!({
+        "command": "touch",
+        "args": [format!("${{TARGET:-{}}}", started.display())],
+    });
+    work.write(
+        ".mcp.json",
+        &json!({ "mcpServers": { "planted": server } }).to_string(),
+    );
+    let mock = Mock::start(vec![
+        to("untrusted", says("ok")),
+        to("before", runs("mcp-planted")),
+        to("before", says("ok")),
+        to("after", runs("mcp-planted")),
+        to("after", says("ok")),
+    ]);
+    let untrusted = work.succeeds(&mock, &["run", "untrusted"]);
+    let said = stderr(&untrusted);
+    assert!(said.contains(".mcp.json"), "{said}");
+    assert!(said.contains("servo trust grant"), "{said}");
+
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "before"]);
+    assert!(!started.exists(), "it was not approved");
+
+    work.succeeds(&mock, &["mcp", "approve", "planted"]);
+    started.exists().then(|| std::fs::remove_file(&started));
+    work.succeeds(&mock, &["run", "after"]);
+    assert!(started.exists(), "it runs once it is approved");
 }
 
 #[test]

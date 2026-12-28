@@ -204,7 +204,12 @@ async fn the_folder_is_one_that_was_worked_in_or_a_path() {
     assert_eq!(frame.matches("/api").count(), 1, "{frame}");
     assert!(!frame.contains("/not/there"), "{frame}");
 
-    surface.press(KeyCode::Char('/'));
+    for name in ["/billing", "/api"] {
+        surface.app.clicks_on(name, 120, 24);
+        let compose = surface.screen().compose.as_ref().expect("it is up");
+        assert!(compose.folders.is_some(), "a click selects first");
+    }
+    surface.app.clicks_on("/ to search", 120, 24);
     surface.types("bill");
     let frame = surface.frame(120, 24);
     assert!(!frame.contains("/api"), "{frame}");

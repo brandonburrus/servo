@@ -820,3 +820,17 @@ fn the_wheel_scrolls_a_page_of_text_within_its_ends() {
     pager.wheel(false, 2);
     assert_eq!(pager.scroll, 0);
 }
+
+#[test]
+fn a_click_selects_a_row_of_a_table_then_opens_it() {
+    let mut pager = listing(3);
+    let clicks = |pager: &mut Pager, words: &str| {
+        let (x, y) = crate::app::clicking::tests::place(&frame(pager, 80, 20), words);
+        pager.click(x, y)
+    };
+    assert!(matches!(clicks(&mut pager, "msg_2"), Control::Stay));
+    assert_eq!(pager.cursor.picked, 1);
+    assert!(matches!(clicks(&mut pager, "Role"), Control::Stay));
+    assert_eq!(pager.cursor.picked, 1, "a heading is no row");
+    assert!(matches!(clicks(&mut pager, "msg_2"), Control::Open(1, _)));
+}

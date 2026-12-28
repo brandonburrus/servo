@@ -524,14 +524,15 @@ fn what_is_open_stays_open() {
         .blocks
         .rposition(|block| matches!(block, Block::Reply { reasoning, .. } if !reasoning.is_empty()))
         .expect("a reply that thought");
-    under.app.command = Some(reply);
+    let reply = Spot::Block(reply);
+    under.app.newest = Some(reply);
     under.press(KeyCode::Char('o'), KeyModifiers::CONTROL);
-    assert_eq!(under.app.expanded_reply, Some(reply));
+    under.press(KeyCode::Enter, KeyModifiers::NONE);
+    assert!(under.app.open.has(reply));
     under.page_comes();
-    assert_eq!(under.app.expanded_reply, Some(reply));
+    assert!(under.app.open.has(reply));
     assert!(shows(&mut under.app, "weighing it"));
-    under.app.command = Some(reply);
-    under.press(KeyCode::Char('o'), KeyModifiers::CONTROL);
+    under.press(KeyCode::Enter, KeyModifiers::NONE);
     assert!(
         !shows(&mut under.app, "weighing it"),
         "the same key closes it"
@@ -544,9 +545,10 @@ fn what_is_open_stays_open() {
         .blocks
         .rposition(|block| matches!(block, Block::Tool(_)))
         .expect("a command");
-    under.app.command = Some(tool);
-    under.page_comes();
+    under.app.newest = Some(Spot::Block(tool));
     under.press(KeyCode::Char('o'), KeyModifiers::CONTROL);
+    under.page_comes();
+    under.press(KeyCode::Enter, KeyModifiers::NONE);
     assert!(matches!(&under.app.blocks[tool], Block::Tool(tool) if tool.expanded));
     assert_eq!(under.words(tool), "do b");
 }
@@ -579,17 +581,19 @@ fn an_open_group_takes_the_rest_of_it_in() {
         .reply(None, "Done.", &[]);
     let mut app = opened(log.from(cut), TranscriptVerbosity::Condensed);
     let seam = app.blocks.start();
-    app.command = Some(seam);
+    app.newest = Some(Spot::Group(seam));
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    assert_eq!(app.expanded_group, Some(seam));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.open.has(Spot::Group(seam)));
     app.put_in_front(log.between(1, cut));
-    assert_eq!(app.expanded_group, Some(seam - 1));
+    let whole = Spot::Group(seam - 1);
+    assert!(app.open.has(whole));
+    assert_eq!(app.cursor, Some(whole), "the cursor is on what it became");
     for command in ["do a", "do b"] {
         assert!(shows(&mut app, command), "{command}");
     }
-    app.command = Some(seam - 1);
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-    assert_eq!(app.expanded_group, None);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(!app.open.has(whole));
 }
 
 /// What changed before the page came is still drawn anew, and nothing else is.

@@ -50,12 +50,14 @@ fn each_level_shows_what_it_says_and_none_shows_what_a_model_could_argue_with() 
 fn an_agents_task_is_a_models_words_at_any_depth() {
     let world = World::scripted(
         vec![
-            to("go", runs("agent run 'pass it on'")),
-            to("pass it on", runs("agent run 'do it'")),
+            to("go", runs("agent start 'pass it on'")),
+            to("pass it on", runs("agent start 'do it'")),
             to("do it", runs("touch made")),
             to("do it", says("did it")),
             to("pass it on", says("passed on")),
+            to("pass it on", says("noted")),
             to("go", says("done")),
+            to("go", says("noted")),
         ],
         [],
     );

@@ -1099,7 +1099,7 @@ fn remote(names: &[&str]) -> Resolved {
     let mut resolved = testing::resolved(names);
     for entry in resolved.servers.values_mut() {
         entry.def.transport = Transport::Http {
-            url: "https://example.com/mcp".parse().expect("a URL"),
+            url: crate::config::Address::Ready("https://example.com/mcp".parse().expect("a URL")),
             headers: BTreeMap::new(),
             oauth: None,
             insecure: false,
@@ -1129,6 +1129,25 @@ fn a_login_is_kept_while_another_file_still_defines_the_server() {
     let edit = remove_edit("demo", ConfigScope::Project, Some("/repo/.servo.json"));
 
     let forgot = forget_removed_login(&two_files(), &edit, &secrets).expect("checked");
+
+    assert!(!forgot);
+    assert!(holds(&store, "mcp/demo"));
+}
+
+/// The user has two files, and an edit of theirs is of one of them.
+#[test]
+fn a_login_is_kept_while_the_shared_config_still_defines_the_server() {
+    let (secrets, store) = secrets_holding(&["mcp/demo"]);
+    let mut resolved = remote(&["demo"]);
+    resolved.shadowed.push(testing::shadowed(
+        "demo",
+        ConfigScope::User,
+        "/home/me/.agents/servo.json",
+        "/home/me/.servo/config.json",
+    ));
+    let edit = remove_edit("demo", ConfigScope::User, None);
+
+    let forgot = forget_removed_login(&resolved, &edit, &secrets).expect("checked");
 
     assert!(!forgot);
     assert!(holds(&store, "mcp/demo"));

@@ -108,11 +108,8 @@ fn page(title: &str, offer: &dyn PackageOffer, difference: &PackageDifference) -
         true => "Put its files back",
         false => "Update",
     };
-    let mut actions = vec![PageAction::new(
-        INSTALL,
-        Some(PageKey::Letter('i')),
-        install,
-    )];
+    let mut actions =
+        vec![PageAction::new(INSTALL, Some(PageKey::Letter('i')), install).with_key_only(true)];
     if !difference.files.is_empty() {
         let changes = PageAction::new(CHANGES, Some(PageKey::Letter('d')), "Changes");
         actions.push(changes);

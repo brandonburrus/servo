@@ -534,7 +534,47 @@ fn a_page_is_read_before_it_is_answered() {
     assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
     assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(0)));
 
-    let desk = Desk::of(question);
+    let mut desk = Desk::of(question);
     desk.question.scroll_by(true, 100);
     desk.place("line 39");
+
+    // It says yes to what somebody else wrote, so a click marks the answer and takes none.
+    let (x, y) = desk.place("Save and turn on");
+    for _ in 0..3 {
+        assert!(matches!(desk.question.click(x, y), Said::Stay));
+    }
+    assert!(desk.question.consents());
+    assert!(!desk.question.is_answered());
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(0)));
+}
+
+/// In the list of what can be done, a click takes an action but for one that its key alone
+/// does.
+#[test]
+fn a_click_in_the_list_only_marks_what_takes_its_key() {
+    let install = PageAction::new("install", None, "Install").with_key_only(true);
+    let look = PageAction::new("look", None, "Changes");
+    let menu = || {
+        let act = |action: &PageAction| PageAct::new(&action.id, Vec::new());
+        let mut desk = Desk::of(PageQuestion::new(""));
+        desk.question = Question::menu(vec![(&look, act(&look)), (&install, act(&install))]);
+        desk.question.standing.stand();
+        desk
+    };
+
+    let mut desk = menu();
+    assert!(!desk.question.consents());
+    let (x, y) = desk.place("Install");
+    assert!(matches!(desk.question.click(x, y), Said::Stay));
+    assert!(matches!(desk.question.click(x, y), Said::Stay));
+    assert!(desk.question.consents(), "its Enter takes no click either");
+    let Said::Act(act) = desk.press(KeyCode::Enter) else {
+        panic!("Enter takes what is marked");
+    };
+    assert_eq!(act.action, "install");
+
+    let mut desk = menu();
+    let (x, y) = desk.place("Changes");
+    assert!(matches!(desk.question.click(x, y), Said::Act(_)));
 }

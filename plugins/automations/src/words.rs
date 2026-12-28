@@ -8,6 +8,7 @@ use std::path::Path;
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
     PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, Runner, check_variable,
+    shown_path,
 };
 
 use crate::check::Check;
@@ -170,7 +171,11 @@ fn reach(script: &Script, runner: Option<&Runner>, home: Option<&Path>) -> Vec<Q
             }
         });
         lines.push(secrets);
-        let reads: Vec<_> = script.reads.iter().map(|path| folder(path, home)).collect();
+        let reads: Vec<_> = script
+            .reads
+            .iter()
+            .map(|path| shown_path(path, home))
+            .collect();
         lines.push(match reads.is_empty() {
             true => field("Reads", "Its own notes, and nothing else of yours"),
             false => field("Reads", format!("Its own notes, and {}", reads.join(", "))),
@@ -185,15 +190,6 @@ fn reach(script: &Script, runner: Option<&Runner>, home: Option<&Path>) -> Vec<Q
         "At most 60 seconds. After 5 failures in a row the automation turns off",
     ));
     lines
-}
-
-/// `path` as a person writes it.
-pub(crate) fn folder(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// How the commands of a run are allowed.
@@ -322,7 +318,7 @@ pub(crate) fn sections(
     };
 
     let mut may = vec![
-        field("Folder", folder(&automation.cwd, home)),
+        field("Folder", shown_path(&automation.cwd, home)),
         commands(automation, outlook),
     ];
     if outlook.is_some_and(|outlook| !outlook.sandboxed) {

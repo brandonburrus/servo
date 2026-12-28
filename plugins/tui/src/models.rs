@@ -18,6 +18,7 @@ use servo_agent_sdk::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
 };
 
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keybinds::{fit_spans, tail_fit};
 use crate::keymap::{Context, Keymap, Scroll};
 use crate::list;
@@ -130,6 +131,7 @@ pub(crate) struct Models {
     step: Option<String>,
     /// What that setup has to say of the provider.
     said: Option<String>,
+    clicks: Clicks<Zone>,
 }
 
 /// The rows of the list a terminal `height` rows tall has room for.
@@ -192,6 +194,7 @@ impl Models {
             adds: false,
             step: None,
             said: None,
+            clicks: Clicks::default(),
         };
         screen.settle();
         screen
@@ -470,6 +473,26 @@ impl Models {
             true => now + 1,
             false => now.saturating_sub(1),
         });
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Clicked {
+        let row = match self.clicks.at(x, y) {
+            Some((Zone::Row(row), _)) => row,
+            Some((Zone::Find, _)) if !self.searching => {
+                return Clicked::code(KeyCode::Char('/'));
+            }
+            _ => return Clicked::Missed,
+        };
+        match self.rows().get(row).and_then(Row::at) {
+            Some(at) if at == self.at => Clicked::code(KeyCode::Enter),
+            Some(at) => {
+                self.at = at;
+                self.settle();
+                Clicked::Moved
+            }
+            None => Clicked::Missed,
+        }
     }
 
     fn scroll(&mut self, scroll: Scroll) {
@@ -1021,6 +1044,8 @@ pub(crate) fn draw(
     };
     lines.push(list::row(width, vec![search], Vec::new(), false, palette));
 
+    screen.clicks.clear();
+    screen.clicks.add_row(area, 1, Zone::Find);
     let rows = screen.rows();
     let detailed = height - FRAME >= LIST_MIN + DETAIL;
     let room = room(height);
@@ -1098,6 +1123,7 @@ pub(crate) fn draw(
                 (left, vec![Span::styled(right, dim)])
             }
         };
+        screen.clicks.add_row(area, lines.len(), Zone::Row(index));
         lines.push(list::row(
             width,
             left,

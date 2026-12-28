@@ -3,7 +3,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs as _};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 #[cfg(target_os = "macos")]
@@ -761,21 +761,6 @@ fn factory_is_available_on_macos() {
 fn factory_reports_off_macos() {
     assert!(MacosExecutorFactory.availability().is_err());
 }
-fn scratch(name: &str) -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    let base = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = base.join(format!(
-        ".servo-macos-{name}-{}-{nonce}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).expect("scratch dir");
-    dir
-}
 
 #[cfg(target_os = "macos")]
 async fn run(
@@ -1129,7 +1114,8 @@ async fn a_link_to_an_unreadable_path_cannot_be_led_elsewhere() {
 #[tokio::test]
 async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
     // Under the home directory, so outside every writable root.
-    let root = scratch("grant");
+    let dir = home_scratch("grant");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     let outside = root.join("outside");
     let home = root.join("home");
@@ -1195,7 +1181,6 @@ async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
 
     let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
     assert!(status.success());
-    std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
 #[cfg(target_os = "macos")]
@@ -1215,7 +1200,8 @@ async fn a_command_refused_only_the_terminal_reports_no_refusal() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
-    let root = scratch("rename");
+    let dir = home_scratch("rename");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("repo/work");
     let home = root.join("home");
     let servo_home = home.join(".servo");
@@ -1253,7 +1239,6 @@ async fn a_granted_folder_cannot_be_used_to_move_a_protection_aside() {
         assert!(!status.success(), "{command}");
         assert!(moved.exists());
     }
-    std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
 #[cfg(target_os = "macos")]
@@ -1386,6 +1371,30 @@ fn plugin_state(root: &Path) -> (PathBuf, PathBuf) {
         std::fs::create_dir_all(dir).expect("dirs");
     }
     (session, store)
+}
+
+/// It is a layer of the user's config, so it can name programs that run outside the
+/// sandbox, wherever `SERVO_HOME` and `SERVO_CONFIG` are.
+#[test]
+fn the_config_that_tools_share_is_protected_before_it_exists() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let shared = root.join("home/.agents/servo.json");
+    let layout = Layout::from_context(&ExecutorContext::new(
+        root.join("work"),
+        Some(root.join("home")),
+        Some(root.join("state")),
+        Some(root.join("state/other.json")),
+        root.join("tmp"),
+    ));
+    assert!(!shared.exists());
+    assert!(layout.protected.contains(&shared), "{:?}", layout.protected);
+    // Nor can what holds it be moved away and another put there.
+    assert!(
+        layout
+            .write_denied_entries
+            .contains(&root.join("home/.agents"))
+    );
 }
 
 /// The folder a plugin names for one of its own processes is open to that process, after
@@ -1531,9 +1540,8 @@ fn host_git(dir: &Path, args: &[&str]) {
 
 /// A directory under the home directory, so outside every writable root,
 /// that is removed even when the test fails.
-#[cfg(target_os = "macos")]
 pub(crate) fn home_scratch(name: &str) -> tempfile::TempDir {
-    let home = std::env::var_os("HOME").expect("HOME");
+    let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
     tempfile::Builder::new()
         .prefix(&format!(".servo-macos-{name}-"))
         .tempdir_in(home)
@@ -2293,7 +2301,8 @@ async fn only_a_linked_worktree_under_the_worktrees_directory_is_excepted() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_network_off_lookup_is_never_offered_a_grant() {
-    let root = scratch("closed-dns");
+    let dir = home_scratch("closed-dns");
+    let root = dir.path().to_path_buf();
     let executor = MacosExecutorFactory
         .create(
             &ExecutorContext::new(root.clone(), None, None, None, std::env::temp_dir())
@@ -2310,7 +2319,6 @@ async fn a_network_off_lookup_is_never_offered_a_grant() {
         executor.grant_for(&denials).is_none(),
         "opening the network is never offered as a narrow grant"
     );
-    std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
 /// A servo home inside the workspace is writable ground, and the cache of
@@ -2319,7 +2327,8 @@ async fn a_network_off_lookup_is_never_offered_a_grant() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_keeps_the_price_cache_readable_and_unwritable_inside_the_workspace() {
-    let root = scratch("price-cache");
+    let dir = home_scratch("price-cache");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     let servo_home = workspace.join(".servo");
     let cache = servo_home.join("cache");
@@ -2391,13 +2400,13 @@ async fn sandbox_exec_keeps_the_price_cache_readable_and_unwritable_inside_the_w
         "the rest of the workspace is still writable"
     );
     drop(executor);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
-    let root = scratch("enforce");
+    let dir = home_scratch("enforce");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     let home = root.join("home");
     let sessions = home.join(".servo/sessions");
@@ -2534,7 +2543,6 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
     );
     drop(listener);
     drop(executor);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(target_os = "macos")]
@@ -2565,7 +2573,8 @@ async fn assert_protected_actions_denied(
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state() {
-    let root = scratch("git-state");
+    let dir = home_scratch("git-state");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     let servo_home = root.join("servo");
     let session = servo_home.join("sessions/mine");
@@ -2731,13 +2740,13 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         "own session scratch should be writable: {output}"
     );
     assert_eq!(output, "scratch\n");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_protects_worktree_git_pointer_commondir_and_protected_ancestors() {
-    let root = scratch("worktree");
+    let dir = home_scratch("worktree");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("worktree");
     let store = root.join("store");
     let gitdir = store.join("worktrees/wt");
@@ -2842,13 +2851,13 @@ async fn sandbox_exec_protects_worktree_git_pointer_commondir_and_protected_ance
     assert_eq!(output, "workspace\n");
     assert!(workspace.join("out.txt").exists());
     assert!(session.join("tmp/scratch.txt").exists());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_allows_signals_only_to_same_sandbox_processes() {
-    let root = scratch("signal");
+    let dir = home_scratch("signal");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
     let executor = MacosExecutorFactory
@@ -2874,14 +2883,14 @@ async fn sandbox_exec_allows_signals_only_to_same_sandbox_processes() {
         "0",
         "signal to same-sandbox child failed: {output}"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
     use std::os::unix::net::UnixListener;
-    let root = scratch("dispatcher");
+    let dir = home_scratch("dispatcher");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
     let dispatcher = root.join("dispatcher.sock");
@@ -2957,7 +2966,6 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
         "arbitrary unix socket should be denied: {output}"
     );
     assert!(blocked_listener.accept().is_err());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Whoever reaches a session's connection can approve commands, so a command must not,
@@ -2967,7 +2975,8 @@ async fn sandbox_exec_allows_only_the_dispatcher_unix_socket() {
 async fn sandbox_exec_never_reaches_a_sessions_connection_in_any_network_mode() {
     use std::os::unix::net::UnixListener;
     for mode in [NetworkMode::Off, NetworkMode::Allowlist, NetworkMode::Open] {
-        let root = scratch(&format!("connection-{}", mode.as_str()));
+        let dir = home_scratch(&format!("connection-{}", mode.as_str()));
+        let root = dir.path().to_path_buf();
         let workspace = root.join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
         let dispatcher = root.join("d.sock");
@@ -2990,14 +2999,14 @@ async fn sandbox_exec_never_reaches_a_sessions_connection_in_any_network_mode() 
         let (status, output) = run(&executor, &workspace, "/bin/sh", &["-c", &reach], env).await;
         assert!(!status.success(), "{mode:?} let it connect: {output}");
         assert!(host.accept().is_err(), "{mode:?}: nobody arrived");
-        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_denials() {
-    let root = scratch("broker");
+    let dir = home_scratch("broker");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).expect("workspace");
     let audit_path = root.join("network-denials.jsonl");
@@ -3158,12 +3167,12 @@ async fn sandbox_exec_routes_allowlisted_egress_through_the_broker_and_audits_de
     stop.store(true, Ordering::SeqCst);
     server.join().expect("upstream thread");
     drop(executor);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn layout_separates_user_home_from_servo_home() {
-    let root = scratch("layout");
+    let dir = home_scratch("layout");
+    let root = dir.path().to_path_buf();
     let home = root.join("home");
     let servo_home = root.join("state");
     let workspace = root.join("workspace");
@@ -3288,12 +3297,12 @@ fn layout_separates_user_home_from_servo_home() {
     let mut patterns = git_write_patterns(&workspace);
     patterns.extend(project_file_pattern(&workspace));
     assert_eq!(layout.write_denied_patterns, patterns);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
-    let root = scratch("layout-temp-guard");
+    let dir = home_scratch("layout-temp-guard");
+    let root = dir.path().to_path_buf();
     let home = root.join("home");
     let servo_home = root.join("state");
     let workspace = root.join("workspace");
@@ -3350,12 +3359,12 @@ fn layout_never_makes_shared_or_overlapping_paths_a_scratch_root() {
             .into_iter()
             .collect::<Vec<_>>()
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn layout_rejects_a_session_scratch_that_escapes_through_a_symlink() {
-    let root = scratch("layout-tmp-symlink");
+    let dir = home_scratch("layout-tmp-symlink");
+    let root = dir.path().to_path_buf();
     let home = root.join("home");
     let servo_home = root.join("state");
     let workspace = root.join("workspace");
@@ -3383,12 +3392,12 @@ fn layout_rejects_a_session_scratch_that_escapes_through_a_symlink() {
         layout.scratch
     );
     assert!(layout.scratch.contains(&normalized(&root.join("temp"))));
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn layout_falls_back_to_servo_state_under_user_home() {
-    let root = scratch("layout-fallback");
+    let dir = home_scratch("layout-fallback");
+    let root = dir.path().to_path_buf();
     let home = root.join("home");
     let workspace = root.join("workspace");
     let temp = root.join("temp");
@@ -3428,7 +3437,6 @@ fn layout_falls_back_to_servo_state_under_user_home() {
             .write_denied
             .contains(&canonical(&home.join(".servo")).join("logs"))
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A command may read the cached prices, as `servo usage` does, but may not
@@ -3436,7 +3444,8 @@ fn layout_falls_back_to_servo_state_under_user_home() {
 /// workspace, a zeroed price would zero a spend cap.
 #[test]
 fn layout_denies_writes_to_the_price_cache_and_pins_its_entries_but_leaves_it_readable() {
-    let root = scratch("layout-cache");
+    let dir = home_scratch("layout-cache");
+    let root = dir.path().to_path_buf();
     let servo_home = root.join("state");
     let workspace = root.join("workspace");
     let temp = root.join("temp");
@@ -3481,7 +3490,8 @@ fn layout_denies_writes_to_the_price_cache_and_pins_its_entries_but_leaves_it_re
 
 #[test]
 fn layout_protects_absent_paths_history_config_and_git_metadata() {
-    let root = scratch("layout-protected");
+    let dir = home_scratch("layout-protected");
+    let root = dir.path().to_path_buf();
     let home = root.join("home");
     let servo_home = root.join("state");
     let workspace = root.join("workspace");
@@ -3626,7 +3636,6 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
             worktree_layout.write_denied
         );
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -3802,7 +3811,8 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
 
 #[test]
 fn open_network_mode_with_deny_rules_is_refused_before_starting() {
-    let workspace = scratch("open-deny");
+    let dir = home_scratch("open-deny");
+    let workspace = dir.path().to_path_buf();
     let mut context = ExecutorContext::new(&workspace, None, None, None, std::env::temp_dir());
     context.home = None;
     context.servo_home = None;
@@ -3829,13 +3839,13 @@ fn open_network_mode_with_deny_rules_is_refused_before_starting() {
         Ok(_) => panic!("open mode with deny rules should not start a broker"),
     };
     assert!(matches!(broker, Error::Invalid(_)), "{broker:?}");
-    let _ = std::fs::remove_dir_all(&workspace);
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
-    let root = scratch("posture");
+    let dir = home_scratch("posture");
+    let root = dir.path().to_path_buf();
     let workspace = root.join("workspace");
     let home = root.join("home");
     let servo_home = root.join("state");
@@ -3907,7 +3917,6 @@ fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
         .expect("open posture");
     assert_eq!(open.network.mode, NetworkMode::Open);
     assert!(open.egress_broker.is_none());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(unix)]
@@ -5043,7 +5052,11 @@ fn the_project_file_is_write_denied_where_the_repository_root_is_the_working_dir
     let file = workspace.join(".servo.json");
     assert!(!file.exists());
     assert_eq!(project_file_denies(&layout), vec![file.clone()]);
-    assert!(rendered(layout).contains(&project_file_rule(&file)));
+    let profile = rendered(layout);
+    // The MCP servers that another agent keeps there run outside the sandbox too.
+    for file in [file, workspace.join(".mcp.json")] {
+        assert!(profile.contains(&project_file_rule(&file)), "{profile}");
+    }
 }
 
 #[test]
@@ -5408,7 +5421,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern = format!("^{escaped}/(.*/)?\\.servo\\.json$");
+    let pattern = format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5425,7 +5438,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some("^/work/pkg\\.v1\\+x/(.*/)?\\.servo\\.json$".to_owned())
+        Some("^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$".to_owned())
     );
 }
 

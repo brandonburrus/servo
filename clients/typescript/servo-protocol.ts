@@ -3744,6 +3744,16 @@ export interface Kept {
   reason: string;
 }
 
+/** How the terminal names the keys it teaches. */
+export type KeyNames =
+  /** The way the keyboards of the platform have it: symbols on a Mac, else words. */
+  | "auto"
+  /** Modifiers as Apple's symbols, such as `⌃⇧Up`. */
+  | "symbols"
+  /** Modifiers in words, such as `Ctrl+Shift+Up`. */
+  | "words"
+  | NewerWord;
+
 /** Something that the owner of a session should hear of. */
 export interface LastEvent {
   /** When it happened, as RFC 3339 UTC. */
@@ -4436,6 +4446,11 @@ export interface PageAction {
   id: string;
   /** The key that does it. One without a key is only in the list of all of them. */
   key?: PageKey | null;
+  /**
+   * Whether it lets something in or run, so that its key has to be pressed: a click on
+   * the word for it does nothing. With `read_first` that is so anyway.
+   */
+  key_only?: boolean;
   /** What it does, in a word or two, such as `Stop`. */
   label: string;
   /**
@@ -5176,6 +5191,8 @@ export interface Presentation {
   diff_tint?: boolean;
   /** How keys edit the line in the prompt field. */
   editing_mode: EditingMode;
+  /** How the keys that the surface teaches are named. */
+  key_names?: KeyNames;
   /** The most options a completion list shows at once, or 0 for no list. */
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */

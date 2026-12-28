@@ -162,7 +162,7 @@ const TIPS: &[Tip] = &[
     tip("undo", "{/undo} puts files back to before a change"),
     tip(
         "open",
-        "{toggle_output} opens the newest command or thought",
+        "{browse} lets the arrow keys move through the conversation and open what is folded",
     ),
     tip(
         "steer",

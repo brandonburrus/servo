@@ -29,6 +29,7 @@ expression: profile
 (deny file-read* (subpath "<root>/home/.ssh") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.gnupg") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/Library/Keychains") (with message "servo-t-0"))
+(deny file-read* (subpath "<root>/home/.agents/servo.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/config.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/keybinds.json") (with message "servo-t-0"))
 (deny file-read* (subpath "<root>/home/.servo/secrets.json") (with message "servo-t-0"))

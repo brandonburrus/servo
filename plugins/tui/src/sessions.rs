@@ -29,6 +29,7 @@ use servo_agent_sdk::{
 };
 
 use crate::app::{App, notch, plain, shorten};
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::input::Input;
 use crate::keymap::{Context, Key, KeyAction, Keymap};
 use crate::list;
@@ -113,6 +114,8 @@ pub(crate) enum Outcome {
     Stay,
     Close,
     Ask(Ask),
+    /// Copy this from the conversation that is previewed.
+    Copy(crate::app::Copying),
 }
 
 /// What has the keyboard, for the keys the status row teaches.
@@ -272,6 +275,7 @@ pub(crate) struct Screen {
     drafts: Drafts,
     now_ms: u64,
     ticks: u8,
+    clicks: Clicks<Zone>,
 }
 
 impl Screen {
@@ -305,6 +309,7 @@ impl Screen {
             notice: None,
             look: Look::of(app),
             drafts,
+            clicks: Clicks::default(),
             now_ms: crate::agents::now_ms(),
             ticks: 0,
         }
@@ -652,6 +657,7 @@ impl Screen {
         let archived = self.rows.iter().any(|row| row.id == id && row.archived);
         match did {
             Did::Stay => Outcome::Stay,
+            Did::Copy(copying) => Outcome::Copy(copying),
             Did::Back => {
                 self.preview = None;
                 Outcome::Stay
@@ -894,6 +900,56 @@ impl Screen {
             None => {}
             Some(Over::Rename { name, .. }) => name.insert(&text),
             Some(_) => {}
+        }
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, event: &MouseEvent, keymap: &Keymap) -> Clicked {
+        if let Some(preview) = &mut self.preview {
+            return match self.over {
+                None => preview.click(event),
+                Some(_) => Clicked::Missed,
+            };
+        }
+        let zone = self.clicks.at(event.column, event.row);
+        let row = match zone {
+            Some((Zone::Row(row), _)) => row,
+            Some((Zone::Find, _)) if !self.looks() => {
+                return Clicked::key(keymap.first(KeyAction::SessionsSearch));
+            }
+            _ => return Clicked::Missed,
+        };
+        let opens = match (&mut self.over, &mut self.compose) {
+            (Some(Over::More { picker, .. }), _) => {
+                return match picker.marks(row) {
+                    true => Clicked::key(keymap.first(KeyAction::PickerChoose)),
+                    false => Clicked::Moved,
+                };
+            }
+            (Some(Over::Delete(question)), _) => {
+                question.marks(row);
+                false
+            }
+            (Some(_), _) => false,
+            (None, Some(compose)) => compose.marks(row),
+            (None, None) if row == self.picked => true,
+            (None, None) => {
+                self.notice = None;
+                self.goes_to(row);
+                false
+            }
+        };
+        match opens {
+            true => Clicked::key(keymap.first(KeyAction::SessionsOpen)),
+            false => Clicked::Moved,
+        }
+    }
+
+    /// Whether what is typed goes to a search already.
+    fn looks(&self) -> bool {
+        match &self.compose {
+            Some(compose) => compose.folders.as_ref().is_none_or(|it| it.searching),
+            None => self.searching,
         }
     }
 

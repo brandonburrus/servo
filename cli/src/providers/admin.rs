@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use servo_agent_core::{
     Config, ConfiguredProviders, KeyVerdict, LoadedConfig, ModelCatalog, NewProvider, OffersAsked,
     PRESETS, PluginSet, Preset, ProjectConfigPolicy, PromptSetup, ProviderCheck, Providers as _,
-    ResolvedModel, Sources, parse_config_key, read_user_config, running_locally,
+    ResolvedModel, Sources, parse_config_key, running_locally, user_file_setting,
 };
 use servo_agent_sdk::{
     ConfiguredProvider, ModelOffers, ProviderAdded, ProviderAdmin, ProviderChecked, ProviderChoice,
@@ -345,7 +345,7 @@ impl ProviderAdmin for Admin {
                 .get("SERVO_MODEL")
                 .is_some_and(|model| !model.is_empty())
                 || sources.overrides.iter().any(|set| set.key == key)
-                || read_user_config(sources)?.get(&key).is_some();
+                || user_file_setting(sources, &key)?.is_some();
             Ok(!named)
         })
         .await

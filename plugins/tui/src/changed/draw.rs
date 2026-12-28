@@ -1,13 +1,15 @@
 //! Drawing changed lines, for every screen that shows them.
 
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{LineCounts, LineSide};
 
 use super::{Body, Line, Lines, Row, Run, Shown};
+use crate::clicks::{Clicks, Zone};
 use crate::list::{cells, fit};
 use crate::palette_style::PaletteStyle;
 
@@ -19,6 +21,8 @@ pub(crate) struct Drawn {
     pub(crate) fill: Style,
     /// Whether the cursor is on it.
     pub(crate) picked: bool,
+    /// What takes a click, with the cells of `spans` that it has.
+    pub(crate) zones: Vec<(Range<usize>, Zone)>,
 }
 
 impl Drawn {
@@ -27,6 +31,32 @@ impl Drawn {
             spans,
             fill: Style::new(),
             picked: false,
+            zones: Vec::new(),
+        }
+    }
+
+    /// The row with all of it being `zone` to a click.
+    pub(crate) fn takes(mut self, zone: Zone) -> Self {
+        self.zones = vec![(0..usize::from(u16::MAX), zone)];
+        self
+    }
+
+    /// Say what takes a click of the row, which is drawn in the first row of `area`.
+    pub(crate) fn place(&self, clicks: &Clicks<Zone>, area: Rect) {
+        for (cells, zone) in &self.zones {
+            // One cell is the space before what the row says. What has all of it has that too.
+            let from = match cells.start {
+                0 if self.zones.len() == 1 => 0,
+                start => (start + 1).min(usize::from(area.width)),
+            };
+            let to = (cells.end + 1).min(usize::from(area.width));
+            let zoned = Rect {
+                x: area.x + from as u16,
+                width: to.saturating_sub(from) as u16,
+                height: 1,
+                ..area
+            };
+            clicks.add(zoned, *zone);
         }
     }
 
@@ -147,6 +177,8 @@ pub(crate) fn drawn_lines(
         let row = notes.peek().map_or(row, |note| row.min(note.row));
         (row, from - starts[row])
     });
+    // Without a line that is selected there is no cursor among them.
+    let takes = on.is_some();
     let mut drawn = Vec::with_capacity(room);
     while drawn.len() < room
         && let Some(each) = lines.rows.get(row)
@@ -161,7 +193,11 @@ pub(crate) fn drawn_lines(
         while let Some(note) = notes.next_if(|note| note.row == row) {
             rows.extend(note.rows);
         }
-        drawn.extend(rows.into_iter().skip(skipped));
+        let zone = matches!(each, Row::Line(_)).then_some(Zone::Row(row));
+        drawn.extend(rows.into_iter().skip(skipped).map(|row| match zone {
+            Some(zone) if takes => row.takes(zone),
+            _ => row,
+        }));
         skipped = 0;
         row += 1;
     }
@@ -217,6 +253,7 @@ fn line_rows(
                 spans,
                 fill,
                 picked: on,
+                zones: Vec::new(),
             }
         })
         .collect();

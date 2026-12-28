@@ -149,6 +149,30 @@
       "additionalProperties": false,
       "description": "Fixes what is in the way of a pull request, and merges it when you say so.",
       "properties": {
+        "ci": {
+          "default": true,
+          "description": "Whether it fixes failed checks.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "comments": {
+          "default": true,
+          "description": "Whether it fixes review comments.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "conflicts": {
+          "default": true,
+          "description": "Whether Servo fixes merge conflicts of a pull request that auto-merge is on for.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -158,6 +182,64 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "When it pauses and asks you to look.",
+          "properties": {
+            "cost": {
+              "default": 10.0,
+              "description": "What its fixes may cost together, in US dollars.",
+              "format": "double",
+              "minimum": 0,
+              "type": "number"
+            },
+            "fixes": {
+              "default": 5,
+              "description": "How many fixes Servo makes before it pauses.",
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "same_check": {
+              "default": 3,
+              "description": "How many times it tries to fix the same check.",
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "merge": {
+          "default": "ask",
+          "description": "Whether it leaves the merge to you, asks you first, or merges by itself.",
+          "enum": [
+            "none",
+            "ask",
+            "auto",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply": {
+          "default": false,
+          "description": "Whether it replies to a review comment with what was done.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resolve": {
+          "default": true,
+          "description": "Whether it resolves a review comment once it is fixed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -166,6 +248,16 @@
       "additionalProperties": false,
       "description": "Starts tasks by itself, at set times or when something new turns up, and adds /automation.",
       "properties": {
+        "day_cost": {
+          "default": 25,
+          "description": "What all automations together may cost in a day, in USD.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -628,6 +720,27 @@
           "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
           "minimum": 0,
           "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "description": "How far a goal goes before Servo asks you whether to go on.",
+          "properties": {
+            "cost": {
+              "default": 5.0,
+              "description": "What a goal may cost, its agents included, in US dollars.",
+              "format": "double",
+              "minimum": 0,
+              "type": "number"
+            },
+            "turns": {
+              "default": 50,
+              "description": "How many turns Servo starts for it.",
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -1028,6 +1141,21 @@
       "additionalProperties": false,
       "description": "Keeps short notes from one session to the next.",
       "properties": {
+        "approve": {
+          "description": "Whose changes to memories wait until you approve them in `/memory`: `none`, or `model` for those that the model makes. Only your own config can set it.",
+          "oneOf": [
+            {
+              "const": "none",
+              "description": "Nobody's.",
+              "type": "string"
+            },
+            {
+              "const": "model",
+              "description": "The model's.",
+              "type": "string"
+            }
+          ]
+        },
         "disabled": {
           "default": false,
           "description": "Turns the plugin off.",
@@ -1084,10 +1212,25 @@
       "additionalProperties": false,
       "description": "Settings of the Agent Plugins that are installed.",
       "properties": {
+        "auto_update": {
+          "default": false,
+          "description": "Looks for updates once a day when a terminal starts, and installs those that change nothing about what runs outside the sandbox. The others wait for you.",
+          "type": "boolean"
+        },
+        "min_age_days": {
+          "default": 7,
+          "description": "How many days Servo has to have known a version before an update takes it, from 0 to 365. `servo plugin update --latest` does not wait.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "overrides": {
           "additionalProperties": {
             "additionalProperties": false,
             "properties": {
+              "auto_update": {
+                "description": "What counts for it instead of `packages.auto_update`.",
+                "type": "boolean"
+              },
               "disabled": {
                 "default": false,
                 "description": "Turns the Agent Plugin off, and keeps it installed.",
@@ -1127,6 +1270,11 @@
                 },
                 "description": "Variables that its programs get besides the few that every program does. Each is text, `{ \"secret\": \"name\" }` for a stored secret, or `{ \"env\": \"NAME\" }` for a variable of the environment that Servo runs in.",
                 "type": "object"
+              },
+              "min_age_days": {
+                "description": "What counts for it instead of `packages.min_age_days`.",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "type": "object"
@@ -2377,6 +2525,16 @@
           "description": "Seconds a hook may run before it is disabled for the session.",
           "minimum": 0,
           "type": "integer"
+        },
+        "key_names": {
+          "default": "auto",
+          "description": "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere.",
+          "enum": [
+            "auto",
+            "symbols",
+            "words"
+          ],
+          "type": "string"
         },
         "max_completions": {
           "default": 8,

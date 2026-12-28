@@ -5,7 +5,9 @@
 #![cfg(unix)]
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Workspace, after, listed, runs, says, to, tool_result};
+use servo_agent_e2e::common::agents::{
+    Workspace, after, asks, listed, runs, says, to, told, tool_result,
+};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -18,13 +20,18 @@ fn stopped_by(log: &[Value]) -> &str {
         .expect("a turn that was stopped")
 }
 
+/// What the session given `lead the work` was told in its second request.
+fn heard(mock: &Mock) -> String {
+    told(&mock.requests_to("lead the work")[1], "user").join("\n")
+}
+
 #[test]
 fn a_shared_limit_stops_the_whole_tree_and_says_whose_it_is() {
     // Two levels of agents and their parent have sent one request each when the three
     // are used up, so the next one of all of them is the one that is refused.
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
-        to("dig here", runs("agent run 'dig below'")),
+        to("lead the work", asks("ask 'dig here'")),
+        to("dig here", asks("ask 'dig below'")),
         to("dig below", runs("true")),
         says("never asked"),
     ]);
@@ -98,8 +105,8 @@ fn an_agents_own_limit_comes_from_the_option_then_the_definition_then_the_config
         let mut replies = vec![
             to(
                 "lead the work",
-                runs(&format!(
-                    "agent run --agent digger {option}'dig here'; echo code $?; agent list --json"
+                asks(&format!(
+                    "ask --agent digger {option}'dig here'; agent list --json"
                 )),
             ),
             to("lead the work", says("done")),
@@ -111,12 +118,12 @@ fn an_agents_own_limit_comes_from_the_option_then_the_definition_then_the_config
 
         assert_eq!(mock.requests_to("dig here").len(), allowed, "{case}");
         let result = tool_result(&mock.requests_to("lead the work")[1]);
+        let heard = heard(&mock);
         assert!(
-            result.contains(&format!(
-                "agent 1 was stopped by a limit: budget reached: {allowed} of {allowed} requests\n\
-                 code 4\n"
+            heard.contains(&format!(
+                "budget reached: {allowed} of {allowed} requests\n"
             )),
-            "{case}: {result}"
+            "{case}: {heard}"
         );
         let listed = listed(&result);
         assert_eq!(listed[0]["state"], "limited", "{case}: {result}");
@@ -132,10 +139,7 @@ fn tokens_and_cost_limit_an_agent_as_requests_do() {
         ("--max-cost 1", "$1.00 of $1.00"),
     ] {
         let mock = Mock::start(vec![
-            to(
-                "lead the work",
-                runs(&format!("agent run {option} 'dig here'; echo code $?")),
-            ),
+            to("lead the work", asks(&format!("ask {option} 'dig here'"))),
             to(
                 "dig here",
                 Reply {
@@ -156,10 +160,10 @@ fn tokens_and_cost_limit_an_agent_as_requests_do() {
         ];
         Workspace::new().succeeds(&mock, &args);
         assert_eq!(mock.requests_to("dig here").len(), 1, "{option}");
-        let result = tool_result(&mock.requests_to("lead the work")[1]);
+        let heard = heard(&mock);
         assert!(
-            result.contains(&format!("budget reached: {said}\ncode 4\n")),
-            "{option}: {result}"
+            heard.contains(&format!("budget reached: {said}\n")),
+            "{option}: {heard}"
         );
     }
 }
@@ -167,10 +171,7 @@ fn tokens_and_cost_limit_an_agent_as_requests_do() {
 #[test]
 fn a_larger_limit_of_its_own_gets_no_agent_past_the_one_above() {
     let mock = Mock::start(vec![
-        to(
-            "lead the work",
-            runs("agent run --max-requests 4 'dig here'"),
-        ),
+        to("lead the work", asks("ask --max-requests 4 'dig here'")),
         to("dig here", runs("true")),
         to("dig here", runs("true")),
         says("never asked"),
@@ -185,11 +186,8 @@ fn a_larger_limit_of_its_own_gets_no_agent_past_the_one_above() {
 #[test]
 fn an_agents_own_limit_covers_the_agents_it_starts() {
     let mock = Mock::start(vec![
-        to(
-            "lead the work",
-            runs("agent run --max-requests 2 'dig here'; echo code $?"),
-        ),
-        to("dig here", runs("agent run 'dig below'")),
+        to("lead the work", asks("ask --max-requests 2 'dig here'")),
+        to("dig here", asks("ask 'dig below'")),
         to("dig below", runs("true")),
         to("lead the work", says("done")),
         says("never asked"),
@@ -197,10 +195,10 @@ fn an_agents_own_limit_covers_the_agents_it_starts() {
     let workspace = Workspace::new();
     workspace.succeeds(&mock, &["run", "lead the work"]);
     assert_eq!(mock.received(), 4);
-    let result = tool_result(&mock.requests_to("lead the work")[1]);
+    let heard = heard(&mock);
     assert!(
-        result.contains("budget reached: 2 of 2 requests\ncode 4\n"),
-        "{result}"
+        heard.contains("budget reached: 2 of 2 requests\n"),
+        "{heard}"
     );
     assert_eq!(
         stopped_by(&workspace.log_of("dig below")),
@@ -213,11 +211,11 @@ fn an_agents_own_limit_covers_the_agents_it_starts() {
 
 #[test]
 fn a_message_to_a_limited_agent_is_refused_while_the_limit_holds() {
-    let command = "agent run --max-requests 1 'dig here'\n\
+    let command = "ask --max-requests 1 'dig here'\n\
                    agent send 1 'dig more'; echo code $?\n\
                    agent list --json";
     let mock = Mock::start(vec![
-        to("lead the work", runs(command)),
+        to("lead the work", asks(command)),
         to("dig here", runs("true")),
         to("lead the work", says("done")),
     ]);
@@ -237,7 +235,7 @@ fn a_message_to_a_limited_agent_is_refused_while_the_limit_holds() {
 fn a_limited_agent_goes_on_once_the_limit_that_stopped_it_was_raised() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", runs("true")),
     ]);
     let args = ["-c", "budgeting.limits.requests=2", "run", "lead the work"];
@@ -270,7 +268,7 @@ fn a_limited_agent_goes_on_once_the_limit_that_stopped_it_was_raised() {
 fn a_new_process_still_counts_what_every_agent_of_the_tree_used() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
     ]);
@@ -295,10 +293,7 @@ fn a_new_process_still_counts_what_every_agent_of_the_tree_used() {
 fn an_agent_continued_by_a_new_process_has_what_is_left_of_its_own_limit() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to(
-            "lead the work",
-            runs("agent run --max-requests 2 'dig here'"),
-        ),
+        to("lead the work", asks("ask --max-requests 2 'dig here'")),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
     ]);
@@ -341,9 +336,9 @@ fn with_budgeting_off_no_agent_starts_with_a_limit_nothing_would_keep() {
             "agents": {"limits": config},
         }));
         workspace.define("digger", fields, "Dig.");
-        let command = format!("agent run {options} 'dig here'; echo code $?; agent list");
+        let command = format!("ask {options} 'dig here'; echo code $?; agent list");
         let mock = Mock::start(vec![
-            to("lead the work", runs(&command)),
+            to("lead the work", asks(&command)),
             to("dig here", says("dug")),
             to("lead the work", says("done")),
         ]);

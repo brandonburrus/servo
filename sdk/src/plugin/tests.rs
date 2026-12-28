@@ -91,6 +91,7 @@ fn layer(scope: ConfigScope, file: &str, settings: Value) -> SettingsLayer {
         scope,
         file: PathBuf::from(file),
         settings: object(settings),
+        shared: false,
     }
 }
 

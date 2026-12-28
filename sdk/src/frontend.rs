@@ -278,6 +278,42 @@ impl fmt::Display for EditingMode {
     }
 }
 
+/// How the terminal names the keys it teaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyNames {
+    /// The way the keyboards of the platform have it: symbols on a Mac, else words.
+    #[default]
+    Auto,
+    /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+    Symbols,
+    /// Modifiers in words, such as `Ctrl+Shift+Up`.
+    Words,
+}
+
+impl KeyNames {
+    /// Every way.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Symbols, Self::Words];
+
+    /// The way a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|names| names.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Symbols => "symbols",
+            Self::Words => "words",
+        }
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure

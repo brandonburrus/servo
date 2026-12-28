@@ -516,6 +516,7 @@ fn caps_name_the_modifiers_in_one_order() {
     assert_eq!(key("space").caps(), ["Space"], "a name, not a blank cap");
     assert_eq!(key("j").caps(), ["j"], "a letter alone is as it is typed");
     assert_eq!(key("f5").caps(), ["F5"]);
+    assert_eq!(caps(&["Ctrl", "R"]), ["Ctrl", "R"]);
 }
 
 #[test]
@@ -528,8 +529,7 @@ fn typing_is_a_character_with_nothing_held_that_changes_it() {
 }
 
 /// Only a key the file can write and read back as itself can be bound: Super is
-/// not a modifier a binding names, a capital is not the letter it is spelled as,
-/// and a lone modifier or a lock key is not a key at all.
+/// not a modifier a binding names, and a lone modifier or a lock key is not a key at all.
 #[test]
 fn only_a_key_that_reads_back_as_itself_can_be_bound() {
     let of = |code, modifiers| Key::of(&press(code, modifiers));
@@ -543,12 +543,19 @@ fn only_a_key_that_reads_back_as_itself_can_be_bound() {
         assert!(!of(KeyCode::Enter, held).bindable(), "{held:?}");
         assert!(!of(KeyCode::Char('j'), held | KeyModifiers::CONTROL).bindable());
     }
-    for capital in ['J', 'A', 'É', 'İ'] {
-        assert!(
-            !of(KeyCode::Char(capital), KeyModifiers::SHIFT).bindable(),
-            "{capital}"
+    for capital in ['J', 'A'] {
+        let typed = of(KeyCode::Char(capital), KeyModifiers::SHIFT);
+        assert!(typed.bindable(), "{capital}");
+        assert_ne!(
+            typed,
+            of(
+                KeyCode::Char(capital.to_ascii_lowercase()),
+                KeyModifiers::NONE
+            )
         );
     }
+    let two = of(KeyCode::Char('İ'), KeyModifiers::SHIFT);
+    assert!(!two.bindable(), "it is two letters when it is small");
     assert!(!of(KeyCode::F(13), KeyModifiers::NONE).bindable());
     assert!(!of(KeyCode::CapsLock, KeyModifiers::NONE).bindable());
     assert!(
@@ -608,4 +615,28 @@ fn the_list_of_agents_is_a_context_that_stands_alone() {
         .map(|def| def.id)
         .collect();
     assert_eq!(fixed, ["open", "close"]);
+}
+
+#[test]
+fn a_key_in_symbols_is_one_cap_in_the_order_apple_has_them() {
+    name_keys(KeyNames::Symbols);
+    assert_eq!(key("shift+ctrl+up").caps(), ["⌃⇧Up"]);
+    assert_eq!(key("shift+alt+ctrl+up").spelled(), "⌃⌥⇧Up");
+    assert_eq!(key("alt+enter").spelled(), "⌥Enter");
+    assert_eq!(key("ctrl+pageup").spelled(), "⌃PageUp");
+    assert_eq!(key("j").spelled(), "j");
+    assert_eq!(caps(&["Ctrl", "R"]), ["⌃R"]);
+    assert_eq!(caps(&["Enter"]), ["Enter"]);
+    // Tests say the words on every system, so that they pass on a Mac.
+    for words in [KeyNames::Symbols, KeyNames::Words, KeyNames::Auto] {
+        name_keys(words);
+        for written in ["ctrl+o", "shift+alt+ctrl+up", "alt+enter", "?", "esc"] {
+            assert_eq!(Key::drawn_as(&key(written).caps()), Some(key(written)));
+        }
+    }
+    assert_eq!(Key::drawn_as(&["↑↓".to_owned()]), None);
+    for words in [KeyNames::Words, KeyNames::Auto] {
+        name_keys(words);
+        assert_eq!(key("shift+ctrl+up").spelled(), "Ctrl+Shift+Up");
+    }
 }

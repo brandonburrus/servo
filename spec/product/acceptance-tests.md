@@ -114,7 +114,7 @@ that feature is delivered.
   - `plugins/tui/src/app/tests.rs::questions_are_counted_apart_from_the_commands_that_asked_them`
   - `plugins/tui/src/app/tests.rs::a_group_counts_the_skills_loaded_apart_from_the_commands_run`
   - `plugins/tui/src/app/tests.rs::a_settled_tail_thought_folds_into_the_work_summary`
-  - `plugins/tui/src/app/tests.rs::ctrl_o_toggles_an_expandable_group_but_not_a_running_command`
+  - `plugins/tui/src/app/browse/tests.rs::a_folded_line_opens_and_what_is_in_it_opens_too`
 - "The title line shows the folder"
   - `plugins/tui/src/view/tests.rs::the_title_and_status_rows_at_80_columns`
   - `testing/e2e/tests/tui.rs::a_quit_straight_after_a_send_names_the_session_it_kept`
