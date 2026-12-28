@@ -180,8 +180,9 @@ otherwise draw a box that asks for a key and receive the answer. It has no way t
 
 ```text
 ╭ Web search ──────────────────────────────────────────────────────────╮
-│ The free trial sends searches to Exa, without an account. Exa may    │
-│ use them to train models, and allows only a few.                     │
+│ Servo searches the web with a service called Exa. Its free trial     │
+│ needs no account, but allows only a few searches, and Exa may use    │
+│ them to train models.                                                │
 │                                                                      │
 │ The model wants to search for: axum graceful shutdown                │
 │                                                                      │
@@ -196,9 +197,12 @@ otherwise draw a box that asks for a key and receive the answer. It has no way t
 
 ```text
 ╭ Web search is paused ────────────────────────────────────────────────╮
-│ Exa's free search limit was reached, so this session has stopped.    │
-│ To go on, set up a search service with your own key, or continue     │
-│ without web search.                                                  │
+│ Servo searches the web with a service called Exa. Until you set up a │
+│ service with your own key, it uses Exa's free trial, and the limit   │
+│ of that trial has been reached.                                      │
+│                                                                      │
+│ This session has stopped. To go on, set up a search service, or      │
+│ continue without web search.                                         │
 │                                                                      │
 │ › Set up a search service                                            │
 │   Continue without web search in this session                        │
@@ -208,7 +212,11 @@ otherwise draw a box that asks for a key and receive the answer. It has no way t
 
 The query of the first box takes two rows at most and is then cut, so it cannot push the rest away.
 
-For HTTP `403` the first sentence of the second is `Exa's free search does not work from this network, so this session has stopped.`
+For HTTP `403` the second sentence of the second box is `Until you set up a service with your own key, it uses Exa's free trial, which
+does not work from this network.`
+
+**Both boxes first say that Servo searches with Exa, and that Exa is a service.** The owner never chose Exa, and may have agreed to the trial long
+ago, so the limit of a service they do not know would explain nothing.
 
 #### Service
 
@@ -216,7 +224,7 @@ For HTTP `403` the first sentence of the second is `Exa's free search does not w
 ╭ Set up web search ───────────────────────────────────────────────────╮
 │ › Tavily      1,000 free searches a month                            │
 │   Firecrawl   About 500 free searches a month                        │
-│   Exa         $10 of free credit a month. May ask for a card         │
+│   Exa         With your key: $10 of credit a month. May need a card  │
 │   SearXNG     Your own server                                        │
 ╰───────────────────────────────────────────────────── Asked by Servo ─╯
   j+k Move   Enter Choose   Esc Back
