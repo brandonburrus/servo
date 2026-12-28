@@ -1,4 +1,4 @@
-//! Session benchmarks: listing a store of a thousand sessions, and searching 1 GB of logs. The
+//! Session benchmarks: listing a store of a thousand and of five thousand sessions, and searching 1 GB of logs. The
 //! scenarios are listed in `spec/tech/quality.md` under Performance targets.
 
 use std::fs;
@@ -8,13 +8,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use servo_agent_core::search::{Query, search};
-use servo_agent_core::{EVENTS_FILE, META_FILE, SessionStore, new_session_id};
+use servo_agent_core::{EVENTS_FILE, META_FILE, SessionIndex, SessionStore, new_session_id};
 use servo_agent_sdk::{
     BlobRef, CommittedPayload, ContentPart, EVENT_SCHEMA_VERSION, Event, MsgId, SessionId,
     SessionMeta, SessionStatus, Sha256Hex,
 };
 
 const SESSIONS: usize = 1_000;
+
+/// As many as an app is still to list without a wait.
+const MANY: usize = 5_000;
 
 fn created(id: &SessionId) -> Event {
     Event::committed(
@@ -67,7 +70,11 @@ fn write_meta(dir: &Path, id: SessionId, index: usize) {
         "/work".to_owned(),
         None,
         "2026-12-09T10:00:00.000Z".to_owned(),
-        format!("2026-12-09T10:{:02}:{:02}.000Z", index / 60, index % 60),
+        format!(
+            "2026-12-09T10:{:02}:{:02}.000Z",
+            index / 60 % 60,
+            index % 60
+        ),
         "m".to_owned(),
         "p".to_owned(),
         "chat_completions".to_owned(),
@@ -84,12 +91,12 @@ fn write_meta(dir: &Path, id: SessionId, index: usize) {
     .expect("write meta");
 }
 
-fn fixture() -> (tempfile::TempDir, SessionStore) {
+fn fixture(sessions: usize) -> (tempfile::TempDir, SessionStore) {
     let home = tempfile::tempdir().expect("temp dir");
     let store = SessionStore::new(home.path());
     let root = store.root().to_path_buf();
     fs::create_dir_all(&root).expect("sessions directory");
-    for index in 0..SESSIONS {
+    for index in 0..sessions {
         let id = new_session_id();
         let dir = root.join(id.as_str());
         fs::create_dir_all(&dir).expect("session directory");
@@ -105,10 +112,19 @@ fn fixture() -> (tempfile::TempDir, SessionStore) {
 }
 
 fn sessions(c: &mut Criterion) {
-    let (_home, store) = fixture();
+    let (_home, store) = fixture(SESSIONS);
+    let (_many, many) = fixture(MANY);
     let mut group = c.benchmark_group("sessions");
     group.bench_function("1k_list", |b| {
         b.iter(|| std::hint::black_box(store.list(None).expect("list")));
+    });
+    group.sample_size(20);
+    group.bench_function("5k_list", |b| {
+        b.iter(|| std::hint::black_box(many.list(None).expect("list")));
+    });
+    let index = SessionIndex::default();
+    group.bench_function("5k_list_again", |b| {
+        b.iter(|| std::hint::black_box(many.list_again(&index).expect("list")));
     });
     group.finish();
 }

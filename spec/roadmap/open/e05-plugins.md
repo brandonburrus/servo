@@ -70,7 +70,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
   - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
-- [ ] **F131 — Memory** (M19) (P4) (after `F166`, `F184`) ([ADR-0122](../../adr/0122-memory-is-the-owners-and-the-model-keeps-it.md), [spec](../../tech/memory.md))
+- [ ] **F131 — Memory** (M19) (P4) (after `F166`, `F184`) ([ADR-0123](../../adr/0123-memory-is-the-owners-and-the-model-keeps-it.md), [spec](../../tech/memory.md))
   - [x] **S537** — Decide what memory across sessions needs beyond `AGENTS.md`, skills, and MCP servers.
   - [ ] **S920** — Give each plugin a folder in the Servo home that outlives a session and that no sandboxed command can read or write.
   - [ ] **S921** — Give plugins a memory store in the SDK. Save, show, search, list, and remove notes with the `memory` command, by project or with `--everywhere`. A save is refused past its limits, with a known secret, over a change that another session made, over the owner's own note, and from an agent, a run of an automation, or an untrusted project, and any use from a script (after `F166`, `S920`).
@@ -78,7 +78,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S923** — Count saved, changed, and removed memories in the Transcript Rollup, and say what a lone one holds (after `S921`).
   - [ ] **S924** — Look through, edit, undo, move, mark, and remove notes in `/memory`, and with `servo memory` in a shell. When a project's folder is gone, offer its notes to the one that is open (after `S921`).
   - [ ] **S925** — Hold the model's changes for the owner, reflection's, or both, with `memory.approve`, and say on the attention line how many wait (after `S924`).
-- [ ] **F194 — Reflection** (M20) (P4) (after `F58`, `F131`) ([ADR-0123](../../adr/0123-reflection-edits-memory-and-proposes-the-rest.md), [spec](../../tech/reflection.md))
+- [ ] **F194 — Reflection** (M20) (P4) (after `F58`, `F131`) ([ADR-0124](../../adr/0124-reflection-edits-memory-and-proposes-the-rest.md), [spec](../../tech/reflection.md))
   - [ ] **S926** — Let a plugin whose manifest says so read the project's finished sessions without command output, and ask a model that it names one question, with a structured answer and a cost limit. Mark in the log which parts of a message came from keystrokes, and what `/undo` took back.
   - [ ] **S927** — Reflect on one session from `/reflect`, where code checks each quote and command that the model names and settles what may become a memory unasked, and edit memory with what it finds, undoable in `/memory`. The next session says how many it changed (after `S925`, `S926`).
   - [ ] **S937** — Record which memories a session needed, and list the most needed ones first when not all fit, with room for important, new, and long unseen ones. `/memory` says why one is listed (after `S924`, `S927`).

@@ -4,16 +4,18 @@
 //! session someone is running right now is exactly the one a person wants to
 //! find.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use servo_agent_core::host::HostError;
 use servo_agent_core::{ForkRefusal, SessionStore, Skipped, Sources, StoreError, storage};
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     ForkFiles, ForkOpts, METHOD_SESSION_RENAME, RenameParams, RenameResult, SessionId, SessionMeta,
-    SessionStatus, TurnReason, Warning,
+    SessionStatus, TurnReason, Warning, joined,
 };
 
 use crate::app::Given;
@@ -21,6 +23,7 @@ use crate::args::{Access, Fail};
 use crate::forks;
 use crate::out::Out;
 use crate::table::printable_json;
+use crate::update::version::Version;
 use running::{Now, Running};
 
 /// Where sessions live, and the directory this process was started in.
@@ -170,13 +173,58 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
 /// places that can pass a session over say the same thing: a listing showing what
 /// it left out, and `--resume` continuing an older conversation because the newest
 /// one could not be read.
-pub(crate) fn skipped_message(skipped: &Skipped) -> String {
+fn skipped_message(skipped: &Skipped) -> String {
     format!("skipped {skipped}")
 }
 
 /// A skipped session as a typed warning, carrying the remedy its store error names.
-pub(crate) fn skipped_warning(skipped: &Skipped) -> Warning {
+fn skipped_warning(skipped: &Skipped) -> Warning {
     Warning::new(skipped_message(skipped), hint(&skipped.error))
+}
+
+/// What to warn of for the sessions that were passed over: one warning for all of those a
+/// newer Servo wrote, and one for each that is broken.
+///
+/// Somebody who goes back to an older build has many of the first kind at once, and all of
+/// them for one reason. A broken session has a reason of its own, so it keeps its line.
+pub(crate) fn skipped_warnings(skipped: &[Skipped]) -> Vec<Warning> {
+    let (newer, broken): (Vec<_>, Vec<_>) = skipped
+        .iter()
+        .partition(|skipped| matches!(skipped.error, StoreError::NewerLog { .. }));
+    let newer = match newer.as_slice() {
+        [] => None,
+        [one] => Some(skipped_warning(one)),
+        [first, ..] => Some(Warning::new(
+            format!(
+                "skipped {} sessions written by a newer Servo{}; \
+                 servo session ls --unreadable lists them",
+                newer.len(),
+                writers(&newer)
+            ),
+            hint(&first.error),
+        )),
+    };
+    newer
+        .into_iter()
+        .chain(broken.into_iter().map(skipped_warning))
+        .collect()
+}
+
+/// The version that wrote `newer`, in parentheses, or the newest of several. Empty when no
+/// log names one.
+fn writers(newer: &[&Skipped]) -> String {
+    let versions: BTreeSet<Version> = newer
+        .iter()
+        .filter_map(|skipped| match &skipped.error {
+            StoreError::NewerLog { written_by, .. } => Version::parse(written_by.as_deref()?),
+            _ => None,
+        })
+        .collect();
+    match versions.last() {
+        None => String::new(),
+        Some(only) if versions.len() == 1 => format!(" ({only})"),
+        Some(newest) => format!(" (up to {newest})"),
+    }
 }
 
 /// How many sessions a refusal lists before it only counts the rest.
@@ -219,9 +267,7 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
         }
     };
     // The one the person means may be one that could not be read.
-    for skipped in &listed.skipped {
-        warn_skipped(skipped);
-    }
+    warn_skipped(&listed.skipped);
     Err(refusal)
 }
 
@@ -251,9 +297,34 @@ fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
     Fail::new(problem, "resume one by its id, or type more of its title")
 }
 
-/// Say on stderr that a listing left a session out.
-fn warn_skipped(skipped: &Skipped) {
-    warn(format_args!("{}", skipped_message(skipped)));
+/// What to say of the sessions that may run and whose files could not be read: one line for
+/// all of those a newer Servo runs, and one for each of the others.
+fn unknown(unreadable: &[(SessionId, HostError)]) -> Vec<String> {
+    let (newer, others): (Vec<_>, Vec<_>) = unreadable
+        .iter()
+        .partition(|(_, error)| matches!(error, HostError::Newer { .. }));
+    let mut lines = Vec::new();
+    let mut others = others;
+    if newer.len() > 1 {
+        let ids: Vec<_> = newer.iter().map(|(id, _)| id).collect();
+        lines.push(format!(
+            "whether {} are running is not known: a newer Servo started them",
+            joined(&ids)
+        ));
+    } else {
+        others.extend(newer);
+    }
+    let others = others.into_iter();
+    lines
+        .extend(others.map(|(id, error)| format!("whether {id} is running is not known: {error}")));
+    lines
+}
+
+/// Say on stderr which sessions a listing left out.
+fn warn_skipped(skipped: &[Skipped]) {
+    for warning in skipped_warnings(skipped) {
+        warn(format_args!("{}", warning.message));
+    }
 }
 
 fn warn(what: std::fmt::Arguments<'_>) {
@@ -262,7 +333,7 @@ fn warn(what: std::fmt::Arguments<'_>) {
 
 /// Print the stored sessions, newest first, or those of them that are running or archived.
 ///
-/// A session that cannot be read is one warning on stderr, not a failed
+/// Sessions that cannot be read are warned of on stderr and do not fail the
 /// listing: the rest of the store is still what the person asked to see. `limit`
 /// keeps that many of the newest.
 pub(crate) fn ls(
@@ -286,10 +357,8 @@ pub(crate) fn ls(
     if access == Access::AgentBash {
         running = running.without_lines();
     }
-    for (session, error) in &running.unreadable {
-        warn(format_args!(
-            "whether {session} is running is not known: {error}"
-        ));
+    for line in unknown(&running.unreadable) {
+        warn(format_args!("{line}"));
     }
     let all = all || only_running;
     let mut listed = match all {
@@ -297,9 +366,7 @@ pub(crate) fn ls(
         false => store.list_here(&cwd),
     }
     .map_err(fail)?;
-    for skipped in &listed.skipped {
-        warn_skipped(skipped);
-    }
+    warn_skipped(&listed.skipped);
     if only_running {
         listed.entries.retain(|meta| running.of(&meta.id).is_some());
     }
@@ -337,6 +404,32 @@ pub(crate) fn ls(
         }
     } else {
         out.text(table(&rows, all))?;
+    }
+    Ok(0)
+}
+
+/// Print the stored sessions that cannot be read, from every directory, and why.
+///
+/// A log that cannot be read does not say where its session worked, so there is no "here".
+pub(crate) fn ls_unreadable(json: bool, limit: Option<usize>) -> Result<u8, Fail> {
+    let (store, _) = store()?;
+    let mut skipped = store.list(None).map_err(fail)?.skipped;
+    // An id begins with the time the session was made.
+    skipped.sort_by(|a, b| b.id.cmp(&a.id));
+    skipped.truncate(limit.unwrap_or(usize::MAX));
+    let mut out = Out::stdout();
+    if json {
+        for Skipped { id, error } in &skipped {
+            let row = serde_json::json!({"id": id, "reason": error.to_string()});
+            out.line(printable_json(row.to_string()))?;
+        }
+    } else {
+        let headers = ["ID", "REASON"].map(str::to_owned).to_vec();
+        let rows = skipped
+            .iter()
+            .map(|skipped| vec![skipped.id.to_string(), skipped.error.to_string()])
+            .collect();
+        out.text(crate::table::render(headers, rows))?;
     }
     Ok(0)
 }
@@ -417,13 +510,7 @@ pub(crate) fn fork_to_resume(named: Option<&str>, given: &Given) -> Result<Sessi
         Some(id) => store.resolve(id).map_err(fail)?,
         None => {
             let (id, bypassed) = store.latest_in(&cwd).map_err(fail)?;
-            for skipped in &bypassed {
-                let warning = skipped_warning(skipped);
-                crate::style::say(crate::style::stderr(format_args!(
-                    "warning: {}",
-                    warning.message
-                )));
-            }
+            warn_skipped(&bypassed);
             id
         }
     };

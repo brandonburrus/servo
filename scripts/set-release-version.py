@@ -8,8 +8,8 @@ The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `true`. `prerelease` defaults to `false`. The workspace dependency constraints
 and the lockfile are rewritten in the same pass so `cargo publish --locked`
 sees a consistent tree. It fails when `CHANGELOG.md`, which the CLI embeds, has
-no `## [<version>]` section or an empty one. The release skill runs this while
-preparing the release PR; crates.io publishing happens after the PR merges.
+no `## [<version>]` section or an empty one. scripts/prepare-release.py runs this for
+the release pull request; crates.io publishing happens after it merges.
 """
 
 from __future__ import annotations

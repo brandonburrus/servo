@@ -39,6 +39,7 @@ use crate::forks;
 use crate::forks::take::{Fork, Log};
 use crate::logging::LoggingCell;
 use crate::plugins;
+use crate::projects::Projects;
 use crate::run;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -88,14 +89,12 @@ struct Inner {
     telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every session and child.
     logging: LoggingCell,
-    /// How session loads treat an untrusted project's gated config.
-    policy: Mutex<ProjectConfigPolicy>,
+    /// What the command line says of every config read, and how session loads treat an
+    /// untrusted project's gated config.
+    projects: Projects,
     /// The startup question the surface still has to ask, and where session
     /// settings are read from when its answer changes them.
     question: Mutex<Option<Pending>>,
-    /// How the project of each folder that a session was opened in from a list is treated,
-    /// where that was settled apart from the startup.
-    elsewhere: Mutex<BTreeMap<PathBuf, ProjectConfigPolicy>>,
     /// What startup loaded, until a session is opened with it or an edit makes it
     /// old.
     startup_load: Mutex<Option<app::Startup>>,
@@ -120,8 +119,6 @@ struct Inner {
     unsettled: Mutex<Option<Fail>>,
     /// What the command line says once the surface is gone, if an answer to it ended it.
     farewell: OnceLock<String>,
-    /// The command line's `-c` overrides, which every config read is under.
-    overrides: Given,
     /// The warnings about the process, rather than about any one session, that
     /// have been reported: what the plugins, the config, and the prompt budget have
     /// to say is the same for the next session, and is said once.
@@ -228,19 +225,19 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// children included, so that newest may be a child; `resume(Latest)` takes the
 /// newest a person started and a child is resumed by its id (while the session
 /// that started it is still stored), which is why the listing is where a child is
-/// found. A session that could not be read is named in the warnings rather than
+/// found. A session that could not be read is told of rather than
 /// dropped, because the frontends show those and the manager writes to no terminal
 /// of its own.
 fn listing(listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = listed.entries;
     entries.truncate(limit);
-    let warnings = listed
-        .skipped
-        .iter()
-        .map(sessions::skipped_warning)
-        .collect();
+    let warnings = sessions::skipped_warnings(&listed.skipped);
+    let unread = listed.skipped.into_iter();
+    let unread =
+        unread.map(|skipped| servo_agent_sdk::Skipped::new(skipped.id, skipped.error.to_string()));
     Listing::default()
         .with_entries(entries)
+        .with_unread(unread.collect())
         .with_warnings(warnings)
         .with_unsaved(listed.unsaved)
 }
@@ -329,9 +326,8 @@ impl Manager {
                 open: Mutex::new(BTreeMap::new()),
                 telemetry: TelemetryCell::new(),
                 logging: LoggingCell::new(),
-                policy: Mutex::new(policy),
+                projects: Projects::new(policy, overrides),
                 question: Mutex::new(None),
-                elsewhere: Mutex::default(),
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
                 cwd: OnceLock::new(),
@@ -341,7 +337,6 @@ impl Manager {
                 settling: Mutex::new(None),
                 unsettled: Mutex::new(None),
                 farewell: OnceLock::new(),
-                overrides,
                 announced: Mutex::new(BTreeSet::new()),
                 refreshes: Mutex::new(Vec::new()),
                 first: Mutex::default(),
@@ -435,7 +430,7 @@ impl Manager {
         app::sources_at(
             self.inner.cwd.get().map(PathBuf::as_path),
             ProjectConfigPolicy::RequireTrust,
-            &self.inner.overrides,
+            self.given(),
         )
         .and_then(|sources| self.settle_project(&sources))
         .map_err(|fail| self.unsettled(fail))
@@ -505,39 +500,16 @@ impl Manager {
     /// Decide what the project of `dir` may bring to a session there. It changes nothing for
     /// the surface, whose own project is settled by [`Manager::settle_project`].
     fn settle_elsewhere(&self, dir: &Path) -> std::result::Result<StartupStep, Fail> {
-        let policy = ProjectConfigPolicy::RequireTrust;
-        let sources = app::sources_at(Some(dir), policy, &self.inner.overrides)?;
-        let trust::Inspection { question, .. } = trust::inspect(&sources)?;
-        let Some(question) = question else {
+        let Some(question) = self.projects().settle(dir)? else {
             self.asks(None);
-            self.treats(dir, policy);
             return Ok(StartupStep::ready(StartupAnswer::proceed()));
         };
-        let question = question.about_a_session();
         let ask = question.question();
         self.asks(Some(Pending {
             question,
             about: Some(dir.to_path_buf()),
         }));
         Ok(StartupStep::Ask(ask))
-    }
-
-    /// Treat the project of the sessions in `dir` as `policy` says from here on.
-    fn treats(&self, dir: &Path, policy: ProjectConfigPolicy) {
-        self.elsewhere().insert(dir.to_path_buf(), policy);
-    }
-
-    fn elsewhere(&self) -> MutexGuard<'_, BTreeMap<PathBuf, ProjectConfigPolicy>> {
-        self.inner
-            .elsewhere
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    /// How a session in `dir` treats its project's config.
-    pub(crate) fn policy_in(&self, dir: &Path) -> ProjectConfigPolicy {
-        let settled = self.elsewhere().get(dir).copied();
-        settled.unwrap_or_else(|| self.policy())
     }
 
     /// Open sessions under `config` from here on, the first of them with it, and say what
@@ -552,11 +524,7 @@ impl Manager {
         let plugins =
             plugins::register(&setup.plugins, &setup.pricing, config.sources(), Load::Full)
                 .map_err(app::fail_plugin)?;
-        *self
-            .inner
-            .policy
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = config.sources().project_config;
+        self.projects().treat_all(config.sources().project_config);
         let answer = StartupAnswer::proceed()
             .with_warnings(warning.into_iter().collect())
             .with_commands(Some(plugins::commands(&plugins)))
@@ -647,15 +615,16 @@ impl Manager {
 
     /// What the command line says of every config read.
     pub(crate) fn given(&self) -> &Given {
-        &self.inner.overrides
+        self.projects().given()
     }
 
     pub(crate) fn policy(&self) -> ProjectConfigPolicy {
-        *self
-            .inner
-            .policy
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        self.projects().policy()
+    }
+
+    /// What was settled about projects, for what opens sessions beside this manager.
+    pub(crate) fn projects(&self) -> &Projects {
+        &self.inner.projects
     }
 
     /// Build the session `open` and `settled` describe, then drive it in a task.
@@ -992,7 +961,7 @@ impl Manager {
             .as_ref()
             .map(|launch| launch.frontend.clone());
         let (sources, setup, set) =
-            app::load_at(cwd.as_deref(), policy, Load::Listing, &self.inner.overrides)?;
+            app::load_at(cwd.as_deref(), policy, Load::Listing, self.given())?;
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -1052,8 +1021,8 @@ impl Manager {
     /// resolved, whatever workspace the surface is in.
     pub(crate) fn config_sources(&self) -> std::result::Result<servo_agent_core::Sources, Fail> {
         Ok(app::process_sources()?
-            .with_overrides(&self.inner.overrides.overrides)
-            .with_overrides(&self.inner.overrides.entries.now()))
+            .with_overrides(&self.given().overrides)
+            .with_overrides(&self.given().entries.now()))
     }
 
     /// The sources of what is the owner's in every folder: the user config and the themes.
@@ -1063,7 +1032,7 @@ impl Manager {
         let here = std::env::current_dir().unwrap_or_default();
         servo_agent_core::Sources::from_process_in(here)
             .with_plugins_check(crate::plugins::takes)
-            .with_overrides(&self.inner.overrides.overrides)
+            .with_overrides(&self.given().overrides)
     }
 
     /// One config write, with `<id>.disabled` toggled for `session` when there is
@@ -1302,7 +1271,7 @@ impl Manager {
         let mut first = first;
         if first.agent.is_some() {
             let dir = asked.clone().or_else(|| self.surface_dir());
-            let overrides = self.inner.overrides.clone();
+            let overrides = self.given().clone();
             let settling = (first, model, open, worktree);
             (first, model, open, worktree) = tokio::task::spawn_blocking(move || {
                 let (mut first, mut model, mut open, worktree) = settling;
@@ -1335,7 +1304,7 @@ impl Manager {
         }
         let branching = matches!(worktree, WorktreeChoice::New(_));
         let prepare_model = model.clone();
-        let again = self.inner.overrides.clone();
+        let again = self.given().clone();
         let overrides = again.clone();
         let asks = open.clone();
         let manager = self.clone();
@@ -1362,7 +1331,7 @@ impl Manager {
                 prepare_model.as_deref(),
                 here.as_deref(),
                 policy,
-                &manager.inner.overrides,
+                manager.given(),
             )
             .and_then(|prepared| {
                 facts::informed(prepared, &asks, || {
@@ -1401,7 +1370,7 @@ impl Manager {
         said: Option<fn(&Warning)>,
     ) -> std::result::Result<Assembled, Unopened> {
         let policy = self.policy();
-        let overrides = self.inner.overrides.clone();
+        let overrides = self.given().clone();
         let mut first = self.take_first();
         let (mut model, mut open) = (model, open);
         if first.agent.is_some() {
@@ -1901,7 +1870,9 @@ impl SessionControl for Manager {
                 let trust::Decision::Continue { loaded, warning } = decision else {
                     return Ok(StartupAnswer::stop());
                 };
-                manager.treats(&dir, loaded.sources().project_config);
+                manager
+                    .projects()
+                    .treat(&dir, loaded.sources().project_config);
                 let warnings = warning.into_iter().collect();
                 return Ok(StartupAnswer::proceed().with_warnings(warnings));
             }
@@ -1957,15 +1928,11 @@ impl SessionControl for Manager {
 
 impl SessionSurfaces for Manager {
     fn presentation(&self, cwd: &Path) -> Presentation {
-        presentation_of(&app::tui_at_policy(
-            Some(cwd),
-            self.policy(),
-            &self.inner.overrides,
-        ))
+        presentation_of(&app::tui_at_policy(Some(cwd), self.policy(), self.given()))
     }
 
     fn model_names(&self, cwd: &Path) -> ModelNames {
-        app::names_at_policy(Some(cwd), self.policy(), &self.inner.overrides)
+        app::names_at_policy(Some(cwd), self.policy(), self.given())
     }
 
     fn slash_commands(
@@ -2049,7 +2016,7 @@ impl PluginAdmin for Manager {
                 manager.surface_dir().as_deref(),
                 manager.policy(),
                 Load::Listing,
-                &manager.inner.overrides,
+                manager.given(),
             )
             .map_err(failed)?;
             Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
@@ -2111,7 +2078,7 @@ impl PluginAdmin for Manager {
             let sources = app::sources_at(
                 manager.surface_dir().as_deref(),
                 manager.policy(),
-                &manager.inner.overrides,
+                manager.given(),
             )
             .map_err(failed)?;
             servo_agent_core::edit_plugin_setting(&sources, &edit)
@@ -2133,7 +2100,7 @@ impl PluginAdmin for Manager {
             let sources = app::sources_at(
                 manager.surface_dir().as_deref(),
                 manager.policy(),
-                &manager.inner.overrides,
+                manager.given(),
             )
             .map_err(failed)?;
             servo_agent_core::approve_plugin_entry(&sources, &plugin, &name, &definition)
@@ -2174,7 +2141,7 @@ impl ConfigAdmin for Manager {
             let sources = app::sources_at(
                 folder.or_else(|| manager.surface_dir()).as_deref(),
                 manager.policy(),
-                &manager.inner.overrides,
+                manager.given(),
             )
             .map_err(failed)?;
             config::settings(&sources).map_err(failed)
@@ -2301,7 +2268,7 @@ impl Manager {
     /// The worktree settings of `dir`'s project, read without resolving a
     /// provider key: removing a checkout needs no model.
     fn worktrees(&self, dir: &Path) -> std::result::Result<Worktrees, Fail> {
-        let sources = app::sources_at(Some(dir), self.policy(), &self.inner.overrides)?;
+        let sources = app::sources_at(Some(dir), self.policy(), self.given())?;
         let loaded = LoadedConfig::read(&sources).map_err(app::fail_from)?;
         let setup = loaded.prompt_setup();
         let set = plugins::register(

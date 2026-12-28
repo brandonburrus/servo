@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0123: Reflection edits memory by itself, and proposes every other change"
+title: "ADR-0124: Reflection edits memory by itself, and proposes every other change"
 description: A reflection plugin learns from finished sessions; it changes the owner's memory without asking, and a change to the project only after the owner has read and accepted it, which keeps the project trusted.
 tags: [spec, adr, plugins, memory, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
-# ADR-0123: Reflection edits memory by itself, and proposes every other change
+# ADR-0124: Reflection edits memory by itself, and proposes every other change
 
 **Status**: Proposed
 **Date**: 2026-12-27
@@ -69,4 +69,4 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 ## Related
 
-[Reflection](../tech/reflection.md) · [Memory](../tech/memory.md) · [ADR-0122](0122-memory-is-the-owners-and-the-model-keeps-it.md)
+[Reflection](../tech/reflection.md) · [Memory](../tech/memory.md) · [ADR-0123](0123-memory-is-the-owners-and-the-model-keeps-it.md)

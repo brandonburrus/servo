@@ -38,9 +38,9 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
   The CLI crate is `servo-agent` and its `[[bin]]` is still `servo`.
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release
-  tag, or GitHub Release outside it. crates.io versions are immutable. The release
-  workflow publishes the crates, and crates.io trusts `release.yml` and the
-  environment `release` by name, so rename neither.
+  tag, or GitHub Release outside it. crates.io versions are immutable. Merging the
+  release pull request starts the release, and the owner approves the publish. crates.io
+  trusts `release.yml` and the environment `release` by name, so rename neither.
 - **Manifests define the published set** (`publish = []` opts out). Never hardcode a
   crate list or count
   ([ADR-0042](spec/adr/0042-published-set-from-manifests.md)).

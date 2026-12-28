@@ -29,10 +29,11 @@ fn facts() -> Facts {
         provider: "Anthropic".to_owned(),
         effort: Some("High".to_owned()),
         permission_mode: "Manual",
-        context: Some(ContextUse {
-            used: Some(42_000),
-            window: Some(200_000),
-        }),
+        context: Some(
+            ContextUse::default()
+                .with_used(Some(42_000))
+                .with_window(Some(200_000)),
+        ),
         figures: Figures {
             cost: Some(420_000_000_000),
             cost_limit: None,
@@ -94,10 +95,11 @@ fn a_value_has_its_own_color_until_the_template_names_one() {
     assert_eq!(role("{vim}", &facts), Role::Accent);
     assert_eq!(role("{vim:red}", &facts), Role::Alert);
     assert_eq!(role("{context.percent}", &facts), Role::Dim);
-    facts.context = Some(ContextUse {
-        used: Some(160_000),
-        window: Some(200_000),
-    });
+    facts.context = Some(
+        ContextUse::default()
+            .with_used(Some(160_000))
+            .with_window(Some(200_000)),
+    );
     assert_eq!(role("{context.percent}", &facts), Role::Warn);
     assert_eq!(role("{cost}", &facts), Role::Dim);
     facts.figures.cost_limit = Some(500_000_000_000);

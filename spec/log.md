@@ -2,8 +2,8 @@
 
 ## 2026-12-27
 
-- [Memory](tech/memory.md) (`F131`, [ADR-0122](adr/0122-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
-  (`F194`, [ADR-0123](adr/0123-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
+- [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
+  (`F194`, [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
   itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every
   other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, workflows for work that the owner directs by hand, and agent definitions for
   a helper that they keep describing. It can also offer to correct a ticket that the owner found wrong. One correction is enough,
@@ -12,6 +12,23 @@
   `reflection.changes` limits it to some kinds of change, such as memory only.
   `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved both, with their screens. After a
   second review only the model's own line can use `memory`, and code settles what reflection may save unasked.
+- [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
+  before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
+- A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
+  ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
+  that the terminal ends it with.
+- [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
+  titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
+  session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).
+- The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
+  (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
+  The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of
+  100. The owner approved the whole rendered prompt.
+- A model's call that runs `nohup`, or leaves something behind with `&`, is not run where `job` exists
+  ([ADR-0119](adr/0119-a-call-leaves-no-process-behind.md)), as the owner asked.
+- Sessions that a newer Servo wrote are one warning with a count, where each had its own (`S902`), as the owner asked.
+  `servo session ls --unreadable` lists every [session that cannot be read](tech/sessions.md) and why. Other warnings that say one thing of several items
+  (agent files, shadowed names, keybinds, storage, jobs, attachments) name them all in [one line](DESIGN.md).
 - GitHub sign-in, issue and PR mentions (`F95`), and auto-merge (`F59`) move forward to the milestone of the Mac app, which offers the sign-in,
   by owner decision. Auto-merge no longer waits for workflows (`F58`), which stay where they were.
 - Release candidate 0.20.0-rc.1 is the first [release with binaries](tech/distribution.md) and the first whose crates the workflow published, so `S201` and `S890`
@@ -19,6 +36,9 @@
   it on Linux and macOS.
 - [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
   (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
+- The groundwork for [`servo rpc`](tech/rpc.md) (`S717`): listing sessions, starting them, and settling a project's trust no
+  longer go through the terminal's session manager, and a process that lists again reads only what changed. The spec no longer
+  lists completion, progress, changes, and cost as missing from the session connection, which has them.
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
   ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
   to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes

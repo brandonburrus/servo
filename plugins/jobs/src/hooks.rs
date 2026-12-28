@@ -2,7 +2,8 @@
 //!
 //! The host owns process supervision and stops its jobs when the session ends;
 //! these hooks apply the configured log cap, reconcile the plugin's records with
-//! the host, and report any job that cannot be verified.
+//! the host, record a command that became a job, and report any job that cannot be
+//! verified.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::{
     RegisteredHook, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    SessionStartAnswer, SessionStartHook, SessionStartInput,
+    SessionStartAnswer, SessionStartHook, SessionStartInput, ToolAfterAnswer, ToolAfterHook,
+    ToolAfterInput, grouped, joined,
 };
 
 use crate::manager::{self, Host};
@@ -20,6 +22,7 @@ use crate::settings::Settings;
 pub(crate) fn all(settings: Settings) -> Vec<RegisteredHook> {
     vec![
         RegisteredHook::session_start(crate::ID, Arc::new(Start(Arc::new(settings)))),
+        RegisteredHook::tool_after(crate::ID, Arc::new(Became)),
         RegisteredHook::session_end(crate::ID, Arc::new(End)),
     ]
 }
@@ -66,6 +69,21 @@ impl Start {
                 );
             }
         }
+    }
+}
+
+/// Records a command that reached the default time limit as the job it became, so that a
+/// Servo that is killed leaves a record of it.
+struct Became;
+
+#[async_trait]
+impl ToolAfterHook for Became {
+    async fn call(&self, input: ToolAfterInput, ctx: &SessionCtx) -> Result<ToolAfterAnswer> {
+        if input.output.job.is_some() {
+            // The next command that reads the records tries again, and says what is wrong.
+            let _ = manager::refresh(&Host::from_ctx(ctx)).await;
+        }
+        Ok(ToolAfterAnswer::Continue { patch: None })
     }
 }
 
@@ -118,6 +136,7 @@ fn report_unverified(
     once: bool,
     skip: &HashSet<String>,
 ) {
+    let mut unverified = Vec::new();
     for record in records {
         if skip.contains(&record.id) {
             continue;
@@ -132,13 +151,22 @@ fn report_unverified(
                 continue;
             }
         }
-        let reason = ctx.redact(reason);
-        ctx.warn(
-            &format!(
-                "background job {} could not be verified: {reason}",
-                record.id
+        unverified.push((&record.id, ctx.redact(reason)));
+    }
+    for (ids, reason) in grouped(unverified) {
+        let (jobs, hint) = match ids.len() {
+            1 => (
+                "background job",
+                "run /jobs to inspect it, then check whether its process is still running",
             ),
-            "run /jobs to inspect it, then check whether its process is still running",
+            _ => (
+                "background jobs",
+                "run /jobs to inspect them, then check whether their processes are still running",
+            ),
+        };
+        ctx.warn(
+            &format!("{jobs} {} could not be verified: {reason}", joined(&ids)),
+            hint,
         );
     }
 }

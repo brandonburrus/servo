@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Reflection
 
 **Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F194`) · **Decisions**: [ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)
 
 Reflection reads sessions that are over and asks what would have made them go better. It looks after two things: the owner's
 [memory](memory.md), and the files in the project that tell an agent how to work.
@@ -111,7 +111,7 @@ files `["context_files", "skills"]`.
 |---|---|
 | What the owner sent | Whole, with the parts marked that they typed by hand |
 | The model's replies | Whole |
-| Commands | The command without its comments and what it was given on standard input, and whether it passed or failed. One that became a background job counts as the job ended, and as nothing while it runs |
+| Commands | The command without its comments and what it was given on standard input, and whether it passed or failed. One that became a [background job](long-commands.md) counts as the job ended, and as nothing while it runs |
 | What commands, MCP servers, and pages returned | **Not read.** Some of it can still be repeated in a reply or a command |
 | What the model gave to an agent, to an MCP server, or into a workflow file | Whole, marked as the model's text, and only for the kinds of evidence that use it |
 | Its memories | The lines that the session started with, and which ones it opened |
@@ -439,7 +439,7 @@ through](../DESIGN.md#a-page-to-look-through):
 - **`d` is for good.** [The same suggestion](#what-the-owner-declined) is not made again.
 - **The strategies that were found** stand above the list, with their weight.
 - **At most five wait** for a project, the owner's corrections before the model's own. The next ones follow when there is room.
-- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0123](../adr/0123-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
+- **An accepted skill, agent definition, workflow, hook, or permission keeps the project trusted**, when that is all that changed since it was trusted ([ADR-0124](../adr/0124-reflection-edits-memory-and-proposes-the-rest.md)). Trust does not cover context files, so a change there never ends it.
 
 ## Reviewing with a model
 
@@ -514,7 +514,7 @@ model was not fooled either way. It was one request for each run, not the separa
 |---|---|
 | `PastSessions` in the SDK: the sessions of a project, and one as the parts listed [above](#what-it-reads) | A plugin can list other sessions from a slash command today, and not read one without opening it. Work in the background gets none. The host makes the short form, without command output |
 | `reads_sessions` in the manifest | `servo plugin ls` and `/plugin` say which plugin does that. It informs, and does not confine a built-in plugin |
-| `SessionOps::ask_summarizer` with a model, an answer schema, and a cost limit | It asks the summarizer role only, which a project can set, and it counts toward the limit of the session that is open. A background pass belongs to no session, so its cost needs a record of its own |
+| `SessionOps::ask_summarizer` with a model, an answer schema, and a cost limit | It asks the summarizer role only, which a project can set, and it counts toward the limit of the session that is open. A background pass belongs to no session, so its cost needs a line without one in the [kept usage](usage-records.md#what-is-kept), as a probe has, with a purpose of its own |
 | The parts of a session apart: what an agent was told, the arguments of an MCP call, a workflow file, and how a job ended | The first three can stand on the standard input of a command, and the end of a job only in a message to the model |
 | The project's context files, skills, agent definitions, and workflows, with the strategy of each file and how much of it is loaded, and a check of a draft of each | They belong to other plugins, and a plugin gets neither their settings nor `workflow check` |
 | `keyed` on `Input`, `message.queued`, `user.message`, and the reason in `permission.resolved`: the ranges that came from keystrokes | The log does not tell them from pasted, recalled, or edited text. Completions, dictation, a line break or many characters that arrive at once, and what an [RPC](rpc.md) client sends without saying that it was typed are not `keyed`. Without the field nothing counts |

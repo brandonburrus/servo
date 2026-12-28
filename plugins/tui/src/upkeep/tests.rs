@@ -1,4 +1,4 @@
-use servo_agent_sdk::protocol::{ContextEdit, TurnReason};
+use servo_agent_sdk::protocol::TurnReason;
 use servo_agent_sdk::{ChangeSet, ChangeStatus, ChangedFile, Presentation, Rows};
 
 use super::*;
@@ -104,18 +104,4 @@ fn nothing_is_asked_that_no_line_shows() {
     assert!(upkeep.context.of.is_none());
     refresh_about(&mut app, &*session);
     assert_eq!(app.about, About::default());
-}
-
-/// The count is of the last request, so an edit after it makes it one of something else.
-#[test]
-fn a_count_from_before_an_edit_is_not_shown() {
-    let mut info = ContextInfo::default();
-    info.last_input_tokens = Some(42_000);
-    info.limit = Some(200_000);
-    assert_eq!(used(&info).used, Some(42_000));
-    info.edits = vec![ContextEdit::summarize(vec!["msg_2".into()], "short")];
-    assert_eq!(used(&info).used, None);
-    assert_eq!(used(&info).window, Some(200_000));
-    info.measured_edits = 1;
-    assert_eq!(used(&info).used, Some(42_000));
 }

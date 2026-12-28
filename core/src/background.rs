@@ -32,6 +32,7 @@ use crate::attached_env::Lent;
 use crate::clock::now_ms;
 use crate::plugins::RedactionBoundary;
 use crate::shell::{DRAIN, take_text};
+use crate::supervisor::Supervisor;
 
 /// How long a job that was sent KILL may take to be observed exiting.
 const KILL_SETTLE: Duration = Duration::from_secs(2);
@@ -65,6 +66,8 @@ struct Job {
     /// How many bytes of its log are in the file, for a wake that reads it.
     written: watch::Sender<u64>,
     label: Option<String>,
+    /// The line of the `bash` call it was, when it was one.
+    line: Option<String>,
     excluded: bool,
     status: watch::Sender<BackgroundStatus>,
     signal: Option<Arc<dyn ProcessSignal>>,
@@ -77,6 +80,7 @@ impl Job {
         Self {
             written: watch::Sender::new(0),
             label: None,
+            line: None,
             excluded: false,
             status: sender,
             signal,
@@ -1022,33 +1026,79 @@ impl Background {
                 };
             }
         };
-        let signal = child.signal_handle();
         let output = child.output();
         let status = BackgroundStatus::new(BackgroundState::Running, log_path, now_ms());
+        let signal = child.signal_handle();
         let BackgroundStart {
             label,
             excluded,
             wake,
             ..
         } = job;
-        let job = Arc::new(Job {
+        let job = Job {
             label: label.clone(),
             excluded: *excluded,
-            ..Job::new(status.clone(), signal.clone())
-        });
+            ..Job::new(status.clone(), signal)
+        };
+        let log = self.log(&job, log_file);
+        self.launch(
+            Launch {
+                id: id.clone(),
+                job: Arc::new(job),
+                guard: guard_path,
+                log,
+                redaction: self.log_redaction(),
+                // The job speaks for itself for as long as it runs.
+                held: Box::new(pass),
+            },
+            *wake,
+            child,
+            output,
+        );
+        Ok(status)
+    }
+
+    fn log(&self, job: &Job, file: File) -> JobLog {
+        JobLog {
+            file: tokio::fs::File::from_std(file),
+            published: job.written.clone(),
+            cap: self.log_cap.load(Ordering::Relaxed),
+            written: 0,
+            pending: Vec::new(),
+            stopped: false,
+            status: job.status.clone(),
+        }
+    }
+
+    /// List a job whose process runs already, and look after it until it ends.
+    fn launch(
+        &self,
+        launch: Launch,
+        wake: bool,
+        child: Box<dyn ExecChild>,
+        output: Box<dyn AsyncRead + Send + Unpin>,
+    ) {
+        let Launch {
+            id,
+            job,
+            guard,
+            log,
+            redaction,
+            held,
+        } = launch;
         // Watched before anything can see the process end, so a job that ends at once
         // still wakes the session.
         {
             let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-            if *excluded {
+            if job.excluded {
                 state.excluded.push(Excluded {
                     id: id.clone(),
-                    label: label.clone(),
+                    label: job.label.clone(),
                     status: job.status.subscribe(),
                 });
             }
-            if *wake {
-                let target = Target::Command(id.clone(), label.clone(), job.status.subscribe());
+            if wake {
+                let target = Target::Command(id.clone(), job.label.clone(), job.status.subscribe());
                 let handle = tokio::spawn(dispatch_wake(
                     true,
                     vec![target],
@@ -1061,29 +1111,152 @@ impl Background {
         self.jobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_owned(), Arc::clone(&job));
-        let sender = job.status.clone();
-        let published = job.written.clone();
-        let log_cap = self.log_cap.load(Ordering::Relaxed);
-        let log = JobLog {
-            file: tokio::fs::File::from_std(log_file),
-            published: published.clone(),
-            cap: log_cap,
-            written: 0,
-            pending: Vec::new(),
-            stopped: false,
-            status: sender.clone(),
-        };
-        let redaction = self.log_redaction();
+            .insert(id, Arc::clone(&job));
+        let (executor, _, _) = self.config();
+        let (signal, sender) = (job.signal.clone(), job.status.clone());
         tokio::spawn(async move {
-            // The job speaks for itself for as long as it runs.
-            let _pass = pass;
+            let _held = held;
             supervise(
-                child, output, log, redaction, guard_path, executor, signal, sender,
+                child, output, log, redaction, guard, executor, signal, sender,
             )
             .await;
         });
-        Ok(status)
+    }
+
+    fn listens(&self) -> bool {
+        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        state.listener.is_some()
+    }
+
+    /// Get everything ready for the running command `child` to go on as a job that
+    /// `adopted` describes. Until [`Berth::take`] is called the command is still the
+    /// caller's, who also keeps it when this fails.
+    pub(crate) async fn berth(
+        &self,
+        child: &mut Supervisor,
+        adopted: Adopted,
+    ) -> Result<Berth<'_>> {
+        // Without a wake or a way to stop it, the model could only lose sight of it.
+        if !self.listens() {
+            return Err(Error::Invalid(
+                "no session is listening for background wake-ups".to_owned(),
+            ));
+        }
+        let signal = child.signal_handle().ok_or_else(|| {
+            Error::Process("the command has no process group to signal".to_owned())
+        })?;
+        self.ensure_dirs()
+            .map_err(|error| Error::Process(format!("could not create jobs directory: {error}")))?;
+        let id = self.next_id(0).await?;
+        let (log_path, guard) = (self.log_path(&id), self.guard_path(&id));
+        let inflight = self.reserve(&id, &log_path, &guard)?;
+        let file = create_private_file(&log_path)
+            .map_err(|error| Error::Process(format!("could not create job log: {error}")))?;
+        if let Err(error) = child.move_guard(&guard) {
+            let _ = std::fs::remove_file(&log_path);
+            return Err(error);
+        }
+        let started_at_ms = now_ms().saturating_sub(adopted.ran.as_millis() as u64);
+        let status = BackgroundStatus::new(BackgroundState::Running, log_path, started_at_ms);
+        let job = Job {
+            label: Some(adopted.label),
+            line: Some(adopted.line),
+            ..Job::new(status, Some(signal))
+        };
+        let log = self.log(&job, file);
+        Ok(Berth {
+            background: self,
+            _inflight: inflight,
+            launch: Launch {
+                id,
+                job: Arc::new(job),
+                guard,
+                log,
+                redaction: self.log_redaction(),
+                held: Box::new(()),
+            },
+        })
+    }
+
+    /// Keep `id` for one start, unless something has it already.
+    fn reserve(&self, id: &str, log: &Path, guard: &Path) -> Result<InflightGuard<'_>> {
+        let mut inflight = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        let exists = self
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(id)
+            || inflight.contains(id)
+            || log.exists()
+            || guard.exists();
+        if exists {
+            return Err(Error::Invalid(format!(
+                "background job id {id} is already in use"
+            )));
+        }
+        inflight.insert(id.to_owned());
+        Ok(InflightGuard {
+            background: self,
+            id: id.to_owned(),
+        })
+    }
+}
+
+/// A job whose process runs, about to be listed.
+struct Launch {
+    id: String,
+    job: Arc<Job>,
+    guard: PathBuf,
+    log: JobLog,
+    redaction: Option<LogRedaction>,
+    /// What has to last as long as the job does.
+    held: Box<dyn std::any::Any + Send>,
+}
+
+/// What a running command is called once it is a job.
+pub(crate) struct Adopted {
+    pub(crate) label: String,
+    /// Its command line, redacted.
+    pub(crate) line: String,
+    /// How long it has run already.
+    pub(crate) ran: Duration,
+}
+
+/// A job that is ready for the process that is to go on as it.
+pub(crate) struct Berth<'a> {
+    background: &'a Background,
+    _inflight: InflightGuard<'a>,
+    launch: Launch,
+}
+
+impl Berth<'_> {
+    pub(crate) fn id(&self) -> &str {
+        &self.launch.id
+    }
+
+    pub(crate) fn log_path(&self) -> PathBuf {
+        self.launch.job.status().log
+    }
+
+    /// The job's log, and what is to redact the rest of the output on its way there.
+    pub(crate) fn log(&mut self) -> (&mut JobLog, &mut Option<LogRedaction>) {
+        (&mut self.launch.log, &mut self.launch.redaction)
+    }
+
+    /// Have `child` go on as the job, with a wake armed for its end and `held` kept
+    /// until then.
+    pub(crate) fn take(
+        self,
+        child: Supervisor,
+        output: Box<dyn AsyncRead + Send + Unpin>,
+        held: Box<dyn std::any::Any + Send>,
+    ) {
+        let launch = Launch {
+            held,
+            ..self.launch
+        };
+        self.background
+            .launch(launch, true, child.release(), output);
     }
 }
 
@@ -1400,6 +1573,7 @@ impl Background {
             .map(|(id, job)| {
                 BackgroundEntry::command(id.clone(), job.status())
                     .with_label(job.label.clone())
+                    .with_line(job.line.clone())
                     .with_excluded(job.excluded)
             })
             .collect();
@@ -1666,27 +1840,7 @@ impl BackgroundProcesses for Background {
         }
         let log_path = self.log_path(id);
         let guard_path = self.guard_path(id);
-        {
-            let mut inflight = self.inflight.lock().unwrap_or_else(|e| e.into_inner());
-            let exists = self
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .contains_key(id)
-                || inflight.contains(id)
-                || log_path.exists()
-                || guard_path.exists();
-            if exists {
-                return Err(Error::Invalid(format!(
-                    "background job id {id} is already in use"
-                )));
-            }
-            inflight.insert(id.to_owned());
-        }
-        let _inflight = InflightGuard {
-            background: self,
-            id: id.to_owned(),
-        };
+        let _inflight = self.reserve(id, &log_path, &guard_path)?;
         self.start_inner(job, guard_path, log_path).await
     }
 
@@ -1992,13 +2146,18 @@ impl BackgroundProcesses for Background {
 }
 
 /// A job's output on its way to a redacted log.
-struct LogRedaction {
+pub(crate) struct LogRedaction {
     stream: Box<dyn RedactionStream>,
     /// The bytes of a character that has not all arrived.
     decoder: Vec<u8>,
 }
 
 impl LogRedaction {
+    /// Go on with `stream`, which has read all of the output but the bytes in `decoder`.
+    pub(crate) fn resume(stream: Box<dyn RedactionStream>, decoder: Vec<u8>) -> Self {
+        Self { stream, decoder }
+    }
+
     fn push(&mut self, bytes: &[u8]) -> String {
         self.decoder.extend_from_slice(bytes);
         self.stream.push(&take_text(&mut self.decoder))
@@ -2014,7 +2173,7 @@ impl LogRedaction {
 }
 
 /// A job's log file: whole lines up to the cap.
-struct JobLog {
+pub(crate) struct JobLog {
     file: tokio::fs::File,
     /// Told how much of the file a reader can take.
     published: watch::Sender<u64>,
@@ -2027,6 +2186,38 @@ struct JobLog {
 }
 
 impl JobLog {
+    /// Write what the command printed, once `redaction` has released it.
+    pub(crate) async fn write(&mut self, bytes: &[u8], redaction: Option<&mut LogRedaction>) {
+        // A capped log takes nothing more, so nothing more is redacted.
+        if self.stopped {
+            return;
+        }
+        match redaction {
+            Some(redaction) => {
+                let released = redaction.push(bytes);
+                self.push(released.as_bytes()).await;
+            }
+            None => self.push(bytes).await,
+        }
+    }
+
+    /// Say that some of the output is missing here.
+    pub(crate) async fn gap(&mut self, why: &str) {
+        self.mark_truncated();
+        let line = format!("\n[… {why}]\n");
+        self.push(line.as_bytes()).await;
+    }
+
+    /// Whether it takes nothing more.
+    pub(crate) fn is_full(&self) -> bool {
+        self.stopped
+    }
+
+    /// Say that the log has less than the whole output.
+    pub(crate) fn mark_truncated(&self) {
+        mark_truncated(&self.status);
+    }
+
     async fn push(&mut self, bytes: &[u8]) {
         self.take(bytes).await;
         self.publish().await;
@@ -2125,15 +2316,7 @@ async fn supervise(
                 Ok(0) | Err(_) => {
                     reader_done = true;
                 }
-                // A capped log takes nothing more, so nothing more is redacted.
-                Ok(count) if !log.stopped => match redaction.as_mut() {
-                    Some(redaction) => {
-                        let released = redaction.push(&buffer[..count]);
-                        log.push(released.as_bytes()).await;
-                    }
-                    None => log.push(&buffer[..count]).await,
-                },
-                Ok(_) => {}
+                Ok(count) => log.write(&buffer[..count], redaction.as_mut()).await,
             },
         }
     }

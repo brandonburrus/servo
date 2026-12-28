@@ -9,7 +9,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use servo_agent_sdk::{Attachment, Input, SessionHandle, Warning, display_safe};
+use servo_agent_sdk::{Attachment, Input, SessionHandle, Warning, display_safe, grouped, joined};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -297,14 +297,18 @@ fn attach(input: &mut Input, mentions: &[Mention], read: Named, carries: bool) -
         };
         if let Some((said, hint)) = why {
             let written = input.text.get(mention.range.clone()).unwrap_or_default();
-            refused.push(Warning::new(
-                format!("`{}` was sent as typed: {said}", display_safe(written)),
-                hint,
-            ));
+            refused.push((format!("`{}`", display_safe(written)), (said, hint)));
         }
         input.expand.retain(|name| *name != mention.range);
     }
-    refused
+    grouped(refused)
+        .into_iter()
+        .map(|(files, (said, hint))| {
+            let was = if files.len() == 1 { "was" } else { "were" };
+            let files = joined(&files);
+            Warning::new(format!("{files} {was} sent as typed: {said}"), hint)
+        })
+        .collect()
 }
 
 #[cfg(test)]

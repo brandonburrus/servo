@@ -48,9 +48,7 @@ pub(crate) fn run(args: &SearchArgs) -> Result<u8, Fail> {
         Running::default()
     });
     let skipped = show(&store, &query, args, Path::new(&cwd), &running, &mut out)?;
-    for skipped in &skipped {
-        warn_skipped(skipped);
-    }
+    warn_skipped(&skipped);
     Ok(0)
 }
 

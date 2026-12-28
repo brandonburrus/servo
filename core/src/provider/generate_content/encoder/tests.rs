@@ -103,7 +103,7 @@ fn a_plain_request_has_the_prompt_the_tool_and_a_wish_for_thoughts() {
     for absent in ["model", "stream", "toolConfig"] {
         assert!(body.get(absent).is_none(), "{absent}: {body}");
     }
-    assert_eq!(ENCODER_VERSION, 1);
+    assert_eq!(ENCODER_VERSION, 2);
 }
 
 #[test]

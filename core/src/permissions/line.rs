@@ -134,11 +134,22 @@ pub(crate) struct Reading {
     pub(crate) assigns: bool,
     /// Why nobody can say everything the line runs.
     pub(crate) unreadable: Option<String>,
+    /// The line runs `nohup` itself.
+    pub(crate) nohup: bool,
+    /// Something it sends to the background with `&` is not waited for or killed later
+    /// in the line.
+    pub(crate) left_running: bool,
     /// Where its comments are, those in code that the line passes on included.
     pub(crate) comments: Vec<Span>,
 }
 
 impl Reading {
+    /// Whether the line leaves a process behind that nothing keeps track of. A line that
+    /// could not be read whole may still wait for what it sends to the background.
+    pub(crate) fn leaves_a_process(&self) -> bool {
+        self.nohup || (self.left_running && self.unreadable.is_none())
+    }
+
     /// `line`, which this was read from, without its comments.
     pub(crate) fn without_comments(&self, line: &str) -> String {
         let mut comments = self.comments.clone();

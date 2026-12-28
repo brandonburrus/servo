@@ -32,6 +32,7 @@ mod out;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod projects;
 mod provider_cmd;
 mod providers;
 mod refused;
@@ -394,9 +395,19 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         // Settled above, before anything was refused.
         Command::Session(SessionArgs::Browse) => ExitCode::SUCCESS,
         Command::Session(SessionArgs::Ls {
+            unreadable: true,
+            json,
+            limit,
+            ..
+        }) => match sessions::ls_unreadable(json, limit) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Ls {
             all,
             running,
             archived,
+            unreadable: false,
             json,
             limit,
         }) => match sessions::ls(all, running, archived, json, limit, access) {
@@ -567,9 +578,19 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
-    let app::Rendered { prompt, plugins } = rendered;
+    let app::Rendered {
+        prompt,
+        plugins,
+        default_timeout_s,
+    } = rendered;
     let commands = app::with_program(plugins.index());
-    let tools = vec![servo_agent_sdk::bash_tool_schema()];
+    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(
+        if commands.iter().any(|command| command.name == "job") {
+            servo_agent_sdk::DefaultTimeout::BecomesJob(default_timeout_s)
+        } else {
+            servo_agent_sdk::DefaultTimeout::Kills(default_timeout_s)
+        },
+    );
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {
@@ -883,8 +904,10 @@ fn opened_by(
 ) -> servo_agent_sdk::Result<FrontendHost> {
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
-        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted.clone())
-            .with_library(hosted),
+        Some(hosted) => {
+            let library = hosted.library();
+            frontend_host(manager, hosted.clone(), hosted.clone(), hosted).with_library(library)
+        }
         None => served_by(manager),
     })
 }

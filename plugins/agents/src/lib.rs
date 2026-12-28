@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions,
+    SlashCommandOptions, grouped, joined,
 };
 
 use crate::catalog::Catalog;
@@ -151,26 +151,45 @@ fn report(registry: &mut Registry, dirs: &[String], catalog: &Catalog) {
              directory",
         );
     }
-    for skipped in &catalog.skipped {
+    let skipped = catalog.skipped.iter();
+    let skipped = skipped.map(|it| (it.path.display().to_string(), it.problem.as_str()));
+    for (paths, problem) in grouped(skipped) {
         registry.warning(
-            format!(
-                "no agent was loaded from {}: {}",
-                skipped.path.display(),
-                skipped.problem
-            ),
-            "fix the file, or move it out of the agents directory",
+            format!("no agent was loaded from {}: {problem}", joined(&paths)),
+            match paths.len() {
+                1 => "fix the file, or move it out of the agents directory",
+                _ => "fix the files, or move them out of the agents directory",
+            },
         );
     }
-    for shadowed in &catalog.shadowed {
-        registry.warning(
+    match catalog.shadowed.as_slice() {
+        [] => {}
+        [one] => registry.warning(
             format!(
                 "two agent definitions are called {}: {} is used and {} is not",
-                shadowed.name,
-                shadowed.by.display(),
-                shadowed.path.display()
+                one.name,
+                one.by.display(),
+                one.path.display()
             ),
             "rename one of them",
-        );
+        ),
+        many => {
+            let each: Vec<String> = many
+                .iter()
+                .map(|it| {
+                    let (used, not) = (it.by.display(), it.path.display());
+                    format!("{}, where {used} is used and {not} is not", it.name)
+                })
+                .collect();
+            registry.warning(
+                format!(
+                    "{} agent definitions have a name that is taken: {}",
+                    many.len(),
+                    each.join("; ")
+                ),
+                "rename one of each",
+            );
+        }
     }
 }
 

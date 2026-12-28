@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Memory
 
 **Status**: Approved by the owner on 2026-12-27, nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0122](../adr/0122-memory-is-the-owners-and-the-model-keeps-it.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F131`) · **Decisions**: [ADR-0123](../adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)
 
 A memory is one short note that a later session is better off knowing, such as the port that staging listens on. The model keeps its
 memories itself. They belong to the owner and live in the Servo home, never in the repository.

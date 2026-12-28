@@ -135,6 +135,7 @@ impl Invocation {
                 all: false,
                 running: false,
                 archived: false,
+                unreadable: false,
                 json: false,
                 limit: None,
             });
@@ -430,6 +431,8 @@ pub(crate) enum SessionArgs {
         running: bool,
         /// `--archived`: only the sessions that are archived.
         archived: bool,
+        /// `--unreadable`: only the sessions that cannot be read, wherever they are.
+        unreadable: bool,
         json: bool,
         /// `--limit`: only this many of the newest.
         limit: Option<usize>,
@@ -2357,13 +2360,15 @@ pub(crate) fn session(line: &mut Line<'_>) -> Result<Command, Fail> {
     if line.parser.raw_args()?.peek().is_none() {
         return Ok(Command::Session(SessionArgs::Browse));
     }
-    group(line, "ls", &["all", "running", "archived", "json", "limit"])
+    let flags = ["all", "running", "archived", "unreadable", "json", "limit"];
+    group(line, "ls", &flags)
 }
 
 pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut all = line.lead == Some("all");
     let mut running = line.lead == Some("running");
     let mut archived = line.lead == Some("archived");
+    let mut unreadable = line.lead == Some("unreadable");
     let mut json = line.lead == Some("json");
     let mut limit = None;
     if line.lead == Some("limit") {
@@ -2374,16 +2379,25 @@ pub(crate) fn session_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
             Long("all") => all = true,
             Long("running") => running = true,
             Long("archived") => archived = true,
+            Long("unreadable") => unreadable = true,
             Long("json") => json = true,
             Long("limit") => session_limit(&mut limit, line.parser)?,
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SessionLs)),
             other => return Err(other.unexpected().into()),
         }
     }
+    if unreadable && (running || archived) {
+        let other = if running { "--running" } else { "--archived" };
+        return Err(Fail::new(
+            format!("--unreadable and {other} cannot be used together"),
+            "a session that cannot be read does not say what it is, so ask for one of them",
+        ));
+    }
     Ok(Command::Session(SessionArgs::Ls {
         all,
         running,
         archived,
+        unreadable,
         json,
         limit,
     }))
@@ -4199,6 +4213,9 @@ Options:
   --all        List sessions from every directory
   --running    List only the sessions that are running, from every directory
   --archived   List only the archived sessions, which are left out otherwise
+  --unreadable
+               List only the sessions that cannot be read, from every directory,
+               and why, such as those a newer Servo wrote
   --limit N    List only the N newest of them
   --json       Print one JSON object per session
 ";
