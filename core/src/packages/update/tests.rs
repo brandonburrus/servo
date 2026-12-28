@@ -256,8 +256,10 @@ fn nothing_updates_by_itself_unless_it_may() {
     world.config.auto_update = false;
     assert_eq!(world.by_itself(), []);
     world.config.auto_update = true;
-    let mut off = super::super::PackageOverride::default();
-    off.disabled = true;
+    let off = super::super::PackageOverride {
+        disabled: true,
+        ..Default::default()
+    };
     world.config.overrides.insert("demo".to_owned(), off);
     assert_eq!(world.by_itself(), []);
     assert_eq!(world.version(), "1");
