@@ -8534,6 +8534,10 @@
           ],
           "description": "The key that does it. One without a key is only in the list of all of them."
         },
+        "key_only": {
+          "description": "Whether it lets something in or run, so that its key has to be pressed: a click on\nthe word for it does nothing. With `read_first` that is so anyway.",
+          "type": "boolean"
+        },
         "label": {
           "description": "What it does, in a word or two, such as `Stop`.",
           "type": "string"

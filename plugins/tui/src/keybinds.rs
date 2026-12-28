@@ -25,6 +25,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 use unicode_width::UnicodeWidthChar;
 
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, DEFS, Def, Key, KeyAction, Keymap};
 use crate::keymap_file;
 use crate::list;
@@ -99,6 +100,7 @@ pub(crate) struct Editor {
     notice: Option<Notice>,
     /// Whether vim editing is on, whose keys are not in the list.
     vim: bool,
+    clicks: Clicks<Zone>,
 }
 
 /// Why a person who edits with vim keys does not find them here.
@@ -145,6 +147,7 @@ impl Editor {
             mode: Mode::Browse,
             notice: None,
             vim: false,
+            clicks: Clicks::default(),
         }
     }
 
@@ -303,6 +306,25 @@ impl Editor {
     pub(crate) fn wheel(&mut self, down: bool) {
         if self.mode == Mode::Browse {
             self.shift(if down { 1 } else { -1 });
+        }
+    }
+
+    /// Take a click at a cell of the screen. A key being waited for is not asked about
+    /// another row.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Clicked {
+        if self.mode != Mode::Browse {
+            return Clicked::Missed;
+        }
+        match self.clicks.at(x, y) {
+            Some((Zone::Row(row), _)) if row == self.picked => Clicked::code(KeyCode::Enter),
+            Some((Zone::Row(row), _)) => {
+                self.picked = row;
+                self.notice = None;
+                self.follow();
+                Clicked::Moved
+            }
+            Some((Zone::Find, _)) if !self.searching => Clicked::code(KeyCode::Char('/')),
+            _ => Clicked::Missed,
         }
     }
 
@@ -722,6 +744,7 @@ pub(crate) fn draw(
     // Clearing puts back the terminal's own background, which would leave a hole
     // in a page the theme paints.
     frame.buffer_mut().set_style(area, palette.page_style());
+    editor.clicks.clear();
     let width = area.width as usize;
     // The frame can be shorter than what the terminal last reported, so what is drawn is
     // measured from it.
@@ -773,6 +796,7 @@ pub(crate) fn draw(
         true => Vec::new(),
         false => vec![Span::styled(count, faint)],
     };
+    editor.clicks.add_row(area, lines.len(), Zone::Find);
     lines.push(list::row(width, vec![typed], counted, false, palette));
     if airy {
         lines.push(blank());
@@ -804,6 +828,7 @@ pub(crate) fn draw(
             Drawn::Action(index, def) => (index, def),
         };
         on_screen.push(*index);
+        editor.clicks.add_row(area, lines.len(), Zone::Row(*index));
         let held = editor.keymap.keys(def.action);
         let changed = held != defaults[def.action as usize];
         let keys = columns.keys;

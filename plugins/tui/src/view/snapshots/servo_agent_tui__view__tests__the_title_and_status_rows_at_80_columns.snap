@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 80, 24)"
  │ and check the retry budget                                         Steer → │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
- Sonnet 5                  Shift+Enter Newline  Ctrl+O Expand  Ctrl+Enter Queue
+ Sonnet 5                  Shift+Enter Newline  Ctrl+O Browse  Ctrl+Enter Queue

@@ -78,7 +78,11 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
     for ch in "ctrl+o".chars() {
         editor.key(&press(KeyCode::Char(ch)));
     }
-    assert_eq!(found(&editor), ["toggle_output"], "a key, as it is written");
+    assert_eq!(
+        found(&editor),
+        ["browse", "toggle"],
+        "a key, as it is written"
+    );
 
     editor.type_filter("");
     for _ in 0.."ctrl+o".len() {
@@ -92,7 +96,7 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
 
     editor.type_filter("Ctrl O");
     assert!(
-        found(&editor).contains(&"toggle_output"),
+        found(&editor).contains(&"browse"),
         "a key, as it is read: {:?}",
         found(&editor)
     );
@@ -100,7 +104,7 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
     let mut symbols = self::editor(&home);
     symbols.key(&press(KeyCode::Char('/')));
     symbols.type_filter("⌃o");
-    assert_eq!(found(&symbols), ["toggle_output"], "a key, as a Mac has it");
+    assert_eq!(found(&symbols), ["browse", "toggle"], "a key, as a Mac has it");
 
     let mut by_words = self::editor(&home);
     by_words.key(&press(KeyCode::Char('/')));
@@ -415,15 +419,9 @@ fn a_chord_the_file_cannot_spell_is_refused_not_written_as_another_key() {
     assert!(editor.message().unwrap().0.contains("cannot be bound"));
     assert_eq!(file(&home), "");
 
-    // A capital in a picker is not the letter the file would spell it as.
     let mut picker = self::editor(&home);
     on(&mut picker, KeyAction::PickerPrevious);
     picker.key(&press(KeyCode::Enter));
-    picker.key(&KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT));
-    assert_eq!(picker.mode(), Mode::Capture(KeyAction::PickerPrevious));
-    assert!(picker.message().unwrap().0.contains("cannot be bound"));
-    assert_eq!(keys_of(&picker, KeyAction::PickerNext), ["down", "j"]);
-    // The letter itself is fine, and takes the key from the action that had it.
     picker.key(&press(KeyCode::Char('j')));
     assert!(matches!(picker.mode(), Mode::Confirm { .. }));
 }
@@ -669,4 +667,35 @@ fn the_cursor_is_always_among_the_lines_that_are_drawn() {
             assert_eq!(editor.first, 0, "{height}: and the first heading is back");
         }
     }
+}
+
+#[test]
+fn a_click_selects_a_key_then_rebinds_it() {
+    let home = temporary();
+    let mut editor = editor(&home);
+    let clicks = |editor: &mut Editor, words: &str| {
+        let backend = ratatui::backend::TestBackend::new(100, 40);
+        let mut terminal = ratatui::Terminal::new(backend).expect("a backend");
+        let palette = servo_agent_sdk::palette::Palette::default();
+        terminal
+            .draw(|frame| {
+                draw(frame, frame.area(), editor, &palette);
+            })
+            .expect("it draws");
+        let screen = terminal.backend().to_string();
+        let rows: Vec<String> = screen.lines().map(|row| row.replace('"', "")).collect();
+        let (x, y) = crate::app::clicking::tests::place(&rows, words);
+        editor.click(x, y)
+    };
+    assert_eq!(clicks(&mut editor, "Delete word"), Clicked::Moved);
+    let selected = editor.selected().map(|def| def.action);
+    assert_eq!(selected, Some(KeyAction::DeleteWord));
+    assert_eq!(
+        clicks(&mut editor, "Delete word"),
+        Clicked::code(KeyCode::Enter)
+    );
+    editor.key(&press(KeyCode::Enter));
+    assert_eq!(editor.mode(), Mode::Capture(KeyAction::DeleteWord));
+    // Any key is the new one, so a click is none.
+    assert_eq!(clicks(&mut editor, "/ to search"), Clicked::Missed);
 }

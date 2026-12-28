@@ -388,20 +388,18 @@ impl Choosing<'_> {
             }
             return;
         }
-        match event {
-            Input::Key(key) => {
-                let Action::Sessions(ask) = pressed(self.shared, key) else {
-                    return;
-                };
-                let Ask::Open(chosen) = ask else {
-                    return self.watch.ask(ask, self.shared);
-                };
-                self.opens(chosen);
+        let done = match event {
+            Input::Key(key) => Some(pressed(self.shared, key)),
+            Input::Mouse(mouse) => self.shared.app().mouse(&mouse),
+            Input::Paste(text) => {
+                self.shared.app().paste(&text);
+                None
             }
-            Input::Paste(text) => self.shared.app().paste(&text),
-            Input::Mouse(mouse) => {
-                self.shared.app().wheel(&mouse);
-            }
+            _ => None,
+        };
+        match done {
+            Some(Action::Sessions(Ask::Open(chosen))) => self.opens(chosen),
+            Some(Action::Sessions(ask)) => self.watch.ask(ask, self.shared),
             _ => {}
         }
     }
@@ -515,15 +513,19 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                 if again == Some(true) {
                     return Ok(Over::Left);
                 }
-                match event {
-                    Input::Key(key) => {
-                        let action = pressed(shared, key);
-                        if does(shared, action).await {
-                            return Ok(Over::Left);
-                        }
+                let done = match event {
+                    Input::Key(key) => Some(pressed(shared, key)),
+                    Input::Mouse(mouse) => shared.app().mouse(&mouse),
+                    Input::Paste(text) => {
+                        shared.app().paste(&text);
+                        None
                     }
-                    Input::Paste(text) => shared.app().paste(&text),
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(action) = done
+                    && does(shared, action).await
+                {
+                    return Ok(Over::Left);
                 }
                 let mut app = shared.app();
                 if interrupted || app.activity.is_some() {

@@ -14,6 +14,7 @@ use ratatui::text::Span;
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
 
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keybinds::{fit_spans, tail_fit};
 use crate::keymap::{Context, Keymap, Scroll};
 use crate::list;
@@ -112,6 +113,7 @@ pub(crate) struct Form {
     verb: &'static str,
     /// Whether something is being waited for, so that `Enter` answers nothing.
     busy: bool,
+    clicks: Clicks<Zone>,
 }
 
 /// The rows of the box that hold neither text nor a row: its two edges.
@@ -131,6 +133,7 @@ impl Form {
             room: usize::MAX,
             verb: "Next",
             busy: false,
+            clicks: Clicks::default(),
         }
     }
 
@@ -251,6 +254,26 @@ impl Form {
             true => (self.window.picked + 1).min(last),
             false => self.window.picked.saturating_sub(1),
         };
+    }
+
+    /// Whether what was typed is the answer, so that no row is.
+    fn typed(&self) -> bool {
+        matches!(self.field, Field::Text(_) | Field::Secret(_)) && !self.text.trim().is_empty()
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Clicked {
+        match self.clicks.at(x, y) {
+            _ if self.busy => Clicked::Missed,
+            Some((Zone::Row(_), _)) if self.typed() => Clicked::Missed,
+            Some((Zone::Row(row), _)) if row == self.window.picked => Clicked::code(KeyCode::Enter),
+            Some((Zone::Row(row), _)) => {
+                self.window.picked = row;
+                Clicked::Moved
+            }
+            Some((Zone::Find, _)) if !self.searching => Clicked::code(KeyCode::Char('/')),
+            _ => Clicked::Missed,
+        }
     }
 
     fn scroll(&mut self, scroll: Scroll) {
@@ -397,6 +420,7 @@ pub(crate) fn draw(
     }
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, palette.page_style());
+    form.clicks.clear();
     let width = area.width as usize;
     let inner = width.saturating_sub(4);
     let dim = palette.style(Role::Dim);
@@ -468,6 +492,9 @@ pub(crate) fn draw(
             area.x + 2 + (start + at) as u16,
             area.y + lines.len() as u16,
         ));
+        if form.field == Field::Search {
+            form.clicks.add_row(area, lines.len(), Zone::Find);
+        }
         lines.push(list::row(
             width,
             vec![Span::styled(label, dim), shown],
@@ -485,13 +512,13 @@ pub(crate) fn draw(
     let mut window = form.window;
     window.follow(|_| 1, room.max(1));
     // A field that has text answers with that, so no row is marked beside it.
-    let typing =
-        matches!(form.field, Field::Text(_) | Field::Secret(_)) && !form.text.trim().is_empty();
+    let typing = form.typed();
     for (index, &row) in shown.iter().enumerate().skip(window.first).take(room) {
         let choice = &form.rows[row];
         let note = list::fit(&choice.note, inner / 2);
         let label_room = inner.saturating_sub(list::cells(&note) + list::GAP);
         let tone = if choice.good { Role::User } else { Role::Dim };
+        form.clicks.add_row(area, lines.len(), Zone::Row(index));
         lines.push(list::row(
             width,
             vec![Span::styled(list::fit(&choice.label, label_room), prose)],

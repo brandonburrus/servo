@@ -143,8 +143,8 @@ When an agent ends, the session that started it is told once:
   name the session.
 
 The terminal shows an answer as it shows a command: a line such as `reviewer agent
-completed` with the time it took, and the first line of the answer. `Ctrl+O` opens the
-rest.
+completed` with the time it took, and the first line of the answer. A click opens the
+rest, or `Enter` once [`Ctrl+O`](/reference/configuration/keybinds/#browse-the-conversation) has put you on it.
 
 Nothing is delivered for an agent that the session stopped itself before it finished. `servo run` stays until no agent is working and
 every answer has been read, and prints the answer of each of its turns.

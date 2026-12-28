@@ -22,6 +22,15 @@ fn keys_are_named_as_the_owner_has_them() {
         surface.screen.text()
     );
 
+    // A click on a key is that key, however it is named.
+    surface.type_at("above");
+    surface.wait_for("│ above");
+    surface.click("⇧Enter Newline");
+    surface.type_at("below");
+    surface.wait_for("│ below");
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("│ below");
+
     // Either spelling finds a key.
     surface.type_at("/keybinds ctrl+o\r");
     surface.wait_for("⌃O");

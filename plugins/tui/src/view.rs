@@ -24,7 +24,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -37,15 +37,16 @@ use crate::app::grant::Grant;
 use crate::app::modal::Shown;
 use crate::app::recall::Recall;
 use crate::app::{
-    Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Front, NoteKind,
-    Question, Status, Summary, Tool, ToolState, TurnEnd, Unit, carried_thought, group_normal_start,
-    group_summary_stats, plain, unit_expandable, units,
+    Above, Aimed, App, Approval, Attachment, AttachmentKind, Block, BlocksRef, Browse, Front,
+    NoteKind, Opened, Question, Reveal, Spot, Status, Stood, Summary, Tool, ToolState, TurnEnd,
+    Unit, carried_thought, group_normal_start, group_summary_stats, plain, units,
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
 use crate::browser::reading::ReadFirst;
+use crate::clicks::{Clicks, Press};
 use crate::input::Draft;
-use crate::keymap::{KeyAction, Keymap};
+use crate::keymap::{Key, KeyAction, Keymap};
 use crate::list;
 use crate::markdown::MarkdownCache;
 use crate::menu::{Candidate, Menu, Source};
@@ -68,6 +69,7 @@ use servo_agent_sdk::protocol::TurnReason;
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
+pub(crate) use cache::draws;
 use cache::{Changed, Settings, range};
 pub(crate) use cache::{Moved, Rendered, Snapshot};
 use scroll::{Pos, Sheet};
@@ -291,14 +293,68 @@ pub(crate) struct View<'a> {
     pub(crate) unseen: usize,
     /// Highest live row count already counted in `unseen`.
     pub(crate) frozen_high: usize,
-    /// The reply whose reasoning is expanded, when one is.
-    pub(crate) expanded_reply: Option<usize>,
+    /// The thoughts and the folded work that are open.
+    pub(crate) opened: &'a Arc<Opened>,
+    /// What the person does in the transcript while the keyboard is there.
+    pub(crate) browse: Option<&'a Browse>,
+    /// What the cursor of the transcript is on, while there is one.
+    pub(crate) spot: Option<Spot>,
+    /// Whether that opens, whether it is open, and whether it is copied.
+    pub(crate) spot_opens: Option<(bool, bool, bool)>,
+    /// What this draw brings into the window.
+    pub(crate) reveal: Option<(Spot, Reveal)>,
     /// How much of the transcript is folded into working groups.
     pub(crate) transcript: TranscriptVerbosity,
-    /// The folded group `Ctrl+O` opened, when one is.
-    pub(crate) expanded_group: Option<usize>,
     /// The first block belonging to the turn in flight.
     pub(crate) turn_start: usize,
+    /// Where the draw says what takes a click.
+    pub(crate) clicks: Option<&'a Clicks<Press>>,
+}
+
+impl View<'_> {
+    /// Say that `what` is drawn on one row of `area`.
+    fn press(&self, area: Rect, row: usize, what: Press) {
+        if let Some(clicks) = self.clicks {
+            clicks.add_row(area, row, what);
+        }
+    }
+
+    /// Start a draw, with nothing in it yet that takes a click.
+    fn begins(&self) {
+        if let Some(clicks) = self.clicks {
+            clicks.clear();
+        }
+    }
+
+    /// Say that something lies over the view in `area`.
+    fn covers(&self, area: Rect) {
+        if let Some(clicks) = self.clicks {
+            clicks.add(area, Press::Over);
+        }
+    }
+
+    /// Whether what is asked could let something through, which takes the key itself: a
+    /// click on the hint of that key does nothing.
+    fn guarded(&self) -> bool {
+        let asks = |app: &App| {
+            matches!(
+                app.drawn(),
+                Front::Approval | Front::Grant | Front::Permission | Front::Startup
+            )
+        };
+        self.startup.is_some()
+            || self.permission.is_some()
+            || self.force_stop
+            || self.question.is_some_and(Question::consents)
+            || self
+                .page
+                .and_then(Pager::question)
+                .is_some_and(crate::browser::Question::consents)
+            || self.sessions.is_some_and(|screen| {
+                screen.mode() == crate::sessions::Mode::Confirm
+                    || screen.preview().is_some_and(asks)
+            })
+    }
 }
 
 /// What in the field is drawn apart from plain typed text: a paste, a typed
@@ -371,6 +427,7 @@ impl View<'_> {
             || self.startup.is_some()
             || self.permission.is_some()
             || self.question.is_some()
+            || self.browse.is_some()
             || self.force_stop
             || self.cancellable
             || self.dictating
@@ -391,7 +448,7 @@ impl<'a> From<&'a App> for View<'a> {
         let draft = app.input.as_draft();
         let prompt = app.input.text();
         // The one of these in front has the field's place.
-        let front = app.front();
+        let front = app.drawn();
         let approval = app.approval.as_ref().filter(|_| front == Front::Approval);
         let leaving = app.leaving.as_ref().filter(|_| front == Front::Leaving);
         let grant = app.grants.front().filter(|_| front == Front::Grant);
@@ -563,10 +620,16 @@ impl<'a> From<&'a App> for View<'a> {
             frozen: app.frozen.as_ref(),
             unseen: app.unseen,
             frozen_high: app.frozen_high,
-            expanded_reply: app.expanded_reply,
+            opened: &app.open,
+            browse: app.browse.as_ref().filter(|_| app.browses()),
+            spot: app.cursor.filter(|_| app.browse.is_some()),
+            spot_opens: app
+                .cursor
+                .map(|spot| (app.opens(spot), app.is_open(spot), app.copies(spot))),
+            reveal: app.reveal,
             transcript: app.transcript,
-            expanded_group: app.expanded_group,
             turn_start: app.turn_start,
+            clicks: Some(&app.clicks),
         }
     }
 }
@@ -592,10 +655,13 @@ pub(crate) struct Settled {
     /// How many rows of transcript the view showed, which is a page to the keys
     /// that move by one.
     pub(crate) height: usize,
-    /// The newest expandable block the view showed, which is the one `Ctrl+O`
-    /// toggles: a reader who scrolled back to an earlier block is looking at that
-    /// one, and the block below it may be off the screen.
-    pub(crate) command: Option<usize>,
+    /// The newest item the view showed, which is where the cursor starts: a reader who
+    /// scrolled back is looking at that one, and what is below it is off the screen.
+    pub(crate) newest: Option<Spot>,
+    /// The item the cursor is on, which is one that the view shows.
+    pub(crate) stood: Option<Stood>,
+    /// What the rows of the transcript hold.
+    pub(crate) hits: Hits,
     /// Whether the view is close to the first row loaded, with older ones to load.
     pub(crate) near_first: bool,
     /// Whether the view went to what it was to go to on its own.
@@ -620,6 +686,32 @@ pub(crate) struct Settled {
     pub(crate) answer_top: Option<u16>,
 }
 
+/// What a row of the transcript is of, for a click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Item(Spot),
+    /// The message at the top that the rows under it answer.
+    Message(usize),
+    /// The row that counts what has arrived under the view.
+    Newest,
+}
+
+/// Where the transcript was drawn, and what each of its rows holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Hits {
+    area: Rect,
+    rows: Vec<Option<Hit>>,
+}
+
+impl Hits {
+    /// What is at a cell of the screen.
+    pub(crate) fn at(&self, x: u16, y: u16) -> Option<Hit> {
+        let row = y.checked_sub(self.area.y)?;
+        let inside = self.area.contains(ratatui::layout::Position { x, y });
+        inside.then(|| self.rows.get(row as usize).copied())??
+    }
+}
+
 impl Default for Settled {
     fn default() -> Self {
         Self {
@@ -628,7 +720,9 @@ impl Default for Settled {
             window: 0,
             follow: true,
             height: 0,
-            command: None,
+            newest: None,
+            stood: None,
+            hits: Hits::default(),
             near_first: false,
             reached: false,
             frozen: None,
@@ -697,6 +791,7 @@ fn inset(area: Rect) -> Rect {
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
+    view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
     let screened = view.on_a_screen()
@@ -816,24 +911,40 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         }
     }
     if let Some(open) = over {
-        crate::picker::draw_in_field(frame, layout[4], open, view.palette);
+        draw_list(frame, layout[4], view, open);
     } else if let Some(open) = &menu {
-        crate::menu::draw(frame, layout[4], open, view.palette);
+        draw_menu(frame, layout[4], view, open);
     }
     if asking {
         draw_startup(frame, layout[5], view, rows);
     } else if let Some(ask) = view.permission {
-        permission::draw(frame, layout[5], view, ask, rows, !view.on_a_screen());
+        permission::draw(
+            frame,
+            layout[5],
+            view,
+            ask,
+            rows,
+            !view.on_a_screen() && view.browse.is_none(),
+        );
     } else if questioning {
-        draw_question(frame, layout[5], view, rows, !view.on_a_screen());
+        draw_question(
+            frame,
+            layout[5],
+            view,
+            rows,
+            !view.on_a_screen() && view.browse.is_none(),
+        );
     } else if let Some(recall) = view.recall {
-        recall.draw(frame, layout[4], view.palette);
+        let rows = recall.draw(frame, layout[4], view.palette);
+        for (row, at) in rows {
+            view.press(layout[4], row, Press::Row(at));
+        }
         let caret = recall.draw_search(frame, layout[5], view.palette);
         frame.set_cursor_position(caret);
     } else if view.force_stop {
         settled.force_stop_shown = draw_force_stop(frame, layout[5], view);
     } else if let Some(open) = listed {
-        crate::picker::draw_in_field(frame, layout[5], open, view.palette);
+        draw_list(frame, layout[5], view, open);
     } else {
         draw_prompt(
             frame,
@@ -849,8 +960,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
                 && view.used.is_none()
                 && view.sessions.is_none()
                 && view.aside.is_none()
+                && view.browse.is_none()
                 && view.page.is_none(),
         );
+    }
+    if view.browse.is_some() {
+        dimmed(frame, layout[5], view.palette);
     }
     // A screen takes the whole band between the title and the status row, field and
     // all: it is a surface of its own and not a box on the transcript.
@@ -858,6 +973,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         height: layout[6].y.saturating_sub(layout[1].y),
         ..wide(layout[1])
     };
+    if screened {
+        view.covers(band);
+    }
     if let Some(editor) = view.keybinds
         && let Some(caret) = crate::keybinds::draw(frame, band, editor, view.palette)
     {
@@ -908,13 +1026,17 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     }
     if let Some(open) = view.aside {
         match beside {
-            Some(area) => crate::aside::draw_in(frame, area, open, view.palette),
+            Some(area) => {
+                view.covers(area);
+                crate::aside::draw_in(frame, area, open, view.palette);
+            }
             None => {
                 // Down to the field, over the rows between it and the transcript.
                 let band = Rect {
                     height: layout[5].y.saturating_sub(layout[1].y),
                     ..layout[1]
                 };
+                view.covers(band);
                 crate::aside::draw(frame, band, open, view.palette);
             }
         }
@@ -934,16 +1056,19 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             height: layout[7].y.saturating_sub(layout[1].y),
             ..band
         };
+        view.covers(band);
         crate::pager::draw(frame, band, open, view.palette);
     }
     if let Some(question) = view.question.filter(|_| questioning)
         && view.permission.is_none()
+        && view.browse.is_none()
         && let Some(reading) = &question.reading
     {
         let band = Rect {
             height: layout[7].y.saturating_sub(layout[1].y),
             ..band
         };
+        view.covers(band);
         crate::browser::reading::draw(
             frame,
             band,
@@ -953,6 +1078,28 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         );
     }
     settled
+}
+
+/// Draw the list that completes what is typed.
+fn draw_menu(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, menu: &crate::menu::Menu) {
+    crate::menu::draw(frame, area, menu, view.palette);
+    for row in 0..menu.visible().len() {
+        view.press(area, row + 1, Press::Row(menu.first + row));
+    }
+}
+
+/// Draw the list that a command chooses from.
+fn draw_list(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, open: &Picker) {
+    let rows = crate::picker::draw_in_field(frame, area, open, view.palette);
+    for (row, at) in rows.into_iter().enumerate() {
+        view.press(area, row + 1, Press::Row(at));
+    }
+}
+
+/// Draw what is in `area` as something that has no keyboard now.
+fn dimmed(frame: &mut Frame<'_>, area: Rect, palette: &Palette) {
+    let dim = palette.style(Role::Dim);
+    frame.buffer_mut().set_style(area, dim);
 }
 
 /// One piece of a chrome row: the spans that are drawn or dropped together.
@@ -1002,6 +1149,8 @@ fn joined(pieces: &[Piece], palette: &Palette) -> Piece {
 struct RightPiece {
     spans: Piece,
     durable: bool,
+    /// The key it teaches, which a click on it is.
+    press: Option<KeyEvent>,
 }
 
 impl RightPiece {
@@ -1009,6 +1158,7 @@ impl RightPiece {
         Self {
             spans,
             durable: true,
+            press: None,
         }
     }
 
@@ -1016,6 +1166,7 @@ impl RightPiece {
         Self {
             spans,
             durable: false,
+            press: None,
         }
     }
 }
@@ -1270,7 +1421,11 @@ fn draw_line(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, which: Which) {
         Which::Status if boxed => Give::LeftBeforeRight,
         Which::Status => Give::RightBeforeLeft,
     };
-    draw_groups(frame, area, left, center, right, give);
+    for (at, width, key) in draw_groups(frame, area, left, center, right, give) {
+        let x = area.x + at as u16;
+        let piece = Rect::new(x, area.y, width as u16, 1).intersection(area);
+        view.press(piece, 0, Press::Key(key));
+    }
 }
 
 /// The cells that a folder and a branch keep while they are cut for the figures beside them.
@@ -1291,13 +1446,22 @@ enum Give {
 /// The keys that work now, each a piece.
 fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
     let browses = browsed(view).is_some();
+    let guarded = view.guarded();
+    // A question on the page has its own keys.
+    let page = view.page.filter(|page| page.question().is_none());
+    let page = page.and_then(Pager::browser);
     control_hints(view)
         .iter()
         .map(|hint| {
             let piece = hint_piece(view.palette, hint);
-            match browses && !hint.keys.iter().any(|key| Browser::keeps(key)) {
-                true => RightPiece::sheds_first(piece),
-                false => RightPiece::durable(piece),
+            let key = Key::drawn_as(&hint.keys);
+            let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
+            let named = hint.keys.join("+");
+            let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
+            RightPiece {
+                durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
+                press: key.map(Key::event),
+                ..RightPiece::durable(piece)
             }
         })
         .collect()
@@ -1308,6 +1472,8 @@ fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
 /// What does not fit goes whole: the center from its last piece, then the right from its
 /// first, so that the key that leaves goes last, then the left from its last while one
 /// remains, which is cut. `give` says where that differs.
+///
+/// Returns where the keys are that a click on the row is, each with its width.
 fn draw_groups(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -1315,7 +1481,7 @@ fn draw_groups(
     mut center: Vec<RightPiece>,
     mut right: Vec<RightPiece>,
     give: Give,
-) {
+) -> Vec<(usize, usize, KeyEvent)> {
     let room = area.width as usize;
     let taken = |group: &[RightPiece]| right_pieces_width(group, GAP);
     let fits = |left: &[RightPiece], center: &[RightPiece], right: &[RightPiece]| {
@@ -1347,18 +1513,23 @@ fn draw_groups(
             break;
         }
     }
-    let line = |group: Vec<RightPiece>| {
+    let mut presses = Vec::new();
+    let mut line = |mut from: usize, group: Vec<RightPiece>| {
         let mut spans: Piece = Vec::new();
         for (at, piece) in group.into_iter().enumerate() {
             if at > 0 {
                 spans.push(Span::raw(" ".repeat(GAP)));
+                from += GAP;
             }
+            let width = piece.spans.iter().map(Span::width).sum();
+            presses.extend(piece.press.map(|key| (from, width, key)));
+            from += width;
             spans.extend(piece.spans);
         }
         spans
     };
     let (before, middle, after) = (taken(&left), taken(&center), taken(&right));
-    let mut spans = line(left);
+    let mut spans = line(0, left);
     let left_room = match after {
         0 => room,
         _ => room.saturating_sub(after + GAP),
@@ -1371,14 +1542,15 @@ fn draw_groups(
         let most = room - after - middle - GAP;
         let start = ((room - middle) / 2).max(before + GAP).min(most);
         spans.push(Span::raw(" ".repeat(start - at)));
-        spans.extend(line(center));
+        spans.extend(line(start, center));
         at = start + middle;
     }
     if after > 0 {
         spans.push(Span::raw(" ".repeat(room - after - at)));
-        spans.extend(line(right));
+        spans.extend(line(room - after, right));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    presses
 }
 
 /// As much of `spans` as `room` cells hold, the last of them an ellipsis.
@@ -1767,12 +1939,18 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
         .flatten()
         .collect();
     }
+    if let Some(browse) = view.browse {
+        return browse_hints(view, browse);
+    }
     if let Some(screen) = view.agents {
+        if let Some(app) = screen.open_app().filter(|app| app.browses()) {
+            return control_hints(&View::from(app));
+        }
         if let Some(hints) = screen.list().and_then(Pager::hints) {
             return page_hints(hints);
         }
         return [
-            hint(KeyAction::ToggleOutput, "Expand"),
+            hint(KeyAction::Browse, "Browse"),
             hint(KeyAction::Submit, "Send"),
             hint(KeyAction::Cancel, "Back"),
         ]
@@ -2006,7 +2184,7 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let mut hints: Vec<Hint> = [
         // It gives its place up to the key for a message that waits: the row has four.
         hint(KeyAction::Newline, "Newline").filter(|_| opens.is_none()),
-        hint(KeyAction::ToggleOutput, "Expand"),
+        hint(KeyAction::Browse, "Browse"),
     ]
     .into_iter()
     .flatten()
@@ -2031,6 +2209,78 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     hints
 }
 
+/// The keys while the cursor is in the transcript.
+fn browse_hints(view: &View<'_>, browse: &Browse) -> Vec<Hint> {
+    let hint = |action: KeyAction, verb: &'static str| {
+        view.keys.first(action).map(|key| Hint {
+            keys: key.caps(),
+            verb: verb.into(),
+        })
+    };
+    // While words are written its keys are not bindings.
+    let piece = |key: &str, verb: &'static str| {
+        Some(Hint {
+            keys: vec![key.to_owned()],
+            verb: verb.into(),
+        })
+    };
+    let (opens, open, copies) = view.spot_opens.unwrap_or_default();
+    let does = match (opens, copies) {
+        (true, _) if open => hint(KeyAction::BrowseToggle, "Close"),
+        (true, _) => hint(KeyAction::BrowseToggle, "Open"),
+        (false, true) => hint(KeyAction::BrowseCopy, "Copy"),
+        (false, false) => None,
+    };
+    let hints = match &browse.find {
+        Some(find) if find.typing => [
+            piece("Enter", "Done").filter(|_| find.count().is_some()),
+            piece("Esc", "Cancel"),
+            None,
+            None,
+        ],
+        Some(_) => [
+            does,
+            hint(KeyAction::BrowseNextMatch, "Next"),
+            hint(KeyAction::BrowsePreviousMatch, "Previous"),
+            hint(KeyAction::BrowseBack, "End search"),
+        ],
+        None => [
+            does,
+            hint(KeyAction::BrowsePreviousMessage, "Messages"),
+            hint(KeyAction::BrowseFind, "Find"),
+            hint(KeyAction::BrowseBack, "Back"),
+        ],
+    };
+    hints.into_iter().flatten().collect()
+}
+
+/// What a search in the transcript has found.
+fn browse_row(view: &View<'_>, browse: &Browse) -> Vec<Piece> {
+    let palette = view.palette;
+    let dim = palette.style(Role::Dim);
+    let Some(find) = &browse.find else {
+        return Vec::new();
+    };
+    let caret = if find.typing { "▏" } else { "" };
+    let mut row = vec![vec![Span::styled(
+        format!("/ {}{caret}", plain(&find.text)),
+        palette.style(Role::Prose),
+    )]];
+    let said = match find.count() {
+        // The oldest ones may still be on their way.
+        Some((at, all)) if view.above != Above::Nothing => format!("{at} of {all} so far"),
+        Some((at, all)) => format!("{at} of {all}"),
+        None if find.words.is_empty() => return row,
+        None if view.above == Above::Failed => {
+            "Nothing found. Older messages could not be loaded".to_owned()
+        }
+        None if view.above != Above::Nothing => "Looking through older messages".to_owned(),
+        None => "Nothing found".to_owned(),
+    };
+    row.push(vec![Span::styled(said, dim)]);
+    row
+}
+
 /// The keys of a preview. A question is answered as in its session, but for the key that
 /// refuses it there, which goes back here.
 fn preview_hints(
@@ -2046,6 +2296,12 @@ fn preview_hints(
         })
     };
     let back = hint(KeyAction::SessionsClose, "Back");
+    if let Some(app) = screen.preview().filter(|app| app.browses()) {
+        return control_hints(&View::from(app))
+            .into_iter()
+            .map(Some)
+            .collect();
+    }
     match foot {
         Foot::Message { empty, held } => vec![
             hint(KeyAction::AnswerAgent, "Question").filter(|_| held),
@@ -2146,6 +2402,8 @@ fn place<'a>(
     last: Last,
 ) -> Placement<'a> {
     let width = rendered.width();
+    // While the cursor is in the transcript nothing moves under it.
+    let holds = view.spot.is_some();
     let mut live = Sheet {
         rendered,
         blocks: view.blocks,
@@ -2169,7 +2427,7 @@ fn place<'a>(
         };
         let at = sheet.scrolled(view.scroll, last.top, last.anchor, true);
         let bottom = sheet.bottom(height);
-        if at.min(bottom) < bottom {
+        if holds || at.min(bottom) < bottom {
             let seen = view.frozen_high.max(snapshot.arrived);
             high = seen.max(live_arrived);
             unseen = view
@@ -2184,7 +2442,7 @@ fn place<'a>(
     } else if let Some(aimed) = view.aimed.filter(|aimed| aimed.go) {
         let at = live.around(aimed.block, aimed.words, height / 3);
         let live_bottom = live.bottom(height);
-        freeze = at < live_bottom;
+        freeze = holds || at < live_bottom;
         high = live_arrived;
         (live_bottom, at.min(live_bottom), !freeze, None)
     } else if view.follow {
@@ -2214,13 +2472,16 @@ fn place<'a>(
         };
         (live_bottom, top, true, None)
     } else {
-        let at = live.scrolled(view.scroll, last.top, last.anchor, last.rebuilt);
+        let mut at = live.scrolled(view.scroll, last.top, last.anchor, last.rebuilt);
+        if let Some((spot, reveal)) = view.reveal {
+            at = live.showing(spot, reveal, at, height.saturating_sub(1));
+        }
         let live_bottom = live.bottom(height);
-        if at < live_bottom {
+        if holds || at < live_bottom {
             freeze = true;
             high = live_arrived;
             unseen = view.unseen;
-            (live_bottom, at, false, None)
+            (live_bottom, at.min(live_bottom), false, None)
         } else {
             (live_bottom, live_bottom, true, None)
         }
@@ -2239,7 +2500,6 @@ fn place<'a>(
 /// The part of the transcript a draw fills its rows from.
 struct Window<'a> {
     view: &'a View<'a>,
-    expandable: &'a [bool],
     top: Pos,
     /// How many rows of transcript there is room for.
     content: usize,
@@ -2247,8 +2507,8 @@ struct Window<'a> {
 
 /// What the rows drawn hold besides themselves.
 struct Drawn {
-    /// The unit `Ctrl+O` would open.
-    command: Option<usize>,
+    /// The item each row is of.
+    spots: Vec<Option<Spot>>,
     /// The first row in the window and the height of the unit whose reply is
     /// running, when the window holds where it starts.
     running: Option<(usize, usize)>,
@@ -2261,14 +2521,11 @@ fn window_rows(
     sheet: &mut Sheet<'_>,
     window: &Window<'_>,
 ) -> Drawn {
-    let &Window {
-        view,
-        expandable,
-        top,
-        content,
-    } = window;
+    let &Window { view, top, content } = window;
     let mut running = None;
-    let mut command = None;
+    let mut spots = Vec::with_capacity(content);
+    // While something is looked for it is marked wherever it is.
+    let finds = view.browse.is_some_and(|browse| browse.find.is_some());
     // A frozen snapshot is the transcript as the reader left it: the live turn's
     // mark turning inside those old rows would be the one thing moving while the
     // rest of the view holds still.
@@ -2287,29 +2544,21 @@ fn window_rows(
         {
             running = Some((used, block.len()));
         }
-        // The newest expandable unit the window holds, found while the rows are
-        // counted: nothing else knows where a unit sits on the screen. A window
-        // that ends inside the gap above a unit holds none of it, and the unit it
-        // would toggle is off screen while an older one is not.
-        let opens = used + gap(&block) < content + skip;
-        let can_open = match sheet.kept {
-            Some(snapshot) => snapshot.opens(index),
-            None => expandable.get(index).copied().unwrap_or(false),
-        };
-        if can_open
-            && used + block.len() > skip
-            && opens
-            && let Some(target) = sheet.start(index)
-        {
-            command = Some(target);
-        }
         let from = skip.min(block.len());
         let to = block.len().min(skip + content - used);
         let shown = visible.len();
         visible.extend(block[from..to].iter().cloned());
+        spots.extend((from..to).map(|row| {
+            let stop = block
+                .stops
+                .iter()
+                .find(|stop| (stop.from..stop.to).contains(&row));
+            stop.map(|stop| stop.item)
+        }));
         if let Some(aimed) = view.aimed
-            && sheet.start(index).is_some_and(|start| start <= aimed.block)
-            && sheet.start(index + 1).is_none_or(|next| aimed.block < next)
+            && (finds
+                || (sheet.start(index).is_some_and(|start| start <= aimed.block)
+                    && sheet.start(index + 1).is_none_or(|next| aimed.block < next)))
         {
             for line in &mut visible[shown..] {
                 let spans = std::mem::take(&mut line.spans);
@@ -2323,7 +2572,7 @@ fn window_rows(
     if index == sheet.len() && used < content {
         visible.push(Line::default());
     }
-    Drawn { command, running }
+    Drawn { spots, running }
 }
 
 /// Turn the running reply's mark, which is patched into the row it already has.
@@ -2378,27 +2627,13 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let live_limit = (frame.area().height as usize / 2).max(THOUGHT_ROWS);
     let layout = units(view.blocks, view.transcript);
     let busy = view.status.busy();
-    let expandable: Vec<bool> = layout
-        .iter()
-        .map(|&unit| {
-            unit_expandable(
-                view.blocks,
-                busy,
-                view.turn_start,
-                view.transcript,
-                view.expanded_group,
-                unit,
-            )
-        })
-        .collect();
     let settings = Settings {
         width,
         ink,
         commands: view.commands,
         live: live_limit,
-        expanded: view.expanded_reply,
+        open: Arc::clone(view.opened),
         transcript: view.transcript,
-        expanded_group: view.expanded_group,
         busy,
         turn_start: view.turn_start,
         hide_timers: view.hide_timers,
@@ -2447,21 +2682,37 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         height
     };
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(height + 1);
+    let mut message = None;
     if marker {
         let row = match at_first {
             true => None,
             false => pinned(&mut sheet, view, top, width, ink),
         };
-        visible.push(row.unwrap_or_else(|| marker_row(view, at_first, width)));
+        message = row.as_ref().map(|(_, block)| Hit::Message(*block));
+        visible.push(row.map_or_else(|| marker_row(view, at_first, width), |(row, _)| row));
     }
-    let window = Window {
-        view,
-        expandable: &expandable,
-        top,
-        content,
-    };
-    let Drawn { command, running } = window_rows(&mut visible, &mut sheet, &window);
+    let window = Window { view, top, content };
+    let Drawn { spots, running } = window_rows(&mut visible, &mut sheet, &window);
     turn_spinner(&mut visible, running, usize::from(marker), view.ticks);
+    let stood = view.spot.and_then(|at| stood(&mut sheet, top, at, &spots));
+    let mut rows: Vec<Option<Hit>> = spots.iter().map(|spot| spot.map(Hit::Item)).collect();
+    if marker {
+        // The heading of what is read stays over it, in the place of the message.
+        if let Some((stood, Some(heading))) = &stood
+            && let Some(row) = visible.first_mut()
+        {
+            *row = heading.clone();
+            message = Some(Hit::Item(stood.item));
+        }
+        rows.insert(0, message);
+    }
+    if unseen > 0
+        && let Some(row) = height.checked_sub(1)
+    {
+        rows.resize(height, None);
+        rows[row] = Some(Hit::Newest);
+    }
+    let hits = Hits { area, rows };
     let captured = sheet.anchor(top);
     let near_first = view.above != Above::Nothing && !sheet.reaches(top, height * SCREENS_AHEAD);
     if follow && !freeze {
@@ -2474,12 +2725,17 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let last_row = sheet.back(sheet.end(), 1);
     let furthest = sheet.row_of(last_row).max(bottom_row);
     let freeze = freeze
-        .then(|| rendered.freeze(view.blocks, &expandable, width, live_arrived))
+        .then(|| rendered.freeze(view.blocks, width, live_arrived))
         .flatten();
     rendered.anchor = captured;
     rendered.top = top_row;
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
+    if let Some((stood, _)) = &stood {
+        draw_cursor(frame, area, view.palette, |row| {
+            hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
+        });
+    }
     if let Some(tip) = view.tip
         && view.blocks.start() == view.blocks.end()
         && height > 0
@@ -2497,7 +2753,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // The rows the transcript gave up to the marker are not a page: paging by
         // them would step past a row the reader never saw.
         height: content,
-        command,
+        newest: spots.iter().rev().find_map(|spot| *spot),
+        stood: stood.map(|(stood, _)| stood),
+        hits,
         near_first,
         reached: view.aimed.is_some_and(|aimed| aimed.go),
         frozen: freeze,
@@ -2508,6 +2766,62 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         furthest,
         force_stop_shown: false,
         answer_top: None,
+    }
+}
+
+/// The item the cursor is on, of those in the window, and its first row when that is above
+/// the window.
+///
+/// One that is out of view gives the cursor to the nearest one in it, so that a person who
+/// scrolled goes on from where they are.
+fn stood(
+    sheet: &mut Sheet<'_>,
+    top: Pos,
+    at: Spot,
+    spots: &[Option<Spot>],
+) -> Option<(Stood, Option<Line<'static>>)> {
+    let shown = || spots.iter().flatten().copied();
+    let item = shown()
+        .find(|spot| *spot == at)
+        .or_else(|| shown().rfind(|spot| spot.block() <= at.block()))
+        .or_else(|| shown().next())?;
+    let seen = spots.iter().filter(|spot| **spot == Some(item)).count();
+    let (from, to) = sheet.place_of(item)?;
+    let height = to.row - from.row;
+    let above = match from.unit == top.unit {
+        true => top.row.saturating_sub(from.row),
+        false => 0,
+    };
+    let heading = (above > 0)
+        .then(|| sheet.shown(from.unit).get(from.row).cloned())
+        .flatten();
+    let below = height.saturating_sub(seen + above);
+    Some((Stood { item, above, below }, heading))
+}
+
+/// The line that marks what the cursor is on, `▎` (LEFT ONE QUARTER BLOCK, U+258E).
+const CURSOR: &str = "▎";
+
+/// Put the cursor over the rows that `is_on` says are its own: a line at their left, and the
+/// band of a message under them from edge to edge. What has a ground of its own keeps it.
+fn draw_cursor(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    palette: &Palette,
+    is_on: impl Fn(usize) -> bool,
+) {
+    let band = Ink::new(palette).band;
+    let page = palette.page_style().bg.unwrap_or(Color::Reset);
+    let accent = palette.style(Role::Accent);
+    let buffer = frame.buffer_mut();
+    for y in (area.y..area.bottom()).filter(|y| is_on((y - area.y) as usize)) {
+        for x in area.x..area.right() {
+            let cell = &mut buffer[(x, y)];
+            if cell.bg == page || cell.bg == Color::Reset {
+                cell.set_style(band);
+            }
+        }
+        buffer[(area.x, y)].set_symbol(CURSOR).set_style(accent);
     }
 }
 
@@ -2522,16 +2836,16 @@ fn pinned(
     top: Pos,
     width: usize,
     ink: Ink,
-) -> Option<Line<'static>> {
-    let (unit, text) =
-        (0..=top.unit)
-            .rev()
-            .find_map(|unit| match view.blocks.get(sheet.start(unit)?)? {
-                Block::User {
-                    text, ran: true, ..
-                } => Some((unit, text)),
-                _ => None,
-            })?;
+) -> Option<(Line<'static>, usize)> {
+    let (unit, block, text) = (0..=top.unit).rev().find_map(|unit| {
+        let start = sheet.start(unit)?;
+        match view.blocks.get(start)? {
+            Block::User {
+                text, ran: true, ..
+            } => Some((unit, start, text)),
+            _ => None,
+        }
+    })?;
     // What it takes under the gap above it.
     let first = Pos { unit, row: 0 };
     let blank = gap(&sheet.shown(unit));
@@ -2555,7 +2869,7 @@ fn pinned(
         Span::raw(" ".repeat(space)),
         Span::styled(count, ink.dim),
     ]);
-    Some(line.style(ink.band))
+    Some((line.style(ink.band), block))
 }
 
 /// How many screens of rows are loaded above the view before the person gets there.
@@ -2853,6 +3167,13 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         piece
     };
     let mut left: Vec<Piece> = Vec::new();
+    if let Some(browse) = view.browse {
+        left.extend(browse_row(view, browse));
+    }
+    let mut asks = Vec::new();
+    if view.agents_asking > 0 {
+        asks.push((left.len(), KeyAction::AnswerAgent));
+    }
     match view.agents_asking {
         0 => {}
         1 => left.push(waits(
@@ -2865,6 +3186,9 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             KeyAction::AnswerAgent,
             "Answer",
         )),
+    }
+    if view.sessions_waiting > 0 {
+        asks.push((left.len(), KeyAction::Sessions));
     }
     match view.sessions_waiting {
         0 => {}
@@ -2900,6 +3224,20 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let right = adornment_pieces_within(view, PromptAdornmentSlot::BelowRight, room);
     if left.is_empty() && right.is_empty() {
         return;
+    }
+    let ahead = |at: usize| match at {
+        0 => 0,
+        _ => pieces_width(&left[..at], GAP) + GAP,
+    };
+    for (at, action) in asks {
+        let (from, width) = (ahead(at), pieces_width(&left[at..=at], GAP));
+        // One that is cut does not name its key any more.
+        if from + width <= usize::from(area.width)
+            && let Some(key) = view.keys.first(action)
+        {
+            let piece = Rect::new(area.x + from as u16, area.y, width as u16, 1);
+            view.press(piece, 0, Press::Key(key.event()));
+        }
     }
     draw_row(frame, area, GAP, left, right);
 }
@@ -2952,6 +3290,10 @@ struct Anchor {
     /// The row within that unit.
     row: usize,
 }
+
+/// The row that a view started at, to go back to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark(Option<Anchor>);
 
 /// The tones a transcript block is drawn in.
 ///
@@ -3294,6 +3636,27 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         view.palette,
     ));
     frame.render_widget(Paragraph::new(drawn), area);
+    if view.open.is_none() && view.browse.is_none() {
+        press_dock(area, view);
+    }
+}
+
+/// The first and the last of the messages that wait open with a click, as with their keys.
+fn press_dock(area: Rect, view: &View<'_>) {
+    let ahead = dock_rows(&view.steering, &view.unsent, &[]) as usize;
+    // Each with its row, as far as it has one: a queued one is under a heading.
+    let unsent = (0..view.unsent.len()).map(|at| (at, at));
+    let queued = (0..view.queued.len()).map(|at| (at, ahead + 1 + at));
+    let waiting: Vec<(usize, usize)> = unsent.chain(queued).collect();
+    let ends = [
+        (waiting.first(), KeyAction::EditFirstQueued),
+        (waiting.last(), KeyAction::EditLastQueued),
+    ];
+    for (end, action) in ends {
+        if let Some((_, row)) = end.filter(|(at, _)| *at < DOCK_SHOWN) {
+            view.press(area, *row, Press::Waiting(action));
+        }
+    }
 }
 
 /// One section of the dock, or nothing when it has no line to show.
@@ -3374,6 +3737,7 @@ pub(crate) fn draw_agent(
     said: Option<Line<'static>>,
 ) -> Settled {
     let mut view = View::from(app);
+    view.begins();
     // A slash, a `!`, and an `@` are the session's own; to an agent they are text.
     view.shell = false;
     view.marks.retain(|(_, role)| *role == Role::Paste);
@@ -3407,7 +3771,10 @@ pub(crate) fn draw_agent(
         }
         None => draw_activity(frame, inside(layout[2]), &view),
     }
-    draw_prompt(frame, layout[3], &view, rows, true);
+    draw_prompt(frame, layout[3], &view, rows, view.browse.is_none());
+    if view.browse.is_some() {
+        dimmed(frame, layout[3], view.palette);
+    }
     let dim = view.palette.style(Role::Dim);
     let buffer = frame.buffer_mut();
     buffer.set_line(
@@ -3444,6 +3811,7 @@ pub(crate) fn draw_preview(
     said: Option<Line<'static>>,
 ) -> Previewed {
     let mut view = View::from(app);
+    view.begins();
     view.shell = false;
     // Only a file is named here: what else a list offers is for the open session.
     view.menu.take_if(|menu| menu.source != Source::Files);
@@ -3524,7 +3892,7 @@ pub(crate) fn draw_preview(
         None => draw_activity(frame, inside(layout[3]), &view),
     }
     if let Some(open) = &view.menu {
-        crate::menu::draw(frame, layout[4], open, view.palette);
+        draw_menu(frame, layout[4], &view, open);
     }
     let foot = layout[5];
     if !fits {
@@ -3532,11 +3900,14 @@ pub(crate) fn draw_preview(
     } else if asking {
         draw_startup(frame, foot, &view, rows);
     } else if let Some(ask) = view.permission {
-        permission::draw(frame, foot, &view, ask, rows, true);
+        permission::draw(frame, foot, &view, ask, rows, view.browse.is_none());
     } else if modal {
-        draw_question(frame, foot, &view, rows, true);
+        draw_question(frame, foot, &view, rows, view.browse.is_none());
     } else {
-        draw_prompt(frame, foot, &view, rows, true);
+        draw_prompt(frame, foot, &view, rows, view.browse.is_none());
+    }
+    if view.browse.is_some() {
+        dimmed(frame, foot, view.palette);
     }
     // Every part is a box of its own, and here they are the parts of one.
     let dim = view.palette.style(Role::Dim);
@@ -3595,6 +3966,8 @@ const FIELD_INSET: usize = 2;
 struct StartupLayout {
     content: Vec<(String, Role)>,
     visible: usize,
+    /// The first of the rows of each choice, and the one after the last.
+    choices: Vec<usize>,
     approval: Option<ApprovalGeometry>,
 }
 
@@ -3611,6 +3984,8 @@ struct ApprovalFooter {
     lines: Vec<(String, Role)>,
     detail_start: usize,
     detail_len: usize,
+    /// The first of the rows of the choices.
+    start: usize,
     ends: Vec<usize>,
 }
 
@@ -3625,6 +4000,7 @@ impl ApprovalFooter {
             for end in &mut self.ends {
                 *end = end.saturating_sub(over);
             }
+            self.start = self.start.saturating_sub(over);
             self.detail_len -= over;
         }
         self
@@ -3687,6 +4063,7 @@ fn approval_footer(
         lines.push((part, Role::Prose));
     }
     lines.push((String::new(), Role::Dim));
+    let start = lines.len();
     let mut ends = Vec::with_capacity(question.choices.len());
     let hidden = question.choices.len().saturating_sub(1);
     for (index, choice) in question.choices.iter().enumerate() {
@@ -3716,6 +4093,7 @@ fn approval_footer(
         lines,
         detail_start,
         detail_len,
+        start,
         ends,
     }
 }
@@ -3768,6 +4146,7 @@ fn plain_startup(
         lines.push((said.unwrap_or_default(), Role::Dim));
     }
     let air = air..lines.len();
+    let start = lines.len();
     // Where each choice ends, to say afterwards how many are in view.
     let mut ends = Vec::with_capacity(question.choices.len());
     for (index, choice) in question.choices.iter().enumerate() {
@@ -3808,6 +4187,7 @@ fn plain_startup(
     StartupLayout {
         content: lines,
         visible,
+        choices: [start].iter().chain(&ends).map(|at| at - over).collect(),
         approval: None,
     }
 }
@@ -3879,9 +4259,11 @@ fn approval_startup(
         .iter()
         .take_while(|end| prefix + **end <= rows)
         .count();
+    let choices = [footer.start].into_iter().chain(footer.ends);
     StartupLayout {
         content,
         visible,
+        choices: choices.map(|at| prefix + at).collect(),
         approval: Some(ApprovalGeometry {
             scroll,
             viewport,
@@ -3964,9 +4346,11 @@ fn grant_startup(
         .iter()
         .take_while(|end| base + **end <= rows)
         .count();
+    let choices = [0].into_iter().chain(choice_ends);
     StartupLayout {
         content: lines,
         visible,
+        choices: choices.map(|at| base + at).collect(),
         approval: None,
     }
 }
@@ -3976,6 +4360,7 @@ fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
         return StartupLayout {
             content: Vec::new(),
             visible: 0,
+            choices: Vec::new(),
             approval: None,
         };
     };
@@ -3997,6 +4382,15 @@ fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
         .max(1)
 }
 
+/// The rows of a box that are not its edges.
+fn inside_box(area: Rect) -> Rect {
+    Rect {
+        y: area.y + 1,
+        height: area.height.saturating_sub(2),
+        ..area
+    }
+}
+
 /// Draw the startup question in the prompt slot, with no prompt or send arrow:
 /// the question replaces the field until it is answered.
 fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
@@ -4010,6 +4404,12 @@ fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize)
             geometry.max_scroll,
             geometry.viewed,
         );
+    }
+    let inside = inside_box(area);
+    for (index, rows) in layout.choices.windows(2).take(layout.visible).enumerate() {
+        for row in rows[0]..rows[1] {
+            view.press(inside, row, Press::Choice(index));
+        }
     }
     // Said back to the box, which takes only the choices that can be read.
     if let Some(shown) = view.shown {
@@ -4335,8 +4735,10 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
         } else if y >= body_start && y < body_start + body_rows {
             let at = y - body_start;
             if choice {
+                let inside = inside_box(area);
                 if at < choice_rows {
                     let index = first_choice + at;
+                    view.press(inside, y, Press::Choice(index));
                     for (text, role) in choice_lines.get(index).into_iter().flatten() {
                         text_width += cells(text);
                         spans.push(Span::styled(text.clone(), palette.style(*role)));
@@ -4347,6 +4749,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
                     spans.push(Span::styled(line, palette.style(Role::Alert)));
                 } else if show_context && at >= choice_rows + alert_rows + context_gap_rows {
                     let context_at = at - choice_rows - alert_rows - context_gap_rows;
+                    view.press(inside, y, Press::Beside);
                     if let Some(context) = &context_input {
                         if context_at == 0 && context.empty {
                             let hint = if context_focus {
@@ -4496,6 +4899,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
             tail.push(Span::styled("→", arrow.style));
             tail.push(Span::raw(" "));
         }
+        let inside = inside_box(area);
         let row_text = lines
             .get(first + index)
             .map(String::as_str)
@@ -4511,6 +4915,17 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         let drawn_cells = cells(text) + usize::from(cut);
         let pad = width.saturating_sub(FIELD_INSET + drawn_cells + taken + 1);
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
+        if let Some(at) = offsets.get(first + index) {
+            // The send control is not the text.
+            let written = Rect {
+                x: inside.x + FIELD_INSET as u16,
+                width: inside
+                    .width
+                    .saturating_sub((FIELD_INSET + 1 + taken) as u16),
+                ..inside
+            };
+            view.press(written, index, Press::Text(at + led, text.len()));
+        }
         match offsets.get(first + index).map(|at| at + led) {
             _ if view.prompt.is_empty() && index == 0 => {
                 let nudge = clip(view.nudge, pad.saturating_sub(1));

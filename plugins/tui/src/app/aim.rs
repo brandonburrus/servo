@@ -117,6 +117,9 @@ impl App {
 
     /// The event that the view goes to, once it is loaded.
     pub(crate) fn aimed(&self) -> Option<Aimed<'_>> {
+        if let Some(found) = self.found() {
+            return Some(found);
+        }
         let aim = self.aim.as_ref()?;
         if self.aims_older() {
             return None;
@@ -142,10 +145,9 @@ impl App {
         let hidden = groups
             .iter()
             .any(|unit| matches!(unit, Unit::Group { start: group, .. } if *group == start));
-        if hidden && self.expanded_group != Some(start) {
-            self.collapse_expanded();
+        if hidden && !self.open.has(Spot::Group(start)) {
             self.touch(start);
-            self.expanded_group = Some(start);
+            Arc::make_mut(&mut self.open).set(Spot::Group(start), true);
         }
     }
 

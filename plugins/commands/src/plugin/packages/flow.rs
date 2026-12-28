@@ -286,7 +286,7 @@ impl Flow<'_> {
         let about = offer.about();
         let mut parts = proposed(about);
         let install = PageAction::new(INSTALL, Some(PageKey::Letter('i')), "Install");
-        let mut actions = vec![install];
+        let mut actions = vec![install.with_key_only(true)];
         if about.is_empty() {
             actions.clear();
             parts.push(PagePart::text(""));

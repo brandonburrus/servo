@@ -84,7 +84,7 @@ fn a_tip_about_what_was_used_is_passed_over() {
     app.history.push("/help").expect("it is kept");
     app.history.push("look at @src/lib.rs").expect("it is kept");
     app.history.push("fix #12").expect("it is kept");
-    app.tips.pressed(KeyAction::ToggleOutput);
+    app.tips.pressed(KeyAction::Browse);
     let new: Vec<_> = TIPS
         .iter()
         .filter(|tip| !parts(tip.says).iter().any(|part| used(*part, &app)))
@@ -96,11 +96,7 @@ fn a_tip_about_what_was_used_is_passed_over() {
     assert!(new.contains(&"diff"));
     assert!(new.contains(&"mention"), "a file is no agent");
     // The key is remembered for the sessions after this one.
-    assert!(
-        Tips::at(Some(file))
-            .known
-            .contains("transcript.toggle_output")
-    );
+    assert!(Tips::at(Some(file)).known.contains("transcript.browse"));
 }
 
 #[test]

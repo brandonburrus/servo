@@ -13,14 +13,14 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{PageAct, PageAnswer, PageChoice, PagePreview, PageQuestion};
+use servo_agent_sdk::{PageAct, PageAction, PageAnswer, PageChoice, PagePreview, PageQuestion};
 use tokio::sync::oneshot;
 
-use super::Ask;
 use super::form::{Form, Pressed};
 use super::lay::{Layout, Read, Way};
 use super::reading::{self, ReadFirst};
 use super::typing::Typing;
+use super::{Ask, by_key, key_name};
 use crate::app::Standing;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
@@ -87,6 +87,8 @@ pub(crate) struct Question {
     form: Option<Form>,
     /// What is read before it is answered. It draws the choices then, and selects one.
     reading: Option<ReadFirst>,
+    /// The choices that a click marks and does not take, by their place.
+    by_key: Vec<usize>,
     /// The choice that `Enter` takes. None while that is what is typed.
     on: Option<usize>,
     to: Option<To>,
@@ -111,15 +113,28 @@ impl Question {
     }
 
     /// The list of what can be done, each with the key that does it.
-    pub(crate) fn menu(actions: Vec<(String, String, PageAct)>) -> Self {
+    pub(crate) fn menu(actions: Vec<(&PageAction, PageAct)>) -> Self {
         let mut choices = Vec::new();
         let mut acts = Vec::new();
-        for (label, key, act) in actions {
-            choices.push(PageChoice::new(label).with_note(key));
+        let mut keyed = Vec::new();
+        for (at, (action, act)) in actions.into_iter().enumerate() {
+            let key = action.key.map(key_name).unwrap_or_default();
+            choices.push(PageChoice::new(&action.label).with_note(key));
             acts.push(act);
+            if by_key(action) {
+                keyed.push(at);
+            }
         }
         let question = PageQuestion::new("").with_choices(choices);
-        Self::new(question, To::Page(acts), true)
+        Self {
+            by_key: keyed,
+            ..Self::new(question, To::Page(acts), true)
+        }
+    }
+
+    /// Whether `Enter` would let something in, so that it has to be pressed.
+    pub(crate) fn consents(&self) -> bool {
+        self.reading.is_some() || self.on.is_some_and(|on| self.by_key.contains(&on))
     }
 
     fn new(question: PageQuestion, to: To, awaited: bool) -> Self {
@@ -152,6 +167,7 @@ impl Question {
             },
             field,
             choices,
+            by_key: Vec::new(),
             form: question.form.map(Form::new),
             path: question.path.iter().map(|step| one_line(step)).collect(),
             error: question.error.map(|error| one_line(&error)),
@@ -361,7 +377,8 @@ impl Question {
         });
     }
 
-    /// Take a click, which answers with the choice under it.
+    /// Take a click, which answers with the choice under it. One that lets something in is
+    /// only marked.
     pub(crate) fn click(&mut self, x: u16, y: u16) -> Said {
         if self.is_answered() || !self.standing.seen() {
             return Said::Stay;
@@ -373,11 +390,8 @@ impl Question {
             return Said::Stay;
         }
         if let Some(reading) = &self.reading {
-            if !reading.click(x, y) {
-                return Said::Stay;
-            }
-            self.on = Some(reading.pick());
-            return self.answer();
+            reading.click(x, y);
+            return Said::Stay;
         }
         let under = {
             let spots = self.spots.borrow();
@@ -389,7 +403,10 @@ impl Question {
         match under {
             Some(choice) => {
                 self.on = Some(choice);
-                self.answer()
+                match self.consents() {
+                    true => Said::Stay,
+                    false => self.answer(),
+                }
             }
             None => Said::Stay,
         }

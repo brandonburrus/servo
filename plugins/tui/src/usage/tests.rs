@@ -558,3 +558,12 @@ async fn the_wheel_and_the_page_keys_stop_at_the_ends() {
     surface.down(1);
     assert!(!surface.wide().contains("Its "));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_shows_a_scope() {
+    let mut surface = Surface::over(Vec::new());
+    let done = surface.app.clicks_on("All sessions", 120, 36);
+    assert!(done.is_some());
+    let frame = surface.wide();
+    assert!(frame.contains("Usage › All sessions"), "{frame}");
+}

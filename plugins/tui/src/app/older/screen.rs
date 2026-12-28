@@ -1,6 +1,6 @@
 //! What a person sees while older pages arrive, held to a surface that has all of the log.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use servo_agent_sdk::{StreamItem, TurnReason};
 
 use super::log::{BOTH, Dice, Log, frame, opened};
@@ -114,6 +114,18 @@ impl Both {
         });
     }
 
+    fn click(&mut self, row: u16) {
+        let event = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 1,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        self.act(&format!("clicked row {row}"), |app| {
+            app.click(&event);
+        });
+    }
+
     /// The session goes on, with an event that comes to both.
     fn goes_on(&mut self, event: Event) {
         self.act(&format!("{} arrived", event.payload.event_type()), |app| {
@@ -125,7 +137,7 @@ impl Both {
     }
 
     fn random_act(&mut self, dice: &mut Dice) {
-        match dice.roll(12) {
+        match dice.roll(24) {
             0..=4 => self.press(KeyCode::PageUp, KeyModifiers::NONE),
             5 | 6 => self.press(KeyCode::PageDown, KeyModifiers::NONE),
             7 => self.wheel(MouseEventKind::ScrollUp),
@@ -135,6 +147,11 @@ impl Both {
                 self.width = if self.width == 80 { 54 } else { 80 };
                 self.done.push(format!("{} cells wide", self.width));
             }
+            12..=14 => self.press(KeyCode::Up, KeyModifiers::NONE),
+            15 | 16 => self.press(KeyCode::Down, KeyModifiers::NONE),
+            17 | 18 => self.press(KeyCode::Enter, KeyModifiers::NONE),
+            19 => self.press(KeyCode::Esc, KeyModifiers::NONE),
+            20 => self.click(3 + dice.roll(12) as u16),
             _ => {
                 self.height = if self.height == 24 { 31 } else { 24 };
                 self.done.push(format!("{} rows tall", self.height));
@@ -450,6 +467,8 @@ fn a_page_goes_on_in_the_only_group_there_is() {
         let mut app = opened(log.from(from), TranscriptVerbosity::Condensed);
         shown(&mut app);
         press(&mut app, KeyCode::Char('o'), KeyModifiers::CONTROL);
+        press(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        press(&mut app, KeyCode::End, KeyModifiers::CONTROL);
         press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
         app
     });

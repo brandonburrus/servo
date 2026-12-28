@@ -27,6 +27,7 @@ use servo_agent_sdk::{AgentInfo, ChangeSet, ChangeStatus, ChangeView, ChangedFil
 
 use crate::app::{App, notch, plain};
 use crate::changed::{Body, Lines, Row};
+use crate::clicks::{Clicked, Clicks, Zone};
 use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::list;
 use comments::Writing;
@@ -181,6 +182,7 @@ pub(crate) struct Screen {
     room: Cell<usize>,
     room_beside: Cell<usize>,
     split: Cell<u16>,
+    clicks: Clicks<Zone>,
 }
 
 /// A number that nothing else has.
@@ -344,6 +346,7 @@ impl Screen {
             room: Cell::new(1),
             room_beside: Cell::new(1),
             split: Cell::new(0),
+            clicks: Clicks::default(),
         }
     }
 
@@ -1026,6 +1029,49 @@ impl Screen {
         }
         self.step(down, 1);
         true
+    }
+
+    /// Take a click at a cell of the screen.
+    pub(crate) fn click(&mut self, x: u16, y: u16, keymap: &Keymap) -> Clicked {
+        let Some((zone, _)) = self.clicks.at(x, y) else {
+            return Clicked::Missed;
+        };
+        // A comment that is being written has every key, and so every click.
+        if self.writing.is_some() {
+            return Clicked::Missed;
+        }
+        self.finding = false;
+        self.notice = None;
+        let opens = || Clicked::key(keymap.first(KeyAction::DiffOpen));
+        match zone {
+            Zone::Row(line) if self.open.is_some() => self.open = Some(line),
+            Zone::Row(at) => match self.places().get(at) {
+                Some(place) if self.picked().as_ref() == Some(place) => return opens(),
+                Some(place) => self.go(place.clone()),
+                None => {}
+            },
+            Zone::Inside => return opens(),
+            Zone::Tab(at) => {
+                if let Some(view) = self.views().get(at).cloned()
+                    && view != self.level.view
+                {
+                    self.show(view);
+                }
+            }
+            // The first is the screen and the second the view, whose list both are of. Those
+            // of an agent's own files are under the list that has the agent.
+            Zone::Path(part) => {
+                self.anchor = None;
+                self.open = None;
+                if part == 0
+                    && let Some(outer) = self.outer.take()
+                {
+                    self.level = *outer;
+                }
+            }
+            Zone::Within(_) | Zone::Find => {}
+        }
+        Clicked::Moved
     }
 
     /// Move the clock, and say whether something that is drawn by it changed.

@@ -744,3 +744,41 @@ fn a_worktree_belongs_to_its_project() {
     assert!(folder.has(&path(dir.path())));
     assert!(!folder.has("/nowhere"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_selects_a_session_then_opens_it() {
+    let mut surface = Surface::over(a_day()).await;
+    let clicks = |surface: &mut Surface, words: &str| surface.app.clicks_on(words, 80, 24);
+    assert_eq!(clicks(&mut surface, "Flaky upload"), Some(Action::None));
+    let frame = surface.frame(80, 24);
+    assert_eq!(
+        clicks(&mut surface, "Finished"),
+        None,
+        "a heading is no row: {frame}"
+    );
+    assert!(matches!(
+        clicks(&mut surface, "Flaky upload"),
+        Some(Action::Sessions(Ask::Open(_)))
+    ));
+
+    let mut surface = Surface::over(a_day()).await;
+    clicks(&mut surface, "/ to search");
+    assert!(surface.screen().searching);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_click_picks_from_what_else_there_is_to_do() {
+    let mut surface = Surface::over(a_day()).await;
+    surface.app.clicks_on("Flaky upload", 80, 24);
+    surface.ctrl('k');
+    let behind = surface.app.clicks_on("Theme colors", 80, 24);
+    assert_eq!(behind, None);
+    for _ in 0..2 {
+        assert!(surface.app.clicks_on("Rename", 80, 24).is_some());
+    }
+    let frame = surface.frame(80, 24);
+    assert!(
+        !frame.contains("Export as Markdown"),
+        "it was taken: {frame}"
+    );
+}
