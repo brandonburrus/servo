@@ -5,7 +5,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::page::{Page, bar, widest};
 use super::super::read::{Entry, Source, line, number, said, tree};
-use super::{Part, Rows, series};
+use super::{Part, Rows, series, shaded};
 
 /// The most columns the frames take, and the rows they are tried with.
 const WIDEST: usize = 90;
@@ -236,7 +236,16 @@ impl Map {
                 page.put(0, y, name, Part::Text);
                 #[allow(clippy::cast_precision_loss, reason = "a count of columns")]
                 let cells = self.values[index] / most * room.min(40) as f64;
-                let end = page.put(names + 2, y, &bar(cells), tone);
+                let nth = self.entries[..index]
+                    .iter()
+                    .rev()
+                    .take_while(|entry| entry.children.is_empty())
+                    .count();
+                let bars = match tone {
+                    Part::Series(tone) => shaded(usize::from(tone), nth),
+                    tone => tone,
+                };
+                let end = page.put(names + 2, y, &bar(cells), bars);
                 page.put(end + 1, y, &value, Part::Line);
             } else {
                 page.bold(0, y, name, tone);

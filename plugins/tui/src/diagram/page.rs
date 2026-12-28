@@ -29,6 +29,21 @@ impl Page {
         self.write(x, y, text, part, Modifier::BOLD)
     }
 
+    /// Write `text` across what is there: a bar goes on behind it.
+    pub(super) fn across(&mut self, x: usize, y: usize, text: &str, part: Part) {
+        for (x, glyph) in (x..).zip(text.chars()) {
+            let cell = self.rows.get(y).and_then(|row| row.get(x));
+            let behind = cell.and_then(|cell| match cell.glyph() {
+                '█' => Some(cell.part),
+                _ => cell.behind,
+            });
+            self.put(x, y, glyph.encode_utf8(&mut [0; 4]), part);
+            if let Some(cell) = self.rows.get_mut(y).and_then(|row| row.get_mut(x)) {
+                cell.behind = behind;
+            }
+        }
+    }
+
     fn write(&mut self, x: usize, y: usize, text: &str, part: Part, emphasis: Modifier) -> usize {
         let mut at = x;
         for glyph in text.chars() {

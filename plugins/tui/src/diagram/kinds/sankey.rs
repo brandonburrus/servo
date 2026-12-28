@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use super::super::page::{Page, bar, widest};
 use super::super::read::{MOST, Source, number, said};
-use super::{Part, Rows, series};
+use super::{Part, Rows, series, shaded};
 
 /// The columns of the longest bar where there is room for them.
 const LONGEST: usize = 40;
@@ -67,6 +67,7 @@ pub(super) fn draw(source: Source, width: usize) -> Rows {
         page.put(start, y, &said(through(node)), Part::Line);
         y += 1;
         let mut out = flows.iter().filter(|flow| flow.from == node).peekable();
+        let mut row = 0;
         while let Some(flow) = out.next() {
             let line = if out.peek().is_some() {
                 "├─▶"
@@ -75,7 +76,8 @@ pub(super) fn draw(source: Source, width: usize) -> Rows {
             };
             page.put(1, y, line, Part::Line);
             page.put(5, y, &names[flow.to], Part::Text);
-            let end = page.put(start, y, &bar(flow.value * scale), series(index));
+            let end = page.put(start, y, &bar(flow.value * scale), shaded(index, row));
+            row += 1;
             page.put(end + 1, y, &said(flow.value), Part::Line);
             y += 1;
         }

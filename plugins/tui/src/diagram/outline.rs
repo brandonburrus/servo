@@ -43,6 +43,17 @@ pub(crate) enum Part {
     Critical,
     /// One of several things that only their tone tells apart, from 0 to 5.
     Series(u8),
+    /// A bar right under another one of its series, and how much darker it is, from 0 to
+    /// [`super::kinds::SHADES`].
+    Shaded(u8, u8),
+    /// A word that says that something went well, such as `valid`.
+    Good,
+    /// A word that says that something went wrong, or a request that removes something.
+    Bad,
+    /// A word that asks for care, such as `retry`.
+    Caution,
+    /// A request that only reads.
+    Info,
 }
 
 /// Neighbouring cells of one row that are drawn alike.
@@ -51,6 +62,8 @@ pub(crate) struct Piece {
     pub text: String,
     pub part: Part,
     pub emphasis: Modifier,
+    /// The bar that it is drawn across, which goes on behind it.
+    pub behind: Option<Part>,
 }
 
 /// One column of one row.
@@ -64,6 +77,10 @@ pub(super) struct Cell {
     pub(super) emphasis: Modifier,
     /// Whether it belongs to a node with an outline.
     pub(super) framed: bool,
+    /// Whether it is inside of a node's outline, or on it.
+    pub(super) inside: bool,
+    /// The bar that it is drawn across.
+    pub(super) behind: Option<Part>,
 }
 
 impl Cell {
@@ -74,6 +91,8 @@ impl Cell {
             part,
             emphasis,
             framed: false,
+            inside: false,
+            behind: None,
         }
     }
 
@@ -131,6 +150,7 @@ pub(super) fn pieces(canvas: &Canvas<Paint>, labels: Option<&Labels>) -> Option<
     if let Some(labels) = labels {
         labels.restore(&mut grid)?;
     }
+    grid.iter_mut().for_each(|row| tone_words(row));
     Some(grid.into_iter().map(joined).collect())
 }
 
@@ -188,6 +208,8 @@ fn cells(canvas: &Canvas<Paint>) -> Vec<Vec<Cell>> {
                         part: part_of(role, glyph),
                         emphasis,
                         framed: role != Role::Node,
+                        inside: false,
+                        behind: None,
                     };
                     let rest = Cell {
                         text: String::new(),
@@ -317,11 +339,40 @@ fn draw_node(grid: &mut [Vec<Cell>], node: Outline, labels: Option<&Labels>) {
     for (y, row) in grid.iter_mut().enumerate().take(bottom + 1).skip(top) {
         for cell in row.iter_mut().take(right + 1).skip(left) {
             cell.framed = true;
+            cell.inside = true;
             let named = cell.role == Role::Label && y < name_ends;
             if cell.role == Role::Node || named {
                 cell.part = part;
             }
         }
+    }
+}
+
+/// Give the words that say something by themselves their tone, outside of the nodes.
+fn tone_words(row: &mut [Cell]) {
+    let is_text = |cell: &Cell| {
+        !cell.inside && matches!(cell.part, Part::Text | Part::GroupTitle | Part::Group)
+    };
+    // What is no text ends a word, so a word is not read across a line.
+    let glyphs: Vec<char> = row
+        .iter()
+        .map(|cell| if is_text(cell) { cell.glyph() } else { '│' })
+        .collect();
+    // Two spaces part one text from the next.
+    let mut start = 0;
+    while start < glyphs.len() {
+        let rest = &glyphs[start..];
+        let ends = |at: &usize| rest[*at] == '│' || rest[*at..].starts_with(&[' ', ' ']);
+        let end = start + (0..rest.len()).find(ends).unwrap_or(rest.len());
+        for (from, to, part) in super::words::toned(&glyphs[start..end]) {
+            for cell in &mut row[start + from..start + to] {
+                if cell.part != Part::Text {
+                    cell.emphasis |= Modifier::BOLD;
+                }
+                cell.part = part;
+            }
+        }
+        start = end + 1;
     }
 }
 
@@ -334,13 +385,18 @@ pub(super) fn joined(mut row: Vec<Cell>) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     for cell in row {
         match pieces.last_mut() {
-            Some(last) if last.part == cell.part && last.emphasis == cell.emphasis => {
+            Some(last)
+                if last.part == cell.part
+                    && last.emphasis == cell.emphasis
+                    && last.behind == cell.behind =>
+            {
                 last.text.push_str(&cell.text);
             }
             _ => pieces.push(Piece {
                 text: cell.text,
                 part: cell.part,
                 emphasis: cell.emphasis,
+                behind: cell.behind,
             }),
         }
     }

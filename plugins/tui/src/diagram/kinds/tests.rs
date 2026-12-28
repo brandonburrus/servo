@@ -292,11 +292,11 @@ fn a_journey_says_each_score_and_who_takes_part() {
     holds(
         &rows,
         &[
-            "Go upstairs    ●●●○○  3   Me",
-            "Do work        ●○○○○  1   Me, Cat",
+            "Go upstairs    ● ● ● ○ ○  3   Me",
+            "Do work        ● ○ ○ ○ ○  1   Me, Cat",
         ],
     );
-    assert_eq!(part_of(JOURNEY, "●●●●●"), Part::Terminal);
+    assert_eq!(part_of(JOURNEY, "● ● ● ● ●"), Part::Terminal);
     assert_eq!(part_of(JOURNEY, "Go home"), Part::GroupTitle);
 }
 
@@ -498,5 +498,38 @@ fn front_matter_comments_and_settings_are_not_drawn() {
     assert!(
         !rows.contains("hidden") && !rows.contains("theme"),
         "{rows}"
+    );
+}
+
+#[test]
+fn bars_of_one_tone_that_touch_are_told_apart() {
+    let flows: String = (0..12).map(|to| format!("a,b{to},5\n")).collect();
+    let rows = draw(&format!("sankey\n{flows}"), 80).expect("a drawing");
+    let bars: Vec<Part> = rows
+        .iter()
+        .flatten()
+        .filter(|piece| piece.text.contains('█'))
+        .map(|piece| piece.part)
+        .collect();
+
+    assert_eq!(bars.len(), 12);
+    assert!(bars.windows(2).all(|pair| pair[0] != pair[1]), "{bars:?}");
+}
+
+#[test]
+fn a_bar_goes_on_behind_the_line_that_crosses_it() {
+    let rows = draw(XY, 80).expect("a drawing");
+    let crossed: Vec<&Piece> = rows
+        .iter()
+        .flatten()
+        .filter(|piece| piece.behind.is_some())
+        .collect();
+
+    assert!(crossed.iter().any(|piece| piece.text.contains('●')));
+    let line = part_of(XY, "●");
+    assert!(
+        crossed
+            .iter()
+            .all(|piece| piece.part == line && piece.behind != Some(line))
     );
 }

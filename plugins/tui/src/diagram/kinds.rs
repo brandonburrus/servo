@@ -43,6 +43,21 @@ pub(super) fn draw(source: &str, width: usize) -> Option<Rows> {
     Some(draw(source, width))
 }
 
+/// The most steps that a bar is darker than the first one of its series.
+pub(crate) const SHADES: u8 = 4;
+
+/// The tone of the `row`th of the bars of a series that stand right under each other.
+/// They get darker row by row and then lighter again, so no two neighbours are alike.
+fn shaded(index: usize, row: usize) -> Part {
+    let most = usize::from(SHADES);
+    let turn = row % (2 * most);
+    let step = u8::try_from(turn.min(2 * most - turn)).unwrap_or(0);
+    match series(index) {
+        Part::Series(index) => Part::Shaded(index, step),
+        part => part,
+    }
+}
+
 /// The tone of the `index`th of several things that are told apart by it.
 fn series(index: usize) -> Part {
     Part::Series(u8::try_from(index % 6).unwrap_or(0))

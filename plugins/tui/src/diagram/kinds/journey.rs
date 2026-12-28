@@ -63,9 +63,9 @@ pub(super) fn draw(mut source: Source, width: usize) -> Rows {
                     _ => Part::Terminal,
                 };
                 page.put(2, y, name, Part::Text);
-                let x = page.put(names + 4, y, &"●".repeat(*score), tone);
-                let x = page.put(x, y, &"○".repeat(5 - score), Part::Group);
-                let x = page.put(x + 2, y, &score.to_string(), tone);
+                let x = page.put(names + 4, y, &"● ".repeat(*score), tone);
+                let x = page.put(x, y, &"○ ".repeat(5 - score), Part::Group);
+                let x = page.put(x + 1, y, &score.to_string(), tone);
                 page.put(x + 3, y, who, Part::Line);
             }
         }

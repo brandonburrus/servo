@@ -4,7 +4,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::page::{Page, bar, right, widest};
 use super::super::read::{MOST, Source, bracketed, line, number, said, split, word};
-use super::{Part, Rows, series};
+use super::{Part, Rows, series, shaded};
 
 /// The rows of the plot, and the most columns it takes.
 const ROWS: usize = 10;
@@ -225,24 +225,24 @@ fn upright(chart: &Chart, title: Option<&str>, width: usize) -> Rows {
         for at in 1..plot.values.len() {
             let ((x, y), (next, to)) = (place(at - 1), place(at));
             let turn = x + slot / 2;
-            page.put(x, y, &"─".repeat(turn - x), tone);
-            page.put(turn, to, &"─".repeat(next - turn), tone);
+            page.across(x, y, &"─".repeat(turn - x), tone);
+            page.across(turn, to, &"─".repeat(next - turn), tone);
             if y != to {
                 let (from_up, to_up) = if to < y {
                     ("╯", "╭")
                 } else {
                     ("╮", "╰")
                 };
-                page.put(turn, y, from_up, tone);
-                page.put(turn, to, to_up, tone);
+                page.across(turn, y, from_up, tone);
+                page.across(turn, to, to_up, tone);
                 for row in y.min(to) + 1..y.max(to) {
-                    page.put(turn, row, "│", tone);
+                    page.across(turn, row, "│", tone);
                 }
             }
         }
         for at in 0..plot.values.len() {
             let (x, y) = place(at);
-            page.put(x, y, "●", tone);
+            page.across(x, y, "●", tone);
         }
     }
     if !chart.x_title.is_empty() {
@@ -292,7 +292,13 @@ fn lying(chart: &Chart, title: Option<&str>, width: usize) -> Rows {
             } else {
                 filled.replace('█', "─") + "●"
             };
-            let end = page.put(names + 2, y, &mark, chart.tone(index));
+            // Bars of one series are neighbours when it is the only one.
+            let tone = if plot.is_bar && chart.plots.len() == 1 {
+                shaded(TONES[index], at)
+            } else {
+                chart.tone(index)
+            };
+            let end = page.put(names + 2, y, &mark, tone);
             page.put(end + 1, y, &said(*value), Part::Line);
             y += 1;
         }

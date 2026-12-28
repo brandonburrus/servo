@@ -180,13 +180,13 @@ fn a_box_keeps_its_square_corners() {
 
 #[test]
 fn a_name_has_the_tone_of_its_kind_of_node() {
-    let source = "flowchart TD\n  A([Begin]) --> B{Known?}\n  B -->|maybe| C[(Rows)]\n  \
+    let source = "flowchart TD\n  A([Begin]) --> B{Known?}\n  B -->|perhaps| C[(Rows)]\n  \
                   B --> D[Work]\n  B --> E[[Routine]]\n  D --> F((Halt))\n";
 
     for (words, part) in [
         ("Begin", Part::Terminal),
         ("Known?", Part::Decision),
-        ("maybe", Part::Text),
+        ("perhaps", Part::Text),
         ("Rows", Part::Store),
         ("Work", Part::Step),
         ("Routine", Part::Other),
@@ -255,4 +255,24 @@ fn the_dots_of_a_state_diagram_say_where_it_starts_and_ends() {
 
     assert_eq!(part_of(source, "●"), Part::Terminal);
     assert_eq!(part_of(source, "◉"), Part::Terminal);
+}
+
+#[test]
+fn a_known_word_has_a_tone_beside_the_lines_and_not_inside_of_a_node() {
+    let source =
+        "sequenceDiagram\n  App->>API: DELETE /users\n  alt invalid\n    API-->>App: 401\n  end\n";
+    assert_eq!(part_of(source, "DELETE"), Part::Bad);
+    assert_eq!(part_of(source, "/users"), Part::Text);
+    assert_eq!(part_of(source, "invalid"), Part::Bad);
+    assert_eq!(part_of(source, "401"), Part::Caution);
+
+    let chart =
+        "flowchart TD\n  A{Is it valid?} -->|Yes| B[Return an error]\n  A -->|No| C[Stop]\n";
+    assert_eq!(part_of(chart, "Yes"), Part::Good);
+    assert_eq!(part_of(chart, "No"), Part::Bad);
+    assert_eq!(part_of(chart, "valid"), Part::Decision);
+    assert_eq!(part_of(chart, "error"), Part::Step);
+
+    let class = "classDiagram\n  class Form {\n    +bool valid\n  }\n";
+    assert_eq!(part_of(class, "valid"), Part::Text);
 }

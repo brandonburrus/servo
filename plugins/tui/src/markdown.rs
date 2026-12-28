@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
@@ -1327,7 +1327,10 @@ fn render_diagram(
                 spans: row
                     .into_iter()
                     .map(|piece| {
-                        let style = diagram_style(piece.part, chrome).add_modifier(piece.emphasis);
+                        let mut style =
+                            diagram_style(piece.part, chrome).add_modifier(piece.emphasis);
+                        // A bar that a line crosses goes on behind it.
+                        style.bg = piece.behind.and_then(|bar| diagram_style(bar, chrome).fg);
                         Span::styled(piece.text, style)
                     })
                     .collect(),
@@ -1352,6 +1355,10 @@ fn diagram_style(part: Part, chrome: Chrome) -> Style {
         Part::Store | Part::Active | Part::Code => chrome.accent,
         Part::Other => chrome.agent,
         Part::Critical => chrome.alert,
+        Part::Good => chrome.heading,
+        Part::Bad => chrome.alert,
+        Part::Caution => chrome.warn,
+        Part::Info => chrome.steer,
         Part::Series(index) => {
             let tones = [
                 chrome.steer,
@@ -1363,7 +1370,19 @@ fn diagram_style(part: Part, chrome: Chrome) -> Style {
             ];
             tones[usize::from(index) % tones.len()]
         }
+        Part::Shaded(index, step) => darker(diagram_style(Part::Series(index), chrome), step),
     }
+}
+
+/// `style` a little darker for each step. Only an exact tone has a darker one: a terminal
+/// with sixteen colours shows the bars alike, and the numbers beside them tell them apart.
+fn darker(style: Style, step: u8) -> Style {
+    let Some(Color::Rgb(red, green, blue)) = style.fg else {
+        return style;
+    };
+    let share = 100 - 8 * u16::from(step.min(crate::diagram::kinds::SHADES));
+    let dim = |part: u8| u8::try_from(u16::from(part) * share / 100).unwrap_or(part);
+    style.fg(Color::Rgb(dim(red), dim(green), dim(blue)))
 }
 
 fn render_code(

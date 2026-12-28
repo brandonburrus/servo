@@ -8,11 +8,12 @@ use std::sync::{Mutex, PoisonError};
 use unicode_width::UnicodeWidthStr;
 use vt_mermaid::{Canvas, Error, GlyphSet, Paint};
 
-mod kinds;
+pub(crate) mod kinds;
 mod labels;
 mod outline;
 mod page;
 mod read;
+mod words;
 
 use labels::Labels;
 pub(crate) use outline::{Part, Piece};

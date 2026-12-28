@@ -1389,3 +1389,25 @@ fn a_diagram_has_the_tone_of_each_part_and_none_without_colour() {
     let plain = super::render(source, 60, chrome().monochrome());
     assert_eq!(tone(&plain, "Pass?"), Style::new());
 }
+
+#[test]
+fn a_bar_under_another_of_its_tone_is_a_little_darker_where_the_terminal_can_show_it() {
+    let source = "```mermaid\nsankey\na,b,5\na,c,5\n```";
+    let bars = |chrome: Chrome| -> Vec<Option<Color>> {
+        let lines = super::render(source, 60, chrome);
+        let spans = lines.iter().flat_map(|line| &line.spans);
+        spans
+            .filter(|span| span.content.contains('█'))
+            .map(|span| span.style.fg)
+            .collect()
+    };
+
+    let exact = bars(chrome());
+    assert_eq!(exact[0], chrome().steer.fg);
+    assert_ne!(exact[0], exact[1]);
+    let slots = Chrome {
+        steer: Style::new().fg(Color::LightBlue),
+        ..chrome()
+    };
+    assert_eq!(bars(slots), [Some(Color::LightBlue); 2]);
+}
