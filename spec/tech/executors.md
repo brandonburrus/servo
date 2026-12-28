@@ -92,8 +92,8 @@ $ job start --port 5173 -- npm run dev
 ```
 
 - **Only a [job](plugin-system.md#job-command) can listen, and only on the ports it names.** `--port` can be given up to 4
-  times. The job's sandbox gets `(allow network-bind (local ip "localhost:<port>"))` and the same for `network-inbound`, and
-  nothing else changes for it. It still reaches no network.
+  times. The job's sandbox gets `(allow network-bind (local tcp "localhost:<port>"))` and the same for `network-inbound`, and
+  nothing else changes for it. It still reaches no network, and UDP stays refused.
 - **It is asked in every permission mode**, `all` and `auto` included, because it opens the sandbox. A yes for the session or
   the project is for the port. Ports in `sandbox.network.listen`, a list for the user's own config only, are not asked about.
   With nobody there, it follows [`session.on_ask_detached`](detached-sessions.md#while-nobody-is-attached), and a plain
@@ -101,19 +101,22 @@ $ job start --port 5173 -- npm run dev
 - **The model's own line has to name it.** A script or a program in the sandbox that runs `job start --port` is refused, also
   for a port that is allowed. It could only make the very call that the model wrote on the same line, once, and the
   model's own is then refused. How the two are told apart is in [permissions](permissions.md#how-a-command-is-decided).
-- **A port that something else listens on is refused**, and so are ports under 1024 and Servo's own (5470 until `web.port` exists), in every sandboxed mode including `open`; without a sandbox `--port` is only a statement, and grammar, range and Servo's own port are still checked.
+- **A port that something else listens on is refused**, also when that starts while the owner is asked, and so are ports under 1024 and Servo's own (5470 until `web.port` exists), in every sandboxed mode including `open`; without a sandbox `--port` is only a statement, and grammar, range and Servo's own port are still checked.
   Without this, a command could answer in the place of a server of the owner's: that was tried, and one on `127.0.0.1` gets
   the connections of one that listens on every address.
 - **A server that others could reach is ended.** The rule above does not prevent it: on macOS 26.6 a program under it could
   listen on every address, and was reached at the computer's own. So while the job runs, Servo looks once a second at which
   address its ports are listened on. When it is not loopback, the job is killed at once, and its reason says `It listened on
   every address, so others on your network could reach it. Start it on 127.0.0.1`, with the option for a few well-known
-  servers, such as `next dev -H 127.0.0.1`. It is reachable for about a second until then. **Two things get past
+  servers, such as `next dev -H 127.0.0.1`. It is reachable for about a second until then. A job
+  whose ports could not be looked at three times in a row is ended too. **Two things get past
   this**, and no way to close them on macOS is known: a listener that is gone again before the next look, and a program
   that left the job's process group, which ending the job does not reach. So Servo looks once more after it ended the
   job. When the port is still open to others, the owner is told which program holds it in a `session.warning` with code `sandbox.listen`.
 - **A command that is refused for listening** gets a hint with the port from the refusal: `Hint: job start --port 3000 --
-  <command>`.
+  <command>`. A line that is more than plain words is given as `bash -c '...'`, since a job runs no shell of its own. There is
+  no hint for a port that no job can have, such as any free one. The owner is still asked about a run without the sandbox, as
+  for any other refusal, and a command that ran again gets no hint.
 - **Connecting to this computer stays refused**, except to the ports in `sandbox.network.connect`, a list for the user's own
   config only, such as `[3000, 5432]`. In `allowlist` mode the broker lets them through as well, since it is where commands
   are sent. Servo's own port is refused also when it is listed.

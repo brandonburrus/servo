@@ -300,11 +300,18 @@ export interface AnswerAnswer {
   permission_id: PermissionId;
 }
 
+/** The owner's answer to a grant request. */
+export interface AnswerDecision {
+  decision: GrantDecision;
+  grant_id: GrantId;
+}
+
 /** Answer the one request it names. A request that is not pending is refused. */
 export type Answer =
   | AnswerApprovalId
   | AnswerQuestionId
-  | AnswerAnswer;
+  | AnswerAnswer
+  | AnswerDecision;
 
 /** One reason an answer does not fit its schema. */
 export interface AnswerError {
@@ -568,6 +575,11 @@ export interface BlockSandbox extends SandboxBlock {
   kind: "sandbox";
 }
 
+/** A question whether a job may listen on a port of this computer. */
+export interface BlockGrant extends GrantBlock {
+  kind: "grant";
+}
+
 export interface BlockNote extends NoteBlock {
   kind: "note";
 }
@@ -623,6 +635,7 @@ export type Block = BlockCommon & (
   | BlockQuestion
   | BlockPermission
   | BlockSandbox
+  | BlockGrant
   | BlockNote
   | BlockWarning
   | BlockFailure
@@ -2589,6 +2602,32 @@ export interface EventPermissionModeChanged {
   mode: PermissionMode;
 }
 
+export interface EventGrantRequested {
+  type: "grant.requested";
+  /**
+   * The agent that asks, when it comes from one below the session that
+   * records it.
+   */
+  agent?: AskingAgent | null;
+  /** The call that asked, when a live model call did. */
+  call_id?: CallId | null;
+  grant_id: GrantId;
+  request: GrantRequest;
+}
+
+export interface EventGrantResolved {
+  type: "grant.resolved";
+  by: ApprovalBy;
+  decision: GrantDecision;
+  grant_id: GrantId;
+}
+
+export interface EventGrantForgotten {
+  type: "grant.forgotten";
+  /** Absent when every session grant was taken back. */
+  port?: number | null;
+}
+
 export interface EventQuestionRequested {
   type: "question.requested";
   /** Whether a free-form answer may be empty or whitespace-only. */
@@ -2838,6 +2877,9 @@ export type Event = EventCommon & (
   | EventPermissionRemembered
   | EventPermissionForgotten
   | EventPermissionModeChanged
+  | EventGrantRequested
+  | EventGrantResolved
+  | EventGrantForgotten
   | EventQuestionRequested
   | EventQuestionResolved
   | EventSessionWarning
@@ -3071,6 +3113,48 @@ export type GithubState =
   /** An issue that was closed for another reason. */
   | "not_planned"
   | NewerWord;
+
+/** What a `BlockKind::Grant` asks for. */
+export interface GrantBlock {
+  agent?: AskingAgent | null;
+  /** Absent while it waits, and when it was dropped with its turn. */
+  answer?: GrantDecision | null;
+  by?: ApprovalBy | null;
+  call_id?: CallId | null;
+  grant_id: GrantId;
+  request: GrantRequest;
+}
+
+/** What the owner answered about a grant request. */
+export type GrantDecision =
+  /** No. */
+  | "deny"
+  /** Yes, for this one use. */
+  | "once"
+  /** Yes, for this session. */
+  | "session"
+  /** Yes, and kept for this project. */
+  | "project"
+  | NewerWord;
+
+/**
+ * Identifies one grant request, so an answer applies to that request and no
+ * other.
+ */
+export type GrantId = string;
+
+/** This job may listen on these ports of this computer. */
+export interface GrantRequestListen {
+  type: "listen";
+  /** The job's command, as it is shown to the owner, already redacted. */
+  command: string;
+  /** The ports the job named, in order. */
+  ports: number[];
+}
+
+/** What the owner is asked to grant. */
+export type GrantRequest =
+  | GrantRequestListen;
 
 /** What confines the session's commands, and who approves an exception. */
 export interface GuardState {
@@ -3375,6 +3459,14 @@ export interface ListedFolder {
   repository?: boolean;
 }
 
+/** Local ports the owner allowed jobs to listen on. */
+export interface LocalPortGrants {
+  /** Ports allowed for this project, from `grants.json`. */
+  project?: number[];
+  /** Ports allowed for this session, in the order they were given. */
+  session?: number[];
+}
+
 /** What a `MentionedFile` is. */
 export type MentionKind =
   /** What a `MentionedFile` is. */
@@ -3570,8 +3662,18 @@ export type NetworkMode =
 export interface NetworkPolicy {
   /** Hosts allowed in `NetworkMode::Allowlist`. */
   allow?: HostPort[];
+  /**
+   * Ports on this computer that commands may connect to. User configuration
+   * only.
+   */
+  connect?: number[];
   /** Hosts denied before the allowlist is consulted. */
   deny?: HostPort[];
+  /**
+   * Ports on this computer that jobs may listen on without asking. User
+   * configuration only.
+   */
+  listen?: number[];
   /** The chosen mode. */
   mode?: NetworkMode;
 }
@@ -4340,6 +4442,8 @@ export interface PermissionReport {
    * Without it they are checked only where a command names a path.
    */
   files_enforced: boolean;
+  /** Local ports the owner allowed for this session or for this project. */
+  local_ports?: LocalPortGrants;
   mode: PermissionMode;
   mode_source: PermissionModeSource;
   /** The mode a project file asks for, when the owner chose another. */

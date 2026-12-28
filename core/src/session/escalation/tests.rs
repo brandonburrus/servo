@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{CallId, Provider, RunTerms, TurnReason};
 use tokio_util::sync::CancellationToken;
 
-use super::Approvals;
+use super::{Approvals, listen_hint};
 use crate::attention::tests::Heard;
 use crate::config::OnAskDetached;
 use crate::plugins::RedactionBoundary;
@@ -31,6 +31,7 @@ const GUARDED: &str = "if [ -n \"$GRANTED\" ]; then echo through; else echo bloc
 struct Confined {
     grants: Arc<Mutex<Vec<Option<Grant>>>>,
     offer: Option<Capabilities>,
+    denial: Denial,
 }
 
 impl Confined {
@@ -38,6 +39,15 @@ impl Confined {
         Self {
             grants: Arc::default(),
             offer,
+            denial: Denial::new("file-write-create", "/opt/out/a"),
+        }
+    }
+
+    /// One that refused to let the command listen, which no grant allows.
+    fn refusing_to_listen(target: &str) -> Self {
+        Self {
+            denial: Denial::new("network-bind", target),
+            ..Self::offering(None)
         }
     }
 
@@ -64,6 +74,7 @@ impl Executor for Confined {
         Ok(Box::new(Refused {
             inner: LocalExecutor::new().spawn(spec)?,
             granted: grant.is_some(),
+            denial: self.denial.clone(),
         }))
     }
 
@@ -75,6 +86,7 @@ impl Executor for Confined {
 struct Refused {
     inner: Box<dyn ExecChild>,
     granted: bool,
+    denial: Denial,
 }
 
 #[async_trait]
@@ -99,7 +111,7 @@ impl ExecChild for Refused {
         if self.granted {
             Vec::new()
         } else {
-            vec![Denial::new("file-write-create", "/opt/out/a")]
+            vec![self.denial.clone()]
         }
     }
 }
@@ -1531,4 +1543,68 @@ async fn a_rerun_that_nobody_is_there_for_is_refused_and_says_so() {
         "Not run: this line reads a secret, which the sandbox blocks, and running it with no \
          sandbox was refused, because nobody is there to answer."
     );
+}
+
+#[tokio::test]
+async fn a_command_refused_a_port_is_asked_about_and_runs_without_the_sandbox() {
+    let executor = Confined::refusing_to_listen("local:*:3000");
+    let keeps = Keeps::default();
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let queue = session.approvals();
+    let answer = async {
+        let asked = tokio::time::timeout(Duration::from_secs(10), keeps.requested());
+        let id = asked.await.expect("the owner is asked");
+        queue
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    };
+    tokio::join!(run(&mut session), answer);
+
+    assert_eq!(executor.grants().len(), 2, "run again");
+    let (code, output) = keeps.results().remove(0);
+    assert_eq!(code, Some(0));
+    assert!(output.contains("through"), "{output}");
+    assert!(!output.contains("Hint:"), "{output}");
+}
+
+#[tokio::test]
+async fn a_command_that_stays_refused_a_port_is_told_how_a_job_gets_it() {
+    let executor = Confined::refusing_to_listen("local:*:3000");
+    let keeps = Keeps::default();
+    let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Never);
+    run(&mut session).await;
+    let (_, output) = keeps.results().remove(0);
+    assert!(
+        output.contains("Hint: job start --port 3000 -- bash -c 'if ["),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_hint_names_a_port_a_job_can_have_and_a_line_no_shell_changes() {
+    let hint = |port: &str, command: &str| {
+        listen_hint(
+            &[Denial::new("network-bind", format!("local:*:{port}"))],
+            command,
+        )
+    };
+    // Any free port, a system port and Servo's own.
+    for port in ["0", "80", "5470", "x"] {
+        assert_eq!(hint(port, "npm test"), None, "{port}");
+    }
+    let started = |command: &str| hint("3000", command).expect("a hint");
+    assert_eq!(
+        started("npm run dev"),
+        "Hint: job start --port 3000 -- npm run dev"
+    );
+    assert_eq!(
+        started("cd web && echo 'hi' | cat"),
+        r"Hint: job start --port 3000 -- bash -c 'cd web && echo '\''hi'\'' | cat'"
+    );
+    assert_eq!(
+        started("cat <<X\nhi\nX"),
+        "Hint: job start --port 3000 -- <command>"
+    );
+    let file = [Denial::new("file-write-create", "/opt/a:3000")];
+    assert_eq!(listen_hint(&file, "npm run dev"), None);
 }

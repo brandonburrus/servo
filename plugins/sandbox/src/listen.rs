@@ -1,7 +1,6 @@
 //! What is listening on a job's ports, for the monitor that ends a server
 //! others could reach.
 
-use std::io::Read as _;
 use std::net::IpAddr;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -23,7 +22,8 @@ pub(crate) fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
         "lsof"
     };
     let mut command = Command::new(program);
-    command.arg("-nP").arg("-sTCP:LISTEN");
+    // Without its warnings, so that what is left on stderr is why a lookup failed.
+    command.args(["-w", "-nP", "-sTCP:LISTEN"]);
     for port in ports {
         command.arg(format!("-iTCP:{port}"));
     }
@@ -31,19 +31,12 @@ pub(crate) fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|error| Error::Process(format!("could not run {program}: {error}")))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| Error::Process(format!("{program} gave no output pipe")))?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
+    let stdout = child.stdout.take().map(read_all);
+    let stderr = child.stderr.take().map(read_all);
     let deadline = Instant::now() + LSOF_TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -54,26 +47,55 @@ pub(crate) fn listening(ports: &[u16]) -> Result<Vec<Listener>> {
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return Err(Error::Process(format!("{program} timed out")));
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return Err(Error::Process(format!("{program} failed: {error}")));
             }
         }
     };
-    let bytes = reader.join().unwrap_or_default();
-    // lsof exits 1 when nothing matches; anything else is a failed lookup.
-    if status.code() == Some(1) {
-        return Ok(Vec::new());
+    let (stdout, stderr) = (joined(stdout)?, joined(stderr)?);
+    read_result(program, status.code(), &stdout, &stderr, ports)
+}
+
+/// Read all of `pipe` on a thread of its own, so that a full pipe never holds lsof up.
+fn read_all(mut pipe: impl std::io::Read + Send + 'static) -> Reader {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })
+}
+
+type Reader = std::thread::JoinHandle<std::io::Result<String>>;
+
+fn joined(reader: Option<Reader>) -> Result<String> {
+    reader
+        .and_then(|reader| reader.join().ok())
+        .ok_or_else(|| Error::Process("the output of lsof could not be read".to_owned()))?
+        .map_err(|error| Error::Process(format!("the output of lsof could not be read: {error}")))
+}
+
+/// What lsof's answer says about `ports`.
+///
+/// It exits 1 when any one of the ports has no listener, whatever it printed about the
+/// others, and also when it failed. Only a failure says something on stderr.
+fn read_result(
+    program: &str,
+    code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    ports: &[u16],
+) -> Result<Vec<Listener>> {
+    let found = parse(stdout, ports);
+    let answered = code == Some(0) || (code == Some(1) && stderr.trim().is_empty());
+    if answered || found.iter().any(|listener| !listener.loopback) {
+        return Ok(found);
     }
-    if !status.success() {
-        return Err(Error::Process(format!("{program} exited {status}")));
-    }
-    Ok(parse(&String::from_utf8_lossy(&bytes), ports))
+    let why = stderr.lines().next().unwrap_or("it gave no reason");
+    Err(Error::Process(format!("{program} failed: {why}")))
 }
 
 fn parse(text: &str, wanted: &[u16]) -> Vec<Listener> {
@@ -134,6 +156,34 @@ mod tests {
     #[test]
     fn no_ports_needs_no_lookup() {
         assert_eq!(listening(&[]).expect("nothing to look up"), Vec::new());
+    }
+
+    #[test]
+    fn a_port_with_no_listener_hides_nothing_about_another() {
+        let open = std::net::TcpListener::bind(("0.0.0.0", 0)).expect("listener");
+        let port = open.local_addr().expect("address").port();
+        // Held and let go again, so nothing listens on it.
+        let closed = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        let quiet = closed.local_addr().expect("address").port();
+        drop(closed);
+
+        let found = listening(&[quiet, port]).expect("looked up");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].port, port);
+        assert!(!found[0].loopback);
+        assert_eq!(listening(&[quiet]).expect("looked up"), Vec::new());
+    }
+
+    #[test]
+    fn a_failed_lookup_is_never_a_clean_port() {
+        let read = |code, stdout, stderr| read_result("lsof", code, stdout, stderr, &[3000, 3001]);
+        assert_eq!(read(Some(1), "", "").expect("nothing listens"), Vec::new());
+        assert!(read(Some(1), "", "lsof: can't get PID byte count").is_err());
+        assert!(read(Some(1), "p1\ncnode\nn127.0.0.1:3000\n", "lsof: failed").is_err());
+        assert!(read(Some(2), "", "").is_err());
+        assert!(read(None, "", "").is_err());
+        let open = read(Some(1), "p1\ncnode\nn*:3000\n", "lsof: failed").expect("one is open");
+        assert!(!open[0].loopback);
     }
 
     #[test]

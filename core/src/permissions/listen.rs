@@ -2,12 +2,14 @@
 //!
 //! The contract is `spec/tech/executors.md#listening-on-this-computer`.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use servo_agent_sdk::{
     ApprovalBy, CallId, CommittedPayload, DEFAULT_WEB_PORT, GrantDecision, GrantRequest,
     MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkMode, SandboxPosture, Warning,
 };
+use tokio::net::TcpSocket;
 use tokio_util::sync::CancellationToken;
 
 use super::Permissions;
@@ -62,25 +64,7 @@ impl Permissions {
         let mode = posture.map_or(NetworkMode::Open, |posture| posture.network.mode);
         let enforced = sandboxed && mode != NetworkMode::Open;
         if sandboxed {
-            let wanted = unique.clone();
-            let problems = tokio::task::spawn_blocking(move || {
-                wanted
-                    .into_iter()
-                    .filter_map(|port| match port_available(port) {
-                        Ok(()) => None,
-                        Err(reason) => Some((port, reason)),
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .map_err(|error| {
-                servo_agent_sdk::Error::Process(format!("port check failed: {error}"))
-            })?;
-            if let Some((port, reason)) = problems.into_iter().next() {
-                return Err(servo_agent_sdk::Error::Invalid(format!(
-                    "port {port} is already in use: {reason}"
-                )));
-            }
+            check_free(&unique)?;
         }
         if !enforced {
             return Ok(unique);
@@ -257,6 +241,8 @@ impl Permissions {
                 ports_text(&missing)
             )));
         }
+        // The question can stand for hours, and something else may have the port by now.
+        check_free(&unique)?;
         Ok(unique)
     }
 }
@@ -274,8 +260,26 @@ fn ports_text(ports: &[u16]) -> String {
     }
 }
 
-/// Whether `port` is free on this computer, on either IPv4 or IPv6.
-fn port_available(port: u16) -> Result<(), String> {
+/// Refuse `ports` when something else listens on one of them.
+fn check_free(ports: &[u16]) -> servo_agent_sdk::Result<()> {
+    for port in ports {
+        if !port_is_free(*port).map_err(|error| {
+            servo_agent_sdk::Error::Process(format!(
+                "could not check whether port {port} is free: {error}"
+            ))
+        })? {
+            return Err(servo_agent_sdk::Error::Invalid(format!(
+                "port {port} is already in use"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether nothing listens on `port` of this computer, over IPv4 or IPv6.
+///
+/// The address is only taken and never listened on, which a firewall could ask about.
+fn port_is_free(port: u16) -> std::io::Result<bool> {
     let addresses = [
         SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
@@ -283,18 +287,24 @@ fn port_available(port: u16) -> Result<(), String> {
         SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
     ];
     for address in addresses {
-        match TcpListener::bind(address) {
-            Ok(listener) => drop(listener),
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                return Err(format!("{address} is in use"));
-            }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported
-                ) => {}
-            Err(error) => return Err(error.to_string()),
+        match take(address) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AddrInUse => return Ok(false),
+            // A computer can be without IPv6, and then nothing listens there.
+            Err(_) if address.is_ipv6() => {}
+            Err(error) => return Err(error),
         }
     }
-    Ok(())
+    Ok(true)
+}
+
+fn take(address: SocketAddr) -> std::io::Result<()> {
+    let socket = if address.is_ipv4() {
+        TcpSocket::new_v4()?
+    } else {
+        TcpSocket::new_v6()?
+    };
+    // A connection that is closing does not keep a server from starting again.
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)
 }

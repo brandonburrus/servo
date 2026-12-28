@@ -265,10 +265,11 @@ impl Profile {
                 quote(DNS_SOCKET)
             ));
         } else {
+            // TCP alone, because that is what `listen` looks at.
             for port in listen {
                 out.push_str(&format!(
-                    "(allow network-bind (local ip \"localhost:{port}\"))\n\
-                     (allow network-inbound (local ip \"localhost:{port}\"))\n"
+                    "(allow network-bind (local tcp \"localhost:{port}\"))\n\
+                     (allow network-inbound (local tcp \"localhost:{port}\"))\n"
                 ));
             }
             for port in self.policy.connect_ports() {

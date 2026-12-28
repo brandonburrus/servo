@@ -40,6 +40,13 @@ const KILL_SETTLE: Duration = Duration::from_secs(2);
 /// How the monitor tells the session a listener is still open.
 type WarningSink = Arc<dyn Fn(Warning) + Send + Sync>;
 
+/// How often the ports of a job are looked at.
+const LISTEN_CHECK: Duration = Duration::from_secs(1);
+
+/// How many looks at a job's ports may fail in a row before it is ended. One can fail
+/// because the computer is busy, which says nothing about the job.
+const LISTEN_FAILURES: u32 = 3;
+
 /// The largest job id accepted from a caller, in bytes.
 const MAX_ID_LEN: usize = 64;
 
@@ -2456,15 +2463,17 @@ async fn settle_process_group(
 /// than loopback, and looking once more after it has ended.
 async fn monitor_listen(job: Arc<Job>, executor: Arc<dyn Executor>, sink: Option<WarningSink>) {
     let ports = job.listen.clone();
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(LISTEN_CHECK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut rx = job.status.subscribe();
+    let mut failures = 0;
     loop {
         tick.tick().await;
         if !job.status.borrow().state.is_running() {
             break;
         }
         let found = listening_offloaded(Arc::clone(&executor), ports.clone()).await;
+        failures = if found.is_ok() { 0 } else { failures + 1 };
         let reason = match found {
             Ok(found) => match found.iter().find(|listener| !listener.loopback) {
                 Some(listener)
@@ -2483,6 +2492,7 @@ async fn monitor_listen(job: Arc<Job>, executor: Arc<dyn Executor>, sink: Option
                 ),
                 None => continue,
             },
+            Err(_) if failures < LISTEN_FAILURES => continue,
             Err(error) => format!(
                 "Servo could not check which address the job listened on, so it was stopped: {error}"
             ),
@@ -2502,7 +2512,15 @@ async fn monitor_listen(job: Arc<Job>, executor: Arc<dyn Executor>, sink: Option
         }
         break;
     }
-    match listening_offloaded(Arc::clone(&executor), ports).await {
+    let mut last = listening_offloaded(Arc::clone(&executor), ports.clone()).await;
+    for _ in 1..LISTEN_FAILURES {
+        if last.is_ok() {
+            break;
+        }
+        tokio::time::sleep(LISTEN_CHECK).await;
+        last = listening_offloaded(Arc::clone(&executor), ports.clone()).await;
+    }
+    match last {
         Ok(found) => {
             if let Some(listener) = found.iter().find(|listener| !listener.loopback)
                 && let Some(sink) = sink

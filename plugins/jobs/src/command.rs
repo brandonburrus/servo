@@ -36,8 +36,8 @@ Options of start:
                  end your turn
   --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
                  it is stopped, such as a development server
-  --port N       let this job listen on port N of this computer; up to 4 times. You are
-                 asked the first time unless the port is in sandbox.network.listen
+  --port N       let this job listen on port N of this computer; up to 4 times. The
+                 owner is asked the first time, unless sandbox.network.listen has it
 
 Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
 already running, and prefer it over `sleep`. To wait until a server is ready, use

@@ -189,6 +189,9 @@ struct FakeExecutor {
     reap_probe: Mutex<Option<(Duration, Arc<ReapProbe>)>>,
     sticky_unverified: Mutex<Option<String>>,
     listener: Mutex<Option<servo_agent_sdk::Listener>>,
+    /// How many looks at the ports fail before one works.
+    failing_looks: AtomicUsize,
+    looks: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -236,6 +239,11 @@ impl FakeExecutor {
         self
     }
 
+    fn failing_looks(self, looks: usize) -> Self {
+        self.failing_looks.store(looks, Ordering::SeqCst);
+        self
+    }
+
     fn with_listener(self, listener: servo_agent_sdk::Listener) -> Self {
         *self.listener.lock().unwrap() = Some(listener);
         self
@@ -268,6 +276,9 @@ impl Executor for FakeExecutor {
     }
 
     fn listening(&self, ports: &[u16]) -> Result<Vec<servo_agent_sdk::Listener>> {
+        if self.looks.fetch_add(1, Ordering::SeqCst) < self.failing_looks.load(Ordering::SeqCst) {
+            return Err(Error::Process("lsof took too long".to_owned()));
+        }
         Ok(self
             .listener
             .lock()
@@ -1939,6 +1950,42 @@ async fn ids_go_on_from_the_logs_and_guards_that_are_there() {
     std::fs::write(background.jobs_dir().join(format!("{}.log", u64::MAX)), "").expect("a log");
     let refused = background.next_id(0).await.expect_err("none left");
     assert!(refused.to_string().contains("no job ids left"), "{refused}");
+}
+
+/// Whether a job is ended when the first `failing` looks at its port fail.
+async fn ended_after_failed_looks(failing: usize) -> bool {
+    let root = dir();
+    let (_tx, rx) = tokio::sync::oneshot::channel();
+    let signal = Arc::new(FakeSignal::default());
+    let executor = Arc::new(
+        FakeExecutor::pushing([SpawnPlan::pending(rx).with_signal(Arc::clone(&signal))])
+            .failing_looks(failing),
+    );
+    let bg = background(Arc::clone(&executor) as Arc<dyn Executor>, root.path());
+    bg.start_for(
+        &BackgroundStart::new("server", argv(&["/bin/server"]), root.path())
+            .with_listen(vec![3000]),
+    )
+    .await
+    .expect("started");
+    let looked = async {
+        while executor.looks.load(Ordering::SeqCst) < 4
+            && !signal.signals.lock().unwrap().contains(&Signal::Kill)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), looked)
+        .await
+        .expect("looked or ended");
+    let killed = signal.signals.lock().unwrap().contains(&Signal::Kill);
+    killed
+}
+
+#[tokio::test]
+async fn a_job_whose_ports_cannot_be_checked_is_ended_after_the_third_look() {
+    assert!(!ended_after_failed_looks(2).await);
+    assert!(ended_after_failed_looks(usize::MAX).await);
 }
 
 #[tokio::test]

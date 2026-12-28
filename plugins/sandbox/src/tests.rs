@@ -5829,9 +5829,9 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         broker_port: None,
     };
     let rendered = profile.render(None, "t", None, None, &[5173, 3000]);
-    assert!(rendered.contains("(allow network-bind (local ip \"localhost:5173\"))"));
-    assert!(rendered.contains("(allow network-inbound (local ip \"localhost:5173\"))"));
-    assert!(rendered.contains("(allow network-bind (local ip \"localhost:3000\"))"));
+    assert!(rendered.contains("(allow network-bind (local tcp \"localhost:5173\"))"));
+    assert!(rendered.contains("(allow network-inbound (local tcp \"localhost:5173\"))"));
+    assert!(rendered.contains("(allow network-bind (local tcp \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:4000"));
     assert!(
         !profile
@@ -5867,4 +5867,101 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
     assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:5432"));
     assert!(!rendered.contains("localhost:5470"));
+}
+
+/// A spawn of `line` that may listen on `ports`.
+#[cfg(target_os = "macos")]
+fn listens(cwd: &Path, line: &str, ports: &[u16]) -> SpawnSpec {
+    let mut spec = SpawnSpec::new("/bin/sh", cwd).with_listen(ports.to_vec());
+    spec.args = vec!["-c".to_owned(), line.to_owned()];
+    spec
+}
+
+/// `count` ports that nothing listens on.
+#[cfg(target_os = "macos")]
+fn free_ports<const COUNT: usize>() -> [u16; COUNT] {
+    let held = [(); COUNT].map(|()| std::net::TcpListener::bind(("127.0.0.1", 0)).expect("port"));
+    held.map(|held| held.local_addr().expect("address").port())
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_job_listens_on_the_ports_it_names_and_on_no_other() {
+    let root = home_scratch("listen");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let executor = executor_in(root.path(), &work);
+    let [named, second, other] = free_ports();
+
+    let mut server = executor
+        .spawn(listens(
+            &work,
+            &format!("exec /usr/bin/nc -l 127.0.0.1 {named}"),
+            &[named, second],
+        ))
+        .expect("spawn");
+    let found = found_on(&executor, &[second, named]).await;
+    assert_eq!(found.port, named);
+    assert!(found.loopback, "{found:?}");
+    server
+        .signal_group(servo_agent_sdk::Signal::Kill)
+        .expect("kill");
+    server.wait().await.expect("wait");
+
+    for refused in [
+        format!("/usr/bin/nc -l 127.0.0.1 {other}"),
+        format!("/usr/bin/nc -u -l 127.0.0.1 {second}"),
+    ] {
+        let mut child = executor
+            .spawn(listens(&work, &refused, &[named, second]))
+            .expect("spawn");
+        let status = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait())
+            .await
+            .unwrap_or_else(|_| panic!("`{refused}` was let through"))
+            .expect("wait");
+        assert!(!status.success(), "`{refused}` was let through");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_server_on_every_address_is_found_whichever_port_it_took() {
+    let root = home_scratch("listen-all");
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).expect("work");
+    let executor = executor_in(root.path(), &work);
+    let ports: [u16; 2] = free_ports();
+
+    for open in ports {
+        let mut server = executor
+            .spawn(listens(
+                &work,
+                &format!("exec /usr/bin/nc -l {open}"),
+                &ports,
+            ))
+            .expect("spawn");
+        let found = found_on(&executor, &ports).await;
+        assert_eq!(found.port, open);
+        assert!(!found.loopback, "{found:?}");
+        server
+            .signal_group(servo_agent_sdk::Signal::Kill)
+            .expect("kill");
+        server.wait().await.expect("wait");
+    }
+}
+
+/// The first listener on one of `ports`, once there is one.
+#[cfg(target_os = "macos")]
+async fn found_on(executor: &Arc<dyn Executor>, ports: &[u16]) -> servo_agent_sdk::Listener {
+    let looked = async {
+        loop {
+            if let Some(found) = executor.listening(ports).expect("looked up").pop() {
+                return found;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), looked)
+        .await
+        .expect("the server listens")
 }

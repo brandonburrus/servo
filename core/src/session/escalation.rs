@@ -6,7 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
     ApprovalBy, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, Capabilities,
-    CommittedPayload, Denial, ESCALATION_KIND, Escalation, FileRule, Grant, HostPort, NetworkGrant,
+    CommittedPayload, DEFAULT_WEB_PORT, Denial, ESCALATION_KIND, Escalation, FileRule, Grant,
+    HostPort, MIN_UNPRIVILEGED_PORT, NetworkGrant,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -155,6 +156,8 @@ pub(super) struct Escalated {
     pub(super) outcome: std::result::Result<Outcome, ShellError>,
     /// What the result says about the refusal, ahead of the output.
     pub(super) note: String,
+    /// Whether the command ran a second time.
+    pub(super) reran: bool,
 }
 
 impl Session {
@@ -177,10 +180,12 @@ impl Session {
         let call_id = CallId::from(call.call_id);
         let mut approved = approved.to_vec();
         let mut said: Vec<String> = Vec::new();
-        let noted = |said: Vec<String>, outcome| {
+        let mut reran = false;
+        let noted = |said: Vec<String>, outcome, reran| {
             (!said.is_empty()).then(|| Escalated {
                 outcome,
                 note: said.join("\n"),
+                reran,
             })
         };
         loop {
@@ -199,9 +204,9 @@ impl Session {
                 {
                     Some(rest) => {
                         said.push(rest.note);
-                        noted(said, rest.outcome)
+                        noted(said, rest.outcome, reran || rest.reran)
                     }
-                    None => noted(said, Ok(outcome)),
+                    None => noted(said, Ok(outcome), reran),
                 };
             }
 
@@ -232,17 +237,18 @@ impl Session {
                 Settled::Refused(refusal) => {
                     said.push(format!("[sandbox denied: {denied}. {}.]", refusal.reason));
                     self.permissions.note_unanswered(refusal);
-                    return noted(said, Ok(outcome));
+                    return noted(said, Ok(outcome), reran);
                 }
                 Settled::Cancelled => {
                     said.push(format!("[sandbox denied: {denied}. Not run again.]"));
-                    return noted(said, Ok(outcome));
+                    return noted(said, Ok(outcome), reran);
                 }
             }
             said.push(format!(
                 "[sandbox denied: {denied}. The owner allowed it, and this is the result of \
                  running the whole command again.]"
             ));
+            reran = true;
             let files = file_access(&self.permissions.policy(), &approved);
             let call = ShellCall {
                 files: Some(&files),
@@ -261,7 +267,7 @@ impl Session {
                 .await;
             match again {
                 Ok(again) if !again.denials.is_empty() => outcome = again,
-                done => return noted(said, done),
+                done => return noted(said, done, reran),
             }
         }
     }
@@ -278,34 +284,7 @@ impl Session {
             return None;
         }
         let guarded = refused.denied;
-        let listen = listen_refusal(&outcome.denials);
-        let listen_only = listen.is_some()
-            && outcome.denials.iter().all(|denial| {
-                matches!(
-                    denial.operation.as_str(),
-                    "network-bind" | "network-inbound"
-                )
-            });
-        let hint = listen.map(|port| {
-            let command = if call.command.contains(['\n', '\r', '\t'])
-                || call.command.chars().any(char::is_control)
-            {
-                "<command>".to_owned()
-            } else {
-                call.command.trim().to_owned()
-            };
-            format!("\nHint: job start --port {port} -- {command}")
-        });
-        if let Some(hint) = hint.as_deref().filter(|_| listen_only) {
-            let denied = named(&outcome.denials);
-            return Some(Escalated {
-                outcome: Ok(outcome),
-                note: format!(
-                    "[sandbox denied: {denied}. Not rerun: only a job can listen on this \
-                     computer.]{hint}"
-                ),
-            });
-        }
+        let hint = listen_hint(&outcome.denials, call.command);
         // With a refused file among them, running without the sandbox is not a
         // choice, so with no narrow grant either there is nothing to ask.
         if guarded && watch.shell.grant_for(&refused.others).is_none() {
@@ -315,12 +294,15 @@ impl Session {
                 note: format!(
                     "[sandbox denied: {denied}. Not rerun: permissions.files refuses it.]"
                 ),
+                reran: false,
             });
         }
         let mut escalated = self
             .escalate(call, outcome, &refused.others, guarded, watch)
             .await;
-        if let Some(hint) = hint {
+        // One that ran again needs no other way to run.
+        if let Some(hint) = hint.filter(|_| !escalated.reran) {
+            escalated.note.push('\n');
             escalated.note.push_str(&hint);
         }
         Some(escalated)
@@ -351,6 +333,7 @@ impl Session {
             return Escalated {
                 outcome: Ok(outcome),
                 note: format!("[sandbox denied: {denied}. Not rerun: {refusal}.]"),
+                reran: false,
             };
         };
         let note = format!(
@@ -375,6 +358,7 @@ impl Session {
                 )
                 .await,
             note,
+            reran: true,
         }
     }
 
@@ -543,9 +527,10 @@ fn named(denials: &[Denial]) -> String {
     names.join(", ")
 }
 
-/// The port a refused listen tried to open, when the sandbox refused one.
-fn listen_refusal(denials: &[Denial]) -> Option<u16> {
-    denials
+/// How to start `command` as a job that may listen, when the sandbox refused it a port that
+/// a job can have. A test that takes any free port asks for port 0, which no job can name.
+fn listen_hint(denials: &[Denial], command: &str) -> Option<String> {
+    let port = denials
         .iter()
         .filter(|denial| {
             matches!(
@@ -553,7 +538,26 @@ fn listen_refusal(denials: &[Denial]) -> Option<u16> {
                 "network-bind" | "network-inbound"
             )
         })
-        .find_map(|denial| denial.target.rsplit(':').next()?.parse::<u16>().ok())
+        .filter_map(|denial| denial.target.rsplit(':').next()?.parse::<u16>().ok())
+        .find(|port| *port >= MIN_UNPRIVILEGED_PORT && *port != DEFAULT_WEB_PORT)?;
+    Some(format!(
+        "Hint: job start --port {port} -- {}",
+        as_job_argv(command)
+    ))
+}
+
+/// `command` as the words after `job start --`, which no shell reads: as it is when it is
+/// plain words, and handed to `bash` when it is anything more.
+fn as_job_argv(command: &str) -> String {
+    let command = command.trim();
+    if command.chars().any(char::is_control) {
+        return "<command>".to_owned();
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || " _-./:@%+,".contains(c);
+    if command.chars().all(plain) {
+        return command.to_owned();
+    }
+    format!("bash -c '{}'", command.replace('\'', r"'\''"))
 }
 
 fn described(grant: &Grant) -> String {
