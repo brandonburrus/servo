@@ -79,7 +79,7 @@ impl Automations {
                 Standing::Off(..) => Role::Dim,
                 Standing::Changed(_) | Standing::Broken(_) => Role::Warn,
             };
-            let ended = match listed.log.first().map(|line| line.outcome) {
+            let ended = match listed.last().map(|line| line.outcome) {
                 Some(Outcome::Failed | Outcome::Stopped) => Role::Alert,
                 _ => Role::Dim,
             };
@@ -255,7 +255,7 @@ fn row(line: &Line, now: &ZonedDateTime) -> Vec<(Role, String)> {
     let said = line.why.as_ref().or(line.answer.as_ref());
     let ended = match line.outcome {
         Outcome::Completed => Role::User,
-        Outcome::Skipped => Role::Dim,
+        Outcome::Skipped | Outcome::Ignored => Role::Dim,
         Outcome::Stopped | Outcome::Failed => Role::Alert,
     };
     vec![
@@ -354,7 +354,7 @@ fn summary(listed: &Listed, now: &ZonedDateTime) -> Map<String, Value> {
         "change_saved": listed.drafted,
         "next": next,
         "running": runs,
-        "last_run": listed.log.first().map(entry),
+        "last_run": listed.last().map(entry),
         "today": spent(&listed.entry.day.on(now.date())),
     });
     match said {
@@ -414,6 +414,7 @@ fn entry(line: &Line) -> Value {
     json!({
         "at": line.at,
         "by": line.by,
+        "item": line.item,
         "outcome": line.outcome.as_str(),
         "why": line.why,
         "answer": line.answer,

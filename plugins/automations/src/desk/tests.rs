@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
     Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState,
-    RunStatus, RunTells, SessionId, Sha256Hex, StartRun,
+    RunStatus, RunTells, SeenSession, SessionId, Sha256Hex, StartRun,
 };
 
 use super::{Desk, Kept, Standing, start_of};
@@ -28,6 +29,8 @@ pub(crate) struct FakeHost {
     pub(crate) refuses: Mutex<Option<String>>,
     pub(crate) unpriced: Mutex<bool>,
     pub(crate) agent: Mutex<Option<Sha256Hex>>,
+    /// The sessions of every folder.
+    pub(crate) sessions: Mutex<Vec<SeenSession>>,
     /// The service, and why it cannot be had.
     pub(crate) service: Mutex<bool>,
     pub(crate) no_service: Mutex<Option<String>>,
@@ -96,6 +99,19 @@ impl RunHost for FakeHost {
         }
     }
 
+    async fn sessions(
+        &self,
+        _: &Path,
+        since: SystemTime,
+        known: &[SessionId],
+    ) -> Result<Vec<SeenSession>> {
+        let sessions = self.sessions.lock().expect("sessions").clone();
+        let seen = sessions.into_iter();
+        Ok(seen
+            .filter(|s| s.open || s.changed > since || known.contains(&s.id))
+            .collect())
+    }
+
     async fn stop(&self, session: &SessionId) -> Result<()> {
         let mut stopped = self.stopped.lock().expect("stopped");
         stopped.push(session.to_string());
@@ -160,7 +176,7 @@ impl Office {
         text
     }
 
-    fn turn_on(&self, on: &str, more: &str, at: &str) {
+    pub(crate) fn turn_on(&self, on: &str, more: &str, at: &str) {
         let approved = Approved {
             text: self.write(on, more),
             agent_sha256: None,
@@ -169,7 +185,7 @@ impl Office {
         on.expect("turned on");
     }
 
-    async fn tick(&self, at: &str) -> Option<String> {
+    pub(crate) async fn tick(&self, at: &str) -> Option<String> {
         let next = self.desk.tick(&clock(at)).await.expect("a look");
         next.map(|at| at.strftime("%d %H:%M").to_string())
     }
@@ -183,7 +199,7 @@ impl Office {
     }
 
     /// The log, as `outcome: why`.
-    fn log(&self) -> Vec<String> {
+    pub(crate) fn log(&self) -> Vec<String> {
         let log = self.desk.store.read_log("news").expect("a log");
         log.iter()
             .map(|line| {
@@ -209,7 +225,7 @@ pub(crate) fn clock(at: &str) -> ZonedDateTime {
 const DAILY: &str = "cron: \"0 9 * * *\"";
 const HOURLY: &str = "every: 1h";
 
-fn done(answer: &str, cost: u64) -> RunStatus {
+pub(crate) fn done(answer: &str, cost: u64) -> RunStatus {
     RunStatus::new(RunState::Completed(Some(answer.to_owned()))).with_cost_micros(cost)
 }
 

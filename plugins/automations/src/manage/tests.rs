@@ -61,7 +61,7 @@ async fn the_first_one_brings_the_service_and_the_last_takes_it_away() {
     assert!(page.contains("This is your first automation."), "{page}");
     assert!(!page.contains("What is different"), "{page}");
     let next = owner.automations.turn_on(&proposal, &clock(NOW)).await;
-    assert_eq!(next.as_deref(), Ok("today at 09:00"));
+    assert_eq!(next.as_deref(), Ok("It runs next today at 09:00"));
     assert!(owner.has_service());
     assert!(owner.automations.any_on().expect("a state"));
 
@@ -122,7 +122,7 @@ async fn a_change_waits_beside_the_version_that_is_on() {
     let saved = owner.automations.saved("news", &clock(NOW)).await;
     let saved = saved.expect("the change");
     let next = owner.automations.turn_on(&saved, &clock(NOW)).await;
-    assert_eq!(next.as_deref(), Ok("tomorrow at 07:30"));
+    assert_eq!(next.as_deref(), Ok("It runs next tomorrow at 07:30"));
     let listed = owner.automations.one("news", &clock(NOW)).await;
     assert!(!listed.expect("listed").drafted);
 }

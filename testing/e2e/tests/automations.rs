@@ -105,6 +105,41 @@ impl Place {
         fs::write(path, state.to_string()).expect("written");
     }
 
+    /// Have the checks of `hello` be due again.
+    fn much_later_for_checks(&self) {
+        for (file, names) in [
+            ("state.json", &["automations", "hello"][..]),
+            ("checks/hello.json", &["checks"][..]),
+        ] {
+            let path = self.file(file);
+            let mut kept: Value =
+                serde_json::from_slice(&fs::read(&path).expect("it is kept")).expect("JSON");
+            let mut at = &mut kept;
+            for name in names {
+                at = &mut at[*name];
+            }
+            if file == "state.json" {
+                at["check_at"] = Value::Null;
+            } else {
+                for check in at.as_object_mut().expect("checks").values_mut() {
+                    check["next"] = check["at"].clone();
+                }
+            }
+            fs::write(path, kept.to_string()).expect("written");
+        }
+    }
+
+    fn git(&self, args: &[&str]) {
+        let git = Command::new("git")
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&self.work.project)
+            .output()
+            .expect("git runs");
+        assert!(git.status.success(), "{git:?}");
+    }
+
     /// The service, as launchd and systemd start it: with little of the owner's environment.
     fn serve(&self) -> Service {
         let mut command = self.command(&["automation", "serve"]);
@@ -215,6 +250,60 @@ fn its_owner_starts_one_when_they_like() {
     let requests = place.mock.requests();
     let last = messages(&requests[1]).last().expect("a message");
     assert!(text(last).contains("First."), "it has the answer before it");
+}
+
+#[test]
+fn what_a_check_finds_starts_a_run_and_what_a_run_did_does_not() {
+    let place = Place::new(Mock::start(vec![
+        says("Hi."),
+        says("First."),
+        says("Second."),
+    ]));
+    place.git(&["init", "-q", "-b", "main"]);
+    place.git(&["commit", "-q", "--allow-empty", "-m", "Begin"]);
+    fs::create_dir_all(place.file("")).expect("a folder");
+    let on = "git: { branch: main } }, { session: { ends: true }";
+    fs::write(place.file("hello.md"), place.text(on, "Look at it.")).expect("a file");
+    let mut terminal = Terminal::start(&place.command(&["automation", "enable", "hello"]));
+    terminal.wait_for("Turn hello on? [y/N]");
+    terminal.press("y\r");
+    terminal.wait_for("hello is on. It runs when main has new commits");
+    terminal.wait_to_end();
+
+    // What is there at first starts nothing.
+    place.settle();
+    assert!(place.log().is_empty());
+
+    place.git(&["commit", "-q", "--allow-empty", "-m", "Fix the door"]);
+    place.servo(&["run", "say hi"]);
+    place.much_later_for_checks();
+    // One works at a time, and the other waits in line.
+    wait_until("both have run", || {
+        place.settle();
+        place.log().len() == 2
+    });
+    let log = place.log();
+    assert!(log.iter().all(|line| line["by"] == "check"), "{log:?}");
+    assert_eq!(log[0]["item"]["title"], "New commit on main: Fix the door");
+    let requests = place.mock.requests();
+    for (request, found) in [
+        (1, "New commit on main: Fix the door"),
+        (2, "A session ended"),
+    ] {
+        let said = messages(&requests[request]);
+        let said: Vec<_> = said.iter().map(text).collect();
+        assert!(said.iter().any(|said| said.contains(found)), "{said:?}");
+        assert!(
+            said.iter().any(|said| said.contains("Look at it.")),
+            "{said:?}"
+        );
+    }
+
+    // The sessions of the runs have ended too.
+    place.much_later_for_checks();
+    place.settle();
+    assert_eq!(place.mock.received(), 3);
+    assert_eq!(place.log().len(), 2);
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! What a plugin that starts work by itself asks of its host: sessions that go on without
 //! anybody, and the small service that starts them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 
@@ -35,6 +36,16 @@ pub trait RunHost: Send + Sync {
     /// The same at a look, without what it cost. It is asked every few seconds, so it reads
     /// nothing that grows.
     fn glance(&self, session: &SessionId) -> RunGlance;
+
+    /// The sessions of the folder `cwd` that are open, those whose log has changed since
+    /// `since`, and those of `known` that are still there. The agents of a session are not
+    /// among them.
+    async fn sessions(
+        &self,
+        cwd: &Path,
+        since: SystemTime,
+        known: &[SessionId],
+    ) -> Result<Vec<SeenSession>>;
 
     /// End the run in `session` and everything that it started.
     async fn stop(&self, session: &SessionId) -> Result<()>;
@@ -139,6 +150,8 @@ pub struct StartRun {
     pub terms: RunTerms,
     /// The answer of the run before it, which the model is told is not the owner's words.
     pub last_answer: Option<String>,
+    /// What was found that it is for, which the model is told is not the owner's words either.
+    pub item: Option<RunItem>,
     /// Which ends the owner is told of. They always hear of a question.
     pub tells: RunTells,
 }
@@ -153,6 +166,7 @@ impl StartRun {
             automation,
             terms: RunTerms::default(),
             last_answer: None,
+            item: None,
             tells: RunTells::default(),
         }
     }
@@ -161,7 +175,87 @@ impl StartRun {
         with_title => title: String,
         with_terms => terms: RunTerms,
         with_last_answer => last_answer: Option<String>,
+        with_item => item: Option<RunItem>,
         with_tells => tells: RunTells,
+    );
+}
+
+/// Something that a check found, which starts a run.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct RunItem {
+    /// What tells it from the others that the same check finds.
+    pub id: String,
+    /// One line for lists.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+impl RunItem {
+    #[must_use]
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            text: None,
+            url: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    /// Everything that it says, for the model.
+    #[must_use]
+    pub fn whole(&self) -> String {
+        let parts = [Some(&self.title), self.text.as_ref(), self.url.as_ref()];
+        let parts: Vec<_> = parts.into_iter().flatten().map(String::as_str).collect();
+        parts.join("\n")
+    }
+}
+
+/// A session as somebody who waits for its end sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SeenSession {
+    pub id: SessionId,
+    pub title: Option<String>,
+    /// Whether a process has it.
+    pub open: bool,
+    /// Whether an automation started it.
+    pub automation: bool,
+    /// When its log last changed.
+    pub changed: SystemTime,
+}
+
+impl SeenSession {
+    #[must_use]
+    pub fn new(id: SessionId, changed: SystemTime) -> Self {
+        Self {
+            id,
+            title: None,
+            open: false,
+            automation: false,
+            changed,
+        }
+    }
+
+    with_fields!(
+        with_title => title: Option<String>,
+        with_open => open: bool,
+        with_automation => automation: bool,
     );
 }
 

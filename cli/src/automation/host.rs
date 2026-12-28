@@ -2,6 +2,7 @@
 //! stand and what they cost, a notification, and the service.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use servo_agent_core::connection::Waited;
@@ -14,7 +15,7 @@ use servo_agent_plugin_budgeting::usage::{self, Query, Scope, SessionSource};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
     ChildSpec, Error, Event, EventPayload, PermissionMode, PriceTable, Result, RunGlance, RunHost,
-    RunOutlook, RunRequest, RunState, RunStatus, SessionId, StartRun, WorktreeChoice,
+    RunOutlook, RunRequest, RunState, RunStatus, SeenSession, SessionId, StartRun, WorktreeChoice,
 };
 
 use super::service::Service;
@@ -80,6 +81,16 @@ impl RunHost for Runs {
             },
             _ => RunGlance::Over,
         }
+    }
+
+    async fn sessions(
+        &self,
+        cwd: &Path,
+        since: SystemTime,
+        known: &[SessionId],
+    ) -> Result<Vec<SeenSession>> {
+        let (cwd, known) = (cwd.to_path_buf(), known.to_vec());
+        apart(move || seen(&sessions::home()?, &cwd, since, &known)).await
     }
 
     async fn stop(&self, session: &SessionId) -> Result<()> {
@@ -157,6 +168,7 @@ impl Ready {
             automation,
             mut terms,
             last_answer,
+            item,
             tells,
             ..
         } = run;
@@ -203,6 +215,7 @@ impl Ready {
                 started_by: Some(StartedBy {
                     automation,
                     last_answer,
+                    item: item.map(|item| item.whole()),
                     tells,
                 }),
             }),
@@ -265,6 +278,41 @@ fn status(home: &Path, session: &SessionId) -> std::result::Result<RunStatus, Fa
         .with_cost_micros(cost_micros)
         .with_tokens(tokens)
         .with_busy(run.is_some() && working && !watched && !taken))
+}
+
+/// The sessions of `cwd` that are open, are among `known`, or have changed since `since`.
+fn seen(
+    home: &Path,
+    cwd: &Path,
+    since: SystemTime,
+    known: &[SessionId],
+) -> std::result::Result<Vec<SeenSession>, Fail> {
+    let store = SessionStore::new(home);
+    let listed = store.list_here(&cwd.to_string_lossy());
+    let listed = listed.map_err(sessions::fail)?;
+    let mut seen = Vec::new();
+    for meta in listed.entries {
+        if meta.parent_id.is_some() {
+            continue;
+        }
+        let open = store.holder(&meta.id).ok().flatten().is_some();
+        let log = store.dir(&meta.id).map(|dir| dir.join(EVENTS_FILE));
+        let log = log.ok().and_then(|log| std::fs::metadata(log).ok());
+        let Some(changed) = log.and_then(|log| log.modified().ok()) else {
+            continue;
+        };
+        if !open && changed <= since && !known.contains(&meta.id) {
+            continue;
+        }
+        let automation = store.is_of_automation(&meta.id);
+        seen.push(
+            SeenSession::new(meta.id, changed)
+                .with_title(meta.title)
+                .with_open(open)
+                .with_automation(automation),
+        );
+    }
+    Ok(seen)
 }
 
 /// `log` through the end of the run that it began with, unless that goes on.

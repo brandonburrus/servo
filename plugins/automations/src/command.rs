@@ -66,6 +66,12 @@ Settings:
                  cron: \"0 9 * * 1-5\"      minute, hour, day, month, weekday, in local time
                  every: 2h                from the time it was turned on
                  once: 2030-01-31T09:00   one time, in local time
+                 git: { branch: main }            new commits on a branch of cwd
+                 files: { paths: [\"docs/**\"] }   files in cwd that changed
+                 session: { ends: true }          a session of the owner's in cwd that ended
+               The last three are looked at every 5 minutes, or as `every: 15m` beside them
+               says. What is there when it is turned on starts nothing, and neither does
+               what an automation did. The run is told what was found.
   worktree     true for a git worktree of its own for each run
   on_ask       when a run needs the owner: wait, refuse, or a time to wait (24h)
   model        provider/model; the owner's by default
@@ -171,9 +177,7 @@ impl AutomationCommand {
                 let now = ZonedDateTime::now();
                 let next = self.automations.turn_on(&proposal, &now).await;
                 let next = next.map_err(Error::Other)?;
-                Ok(format!(
-                    "The owner turned {name} on. It runs next {next}.\n"
-                ))
+                Ok(format!("The owner turned {name} on. {next}.\n"))
             }
             Some(SAVE) => {
                 self.automations.save(&proposal).map_err(Error::Other)?;
@@ -206,9 +210,7 @@ impl AutomationCommand {
         let now = ZonedDateTime::now();
         let next = self.automations.turn_on(&proposal, &now).await;
         let next = next.map_err(Error::Other)?;
-        Ok(format!(
-            "The owner turned {name} on. It runs next {next}.\n"
-        ))
+        Ok(format!("The owner turned {name} on. {next}.\n"))
     }
 }
 

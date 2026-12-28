@@ -8,10 +8,11 @@ use std::path::Path;
 use jiff::{Timestamp, ZonedDateTime};
 use servo_agent_sdk::{PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook};
 
+use crate::check::Check;
 use crate::desk::upcoming;
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
-use crate::schedule::spelled;
+use crate::schedule::{Schedule, spelled};
 
 /// Gives a text the color of a role. Nothing that is written to be read by a program or by the
 /// model has one.
@@ -99,7 +100,10 @@ pub(crate) fn times(times: &[ZonedDateTime], now: &ZonedDateTime) -> String {
 
 /// What starts it, in words.
 pub(crate) fn when(automation: &Automation) -> String {
-    let on: Vec<_> = automation.on.iter().map(|on| on.words()).collect();
+    let on = automation.on.iter().map(Schedule::words);
+    let on: Vec<_> = on
+        .chain(automation.checks.iter().map(Check::words))
+        .collect();
     on.join("; ")
 }
 
@@ -251,15 +255,25 @@ pub(crate) fn sections(
         "Its AGENTS.md, skills, config, and hooks apply, as they are at the time",
     ));
 
+    let mut starts = vec![field("Runs", when(automation))];
+    if !automation.on.is_empty() {
+        starts.push(field("Next", times(&coming, now)));
+        starts.push(field("If missed", missed));
+    }
+    if !automation.checks.is_empty() {
+        starts.push(field(
+            "At first",
+            "What is there when you turn it on starts nothing, and neither does what an \
+             automation did",
+        ));
+        starts.push(field(
+            "What it gets",
+            "What was found, marked as not from you",
+        ));
+    }
+
     let mut sections = vec![
-        QuestionSection::new(
-            "When",
-            vec![
-                field("Runs", when(automation)),
-                field("Next", times(&coming, now)),
-                field("If missed", missed),
-            ],
-        ),
+        QuestionSection::new("When", starts),
         QuestionSection::new(
             "Task",
             vec![QuestionLine::Text {

@@ -11,6 +11,7 @@ use servo_agent_sdk::{
     SESSION_TMP_DIR, SESSIONS_DIR, SessionId,
 };
 
+use crate::check::Check;
 use crate::desk::{Desk, Kept, Standing, Start, upcoming};
 use crate::file::{Automation, check_name};
 use crate::log::{By, Line, Outcome};
@@ -31,6 +32,9 @@ on:
   - cron: \"0 9 * * 1-5\"
   # - every: 2h
   # - once: 2030-01-31T09:00
+  # - git: { branch: main }
+  # - files: { paths: [\"docs/**\"] }
+  # - session: { ends: true }
 limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
 ---
 Write here what it is to do, as you would tell Servo.
@@ -109,6 +113,12 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
+    /// The last run, or what kept one from starting.
+    pub(crate) fn last(&self) -> Option<&Line> {
+        let mut log = self.log.iter();
+        log.find(|line| line.outcome != Outcome::Ignored)
+    }
+
     /// Whether it does nothing until the owner looks at it.
     pub(crate) fn needs_owner(&self) -> bool {
         let stopped = matches!(&self.standing, Standing::Changed(_) | Standing::Broken(_));
@@ -195,7 +205,8 @@ impl Automations {
     ) -> Result<Proposal, String> {
         let home = self.desk.host.user_home();
         let automation = Automation::parse(name, &text, home.as_deref())?;
-        if upcoming(&automation, now.timestamp(), now, 1).is_empty() {
+        let times = upcoming(&automation, now.timestamp(), now, 1);
+        if times.is_empty() && automation.checks.is_empty() {
             return Err("it would never run, because its time has passed".to_owned());
         }
         let outlook = self.desk.outlook(&automation).await?;
@@ -318,7 +329,8 @@ impl Automations {
         Ok(())
     }
 
-    /// Save `proposal` and turn it on, with the service that starts it. Says when it runs next.
+    /// Save `proposal` and turn it on, with the service that starts it. Says in a sentence when
+    /// it runs.
     ///
     /// # Errors
     ///
@@ -350,8 +362,12 @@ impl Automations {
         }
         let home = self.desk.host.user_home();
         let read = Automation::parse(name, &proposal.text, home.as_deref())?;
+        let mut when: Vec<_> = read.checks.iter().map(Check::when).collect();
         let next = upcoming(&read, now.timestamp(), now, 1);
-        Ok(next.first().map_or_else(String::new, |at| spoken(at, now)))
+        if let Some(at) = next.first() {
+            when.insert(0, format!("next {}", spoken(at, now)));
+        }
+        Ok(format!("It runs {}", when.join(", and ")))
     }
 
     /// Turn `name` off. A run that is at work goes on. Whether it was on.
@@ -384,6 +400,7 @@ impl Automations {
                 _ => {}
             }
         }
+        store.forget(name).map_err(|error| error.to_string())?;
         let forgotten = store.change(|state| {
             // One with a run is kept until that has ended, for the limit of the day.
             let ended = |entry: &mut Entry| {
@@ -419,7 +436,7 @@ impl Automations {
         for name in names {
             for line in store.read_log(&name).map_err(said)? {
                 let is_new = line.ended.is_some_and(|ended| before < Some(ended));
-                if is_new && line.by == By::Time && line.outcome != Outcome::Skipped {
+                if is_new && line.by != By::Owner && line.outcome != Outcome::Skipped {
                     ran += 1;
                     unfinished += usize::from(line.outcome != Outcome::Completed);
                 }
@@ -656,15 +673,19 @@ fn spoken(at: &ZonedDateTime, now: &ZonedDateTime) -> String {
 
 /// When the last run was, for a list.
 pub(crate) fn last(listed: &Listed, now: &ZonedDateTime) -> Option<String> {
-    let line = listed.log.first()?;
+    let line = listed.last()?;
     Some(format!("{}, {}", line.outcome.as_str(), past(line.at, now)))
 }
 
 /// When it runs next, or why it does not.
 pub(crate) fn next(listed: &Listed, now: &ZonedDateTime) -> String {
     match &listed.standing {
-        Standing::On(_) => match listed.next.first() {
+        Standing::On(automation) => match listed.next.first() {
             Some(at) => time(at, now),
+            None if !automation.checks.is_empty() => {
+                let checks: Vec<_> = automation.checks.iter().map(Check::short).collect();
+                checks.join("; ")
+            }
             None => "No other time".to_owned(),
         },
         Standing::Off(_, None) => "Off".to_owned(),

@@ -293,6 +293,7 @@ async fn open(start: Start) -> Result<Option<(Arc<Manager>, Opened, Option<Input
             run: run.map(|run| run.terms.clone()),
             automation: by.map(|by| by.automation.clone()),
             last_answer: by.and_then(|by| by.last_answer.clone()),
+            item: by.and_then(|by| by.item.clone()),
         })
         .after_walk(start.walk);
     let mut as_asked = OpenOptions::interactive();

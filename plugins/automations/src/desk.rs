@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    AutomationRun, OnAsk, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunTells, RunTerms,
-    SessionId, StartRun,
+    AutomationRun, OnAsk, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunTells,
+    RunTerms, SessionId, StartRun,
 };
 
+use crate::check;
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
@@ -122,13 +123,12 @@ impl Desk {
                 }
             };
             self.look(&automation, now)?;
+            let checks = self.look_at_checks(&automation, entry, now).await?;
             self.start_next(&automation, now).await?;
             let coming = upcoming(&automation, entry.since, now, 1);
-            match coming.first() {
-                Some(at) => {
-                    let at = at.timestamp();
-                    next = Some(next.map_or(at, |next| next.min(at)));
-                }
+            let coming = coming.first().map(ZonedDateTime::timestamp);
+            match coming.into_iter().chain(checks).min() {
+                Some(at) => next = Some(next.map_or(at, |next| next.min(at))),
                 None => self.retire(name).await?,
             }
         }
@@ -156,10 +156,12 @@ impl Desk {
             let due = entry.seen > now.timestamp()
                 || on
                     .into_iter()
-                    .any(|on| on.due(entry.since, &seen, now).is_some());
+                    .any(|on| on.due(entry.since, &seen, now).is_some())
+                || are_due(&automation, entry, now.timestamp());
             let starts = !entry.line.is_empty() && !entry.works() && !entry.is_full_of_waiting();
             let ended = entry.line.is_empty()
                 && entry.runs.is_empty()
+                && automation.checks.is_empty()
                 && upcoming(&automation, entry.since, now, 1).is_empty();
             if due || starts || ended {
                 return Ok(true);
@@ -204,19 +206,84 @@ impl Desk {
             };
             let late = now.timestamp().duration_since(due) > LATE;
             if late && automation.missed == Missed::Skip {
-                return vec![(due, "the machine was off or asleep at that time")];
+                let why = "the machine was off or asleep at that time";
+                return vec![Line::skipped(due, By::Time, Outcome::Skipped, why)];
             }
-            entry.line.push_back(Waiting { due, late });
-            let over = entry.line.len().saturating_sub(LINE_MAX);
-            let over = entry.line.drain(..over);
-            over.map(|old| (old.due, "10 others were already waiting"))
-                .collect()
+            entry.line.push_back(Waiting {
+                due,
+                late,
+                item: None,
+            });
+            shorten(entry)
         })?;
-        for (due, why) in dropped {
-            let line = Line::skipped(due, By::Time, Outcome::Skipped, why);
-            self.store.log(name, &line)?;
+        self.log_all(name, dropped)
+    }
+
+    /// Ask the checks that are due, and put what they found in line. Says when one is due next.
+    async fn look_at_checks(
+        &self,
+        automation: &Automation,
+        entry: &Entry,
+        now: &ZonedDateTime,
+    ) -> Result<Option<Timestamp>, StateError> {
+        let (name, at, since) = (&automation.name, now.timestamp(), entry.since);
+        if !are_due(automation, entry, at) {
+            return Ok(entry.check_at);
         }
-        Ok(())
+        let worked = self.store.read()?.worked;
+        let known = self.store.memories(name);
+        let host = self.host.as_ref();
+        let look = check::look(
+            &automation.checks,
+            &automation.cwd,
+            host,
+            &worked,
+            known,
+            at,
+        )
+        .await;
+        let mut lines: Vec<_> = look
+            .passed
+            .into_iter()
+            .map(|why| Line::skipped(at, By::Check, Outcome::Ignored, why))
+            .collect();
+        let put = self.store.change(|state| {
+            // It can have been turned off meanwhile, or on again.
+            let entry = state.automations.get_mut(name);
+            let entry = entry.filter(|kept| kept.on && kept.since == since)?;
+            entry.check_at = look.next;
+            for item in look.items {
+                // Servo can have been stopped after the item was put in line, and before it
+                // was known as seen.
+                let has = |old: &Option<RunItem>| old.as_ref().is_some_and(|old| old.id == item.id);
+                let waits = entry.line.iter().any(|waiting| has(&waiting.item));
+                if !waits && !entry.runs.iter().any(|run| has(&run.item)) {
+                    entry.line.push_back(Waiting {
+                        due: at,
+                        late: false,
+                        item: Some(item),
+                    });
+                }
+            }
+            let before = std::mem::replace(&mut entry.check_problem, look.problem.clone());
+            let news = look.problem.filter(|why| before.as_ref() != Some(why));
+            Some((shorten(entry), news))
+        })?;
+        let Some((dropped, problem)) = put else {
+            return Ok(None);
+        };
+        self.store.remember(name, &look.memories)?;
+        lines.extend(dropped);
+        self.log_all(name, lines)?;
+        if let Some(why) = problem.filter(|_| automation.tell != Tell::Never) {
+            let line = format!("Could not look for something new: {why}");
+            self.host.tell(&title(name), &line).await;
+        }
+        Ok(look.next)
+    }
+
+    fn log_all(&self, name: &str, lines: Vec<Line>) -> Result<(), StateError> {
+        lines.iter().try_for_each(|line| self.store.log(name, line))
     }
 
     /// Start the run that is first in line, unless one works or too many wait for the owner.
@@ -236,11 +303,12 @@ impl Desk {
         let Some(first) = first else {
             return Ok(());
         };
-        let due = first.due;
-        match self.start(automation, Start::At(due), now).await? {
+        let (due, item) = (first.due, first.item.clone());
+        match self.start(automation, Start::Due(first), now).await? {
             Ok(_) => Ok(()),
             Err(kept) => {
-                let line = Line::skipped(due, By::Time, kept.outcome(), kept.to_string());
+                let line = Line::skipped(due, by(item.as_ref()), kept.outcome(), kept.to_string());
+                let line = line.about(item.as_ref());
                 self.store.log(name, &line)?;
                 self.tell_of(automation, &kept, now).await
             }
@@ -265,6 +333,11 @@ impl Desk {
             tokens: limits.tokens.unwrap_or_default(),
         };
         let started = now.timestamp();
+        let past_limits = start == Start::PastLimits;
+        let (due, item) = match start {
+            Start::Due(first) => (Some(first.due), first.item),
+            Start::ByOwner | Start::PastLimits => (None, None),
+        };
         let begun = self.store.change(|state| {
             state.turn_to(now.date());
             let entry = state.automations.get(name);
@@ -278,7 +351,7 @@ impl Desk {
             if entry.is_some_and(Entry::is_full_of_waiting) {
                 return Err(Kept::TooManyWait);
             }
-            if start != Start::PastLimits {
+            if !past_limits {
                 let room = state.has_room(name, most, &automation.limits, self.day_cost_micros);
                 room.map_err(|full| Kept::Full {
                     full,
@@ -289,7 +362,8 @@ impl Desk {
             state.begin(
                 name,
                 Run {
-                    due: start.due(),
+                    due,
+                    item: item.clone(),
                     started,
                     session: None,
                     most,
@@ -297,6 +371,8 @@ impl Desk {
                     needs_you: false,
                     looked: started,
                 },
+                &automation.cwd,
+                automation.worktree,
             );
             Ok(state
                 .automations
@@ -313,12 +389,13 @@ impl Desk {
         };
         let run = StartRun::new(
             request(automation),
-            AutomationRun::new(name.as_str()),
+            AutomationRun::new(name.as_str()).with_item(item.as_ref().map(|item| item.id.clone())),
             automation.task.as_str(),
         )
         .with_title(format!("{name}: {}", automation.description))
         .with_terms(terms(automation).with_limits(limits))
         .with_last_answer(last_answer)
+        .with_item(item)
         .with_tells(match automation.tell {
             Tell::Always => RunTells::Always,
             Tell::Problems => RunTells::Problems,
@@ -337,7 +414,10 @@ impl Desk {
                         run.session = Some(session.clone());
                     }
                 }
-                Err(_) => entry.runs.retain(|run| !at(run)),
+                Err(_) => {
+                    entry.runs.retain(|run| !at(run));
+                    state.works(name, started, false, started);
+                }
             }
         })?;
         Ok(session.map_err(|error| Kept::Refused(error.to_string())))
@@ -412,6 +492,7 @@ impl Desk {
                 return self.store.change(|state| {
                     state.turn_to(now.date());
                     state.count(name, is, spent);
+                    state.works(name, run.started, !needs_you, now.timestamp());
                     let entry = state.automations.get_mut(name);
                     let run = entry.and_then(|entry| entry.runs.iter_mut().find(|run| is(run)));
                     if let Some(run) = run {
@@ -465,10 +546,12 @@ impl Desk {
             let before = entry.runs.len();
             entry.runs.retain(|run| !is(run));
             let ended = entry.runs.len() < before;
+            let gone = entry.runs.is_empty() && !there && !entry.on;
             // One that was removed is kept only until its last run has ended.
-            if entry.runs.is_empty() && !there && !entry.on {
+            if gone {
                 state.automations.remove(name);
             }
+            state.works(name, run.started, false, now.timestamp());
             ended
         })?;
         // Another process can have been first.
@@ -477,7 +560,8 @@ impl Desk {
         }
         let line = Line {
             at: run.started,
-            by: run.due.map_or(By::Owner, |_| By::Time),
+            by: run.due.map_or(By::Owner, |_| by(run.item.as_ref())),
+            item: None,
             outcome: end.outcome,
             why: end.why,
             session: run.session.clone(),
@@ -486,7 +570,7 @@ impl Desk {
             cost_micros: end.spent.cost_micros,
             tokens: end.spent.tokens,
         };
-        self.store.log(name, &line)
+        self.store.log(name, &line.about(run.item.as_ref()))
     }
 
     /// Turn `name` on with what was `approved`.
@@ -496,6 +580,8 @@ impl Desk {
         approved: Approved,
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
+        let forgotten = self.store.forget_old(name, now.timestamp());
+        forgotten.map_err(|error| StateError::Io(self.store.dir(), error))?;
         self.store.change(|state| {
             let entry = state.automations.entry(name.to_owned()).or_default();
             entry.on = true;
@@ -505,6 +591,8 @@ impl Desk {
             entry.seen = now.timestamp();
             entry.line.clear();
             entry.problem = None;
+            entry.check_at = None;
+            entry.check_problem = None;
         })
     }
 
@@ -632,10 +720,10 @@ impl Desk {
 }
 
 /// What a run is started for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Start {
-    /// The time at which it was due.
-    At(Timestamp),
+    /// What was first in line.
+    Due(Waiting),
     /// The owner, inside the limits of the day.
     ByOwner,
     /// The owner, who was told that a limit of the day is reached. The limits of the run
@@ -643,13 +731,28 @@ pub(crate) enum Start {
     PastLimits,
 }
 
-impl Start {
-    fn due(self) -> Option<Timestamp> {
-        match self {
-            Self::At(due) => Some(due),
-            Self::ByOwner | Self::PastLimits => None,
-        }
-    }
+/// What starts a run that the owner did not, and that is for `item` if a check does.
+fn by(item: Option<&RunItem>) -> By {
+    item.map_or(By::Time, |_| By::Check)
+}
+
+/// Let go of the oldest in a line that is too long, and say so in the log.
+fn shorten(entry: &mut Entry) -> Vec<Line> {
+    let over = entry.line.len().saturating_sub(LINE_MAX);
+    let over = entry.line.drain(..over);
+    over.map(|old| {
+        let (item, why) = (old.item.as_ref(), "10 others were already waiting");
+        Line::skipped(old.due, by(item), Outcome::Skipped, why).about(item)
+    })
+    .collect()
+}
+
+/// Whether a check of `automation` is to be made.
+fn are_due(automation: &Automation, entry: &Entry, now: Timestamp) -> bool {
+    // A time further off than a check can wait is from before the clock was set back.
+    let far = |at: Timestamp| at.duration_since(now) > check::AHEAD;
+    let due = entry.check_at.is_none_or(|at| at <= now || far(at));
+    due && !automation.checks.is_empty()
 }
 
 /// How a run ended.

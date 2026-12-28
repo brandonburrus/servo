@@ -250,9 +250,7 @@ async fn enable(
         return Ok(1);
     }
     let next = all.turn_on(&proposal, &now).await.map_err(refused)?;
-    out.line(style::stdout(format!(
-        "`{name}` is on. It runs next {next}."
-    )))?;
+    out.line(style::stdout(format!("`{name}` is on. {next}.")))?;
     Ok(0)
 }
 

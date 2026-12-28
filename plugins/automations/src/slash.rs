@@ -353,7 +353,7 @@ impl Shown {
         let ended = listed.log.iter().take(RUNS).map(|line| {
             let mark = match line.outcome {
                 Outcome::Completed => BrowserCell::new("✓", Role::User),
-                Outcome::Skipped => BrowserCell::new("–", Role::Faint),
+                Outcome::Skipped | Outcome::Ignored => BrowserCell::new("–", Role::Faint),
                 Outcome::Stopped | Outcome::Failed => BrowserCell::new("×", Role::Alert),
             };
             let said = line.why.as_ref().or(line.answer.as_ref()).cloned();
@@ -506,7 +506,7 @@ impl Up<'_> {
         }
         let now = ZonedDateTime::now();
         let on = self.automations.turn_on(&proposal, &now).await;
-        let on = on.map(|next| format!("{name} is on. It runs next {next}"));
+        let on = on.map(|next| format!("{name} is on. {next}"));
         self.say(&what, on).await;
     }
 
