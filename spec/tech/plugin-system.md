@@ -277,6 +277,7 @@ read-only payload, and answers with a `HookOutcome`:
 pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     fn handler_id(&self) -> String;               // `<type>#<index>`
+    fn name(&self) -> String;                     // what the model and the owner read; default: the handler id
     fn timeout(&self) -> Duration;                // capped by the plugin's hook timeout
     async fn call(&self, payload: HookPayload, ctx: &HandlerCtx) -> Result<HookOutcome>;
 }
@@ -298,13 +299,14 @@ pub enum HookOutcome {
     Allow { reason: String },
     Ask { reason: String },
     Block { reason: String },
+    Context { text: String },
 }
 ```
 
-There are **21 hook points**; configure handlers for **18 events**. `turn_start`,
+There are **22 hook points**; configure handlers for **19 events**. `turn_start`,
 `model_request`, and `model_response` are internal-only plugin seams and are not
 configurable. Only the first eight points and `TurnEnd` have a typed plugin trait; the other
-twelve are asked of configured handlers alone.
+thirteen are asked of configured handlers alone.
 
 | Point | Mutable | Decisions allowed | Typical use |
 |---|---|---|---|
@@ -318,6 +320,7 @@ twelve are asked of configured handlers alone.
 | `ToolAfter` | output | none | Context meter, output rewriting |
 | `Headless` | no | none | Observe a session starting with nobody to ask |
 | `InstructionsLoaded` | no | none | Record or inspect loaded instructions |
+| `PreTurnEnd` | no | `Block` | Keep the turn going when the work is not done |
 | `TurnEnd` | no | none | Record how a turn ended |
 | `Interrupt` | no | none | Record that a running turn was interrupted |
 | `PreCompaction` | no | `Block` | Veto a compaction (manual reports reason, automatic skips) |
@@ -340,19 +343,20 @@ JSON POST body (HTTP); the payload's `hook_event_name` is the point's wire name.
 A configured handler can observe or return a decision, but never mutates the
 event.
 
-The 18 configurable events, their matcher subject, and the verdict they accept:
+The 19 configurable events, their matcher subject, and the verdict they accept:
 
 | Event | Matcher subject | Accepted verdicts |
 |---|---|---|
 | `headless` | `approval_policy` | observe only |
 | `instructions_loaded` | `path` | observe only |
-| `session_start` | `source` | observe only |
+| `session_start` | `source` | context |
 | `session_end` | `reason` | observe only |
-| `user_message` | redacted prompt, `source` (`outside`) and `name` for text that [came from somewhere else](detached-sessions.md#sending-from-a-script) | block prompt |
+| `user_message` | redacted prompt, `source` (`outside`) and `name` for text that [came from somewhere else](detached-sessions.md#sending-from-a-script) | block prompt, or context |
+| `pre_turn_end` | `answer` | block, which keeps the turn going |
 | `turn_end` | `reason` | observe only |
 | `interrupt` | `source` | observe only |
 | `tool_before` | tool name | deny |
-| `tool_after` | tool name | observe only |
+| `tool_after` | tool name | context |
 | `pre_compaction` | `trigger` | block |
 | `post_compaction` | `trigger` | observe only |
 | `permission_request` | `kind` | allow, deny, ask, or defer |
@@ -369,7 +373,8 @@ every event of that type. Decision JSON is read from a handler's JSON output:
 `hookSpecificOutput.permissionDecision` (`allow|deny|ask|defer`) with
 `permissionDecisionReason` on `permission_request`, `deny` on `tool_before`, and
 `permissionDecision: "deny"` on `mcp_elicitation`; `continue: false` with
-`stopReason` also blocks block-capable events. `additionalContext`,
+`stopReason` also blocks block-capable events except `pre_turn_end`. `context` gives
+the model text at the events below. `additionalContext`,
 `updatedInput`, `systemMessage`, and unknown fields are ignored. A non-object
 answer, or an object with no recognized decision field, is a no-op; a recognized
 field with an invalid value is a handler error. Observational events ignore
@@ -381,13 +386,13 @@ offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
 Failure never allows.
 
-- **Planned (`F184`, [ADR-0102](../adr/0102-hooks-that-steer-the-model.md)): hooks that steer the model.** The owner approved
-  the contract on 2026-12-26.
+- **Hooks that steer the model** (`F184`, [ADR-0102](../adr/0102-hooks-that-steer-the-model.md)).
   - **`context`**, a string in the reply of a `session_start`, `user_message`, or `tool_after` handler, is text for the model:
     `{"context": "Use the staging database for this branch."}`. It is redacted and cut to 16 KiB with a note that it was. A handler
     answers `HookOutcome::Context { text }`, which lets the event go on. At any other event it is ignored.
   - **The model reads it as a named hook's**, between two lines with a random token, and not as the owner's or Servo's
-    ([`hook.context`](protocols.md#event-schema)). The text of `session_start` stands before the first message, that of
+    ([`hook.context`](protocols.md#event-schema)). A command is named by the file it runs, or by the script it gives to an
+    interpreter, and an HTTP handler by its host. The text of `session_start` stands before the first message, that of
     `user_message` after the message, and that of `tool_after` after the results of all calls of the reply.
   - **The same text from the same handler is not added again** while the conversation still holds it, so a resume or a reload
     repeats nothing. Text for a prompt that is blocked is dropped.
@@ -402,12 +407,14 @@ Failure never allows.
   - **The owner goes first.** A message that arrives while the handlers run is read in the same turn, the block is dropped, and the
     event fires again after the next answer. An interrupt ends the turn. A handler that fails lets it end.
   - **`tool_after` has `tool_input`**, the call as it ran, in the form that `tool_before` has it.
+  - **The terminal shows one [feedback message](../DESIGN.md)** for each, with the hook's name and the first line of its text.
+    `/inspect` has the whole text.
 - **Transport contract.** Command handlers run the configured absolute
   `command` directly with `args` and no shell, receive the payload as JSON on
   stdin, and get the allowlisted environment (`PATH`, `HOME`, `TMPDIR`, `TMP`,
   `TEMP`, `USER`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `SYSTEMROOT`, `PATHEXT`).
   Exit 0 parses JSON stdout (blank or non-JSON stdout is success); exit 2 on a
-  block-capable event blocks with a bounded stderr reason, and any other exit is
+  block-capable event blocks with a bounded stderr reason (1 KiB, and 16 KiB at `pre_turn_end`), and any other exit is
   a non-blocking handler error. A handler may answer without reading the payload
   ([ADR-0090](../adr/0090-a-hook-may-answer-without-reading-its-input.md)). HTTP handlers POST the redacted payload to an
   `https` URL or a loopback `http` URL with only configured headers, ignore proxy

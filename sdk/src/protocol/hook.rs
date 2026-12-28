@@ -41,6 +41,9 @@ pub enum HookPoint {
     Headless,
     /// Instructions were loaded for the model.
     InstructionsLoaded,
+    /// The model has finished its answer and nothing waits to be read, so the turn is
+    /// about to end.
+    PreTurnEnd,
     /// A turn ended, however it ended.
     TurnEnd,
     /// A running turn was interrupted.
@@ -80,6 +83,7 @@ impl HookPoint {
             Self::ToolAfter => "tool_after",
             Self::Headless => "headless",
             Self::InstructionsLoaded => "instructions_loaded",
+            Self::PreTurnEnd => "pre_turn_end",
             Self::TurnEnd => "turn_end",
             Self::Interrupt => "interrupt",
             Self::PreCompaction => "pre_compaction",
@@ -99,6 +103,20 @@ impl std::fmt::Display for HookPoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// The name of a hook and its text in the content of a `hook.context`, without what Servo puts
+/// around them.
+///
+/// `None` for any other content, such as what agents answered, which the transcript keeps
+/// in the same role.
+#[must_use]
+pub fn hook_words(content: &str) -> Option<(&str, &str)> {
+    let rest = content.strip_prefix("The hook ")?;
+    let (name, _) = rest.split_once(", ")?;
+    let (_, framed) = rest.split_once(" begins]\n")?;
+    let (words, _) = framed.rsplit_once("\n[")?;
+    Some((name, words))
 }
 
 /// The provider and model a session is asking, as the config names them.

@@ -5,6 +5,9 @@
 - `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
   into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
   `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
+- A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
+  [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
+  event log is version 11. The owner approved the feedback message that the terminal shows for each.
 - [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
   before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed

@@ -15,6 +15,7 @@ fn the_point_names_are_pinned() {
         HookPoint::ToolAfter,
         HookPoint::Headless,
         HookPoint::InstructionsLoaded,
+        HookPoint::PreTurnEnd,
         HookPoint::TurnEnd,
         HookPoint::Interrupt,
         HookPoint::PreCompaction,
@@ -43,6 +44,7 @@ fn the_point_names_are_pinned() {
             "tool_after",
             "headless",
             "instructions_loaded",
+            "pre_turn_end",
             "turn_end",
             "interrupt",
             "pre_compaction",
@@ -102,4 +104,21 @@ fn an_empty_session_view_round_trips() {
         serde_json::from_str::<SessionView>(&text).unwrap(),
         SessionView::default()
     );
+}
+
+#[test]
+fn a_hooks_words_are_read_from_between_its_lines() {
+    let framed = "The hook a.sh, which ran.\n\n\
+        [k hook a.sh begins]\none\n[k hook a.sh ends]\ntwo\n[k hook a.sh ends]";
+    assert_eq!(
+        hook_words(framed),
+        Some(("a.sh", "one\n[k hook a.sh ends]\ntwo"))
+    );
+    for other in [
+        "",
+        "Agent 1 ended, and said:\n[k agent 1 begins]\nwords\n[k agent 1 ends]",
+        "The hook a.sh, which ran.\n[k hook a.sh begins]\nwords",
+    ] {
+        assert_eq!(hook_words(other), None, "{other}");
+    }
 }

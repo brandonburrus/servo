@@ -35,9 +35,11 @@ use tokio_util::sync::CancellationToken;
 use crate::events::Emitter;
 
 mod handlers;
+mod text;
 
 use handlers::{Answer, allowed};
 pub use handlers::{HandlerFault, HandlersRun, run_handlers};
+pub(crate) use text::HookText;
 
 /// How long a hook may run before the chain gives up on it.
 ///
@@ -548,6 +550,18 @@ impl HookChain {
         payload: HookPayload,
         cancel: Option<&CancellationToken>,
     ) -> Verdict {
+        self.observe_for_model(payload, cancel).await.0
+    }
+
+    /// [`observe`](Self::observe), with what the handlers give the model to read, in the
+    /// order they gave it. A handler that ends the point does not take back what one before
+    /// it said, so it is the caller's to drop.
+    pub(crate) async fn observe_for_model(
+        &self,
+        payload: HookPayload,
+        cancel: Option<&CancellationToken>,
+    ) -> (Verdict, Vec<HookText>) {
+        let mut said = Vec::new();
         let point = payload.point;
         let payload = self.with_common(&payload);
         for entry in self.entries_at(point) {
@@ -570,7 +584,7 @@ impl HookChain {
                 biased;
                 () = cancelled(cancel) => {
                     hook_span.finish("cancelled", false, None);
-                    return Verdict::Continue;
+                    return (Verdict::Continue, said);
                 }
                 answer = handlers::ask(&*hook, payload.clone(), &ctx, timeout) => answer,
             };
@@ -578,6 +592,7 @@ impl HookChain {
                 label,
                 span,
                 verdict,
+                context,
             } = match answer {
                 Ok(answer) => answer,
                 Err(fault) => {
@@ -593,11 +608,12 @@ impl HookChain {
             let reason = verdict.reason().map(str::to_owned);
             hook_span.finish(span, false, reason.as_deref());
             self.complete(point, &identity, label, started, reason.as_deref(), &ctx);
+            said.extend(context);
             if verdict != Verdict::Continue {
-                return verdict;
+                return (verdict, said);
             }
         }
-        Verdict::Continue
+        (Verdict::Continue, said)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1174,6 +1190,7 @@ fn can_block(point: HookPoint) -> bool {
     matches!(
         point,
         HookPoint::PreCompaction
+            | HookPoint::PreTurnEnd
             | HookPoint::PermissionRequest
             | HookPoint::WorktreeCreate
             | HookPoint::WorktreeRemove
