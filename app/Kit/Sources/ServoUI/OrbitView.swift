@@ -152,7 +152,7 @@ final class OrbitView: NSView {
         CATransaction.setDisableActions(true)
         for layer in [rim, line, clock] { layer.frame = bounds }
         line.path =
-            RoundedRectangle(cornerRadius: corner - 0.75)
+            RoundedRectangle(cornerRadius: corner - 0.75, style: .circular)
             .path(in: bounds.insetBy(dx: 0.75, dy: 0.75)).cgPath
         let way = OrbitView.way(around: bounds, corner: corner)
         for (index, light) in lights.enumerated() {

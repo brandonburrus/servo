@@ -276,7 +276,8 @@ opens the session there. The arrows and
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26. Liquid Glass is on what floats:
-  the sidebar, the toolbar's buttons, the message field, and menus. What is read is always on solid ground: the conversation,
+  the sidebar and the toolbar's buttons. The message field and Servo's menus are drawn by Servo to look like it, with a rim and a shadow, and the field with a lit
+  top edge, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
   the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like

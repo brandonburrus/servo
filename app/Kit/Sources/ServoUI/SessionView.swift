@@ -188,7 +188,7 @@ struct SessionView: View {
             sendButton
         }
         .padding(7)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .background { FieldGround(corner: 24) }
         .overlay {
             // Waiting for the owner is not work.
             OrbitLight(
@@ -258,6 +258,31 @@ struct SessionView: View {
         }
         place.reading.follow()
         conversation.send(way)
+    }
+}
+
+/// The ground of the message field. The system's glass has nothing to show over the solid page: it
+/// is nearly as dark, and its rim comes and goes.
+struct FieldGround: View {
+    let corner: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .circular)
+        let rim = Color(nsColor: Look.fieldRim)
+        shape.fill(
+            LinearGradient(
+                colors: [Color(nsColor: Look.fieldTop), Color(nsColor: Look.fieldBottom)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .shadow(.inner(color: Color(nsColor: Look.fieldLit), radius: 0, y: 1))
+            .shadow(.inner(color: rim, radius: 0, y: -1))
+        )
+        .overlay { shape.strokeBorder(rim, lineWidth: 0.75) }
+        .background {
+            shape.inset(by: 12).fill(Color(nsColor: Look.fieldShade)).blur(radius: 14)
+                .offset(y: 10)
+        }
+        .accessibilityHidden(true)
     }
 }
 

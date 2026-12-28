@@ -36,6 +36,12 @@ nonisolated enum Look {
     static let over = color(dark: 0xb096e2, light: 0x049a8b, opacity: 0.09, 0.075)
     static let selection = color(dark: 0x54a0da, light: 0x0089fa, opacity: 0.3, 0.2)
     static let menu = color(dark: 0x26232d, light: 0xfffdf8)
+    /// The message field, from its upper to its lower edge, with its own rim and a lit top.
+    static let fieldTop = color(dark: 0x2f2d35, light: 0xfffef8)
+    static let fieldBottom = color(dark: 0x242229, light: 0xfffdf6)
+    static let fieldRim = color(dark: 0xffffff, light: 0xffffff, opacity: 0.16, 0.85)
+    static let fieldLit = color(dark: 0xffffff, light: 0xffffff, opacity: 0.3, 1)
+    static let fieldShade = color(dark: 0x000000, light: 0x5a3e10, opacity: 0.5, 0.3)
     static let rim = color(dark: 0xffffff, light: 0x4a3714, opacity: 0.2, 0.14)
     static let shade = color(dark: 0x000000, light: 0x4a3714, opacity: 0.45, 0.2)
     static let marked = color(dark: 0xeab053, light: 0xa35200, opacity: 0.22)
