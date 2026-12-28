@@ -825,6 +825,8 @@ struct Fake {
     registration_ids: AtomicUsize,
     alternate_issuer: AtomicBool,
     callback_issuer: StdMutex<Option<String>>,
+    /// Serve the page to approve on another origin than the issuer's.
+    login_elsewhere: AtomicBool,
     authorizations: StdMutex<Vec<BTreeMap<String, String>>>,
     token_requests: StdMutex<Vec<BTreeMap<String, String>>>,
     grants: StdMutex<HashMap<String, Grant>>,
@@ -903,9 +905,14 @@ async fn server_metadata(State(fake): State<Arc<Fake>>) -> Json<Value> {
     } else {
         base.clone()
     };
+    let login = if fake.login_elsewhere.load(Ordering::SeqCst) {
+        base.replace("127.0.0.1", "localhost")
+    } else {
+        base.clone()
+    };
     Json(json!({
         "issuer": issuer,
-        "authorization_endpoint": format!("{base}/authorize"),
+        "authorization_endpoint": format!("{login}/authorize"),
         "token_endpoint": format!("{base}/token"),
         "registration_endpoint": format!("{base}/register"),
         "code_challenge_methods_supported": ["S256"],
@@ -1034,6 +1041,7 @@ async fn serve_fake(confidential: Option<(&str, &str)>) -> Arc<Fake> {
         registration_ids: AtomicUsize::new(0),
         alternate_issuer: AtomicBool::new(false),
         callback_issuer: StdMutex::new(None),
+        login_elsewhere: AtomicBool::new(false),
         authorizations: StdMutex::default(),
         token_requests: StdMutex::default(),
         grants: StdMutex::default(),
@@ -1330,6 +1338,19 @@ async fn a_redirected_callback_with_another_issuer_neither_exchanges_nor_stores(
         "a callback from another issuer is never exchanged"
     );
     assert!(harness.secrets.raw("mcp/linear").is_none());
+}
+
+/// Servers do this without the `iss` that would tie the code to the issuer, and the
+/// person could do nothing about a refusal.
+#[tokio::test]
+async fn a_login_page_on_another_origin_works_without_an_issuer_in_the_callback() {
+    let harness = harness().await;
+    harness.fake.login_elsewhere.store(true, Ordering::SeqCst);
+
+    let run = run_login(&harness, None, Duration::from_secs(10), true, approve).await;
+
+    run.result.expect("the login finishes");
+    assert!(harness.secrets.raw("mcp/linear").is_some());
 }
 
 #[tokio::test]
