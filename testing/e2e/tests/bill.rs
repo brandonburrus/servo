@@ -129,7 +129,6 @@ fn the_report_adds_up_to_what_the_provider_bills() {
         "the input as the provider said it, and the words that came: {interrupted}"
     );
     assert_eq!(interrupted["estimated_requests"], 1, "{interrupted}");
-    // Its words are in the conversation, so it is one of the requests.
     assert_eq!(interrupted["total"]["requests"], 2, "{interrupted}");
 
     // Nothing is left to write what this one used, so the next run does.
@@ -139,9 +138,12 @@ fn the_report_adds_up_to_what_the_provider_bills() {
     let last = (4_000.0 * 10.0 + 200.0 * 50.0) / 1e6;
     assert!(cost(&whole) - cost(&interrupted) > last, "{whole}");
     assert_eq!(whole["estimated_requests"], 2, "{whole}");
-    assert_eq!(whole["total"]["requests"], 3, "{whole}");
+    assert_eq!(whole["total"]["requests"], 4, "{whole}");
     let shown = runs(&workspace, &mock, &["usage"]);
-    assert!(shown.contains("2 requests were cut off. Their $"), "{shown}");
+    assert!(
+        shown.contains("2 requests were cut off. Their $"),
+        "{shown}"
+    );
 }
 
 /// A provider that refuses a request does no work for it.
@@ -157,6 +159,9 @@ fn a_refused_try_costs_nothing() {
     let workspace = workspace(&mock, false);
     runs(&workspace, &mock, &["run", "try"]);
     let report = report(&workspace, &mock);
-    assert_eq!(report["estimated_requests"], 0, "a 429 is not billed: {report}");
+    assert_eq!(
+        report["estimated_requests"], 0,
+        "a 429 is not billed: {report}"
+    );
     assert_eq!(report["total"]["input_tokens"], 10, "{report}");
 }

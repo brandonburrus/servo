@@ -18,9 +18,9 @@ use servo_agent_sdk::BackgroundProcesses;
 use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
-    CommittedPayload, ContentPart, EventPayload, FinishReason, HookPoint, Message, ModelDelta,
-    ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID, PluginRef,
-    PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
+    CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
+    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID,
+    PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
     ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind,
     StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
@@ -98,8 +98,8 @@ use crate::provider::{signs_text, takes_cache_key, thinking_rule};
 use crate::queue::Left;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{
-    CallClocks, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError, ShellState,
-    Stop, applied_timeout,
+    CallClocks, Handover, Kept, NamedShells, Outcome, OutputTap, Shell, ShellCall, ShellError,
+    ShellState, Stop, applied_timeout,
 };
 use crate::side_request::Summarizer;
 use crate::spending::SessionSpending;
@@ -2064,7 +2064,7 @@ impl Session {
     }
 
     /// Offer the model `tools`, word for word, in place of what this session's own
-    /// settings would have the tool say.
+    /// settings and commands would have the tool say.
     pub(crate) fn copy_tools(&mut self, tools: Vec<ToolDefinition>) {
         self.tools_copied = Some(tools);
         self.publish_aside();
@@ -2199,11 +2199,12 @@ impl Session {
             tools.clone()
         } else {
             let settings = self.shell.settings();
-            ToolDefinition::bash_with_timeout(applied_timeout(
-                None,
-                settings.default_timeout_s,
-                settings.max_timeout_s,
-            ))
+            let seconds = applied_timeout(None, settings.default_timeout_s, settings.max_timeout_s);
+            ToolDefinition::bash_with_timeout(if self.has_jobs() {
+                DefaultTimeout::BecomesJob(seconds)
+            } else {
+                DefaultTimeout::Kills(seconds)
+            })
         }
     }
 
@@ -2903,8 +2904,6 @@ impl Session {
         self.untried_effort = None;
         self.identity.seal(self.identity_records());
         self.sync_reasoning();
-        self.publish_aside();
-        self.publish_prompt();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
@@ -2915,6 +2914,9 @@ impl Session {
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
+        // After the commands, because the tool's text depends on them.
+        self.publish_aside();
+        self.publish_prompt();
         self.install_checkpoint();
         let cleared = chosen.filter(|_| withdrawn);
         self.warn_of_reload(&mut report, cleared, confinement, &cache_causes);
@@ -3407,6 +3409,7 @@ impl Session {
         payload.exit_code = output.exit_code;
         payload.signal = output.signal;
         payload.timed_out = Some(output.timed_out);
+        payload.job = output.job.clone();
         payload.truncated = Some(output.truncated);
         payload.output_path = output
             .output_path
@@ -4939,7 +4942,9 @@ impl Session {
         // written twice.
         let pass = self.redaction.pass();
         let tap = RedactingTap::tool(&self.emitter, call_id.clone(), pass.clone());
+        let handover = self.handover(&args, scope.as_ref());
         let call = ShellCall {
+            soft: handover.as_ref(),
             dir: args.dir.as_deref(),
             timeout_s: args.timeout,
             files: Some(&files),
@@ -4977,6 +4982,22 @@ impl Session {
         self.finish_tool(payload);
         // A command inside the call can be the one nobody could answer for.
         self.permissions.unanswered().map(stopped_for)
+    }
+
+    /// Whether the session has the command that looks after background jobs.
+    fn has_jobs(&self) -> bool {
+        let dispatcher = self.settings.dispatcher.as_ref();
+        dispatcher.is_some_and(|dispatcher| dispatcher.hosts(JOB_COMMAND))
+    }
+
+    /// What a call that sets no timeout goes on as at the default one, when the session
+    /// has the command that looks after jobs.
+    fn handover<'a>(&self, args: &BashArgs, scope: Option<&'a CallScope>) -> Option<Handover<'a>> {
+        (self.has_jobs() && args.timeout.is_none()).then(|| Handover {
+            label: self.scrubbed(args.description.clone()),
+            line: self.scrubbed(args.command.clone()),
+            scope,
+        })
     }
 
     /// Hold what a command left for the next one in its named shell, and say so for
@@ -5289,7 +5310,8 @@ impl Session {
             )
             .with_output_bytes(output.output_bytes)
             .with_output_lines(output.output_lines)
-            .with_binary(output.binary),
+            .with_binary(output.binary)
+            .with_job(output.job),
             annotations,
         }
     }
@@ -5805,6 +5827,7 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
         outcome.output_lines,
         outcome.binary,
     )
+    .with_job(outcome.job.clone())
 }
 
 /// Report what background reconciliation found in the guard directory.

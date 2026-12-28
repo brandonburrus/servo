@@ -518,7 +518,11 @@ impl Book {
     fn command(&self, row: usize, step: &InspectedStep, cells: &mut [BrowserCell]) -> BrowserRow {
         let outcome = Outcome::of(step);
         let own = &self.figures[row];
-        if let Outcome::Worked(ran) | Outcome::Failed(ran) | Outcome::Interrupted(ran) = &outcome {
+        if let Outcome::Worked(ran)
+        | Outcome::Job(ran, _)
+        | Outcome::Failed(ran)
+        | Outcome::Interrupted(ran) = &outcome
+        {
             cells[TOOK] = BrowserCell::new(time(ran.duration_ms), Role::Faint);
         } else if own.wait_ms > 0 {
             cells[TOOK] = BrowserCell::new(time(own.wait_ms), Role::Faint);

@@ -703,6 +703,8 @@ fn json_is_one_line_holding_one_object_with_the_documented_keys() {
     assert_eq!(
         keys,
         [
+            "estimated_cost_usd",
+            "estimated_requests",
             "no_usage_requests",
             "rows",
             "schema_version",

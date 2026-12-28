@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-17T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-17
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0081](0081-release-binaries-built-in-ci.md) · [ADR-0114](0114-crates-are-published-by-the-release-workflow.md)
+**Amended by**: [ADR-0081](0081-release-binaries-built-in-ci.md) · [ADR-0114](0114-crates-are-published-by-the-release-workflow.md) · [ADR-0121](0121-merging-the-release-pull-request-releases.md)
 **Supersedes**: [ADR-0012](0012-publish-releases-with-oidc.md)
 **Amends**: [ADR-0013](0013-publish-the-secrets-plugin.md)
 

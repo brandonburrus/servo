@@ -653,8 +653,10 @@ fn cut_off(req_id: &str, purpose: Option<&str>, input: u64, output: u64) -> serd
     record
 }
 
-/// What each record is: its turn, whether it is a request, and what it used.
-fn told(ledger: &Ledger) -> Vec<(bool, bool, Option<(u64, u64)>)> {
+/// Whether a record has a turn, whether it counts as a request, and its tokens in and out.
+type Told = (bool, bool, Option<(u64, u64)>);
+
+fn told(ledger: &Ledger) -> Vec<Told> {
     let told = ledger.requests.iter().map(|record| {
         let used = record.usage.map(|it| (it.input_tokens, it.output_tokens));
         (record.turn_id.is_some(), record.counted(), used)

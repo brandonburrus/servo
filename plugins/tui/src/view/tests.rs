@@ -275,6 +275,7 @@ fn finished(output: &str) -> Tool {
         command: "cargo test".to_owned(),
         output: output.to_owned(),
         state: ToolState::Ok,
+        job: None,
         exit: Some(0),
         duration_ms: Some(1_400),
         output_bytes: Some(output.len() as u64),
@@ -1791,6 +1792,7 @@ fn running(phase: u8) -> Tool {
     Tool {
         shell: None,
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: Some(1_400),
         output_bytes: None,
@@ -4462,6 +4464,7 @@ fn a_call_is_drawn_while_it_is_being_written() {
     let blocks = vec![Block::Tool(Tool {
         shell: None,
         state: ToolState::Composing,
+        job: None,
         command: "cargo test --quiet".to_owned(),
         description: "run the tests".to_owned(),
         description_placeholder: false,
@@ -9025,4 +9028,23 @@ fn from_130_columns_the_answer_stands_beside_the_conversation() {
     assert_eq!(edges(160), ((Some(96), Some(1)), 94));
     // Both have their most, and are centered together.
     assert_eq!(edges(240), ((Some(140), Some(21)), 138));
+}
+
+#[test]
+fn a_call_that_became_a_job_names_the_job_and_how_long_it_ran() {
+    let mut tool = finished("so far\n");
+    tool.state = ToolState::Job;
+    tool.job = Some("3".to_owned());
+    tool.exit = None;
+    tool.duration_ms = Some(120_004);
+    let blocks = vec![Block::Tool(tool)];
+    let mut screen = view(&blocks, &Status::Idle);
+    screen.transcript = TranscriptVerbosity::Full;
+    let drawn = drawn_at(&screen, 60, 16);
+    assert!(drawn.contains("→ Job 3 · 2m"), "{drawn}");
+    assert!(!drawn.contains("so far"), "{drawn}");
+    screen.hide_timers = true;
+    let drawn = drawn_at(&screen, 60, 16);
+    assert!(drawn.contains("→ Job 3"), "{drawn}");
+    assert!(!drawn.contains("2m"), "{drawn}");
 }

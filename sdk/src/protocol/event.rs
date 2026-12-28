@@ -2179,6 +2179,10 @@ pub struct ExecOutcome {
     pub output_bytes: u64,
     pub output_lines: u64,
     pub binary: bool,
+    /// The background job the command goes on as, when it reached the default time
+    /// limit. It has not ended, so it has neither an exit code nor a signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl ExecOutcome {
@@ -2195,6 +2199,7 @@ impl ExecOutcome {
             output_bytes: 0,
             output_lines: 0,
             binary: false,
+            job: None,
         }
     }
 
@@ -2246,11 +2251,21 @@ impl ExecOutcome {
         self
     }
 
+    #[must_use]
+    pub fn with_job(mut self, job: Option<String>) -> Self {
+        self.job = job;
+        self
+    }
+
     /// Whether this outcome is a tool failure, as a dialect's error flag means.
-    /// A clean exit is the only non-error outcome; a signal, timeout, interrupt,
-    /// or missing exit (a call that never ran) is an error.
+    /// A clean exit and a command that goes on as a job are the only non-error
+    /// outcomes; a signal, timeout, interrupt, or missing exit (a call that never
+    /// ran) is an error.
     #[must_use]
     pub fn is_error(&self) -> bool {
+        if self.job.is_some() {
+            return false;
+        }
         self.interrupted || self.timed_out || self.signal.is_some() || self.exit_code != Some(0)
     }
 }

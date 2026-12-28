@@ -47,21 +47,20 @@ fn world_with(replies: Vec<Reply>) -> World {
     let mock = Mock::start(replies);
     let world = World { scratch, mock };
     for task in tasks {
-        let out = world.servo(&[], &["run", task], &[]);
+        // A title would add its own tokens to the figures.
+        let out = world.servo(&["session.auto_title=false"], &["run", task], &[]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
     world
 }
 
 impl World {
-    /// `servo <overrides> <args>`, with `env` added to the harness's. A title would add
-    /// its own tokens to the figures, so sessions here have none.
+    /// `servo <overrides> <args>`, with `env` added to the harness's.
     fn servo(&self, overrides: &[&str], args: &[&str], env: &[(&str, &str)]) -> Output {
         let mut command = harness::command(self.scratch.path(), &self.mock.base_url());
         for (key, value) in env {
             command.env(key, value);
         }
-        command.args(["-c", "session.auto_title=false"]);
         for pair in overrides {
             command.arg("-c").arg(pair);
         }

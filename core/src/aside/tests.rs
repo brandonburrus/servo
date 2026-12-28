@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::BoxStream;
 use servo_agent_sdk::{
-    CallId, ChildSpec, ContentPart, Event, FinishReason, ModelDelta, ModelRequest, PromptEnv,
-    Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
+    CallId, ChildSpec, ContentPart, DefaultTimeout, Event, FinishReason, ModelDelta, ModelRequest,
+    PromptEnv, Provider, SessionHandle, ToolDefinition, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Message};
 use tokio::sync::Notify;
@@ -637,12 +637,12 @@ async fn the_fork_asks_what_the_session_asks_next() {
     assert_eq!(asked[1].params["temperature"], 0.25);
 }
 
-/// The tool names the default timeout, which depends on the session's settings. A fork
-/// has none of them, and still says the same.
+/// The tool says when a long command becomes a job, which depends on the session's
+/// settings and commands. A fork has neither, and still says the same.
 #[tokio::test]
 async fn the_fork_offers_the_tool_as_the_session_words_it() {
     let model = Model::new([Play::Say("the first answer"), Play::Say("a side answer")]);
-    let worded = ToolDefinition::bash_with_timeout(45);
+    let worded = ToolDefinition::bash_with_timeout(DefaultTimeout::Kills(45));
     let dir = tempfile::tempdir().expect("a scratch directory");
     let mut limits = ShellSettings::new(dir.path());
     limits.default_timeout_s = 45;

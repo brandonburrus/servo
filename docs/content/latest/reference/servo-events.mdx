@@ -53,7 +53,7 @@ Servo when the schema is newer.
 | `model.unfinished` | Yes | `req_id`, `purpose?`, `provider`, `model`, `usage`, `cache_ttl?`. A try of a request that ended before the provider said what it used. `usage` is [an estimate](/reference/commands/usage/#requests-that-were-cut-off). `req_id` is that of the `model.request`; a request beside the conversation has a `purpose` and an ID of its own |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?`, `allowed?` (`by`, `mode?`, `entry?`, `source?`: [what let it run](#permissions)) |
 | `tool.output` | No | `call_id`, `data` |
-| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `job?` (the [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs) the command goes on as; it has no exit code or signal then), `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
 | `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
 | `shell.output` | No | `shell_id`, `data` |

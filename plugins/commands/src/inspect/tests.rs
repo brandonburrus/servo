@@ -511,7 +511,11 @@ fn a_command_that_did_not_end_says_so() {
     let mut killed = finished("c", 0, 5, "");
     killed["exit_code"] = Value::Null;
     killed["signal"] = json!(9);
+    let mut handed = finished("c", 0, 5, "");
+    handed["exit_code"] = Value::Null;
+    handed["job"] = json!("3");
     let cases = [
+        (vec![(9, started("c", "x")), (9, handed)], "Job 3"),
         (vec![(9, started("c", "x")), (9, stopped)], "Interrupted"),
         (vec![(9, started("c", "x")), (9, slow)], "Timed out"),
         (vec![(9, started("c", "x")), (9, killed)], "signal 9"),
