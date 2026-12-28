@@ -2,8 +2,8 @@
 
 ## 2026-12-28
 
-- A sandboxed command can [show a notification](tech/executors.md) with `osascript`, by owner decision
-  ([ADR-0141](adr/0141-a-sandboxed-command-can-show-a-notification.md)). One more service is open to it. Those that steer other apps stay closed, which is now tested.
+- A run of an automation can [show its owner a notification](tech/automations.md#when-nobody-is-there) with `notify <text>`, by owner decision, because
+  `osascript` cannot do it in the sandbox. No other session has the command (`Command::automation_only`).
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

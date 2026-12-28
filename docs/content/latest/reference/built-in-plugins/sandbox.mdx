@@ -51,9 +51,7 @@ The generated profile starts from `(deny default)` and then allows:
 - process creation, signalling only processes in the same sandbox, and the
   system services commands need to start: `sysctl-read` and a fixed
   `mach-lookup` allowlist for the system logger, notification center,
-  preferences, Open Directory services, and the service that shows
-  notifications. The clipboard, the keychain, and control of other apps are
-  not in it. `/dev/random` and `/dev/urandom`
+  preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
   are readable;
 - looking into processes in the same sandbox only (see
   [Other processes](#other-processes));
@@ -453,9 +451,6 @@ session was granted. File entries do not hold for hosted commands.
 - `SERVO_BASH`, which hides `servo secret` from commands the model starts and not from
   one you run with `!`, is a guardrail rather than a security boundary. The executor's
   confinement and the OS keychain's access controls are the boundary.
-- A command can show a macOS notification with `osascript`. It appears under the name
-  Script Editor, as Servo's own do, so its text may come from the model or from
-  something the model read.
 - Disabling the `sandbox` plugin while `sandbox.mode` still resolves to `macos` makes
   startup fail. Set `mode: "none"` in user configuration to opt out.
 

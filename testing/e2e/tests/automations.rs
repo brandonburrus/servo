@@ -237,6 +237,30 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
 }
 
 #[test]
+fn a_run_shows_its_owner_a_notification_and_another_session_cannot() {
+    let place = Place::new(Mock::start(vec![
+        runs("notify 'The build is red.'"),
+        says("Told."),
+        runs("notify hello"),
+        says("There is none."),
+    ]));
+    place.hello();
+    let id = place.servo(&["automation", "run", "hello"]);
+    place.servo(&["session", "wait", id.trim()]);
+    let told = notified(&place.work.home);
+    let wanted = "Automation hello: The build is red.";
+    assert!(told.iter().any(|told| told == wanted), "{told:?}");
+
+    place.servo(&["run", "say hello"]);
+    let requests = place.mock.requests();
+    let listed = "Show the owner a notification.";
+    assert!(requests[0].to_string().contains(listed));
+    assert!(!requests[2].to_string().contains(listed));
+    let answer = messages(&requests[3]).last().expect("a message");
+    assert!(text(answer).contains("not found"), "{}", text(answer));
+}
+
+#[test]
 fn its_owner_starts_one_when_they_like() {
     let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
     place.hello();

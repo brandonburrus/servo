@@ -170,6 +170,7 @@ wait, no other starts.
   A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
 - Your permission rules and sandbox. A project can make the mode stricter, never looser.
 - The environment of your login shell.
+- The [`notify`](#the-notify-command) command.
 
 When a run ends, the agents and jobs it started end too. A run cannot propose an automation.
 
@@ -207,6 +208,19 @@ you approved it. `No` is selected, and the other answers can be chosen once you 
 | `0` | It was saved, turned on, or listed. |
 | `1` | You said no, or it failed. |
 | `2` | Bad usage, or a file that is refused. The message says why. |
+
+## The `notify` command
+
+`notify <text>` shows you a system notification. Its title is `Automation` and the automation's name.
+The text is one line of at most 200 characters, without your secrets.
+
+Only the session that an automation started has it, not its agents and no other session.
+`tui.notifications.detached` set to `"off"` turns it off, with the other system notifications.
+
+| Exit | Meaning |
+|---|---|
+| `0` | Servo handed it to the system. Nothing tells Servo whether it was shown. |
+| `2` | There was no text. |
 
 ## What ran while you were away
 

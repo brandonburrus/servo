@@ -18,8 +18,7 @@ pub(crate) struct Profile {
 
 /// The launchd services ordinary commands and toolchains look up: logging,
 /// notifications, preferences, and user lookup. The pasteboard and keychain
-/// services stay out so a command cannot read or change them, and so do those that find
-/// and steer other apps, which would act outside the sandbox for it.
+/// services stay out so a command cannot read or change them.
 pub(crate) const MACH_SERVICES: &[&str] = &[
     "com.apple.system.logger",
     "com.apple.system.notification_center",
@@ -28,8 +27,6 @@ pub(crate) const MACH_SERVICES: &[&str] = &[
     "com.apple.bsd.dirhelper",
     "com.apple.system.opendirectoryd.libinfo",
     "com.apple.system.opendirectoryd.membership",
-    // Takes what `display notification` of `osascript` shows.
-    "com.apple.usernoted.daemon_client",
 ];
 
 /// The ones that a program with a [`ReadScope`](servo_agent_sdk::ReadScope) can look up.

@@ -842,7 +842,7 @@ impl std::fmt::Display for Kept {
     }
 }
 
-fn title(name: &str) -> String {
+pub(crate) fn title(name: &str) -> String {
     format!("Automation {name}")
 }
 

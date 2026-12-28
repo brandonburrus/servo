@@ -7,11 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- **Notifications from sandboxed commands on macOS.** `osascript -e 'display
-  notification ...'` works in the sandbox, so an automation can tell you something
-  in its own words.
+- **Automations can notify you.** Ask for it in the task, such as "notify me when a
+  build fails", and the run shows a system notification with its own text. Before,
+  the sandbox stopped a run that tried.
 
 ## [0.23.0] - 2026-12-28
 
