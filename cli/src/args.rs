@@ -4267,8 +4267,6 @@ Commands:
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
-  rpc                    Let an app list, open, and drive sessions over stdin
-                         and stdout
   update [options]       Install the newest version of Servo
   uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's

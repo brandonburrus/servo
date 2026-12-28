@@ -7,7 +7,7 @@
   chat's folder is a chat too.
 - An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
   [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
-  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`).
+  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`). `servo --help` and shell completions leave `servo rpc` out, by owner decision.
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
   [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has

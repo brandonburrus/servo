@@ -1875,6 +1875,15 @@ pub(crate) fn resolve(parent: HelpTopic, word: &str) -> Option<&'static Verb> {
         .find(|verb| verb.parent == parent && (verb.name == word || verb.aliases.contains(&word)))
 }
 
+/// The commands that Servo's own apps start and no person types. Neither the index nor
+/// a shell completion offers them, though they run and `--help` after one opens its page.
+const FOR_APPS: &[HelpTopic] = &[HelpTopic::Rpc];
+
+/// Whether `verb` belongs on the page of its parent.
+pub(crate) fn is_listed(verb: &Verb) -> bool {
+    !FOR_APPS.contains(&verb.topic)
+}
+
 /// The verb whose page is `topic`.
 pub(crate) fn page(topic: HelpTopic) -> Option<&'static Verb> {
     VERBS.iter().find(|verb| verb.topic == topic)

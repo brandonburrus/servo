@@ -166,7 +166,14 @@ fn problems(verbs: &[Verb]) -> Vec<String> {
 
         parents.insert(verb.parent as usize);
         let listed = rows(&args::help(verb.parent, Access::Human));
-        match listed.iter().find(|row| row.name == verb.name) {
+        let row = listed.iter().find(|row| row.name == verb.name);
+        if !is_listed(verb) {
+            if row.is_some() {
+                problems.push(format!("`{label}` is for apps and is listed all the same"));
+            }
+            continue;
+        }
+        match row {
             None => problems.push(format!("`{label}` is not listed on its parent's page")),
             Some(row) => {
                 let note = alias_note(verb.aliases);
