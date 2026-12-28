@@ -297,6 +297,22 @@ fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
         .collect()
 }
 
+/// The key by which a plugin is told which of the project's directories to look in.
+const PROJECT_DIRS: &str = "project_dirs";
+
+/// Whether `value` sets [`PROJECT_DIRS`] for any plugin. A start then opens files there too,
+/// and only a walk of the whole project finds one that is new. The key counts wherever it is,
+/// because this is asked before anything says which plugins there are.
+fn names_directories(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .any(|(name, value)| name == PROJECT_DIRS || names_directories(value)),
+        Value::Array(items) => items.iter().any(names_directories),
+        _ => false,
+    }
+}
+
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
     ConfigError::global(error.problem(), error.hint())
 }
@@ -366,6 +382,17 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
             }
             project_layers.push(layer);
         }
+    }
+
+    let layers = merged_from.iter().map(|layer| &layer.value);
+    let mut given = layers
+        .chain(project_layers.iter().map(|layer| &layer.value))
+        .chain(sources.overrides.iter().map(|item| &item.value));
+    if given.any(names_directories)
+        || (sources.overrides.iter()).any(|item| item.key.iter().any(|name| name == PROJECT_DIRS))
+    {
+        sources.start = Start::Not;
+        sources.walk = ProjectWalk::default();
     }
 
     let mut skipped = Vec::new();

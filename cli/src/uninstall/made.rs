@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::{
     CACHE_DIR, CONFIG_FILE, DELETED_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_SUFFIX, LOCKS_DIR,
-    LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, USAGE_DIR, WORKTREES_DIR,
+    LOGS_DIR, NETWORK_DENIALS_FILE, RUN_DIR, SESSIONS_DIR, TRUST_FILE, TRUST_FILES_FILE, USAGE_DIR,
+    WORKTREES_DIR,
 };
 
 /// The files right in the home.
@@ -18,6 +19,7 @@ const FILES: &[&str] = &[
     CONFIG_FILE,
     KEYBINDS_FILE,
     TRUST_FILE,
+    TRUST_FILES_FILE,
     "secrets-index.json",
     "history",
     "tips",
@@ -204,6 +206,8 @@ mod tests {
             "run/hosts/a.json",
             "secrets-index.lock",
             "sessions/01KDFJ4Y7V8N3T5Q6R9SABCDEF/events.jsonl",
+            "trust-files.json",
+            "trust-files.json.lock",
             ".trust.json.12.3.tmp",
         ];
         let others = [

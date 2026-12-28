@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- A start of the terminal in a large trusted project checks [the files it knows first](tech/config.md) and walks the rest once the session is ready
+  ([ADR-0134](adr/0134-a-start-checks-the-files-it-knows-first.md)). A new file where the start opens nothing is asked about one start later, which the owner accepted
+  after a security review of the design.
 - [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
   Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
   quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
