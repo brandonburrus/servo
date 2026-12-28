@@ -100,12 +100,10 @@ To give it a value later, or one from your
 
 ```jsonc title="~/.servo/config.json"
 {
-  "experimental": {
-    "packages": {
-      "overrides": {
-        "team-tools": {
-          "env": { "TRACKER_TOKEN": { "secret": "tracker" } }
-        }
+  "packages": {
+    "overrides": {
+      "team-tools": {
+        "env": { "TRACKER_TOKEN": { "secret": "tracker" } }
       }
     }
   }

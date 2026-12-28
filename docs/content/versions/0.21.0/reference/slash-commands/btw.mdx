@@ -1,0 +1,114 @@
+---
+title: /btw
+description: "Ask the model a side question about the conversation, answered in a sidebar that leaves no trace."
+order: 34
+---
+
+`/btw` asks the model one question about the conversation so far and shows the
+answer in a sidebar at the right of the terminal. The question and the answer
+are never added to the conversation: the model does not see them on its next
+turn, and the session log does not hold them.
+
+It comes from the [btw plugin](/reference/built-in-plugins/btw/) and exists only
+while that plugin is enabled. With `btw.disabled: true`, `/btw` is an unknown
+command.
+
+```text
+/btw [question]
+```
+
+| Form | What it does |
+|---|---|
+| `/btw <question>` | Asks a new question, which takes the place of the last one. |
+| `/btw` | Opens the last question again, with its answer. |
+
+With no question asked yet, `/btw` says how to ask one. It has no aliases.
+
+The line you type is not shown in the conversation. It is kept in your prompt
+history like any line, so `Up` brings it back.
+
+## While a turn is running
+
+`/btw` works while the model is answering, which is when a question usually
+comes up. The turn keeps running and keeps drawing beside the sidebar, and it is not
+disturbed: its next request is the same one it would have sent. The question is
+answered from what the session has committed so far, so a command that is still
+running, and the reply that asked for it, are not part of what the model is
+shown.
+
+## The sidebar
+
+The sidebar shows your question and how long ago you asked it, then the answer
+rendered as markdown, or the error if the question could not be answered. An answer
+taller than the sidebar scrolls. While the sidebar is open it takes every key.
+
+Where it goes depends on the width of the terminal:
+
+| Terminal | Sidebar |
+|---|---|
+| 130 columns or more | Beside the conversation, which moves over and wraps again, so nothing is hidden. It takes two fifths of the width, from 50 to 80 columns. |
+| 60 to 129 columns | Over the right half of the conversation, and at least 50 columns wide. |
+| Under 60 columns | Over the whole width. |
+
+| Key | Action |
+|---|---|
+| `Esc` | Close the sidebar. A question without an answer yet goes on. |
+| `Ctrl+C` | Stop a question that has no answer yet. Close the sidebar when it has one. |
+| `c` | Copy the answer as markdown. |
+| `p` | Add the answer to the text in your prompt and close the sidebar. Nothing is sent. |
+| `r` | Ask again after an error. |
+| `Up` / `k`, `Down` / `j` | Scroll one row. |
+| `PageUp`, `PageDown` / `Space` | Scroll a page. |
+| `Home` / `End` | Jump to the top or the bottom. |
+
+`Ctrl+C` does not interrupt the turn running behind the sidebar. These are the
+defaults of the `aside` context, so you can move them with
+[`/keybinds`](/reference/configuration/keybinds/#answer-sidebar), except `Esc`
+and `Ctrl+C`.
+
+## After you close it
+
+You can go on working while the model thinks. The bottom row says
+`/btw is still thinking`, and then `/btw has your answer` or
+`/btw could not answer`. Type `/btw` to open it.
+
+Servo keeps the last question in the terminal's memory only. It is gone once you
+ask another, change sessions, or leave the terminal.
+
+## What the model can do
+
+The question is asked of a copy of the session that lives only in memory. It is
+sent the same system prompt, tool definition, model, and reasoning effort as the
+session's next request, plus the question, so a provider that caches the start
+of a conversation reads the conversation from its cache.
+
+The model is told it is answering a side question and cannot run commands. If it
+tries anyway, the call is refused without running and it is asked to answer in
+text.
+
+## What is recorded
+
+- The question and the answer are not in the transcript or the session log, and
+  a resumed session does not show them.
+- The session log gets the model, the tokens, and the time of each request, so
+  [`/cost`](/reference/slash-commands/cost/) and [`/usage`](/reference/slash-commands/usage/)
+  include it. A question you stop is recorded with
+  [an estimate](/reference/commands/usage/#requests-that-were-cut-off).
+- A [budget](/docs/use/budgets/#limits-of-the-guardrail) counts the tokens and the cost, and not
+  a request. It does not stop the question.
+- The copy writes nothing else to the session directory, starts no child session, and stops
+  when the session ends. Its requests cannot be replayed.
+- It runs no hooks, but the session's secret redaction applies to what it sends.
+
+## Errors
+
+A session that has not sent a message or finished a command you ran with `!` has
+nothing to ask about, and `/btw` says so: send the question as a message
+instead. A model or network error is shown in the sidebar where the answer would
+have been, and `r` asks again.
+
+## Related
+
+- [Slash commands](/reference/slash-commands/)
+- [Keybinds](/reference/configuration/keybinds/)
+- [Harness Built-ins: btw](/reference/built-in-plugins/btw/)

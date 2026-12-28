@@ -10,15 +10,16 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
-  `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
+  `sandbox.network.connect`.
 
 - `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
 - [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
   [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),
-  both by owner decision. The setting is off by default and under `experimental` until it is released.
+  both by owner decision. The setting is off by default.
 - [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
   Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
   quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
