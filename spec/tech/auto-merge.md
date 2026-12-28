@@ -213,8 +213,9 @@ A pull request is ready when all of these hold for one commit:
 
 ## Merging
 
-**With `ask`, Servo asks the owner.** The question names the pull request and the branch it goes into, the state of its checks, and each fix with its cause. The answers
-are `Show the changes`, `Merge`, `Not yet`, and `Stop`. The first is selected, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
+**With `ask`, Servo asks the owner**, in as few words as it can: `Merge #312 into main?`, the title under it, and the answers `Show the 2 fixes`, `Merge`, `Not yet`, and
+`Stop Auto-Merge`. It comes only when the pull request is ready, so it does not list what is in order. What is not as usual has one line in `WARN`, such as a commit by somebody else.
+The first answer shows each fix with its cause and the commit that would be merged, or, without a fix, all the changes. It is selected first, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
 Servo asks again once the pull request has changed, and until then the progress page can merge.
 
 - **A yes is for one commit and one base branch.** Servo sends the commit's ID, and GitHub refuses when the branch has moved. GitHub does not check the base, so Servo looks
