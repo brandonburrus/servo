@@ -104,7 +104,7 @@ impl WorkflowHost for Steps {
             let own = own.map(|folder| folder.join("skills").join(&name).join("SKILL.md"));
             let other = || {
                 let config = self.skills.as_ref()?;
-                servo_agent_plugin_skills::skill_file(config, &name)
+                servo_agent_plugin_skills::skill_file(config, name)
             };
             files.extend(own.filter(|own| own.is_file()).or_else(other));
         }

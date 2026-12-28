@@ -300,8 +300,8 @@ async fn the_definition_of_a_run_is_the_one_it_goes_by_at_the_step() {
     let file = stage.path("project/.servo/workflows/convert-files/WORKFLOW.md");
     std::fs::write(file, "Something else").unwrap();
     let opening = screen(&stage).opening();
-    let row = browser(&opening).rows.iter();
-    let row = row.filter(|row| row.text == "  Test: b.js").next_back();
+    let mut row = browser(&opening).rows.iter();
+    let row = row.rfind(|row| row.text == "  Test: b.js");
     let row = row.expect("the step").id.clone();
     let line = CONVERT.lines().position(|line| line == "## Test");
     for from_diagram in [false, true] {

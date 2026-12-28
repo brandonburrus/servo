@@ -241,7 +241,8 @@ fn a_person_runs_one_anyway_that_the_check_found_something_in() {
     terminal.wait_for("Cancel");
     assert!(mock.requests_to("Look at the cart.").is_empty());
     std::thread::sleep(std::time::Duration::from_millis(600));
-    terminal.press("1");
+    // The choice above the one that it opens on, with a sandbox and without.
+    terminal.press("k\r");
     terminal.wait_for("before the start");
     terminal.wait_for("Started Fix workflow: Look, Check");
     terminal.wait_for("npm test");
@@ -255,11 +256,8 @@ fn a_person_runs_one_anyway_that_the_check_found_something_in() {
 /// typed.
 #[test]
 fn a_person_has_one_fixed_that_is_broken() {
-    let mock = Mock::start(vec![
-        to("asked with this line", runs("workflow check fix")),
-        to("asked with this line", says("it is seen to")),
-    ])
-    .answering_titles("Fixing");
+    let mock = Mock::start(vec![runs("workflow check fix"), says("it is seen to")])
+        .answering_titles("Fixing");
     let workspace = workspace();
     let file = workspace.home.join("workflows/fix/WORKFLOW.md");
     std::fs::write(&file, FIX.replace("fix {{what}}", "fix {{waht}}")).expect("a workflow");
@@ -268,10 +266,10 @@ fn a_person_has_one_fixed_that_is_broken() {
     terminal.wait_for("Fix it for me");
     assert!(!terminal.text().contains("Run anyway"));
     std::thread::sleep(std::time::Duration::from_millis(600));
-    terminal.press("1");
+    terminal.press("\r");
     terminal.wait_for("before the start");
     terminal.wait_for("it is seen to");
-    let asked = mock.requests_to("asked with this line");
+    let asked = mock.requests();
     let told = messages(&asked[0]).iter().map(text).collect::<String>();
     assert!(told.contains("waht"), "{told}");
     assert!(told.contains("/fix what=cart"), "{told}");

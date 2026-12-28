@@ -630,9 +630,9 @@ that is `read only` by its own words while nothing holds it to that, because the
 ```
 ▲ Judge and Verify should only read, but the sandbox is off, so nothing keeps them from changing files.
 
-  1. Run anyway      It is told not to write. Only for this run, and no setting changes
-› 2. Fix it for me   Servo asks you before it changes a setting
-  3. Cancel          Nothing starts, and your line is back in the prompt
+  Run anyway      It is told not to write. Only for this run, and no setting changes
+› Fix it for me   Servo asks you before it changes a setting
+  Cancel          Nothing starts, and your line is back in the prompt
 ```
 
 - **`Run anyway`** is for this run only. A step that nothing holds to reading is told not to write, and any other mistake fails when its turn comes. It is not offered for
