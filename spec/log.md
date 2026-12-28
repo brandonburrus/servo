@@ -6,6 +6,15 @@
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
   The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models, which OpenCode's
   model list marks. Trying it in a JetBrains IDE is left (`S197`).
+- The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
+  [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
+  [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has
+  all its settings on one page. The panel also gets [terminals](tech/mac-app.md#terminals)
+  ([ADR-0136](adr/0136-terminals-in-the-mac-app-are-the-owners.md)) and the [pull requests](tech/mac-app.md#the-pull-requests-view) of the repository, which it only reads.
+- Then from the owner's comments: files are always a tree, an attachment is a mention in the text, there is a page for [all sessions](tech/mac-app.md#all-sessions), a pull request
+  shows its newest activity first, and [Agent Plugins](tech/mac-app.md#agent-plugins) and [MCP servers](tech/mac-app.md#mcp-servers) have pages in the settings. After trying the first
+  build, they had the pinned message removed, one wider column for the conversation and the field, and the terminal's sessions hidden until asked for.
+  `servo rpc` has the [planned calls](tech/rpc.md#about-agent-plugins-and-mcp-servers) for this.
 - The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
   `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
   a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way
