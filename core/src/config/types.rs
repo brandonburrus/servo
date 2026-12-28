@@ -1136,6 +1136,9 @@ pub struct SessionConfig {
     pub on_disconnect: OnDisconnect,
     /// What becomes of a question for the owner while no terminal shows the session.
     pub on_ask_detached: OnAskDetached,
+    /// What the system prompt says last about how to write a reply, in place of the
+    /// default line. An empty text says nothing.
+    pub output_instructions: Option<String>,
 }
 
 impl Default for SessionConfig {
@@ -1145,6 +1148,7 @@ impl Default for SessionConfig {
             storage: StorageConfig::default(),
             on_disconnect: OnDisconnect::default(),
             on_ask_detached: OnAskDetached::default(),
+            output_instructions: None,
         }
     }
 }
@@ -2709,6 +2713,8 @@ impl RuntimeSelection {
 pub struct PromptSetup {
     /// Core token budgets, including the system prompt warning limit.
     pub budgets: BudgetsConfig,
+    /// What the prompt says last in place of the default line about how to write a reply.
+    pub output_instructions: Option<String>,
     /// The top-level plugin/built-in settings, unvalidated: only the plugins know
     /// their keys.
     pub plugins: BTreeMap<String, Map<String, Value>>,

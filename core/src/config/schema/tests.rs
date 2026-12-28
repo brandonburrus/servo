@@ -1244,6 +1244,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("session.storage.trim_after_days", json!(1), UserOnly("session.storage"), Restart),
         ("session.on_disconnect", json!("x"), UserOnly("session.on_disconnect"), Reload),
         ("session.on_ask_detached", json!("x"), UserOnly("session.on_ask_detached"), Reload),
+        ("session.output_instructions", json!("x"), UserOnly("session.output_instructions"), Reload),
         ("theme", json!("x"), UserOnly("theme"), Restart),
         ("any", json!({}), Trust("any"), Reload),
         ("any.disabled", json!(true), UserOnly("any.disabled"), Reload),

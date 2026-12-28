@@ -23,8 +23,8 @@ use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
     PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
-    RedactionBoundary, ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig,
-    load_permissions_config, load_tui_config, render, render_with_blocks,
+    RedactionBoundary, ReviewSource, RunTrust, Said, Shell, ShellSettings, Sources, TuiConfig,
+    load_permissions_config, load_tui_config, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
@@ -460,6 +460,7 @@ async fn render_prompt_from(
         setup.budgets.system_prompt_warn_limit,
         &plugins,
         true,
+        setup.output_instructions.as_deref(),
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
     let prompt = redaction.redact_prompt(&prompt);
@@ -651,13 +652,18 @@ fn render_for(
     system_prompt_warn_limit: u64,
     plugins: &PluginSet,
     owner: bool,
+    output_instructions: Option<&str>,
 ) -> Prompt {
     let index = with_program(plugins.index_for(owner));
-    block_on(render(
+    block_on(render_with_blocks(
         &env_for(cwd, &index),
         plugins.contributions(),
         &index,
         system_prompt_warn_limit,
+        Said {
+            output_instructions,
+            ..Said::default()
+        },
     ))
 }
 
@@ -679,6 +685,7 @@ impl Prepared {
             self.config.budgets.system_prompt_warn_limit,
             &self.plugins,
             owner,
+            self.config.session.output_instructions.as_deref(),
         )
     }
 
@@ -714,8 +721,11 @@ impl Prepared {
             self.plugins.contributions(),
             &index,
             self.config.budgets.system_prompt_warn_limit,
-            base,
-            added,
+            Said {
+                base,
+                added,
+                output_instructions: self.config.session.output_instructions.as_deref(),
+            },
         ))
     }
 
