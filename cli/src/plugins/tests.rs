@@ -746,15 +746,15 @@ fn listing_checking_and_repeating_a_toggle_walk_each_checkout_once_each() {
 }
 
 #[test]
-fn a_toggle_of_a_trusted_project_walks_it_once_for_each_read() {
+fn a_toggle_of_a_trusted_project_walks_it_once() {
     crate::checkouts::toggled(
-        "plugins::tests::a_toggle_of_a_trusted_project_walks_it_once_for_each_read",
+        "plugins::tests::a_toggle_of_a_trusted_project_walks_it_once",
         0,
         || toggle("btw", false),
         |toggled| {
             assert!(toggled.result.expect("toggled").changed);
             assert_eq!(toggled.btw, Some(serde_json::json!({ "disabled": true })));
-            assert_eq!(toggled.walks, 3);
+            assert_eq!(toggled.walks, 1);
         },
     );
 }

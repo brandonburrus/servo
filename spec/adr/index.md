@@ -104,7 +104,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
 | 0095 | [A link in an endpoint's error keeps only its site](0095-a-link-in-an-endpoints-error-keeps-its-site.md) | Accepted | 2026-12-24 |
 | 0096 | [A wait longer than every retry left is not retried](0096-a-wait-past-every-retry-is-not-retried.md) | Accepted, amends 0050 | 2026-12-24 |
-| 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072, amended by 0134 | 2026-12-24 |
+| 0097 | [The terminal draws before the project is trusted, and a start decides trust once](0097-draw-before-trust.md) | Accepted, amends 0017, 0043, 0072, amended by 0134, 0139 | 2026-12-24 |
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Accepted, amends 0043, amended by 0110 | 2026-12-25 |
 | 0100 | [A side question outlives its sidebar, in memory only](0100-a-side-question-outlives-its-sidebar.md) | Accepted, amends 0032 | 2026-12-26 |
@@ -144,3 +144,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0134 | [A start checks the files it knows first, and searches the project once it is ready](0134-a-start-checks-the-files-it-knows-first.md) | Accepted, amends 0043, 0097 | 2026-12-28 |
 | 0135 | [A goal is met when a second model says so, asked only when the first one claims it](0135-a-goal-is-judged-by-a-second-model.md) | Accepted | 2026-12-28 |
 | 0136 | [Terminals in the Mac app are the owner's, and Servo sees nothing of them](0136-terminals-in-the-mac-app-are-the-owners.md) | Proposed | 2026-12-28 |
+| 0139 | [Menus look for a project's trust files where the last search found them](0139-menus-look-where-the-last-search-found-the-files.md) | Accepted, amends 0097 | 2026-12-28 |

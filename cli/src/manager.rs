@@ -103,9 +103,9 @@ struct Inner {
     /// What the process that began this start found in the project, for the first session
     /// opened here.
     walk: Mutex<ProjectWalk>,
-    /// The walk that the first session was opened with, until the surface has asked what to
-    /// call the models it shows beside that session.
-    names_walk: Mutex<ProjectWalk>,
+    /// Where the last search of a project found its files, for what the surface shows and
+    /// checks beside a session. Nothing of the project is opened on it alone.
+    seen: Mutex<ProjectWalk>,
     /// The search of the project that startup left to do, until a session is ready.
     search: Mutex<Option<PendingSearch>>,
     /// Where the surface's session settings come from, once startup has found that a
@@ -337,7 +337,7 @@ impl Manager {
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
-                names_walk: Mutex::default(),
+                seen: Mutex::default(),
                 search: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
@@ -599,46 +599,60 @@ impl Manager {
 
     /// What startup loaded, once: whatever asks after reads the files.
     pub(crate) fn take_startup(&self) -> Option<app::Startup> {
-        self.inner
+        let startup = self
+            .inner
             .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .take()
+            .take();
+        if let Some(startup) = &startup {
+            self.saw(walk_of(&startup.config));
+        }
+        startup
     }
 
     /// What startup found in the project, once, for a process that opens the first session in
     /// place of this one.
-    ///
-    /// The surface's first look at the names of the models is of the same start, so it is
-    /// given the walk as well.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {
-        let walk = self
-            .take_startup()
-            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config));
-        *self.names_walk() = walk.clone();
-        walk
+        self.take_startup()
+            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
     }
 
-    /// What startup found in the project, for what else is asked before the first session is
-    /// opened. Nothing once it is, or once an edit has made what startup loaded old.
-    pub(crate) fn walk_so_far(&self) -> ProjectWalk {
-        self.inner
+    /// Where startup, or else the last search, found the files of a project. Whoever is given
+    /// it still reads them, and searches again when one is gone or a new one is where a start
+    /// opens files.
+    pub(crate) fn seen(&self) -> ProjectWalk {
+        let startup = self
+            .inner
             .startup_load
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
-    }
-
-    fn names_walk(&self) -> MutexGuard<'_, ProjectWalk> {
+            .map(|startup| walk_of(&startup.config));
+        if let Some(walk) = startup {
+            return walk;
+        }
         self.inner
-            .names_walk
+            .seen
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    /// Keep `walk` for what is asked next, unless it found nothing out.
+    fn saw(&self, walk: ProjectWalk) {
+        if walk != ProjectWalk::default() {
+            *self
+                .inner
+                .seen
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = walk;
+        }
     }
 
     /// The same manager, opening its first session in a project that was walked for it.
     pub(crate) fn after_walk(self, walk: ProjectWalk) -> Self {
+        self.saw(walk.clone());
         *self.walk() = walk;
         self
     }
@@ -1017,8 +1031,11 @@ impl Manager {
             .launch
             .as_ref()
             .map(|launch| launch.frontend.clone());
-        let (sources, setup, set) =
-            app::load_at(cwd.as_deref(), policy, Load::Listing, self.given())?;
+        let sources = app::sources_at(cwd.as_deref(), policy, self.given())?;
+        let (sources, setup, set) = app::load_from(&sources.with_walk(self.seen()), Load::Listing)?;
+        let walk = sources.walk();
+        self.saw(walk.clone());
+        let sources = sources.with_walk(walk);
         let selected_model = session.map(|handle| handle.model());
         let selected_model = selected_model
             .as_deref()
@@ -1104,7 +1121,7 @@ impl Manager {
     ) -> Result<servo_agent_sdk::ConfigChange> {
         // An edit is one that whatever opens next has to see.
         self.take_startup();
-        let sources = self.user_sources();
+        let sources = self.user_sources().with_walk(self.seen());
         write(&sources, &|id, enabled| self.toggle(session, id, enabled)).map_err(failed)
     }
 }
@@ -1964,8 +1981,10 @@ impl SessionSurfaces for Manager {
     }
 
     fn model_names(&self, cwd: &Path) -> ModelNames {
-        let walk = std::mem::take(&mut *self.names_walk());
-        app::names_at_policy(Some(cwd), self.policy(), self.given(), walk)
+        let (names, walk) =
+            app::names_at_policy(Some(cwd), self.policy(), self.given(), self.seen());
+        self.saw(walk);
+        names
     }
 
     fn slash_commands(
@@ -2045,13 +2064,13 @@ struct Uses {
 impl PluginAdmin for Manager {
     async fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
         self.on_blocking_pool("the plugin listing", |manager| {
-            let (_, _, set) = app::load_at(
-                manager.surface_dir().as_deref(),
-                manager.policy(),
-                Load::Listing,
-                manager.given(),
-            )
-            .map_err(failed)?;
+            let folder = manager.surface_dir();
+            let sources = app::sources_at(folder.as_deref(), manager.policy(), manager.given())
+                .map_err(failed)?;
+            let (sources, _, set) =
+                app::load_from(&sources.with_walk(manager.seen()), Load::Listing)
+                    .map_err(failed)?;
+            manager.saw(sources.walk());
             Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
         })
         .await
