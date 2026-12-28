@@ -464,14 +464,15 @@ import XCTest
 
     func testTheMenus() async throws {
         var picked: [String] = []
-        let modes = [("All", "shield.slash"), ("Auto", "checkmark.shield")].map { name, icon in
+        let modes = [("All", "shield.slash"), ("Auto", "checkmark.shield")].map {
+            (name: String, icon: String) -> Choice in
             Choice(
                 id: name, name: name, icon: .symbol(icon),
                 about: "Says in a few words what it does, on as many lines as that takes.",
                 isOn: name == "Auto"
             ) { picked.append(name) }
         }
-        let efforts = (1...4).map { step in
+        let efforts = (1...4).map { (step: Int) -> Choice in
             Choice(
                 id: "\(step)", name: "Level \(step)", icon: .bars(Double(step) / 4),
                 head: step == 1 ? "Anthropic" : nil, isApart: step == 4, isOn: step == 3

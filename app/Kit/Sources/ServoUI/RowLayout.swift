@@ -276,7 +276,7 @@ nonisolated struct Composer {
         }
 
         /// What can be done with a message, below it. Its icon is in line with the text above.
-        private mutating func controls(_ press: Press, _ name: String, at x: CGFloat) {
+        private mutating func controls(_ press: RowLayout.Press, _ name: String, at x: CGFloat) {
             layout.buttons.append(
                 .init(
                     rect: CGRect(x: x - 5, y: y + 4, width: 22, height: 22), press: press,
