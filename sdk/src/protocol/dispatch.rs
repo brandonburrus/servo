@@ -10,7 +10,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, ErrorEnvelope};
+use crate::error::{Error, ErrorCode, ErrorEnvelope};
 
 /// The only JSON-RPC version servo writes, and the only one it accepts.
 pub const VERSION: &str = "2.0";
@@ -344,6 +344,24 @@ impl RpcError {
             code: data.code.json_rpc_code(),
             message: data.message.clone(),
             data: Some(data),
+        }
+    }
+
+    /// An error of the kind `code` that is no [`Error`] of a session, with what can be done
+    /// about it.
+    #[must_use]
+    pub fn of(code: ErrorCode, message: impl Into<String>, hint: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            code: code.json_rpc_code(),
+            message: message.clone(),
+            data: Some(ErrorEnvelope {
+                code,
+                message,
+                hint: Some(hint.into()),
+                retryable: false,
+                status: None,
+            }),
         }
     }
 }

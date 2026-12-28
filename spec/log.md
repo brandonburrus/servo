@@ -5,6 +5,9 @@
 - [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
   `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
+- [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
+  messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
+  `sessions.present`, and `attended` are still to come.
 
 ## 2026-12-27
 

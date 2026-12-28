@@ -38,6 +38,7 @@ mod provider_cmd;
 mod providers;
 mod refused;
 mod relay;
+mod rpc;
 mod run;
 mod sandbox;
 mod secrets;
@@ -199,6 +200,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Completions(args) => match completions::run(args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Rpc => match rpc::run(overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

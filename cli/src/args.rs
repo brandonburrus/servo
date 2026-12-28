@@ -76,6 +76,7 @@ pub(crate) enum Command {
     Config(ConfigArgs),
     VoiceRm,
     Completions(CompletionsArgs),
+    Rpc,
     Update(UpdateArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -932,6 +933,7 @@ pub(crate) enum HelpTopic {
     Storage,
     StorageTrim,
     Completions,
+    Rpc,
     Update,
     Uninstall,
     Docs,
@@ -3954,6 +3956,8 @@ Commands:
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
+  rpc                    Let an app list, open, and drive sessions over stdin
+                         and stdout
   update [options]       Install the newest version of Servo
   uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's
@@ -4022,6 +4026,20 @@ Options:
                  as page:line: words; at most 100 lines
 
 A page or a search that finds nothing exits 1.
+";
+
+pub(crate) const RPC_HELP: &str = "\
+Usage: servo rpc
+
+Serve one app: it writes JSON-RPC 2.0 messages to standard input, one on each
+line, and reads the answers and events from standard output. With them it lists
+sessions, opens, drives, and stops them. Each session runs in a process of its
+own, and goes on when the app leaves it.
+
+This is for Servo's own apps, not for use by hand. The protocol can change with
+any version. In a script, use `servo run` and `servo session send`.
+
+Exits 2 when the app sends something that is not JSON-RPC.
 ";
 
 pub(crate) const COMPLETIONS_HELP: &str = "\

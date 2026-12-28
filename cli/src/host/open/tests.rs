@@ -1,16 +1,13 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::os::unix::fs::DirBuilderExt as _;
-use std::os::unix::net::UnixListener;
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use servo_agent_core::host::HostFile;
-use servo_agent_core::{ConfigOverride, LockedDir};
+use servo_agent_core::ConfigOverride;
 use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, SessionRef as _};
 
 use super::super::tests::{
-    SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, new_in, program,
-    runs, scripted, stored,
+    SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, hold, new_in,
+    posing, program, runs, scripted, stored,
 };
 use super::*;
 use crate::app::Given;
@@ -25,14 +22,6 @@ fn hosts(root: &Path) -> Hosts {
 fn saved(root: &Path) -> Start {
     store_session(root, STORED, &root.join("project").to_string_lossy());
     asked(stored())
-}
-
-/// This process has the stored session, and is no host of it.
-fn hold(root: &Path) -> LockedDir {
-    let store = SessionStore::new(root.join("home/.servo"));
-    store
-        .lock_only(&SessionId::new(STORED))
-        .expect("it is free")
 }
 
 fn pid(root: &Path, session: &dyn SessionHandle) -> u32 {
@@ -439,26 +428,6 @@ fn a_host_that_hangs_is_named_with_what_ends_it() {
             end(&root, &first).await;
         },
     );
-}
-
-/// Publish a host of the stored session that is this process, and listen where it says.
-fn posing(root: &Path, pid: u32) -> (HostFile, UnixListener) {
-    let folder = servo_agent_core::connection::socket_path();
-    let folder = folder.parent().and_then(Path::file_name);
-    let folder = root.join("home/.servo/run").join(folder.expect("a folder"));
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&folder)
-        .expect("made");
-    let mut record = crate::sessions::running::tests::host(STORED, HostState::Idle);
-    record.pid = pid;
-    record.socket = folder.join("0.sock");
-    // What one before it left there.
-    let _ = std::fs::remove_file(&record.socket);
-    let listener = UnixListener::bind(&record.socket).expect("bound");
-    let file = files(root).publish(&record).expect("published");
-    (file, listener)
 }
 
 #[test]

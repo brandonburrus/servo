@@ -59,6 +59,7 @@ pub(crate) enum Denial {
     McpAdmin,
     Voice,
     Completions,
+    Rpc,
     Update,
     Uninstall,
     Undocumented,
@@ -193,6 +194,10 @@ impl Denial {
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
                 "ask a person to set up completions in their shell",
+            ),
+            Self::Rpc => Fail::new(
+                "servo rpc is not available from a bash tool call",
+                "use servo run <task> for a headless task",
             ),
             Self::Update => Fail::new(
                 "servo update is not available from a bash tool call",
@@ -895,6 +900,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: takes(&[Value::OneOf(completions::SHELLS)], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "rpc",
+        aliases: &[],
+        topic: HelpTopic::Rpc,
+        access: denied(Denial::Rpc),
+        parse: |line| args::no_arguments(line, Command::Rpc),
+        help: args::RPC_HELP,
+        needs: NOTHING,
+        plugin: None,
+        takes: takes(&[], &[]),
     },
     Verb {
         parent: HelpTopic::Root,
