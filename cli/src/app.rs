@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
-    PluginError, PluginSet, ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary,
-    ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig, load_permissions_config,
-    load_tui_config, render, render_with_blocks,
+    PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
+    RedactionBoundary, ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig,
+    load_permissions_config, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
@@ -542,13 +542,17 @@ pub(crate) fn tui_at_policy(
 }
 
 /// What to call each model and provider that a config there can name. Nothing is named
-/// when it cannot be read, and then every ID is shown as it is.
+/// when it cannot be read, and then every ID is shown as it is. The project is looked at
+/// through `walk`.
 pub(crate) fn names_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
+    walk: ProjectWalk,
 ) -> ModelNames {
-    let Ok((sources, _, plugins)) = load_at(cwd, policy, Load::Listing, overrides) else {
+    let loaded = sources_at(cwd, policy, overrides)
+        .and_then(|sources| load_from(&sources.with_walk(walk), Load::Listing));
+    let Ok((sources, _, plugins)) = loaded else {
         return ModelNames::default();
     };
     servo_agent_core::load(&sources, None).map_or_else(
