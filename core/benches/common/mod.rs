@@ -42,6 +42,8 @@ pub(crate) fn created(id: &SessionId) -> Event {
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         },
     )
 }
@@ -135,6 +137,7 @@ fn settings(id: &SessionId) -> SessionSettings {
         parent_id: None,
         depth: 0,
         automation: None,
+        source: None,
         cwd: "/work".to_owned(),
         model: "m".to_owned(),
         provider: "p".to_owned(),

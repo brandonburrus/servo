@@ -310,3 +310,46 @@ async fn a_file_that_is_too_large_is_in_neither_view_and_is_named() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].message.contains("large.bin"), "{warnings:?}");
 }
+
+/// An app asks once a turn is over, and by then the next one can have started.
+#[tokio::test]
+async fn a_turn_can_be_asked_for_by_its_id_until_two_others_have_started() {
+    let project = Project::new();
+    let of = |id: &str| ChangeView::OneTurn { turn_id: id.into() };
+    project.turn_of("turn_a", "first").await;
+    project.call("Make a", "x", |p| p.write("a", "1\n")).await;
+    assert_eq!(seen(&project, of("turn_a")).await, ["A a +1 -0"]);
+    project.end_turn().await;
+    let changes = set(&project, of("turn_a")).await;
+    assert!(changes.about.starts_with("Since this turn started."));
+    assert!(changes.notes.is_empty(), "{:?}", changes.notes);
+
+    project.turn_of("turn_b", "second").await;
+    project.call("Make b", "x", |p| p.write("b", "1\n")).await;
+    project.end_turn().await;
+    assert_eq!(seen(&project, of("turn_a")).await, ["A a +1 -0"]);
+    assert_eq!(seen(&project, of("turn_b")).await, ["A b +1 -0"]);
+    assert_eq!(lines(&project, of("turn_a"), "a").await, ["+1"]);
+
+    project.turn_of("turn_c", "third").await;
+    let gone = set(&project, of("turn_a")).await;
+    assert!(gone.files.is_empty());
+    assert_eq!(gone.about, "What this turn changed is not kept any more.");
+    assert_eq!(seen(&project, of("turn_b")).await, ["A b +1 -0"]);
+
+    // One without an end is not kept once the next has started.
+    project.turn_of("turn_d", "fourth").await;
+    assert!(seen(&project, of("turn_c")).await.is_empty());
+    assert!(seen(&project, of("turn_b")).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_single_turn_is_a_view_that_no_list_offers() {
+    let project = Project::new();
+    let one = ChangeView::OneTurn {
+        turn_id: "turn_a".into(),
+    };
+    assert!(Turns.has(&*project.handle, &one).await);
+    assert!(!Turns.has(&*project.handle, &ChangeView::Branch).await);
+    assert!(!Turns.views(&*project.handle).await.contains(&one));
+}

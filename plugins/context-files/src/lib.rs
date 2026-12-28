@@ -76,7 +76,11 @@ impl Plugin for ContextFiles {
             }
         }
         let host = config.host();
-        let config = Arc::new(Config::resolve(config.parse::<Settings>()?)?);
+        let mut config = Config::resolve(config.parse::<Settings>()?)?;
+        if host.is_chat() {
+            config.leave_out_workspace();
+        }
+        let config = Arc::new(config);
         registry.prompt(Arc::new(prompt::RootFiles {
             config: Arc::clone(&config),
             servo_home: host.servo_home().map(Path::to_path_buf),
@@ -211,6 +215,15 @@ impl Config {
                 .resolve("instruction_files", DEFAULT_INSTRUCTION_DIRECTORY)?,
             rules_cache: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Read only the user's own files. In the folder of a chat, a command wrote whatever is there.
+    fn leave_out_workspace(&mut self) {
+        self.files.clear();
+        self.nested_names.clear();
+        self.read_nested = false;
+        self.rule_directories.clear();
+        self.instruction_directories.clear();
     }
 
     pub(crate) fn has_rules(&self) -> bool {

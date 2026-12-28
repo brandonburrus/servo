@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Error, Event, EventPayload, LimitReached, ModelRef, Result, SessionId, Spend, SpendLimit,
-    Spending, counts_as_request,
+    CommittedPayload, Error, Event, EventPayload, LimitReached, ModelRef, Result, SessionId, Spend,
+    SpendLimit, Spending, counts_as_request,
 };
 
 use crate::child::ChildHost;
 use crate::clock::millis_of;
+use crate::events::Emitter;
 use crate::metering::left_out;
+use crate::session::Identity;
 use crate::tree::{Bill, History, Tree};
 
 /// The account of a tree, as one session of it asks.
@@ -56,6 +58,72 @@ impl Spending for SessionSpending {
     fn reserve(&self, next: Option<Spend>) -> Option<LimitReached> {
         self.tree.reserve(&self.session, next)
     }
+}
+
+/// The cost limit that the person sets for a session, and its place in the log.
+#[derive(Clone, Debug)]
+pub(crate) struct Budget {
+    pub(crate) tree: Tree,
+    pub(crate) session: SessionId,
+    pub(crate) identity: Identity,
+    pub(crate) emitter: Emitter,
+}
+
+impl Budget {
+    /// One of a session that nothing keeps to a limit.
+    #[cfg(test)]
+    pub(crate) fn nowhere() -> Self {
+        Self {
+            tree: Tree::new(),
+            session: SessionId::from("sess_1"),
+            identity: Identity::created(),
+            emitter: Emitter::new(Arc::new(servo_agent_sdk::DiscardEvents)),
+        }
+    }
+
+    /// Hold the session and everything below it to `cost_micros`, from the next request on.
+    /// `None` is no limit.
+    pub(crate) fn set(&self, cost_micros: Option<u64>) -> Result<()> {
+        if !self.tree.choose_cost(&self.session, cost_micros) {
+            return Err(Error::NotAvailable(
+                "nothing here keeps a session to a budget: the budgeting plugin is off".to_owned(),
+            ));
+        }
+        // One set before the first message waits for the record that names the session.
+        if self.identity.written() {
+            self.settle();
+        }
+        match self.emitter.failure() {
+            Some(error) => Err(Error::Other(format!(
+                "the session log could not be written: {error}"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// Record what was set before the session had a log.
+    pub(crate) fn settle(&self) {
+        self.identity.in_order(|| {
+            if let Some(cost_micros) = self.tree.take_unrecorded(&self.session) {
+                self.emitter
+                    .commit(CommittedPayload::BudgetChanged { cost_micros });
+            }
+        });
+    }
+}
+
+/// The cost limit that the log says the person set last. What a fork copied is not the
+/// fork's.
+pub(crate) fn chosen(events: &[Event]) -> Option<Option<u64>> {
+    let copied_through = crate::session::copied_through(events);
+    events
+        .iter()
+        .rev()
+        .take_while(|event| event.seq().is_none_or(|seq| seq > copied_through))
+        .find_map(|event| match event.payload {
+            EventPayload::BudgetChanged { cost_micros } => Some(cost_micros),
+            _ => None,
+        })
 }
 
 /// A session's stored log, read off the threads that drive sessions.
@@ -136,6 +204,7 @@ pub(crate) fn count(tree: &Tree, host: &Arc<dyn ChildHost>, session: &SessionId,
             EventPayload::ModelUnfinished { .. } => {
                 spent.bills.extend(unfinished(&event.payload));
             }
+            EventPayload::BudgetChanged { cost_micros } => history.chosen = Some(*cost_micros),
             EventPayload::ChildSpawned { child_id, spec, .. } => {
                 tree.found(child_id, session, spec.limits.into());
             }

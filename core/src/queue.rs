@@ -23,9 +23,11 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use servo_agent_sdk::view::NamedFile;
 use servo_agent_sdk::{
-    Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Input, QueueId,
-    QueuedFile, QueuedInput, Result, TransientPayload, TurnId, UnsentInput, Withdrawal,
+    Attachment, BlobRef, CommittedPayload, ContentPart, Error, Event, EventPayload, Excerpt, Input,
+    LineRange, QueueId, QueuedFile, QueuedInput, Result, TransientPayload, TurnId, UnsentInput,
+    Withdrawal,
 };
 
 use crate::events::Emitter;
@@ -167,9 +169,15 @@ impl Board {
         if let Some(from) = &from {
             self.lists().outside.insert(id.clone(), from.clone());
         }
+        let excerpts = message.input.excerpts.iter().map(|excerpt| {
+            let mut excerpt = excerpt.clone();
+            excerpt.text = without_notices(&redacted(&excerpt.text));
+            excerpt
+        });
         Described {
             id,
             expand: names::moved(&message.input.text, &text, &message.input.expand),
+            excerpts: excerpts.collect(),
             text,
             files: message.files.clone(),
             sizes: message
@@ -201,6 +209,7 @@ impl Board {
             text: message.text.clone(),
             attachments: message.files.clone(),
             expand: message.expand.clone(),
+            excerpts: message.excerpts.clone(),
             steering,
             front: message.front && !steering,
             from: message.from.clone(),
@@ -362,6 +371,7 @@ impl Left {
                     text,
                     attachments,
                     expand,
+                    excerpts,
                     steering,
                     front,
                     from,
@@ -389,6 +399,7 @@ impl Left {
                         text: text.clone(),
                         // A log can be edited, and these are cut out of the text.
                         expand: names::held(text, expand.clone()),
+                        excerpts: excerpts.clone(),
                         files: attachments.clone(),
                         sizes: Vec::new(),
                         front: *front,
@@ -438,6 +449,7 @@ pub(crate) struct Described {
     text: String,
     /// Where its names are in `text`.
     expand: Vec<Range<usize>>,
+    excerpts: Vec<Excerpt>,
     files: Vec<ContentPart>,
     /// How large each of `files` is.
     sizes: Vec<u64>,
@@ -456,6 +468,7 @@ impl Described {
             .with_steering(steering)
             .with_attachments(called(&files))
             .with_files(files)
+            .with_excerpts(self.selected())
             .with_expand(self.expand)
     }
 
@@ -463,6 +476,7 @@ impl Described {
     pub(crate) async fn reread(self, blobs: Option<Arc<dyn BlobStore>>) -> Result<Input> {
         let mut input = Input::new(self.text.clone())
             .with_expand(self.expand.clone())
+            .with_excerpts(self.excerpts.clone())
             .with_from(self.from.clone());
         input.typed.clone_from(&self.typed);
         if self.files.is_empty() {
@@ -486,6 +500,18 @@ impl Described {
             .with_attachments(called(&files))
             .with_files(files)
             .with_expand(self.expand.clone())
+            .with_excerpts(self.selected())
+    }
+
+    /// Which lines of files go with it, without what they say.
+    fn selected(&self) -> Vec<NamedFile> {
+        let selected = self.excerpts.iter().map(|excerpt| {
+            let range = LineRange::from(excerpt);
+            let lines = range.last.saturating_sub(range.first).saturating_add(1);
+            let lines = usize::try_from(lines).unwrap_or(usize::MAX);
+            NamedFile::new(&excerpt.path, lines, None).with_range(Some(range))
+        });
+        selected.collect()
     }
 
     /// What a list of what waits says of it. Whoever reads that is told what is not their

@@ -1486,6 +1486,18 @@ const SESSION: Node = Node::Object(&[
         ),
         Node::OneOfOrTime(&["wait", "refuse"]),
     ),
+    entry(
+        "output_instructions",
+        UserOnly,
+        Reload,
+        doc(
+            Unset,
+            "What the system prompt tells the model last about how to write its replies, in \
+             place of the default line, which asks for plain language in Markdown with Mermaid \
+             diagrams. An empty string says nothing. Agents are told the same.",
+        ),
+        Node::String,
+    ),
 ]);
 
 const TRUST: Node = Node::Object(&[entry(

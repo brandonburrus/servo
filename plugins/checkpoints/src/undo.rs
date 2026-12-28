@@ -222,6 +222,10 @@ impl SlashCommand for Undo {
         "Put the workspace files back as they were before a change"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Restores the workspace files to an earlier point.\n\n\
          - One restore point per tool call that changed files, one for changes outside any call, and one per earlier undo\n\

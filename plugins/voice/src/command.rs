@@ -22,6 +22,10 @@ impl SlashCommand for VoiceCommand {
         "Speak into the prompt field, or stop"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &'static str {
         "Starts recording, or stops the recording that is on. What you say appears in the \
          prompt field, and nothing is sent until you press Enter.\n\nSpeech is recognized on \

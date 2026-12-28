@@ -103,6 +103,12 @@ fn is_here(host: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
+/// Whether `model` is a version of TypeSafe's Jev, by its name.
+fn is_jev(model: &str) -> bool {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    name.starts_with("jev-")
+}
+
 /// What to call a decision model: `Jev 1.16` for `typesafe/jev-1.16`.
 fn title(model: &str) -> String {
     let name = model.rsplit('/').next().unwrap_or(model);
@@ -202,6 +208,18 @@ pub(super) fn choices(
         })
         .collect();
     jev.sort();
+    // Beside it, what a provider itself lists as made for this. Jev is there once already.
+    let others: Vec<String> = runtime
+        .named_providers()
+        .filter(|name| has_key(name))
+        .filter_map(|name| Some((name, runtime.provider_config(name)?)))
+        .flat_map(|(name, provider)| {
+            let listed = provider.listed_decisions();
+            listed
+                .filter(|id| provider.api_for(id) == SYSTEMONE_API && !is_jev(id))
+                .map(move |id| format!("{name}/{id}"))
+        })
+        .collect();
     let direct = runtime.named_providers().any(|name| {
         let url = runtime
             .provider_config(name)
@@ -248,6 +266,7 @@ pub(super) fn choices(
     let listed = jev
         .into_iter()
         .map(|(_, model)| model)
+        .chain(others)
         .chain(current.clone())
         .chain(also.map(str::to_owned))
         .chain(configured);

@@ -166,7 +166,7 @@ impl Profile {
                 let mut filter = format!("(subpath {})", quote(text));
                 // An exception in the deny itself, not a later allow, which would
                 // also lift every other rule about what the worktree holds.
-                let held = self.layout.own_worktree.as_ref();
+                let held = self.layout.own_folder.as_ref();
                 if let Some(worktree) = held.filter(|worktree| worktree.starts_with(path))
                     && let Some(worktree) = worktree.to_str()
                 {
