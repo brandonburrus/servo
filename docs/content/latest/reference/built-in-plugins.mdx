@@ -42,91 +42,45 @@ binary.
 
 ## Required and optional plugins
 
-`core` is required. Setting `core.disabled` is an error, because a build without
-the agent loop cannot start a session.
+Only `core` is required. Setting `core.disabled` is an error, because Servo cannot start a
+session without the agent loop.
 
-`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes
-keychain storage and lookup, `servo secret` operations, and redaction. A
-provider that needs a keychain key then fails on first use with an error naming
-the plugin.
+To turn any other plugin off, set `<plugin>.disabled` to `true`:
 
-`copilot` is optional: setting `copilot.disabled` to `true` removes the `copilot`
-provider API, and a session on a GitHub Copilot model cannot start.
+| Plugin | What goes away |
+|---|---|
+| [`secrets`](/reference/built-in-plugins/secrets/) | Keychain storage and lookup, `servo secret` operations, and redaction. A provider that needs a keychain key fails on first use. |
+| [`copilot`](/reference/built-in-plugins/copilot/) | The `copilot` provider API. A session on a GitHub Copilot model cannot start. |
+| [`context`](/reference/built-in-plugins/context/) | The `context` command, the tool-result meter, and the `core.edits` policy. `compaction` still applies edits while it is on. With both off, the model is sent the whole transcript. |
+| [`compaction`](/reference/built-in-plugins/compaction/) | `/compact` and automatic compaction. The session never compacts. |
+| [`worktree`](/reference/built-in-plugins/worktree/) | `/worktree`, `/branch`, and the uncommitted and branch views of `/diff`. `--worktree` is refused, and `worktree.auto` has no effect. |
+| [`checkpoints`](/reference/built-in-plugins/checkpoints/) | `/undo`, and the last turn and session views of `/diff`. No restore points are recorded. |
+| [`jobs`](/reference/built-in-plugins/jobs/) | The `job` command, `/jobs`, and the jobs hooks and metadata. Servo still supervises background jobs and stops them when the session ends, and a resume still reconciles their guards. |
+| [`agents`](/reference/built-in-plugins/agents/) | The `agent` command, the text form of `/agents`, and definition files. No agent can be started, and `servo run --agent` is refused. The `/agents` screen still lists the agents a session has. |
+| [`btw`](/reference/built-in-plugins/btw/) | `/btw`. |
+| [`reviewer`](/reference/built-in-plugins/reviewer/) | The reviewer of the `auto` permission mode. Starting in that mode or switching to it is an error. |
+| [`voice`](/reference/built-in-plugins/voice/) | `/voice`, and the `dictate` key does nothing. Downloads stay until you run `servo voice rm`. |
+| [`tui`](/reference/built-in-plugins/tui/) | The interactive terminal, and the slash commands that act on it, such as `/theme`. `servo run` still works. |
+| [`commands`](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/config`, and `/reload`. |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | The `macos` executor, which confines commands on macOS. |
+| [`context_files`](/reference/built-in-plugins/context-files/) | Repository context files and rule files, in the prompt and in command output. |
+| [`skills`](/reference/built-in-plugins/skills/) | The `skill` command, the skills in the prompt, and the slash command of each skill. `servo skill` reports the plugin off. |
+| [`mcp`](/reference/built-in-plugins/mcp/) | The `mcp-<server>` commands, the lifecycle hooks, and `/mcp`. No MCP server starts. `servo mcp` still works, because it edits configuration. |
+| [`budgeting`](/reference/built-in-plugins/budgeting/) | Limits and `servo usage`, which reports the plugin off. |
+| [`hooks`](/reference/built-in-plugins/hooks/) | The handlers in `hooks.handlers`, and `hook.completed` events. Hooks of Rust plugins stay active. |
 
-`context` is optional: setting `context.disabled` to `true` removes the
-`context` command, the tool-result meter, and the `core.edits` policy. While
-`compaction` is enabled its policy still applies edits; with both disabled, the
-model is sent the whole transcript.
+Two of them need another step:
 
-`compaction` is optional: setting `compaction.disabled` to `true` removes
-`/compact` and automatic compaction, and the session never compacts.
+- **`sandbox`:** on macOS, also set `sandbox.mode` to `none`. The mode defaults to `macos`
+  there, and startup fails when no plugin provides it.
+- **`commands`:** `/plugin` goes away too, so turn the plugin back on with
+  `servo plugin enable commands`.
 
-`worktree` is optional: setting `worktree.disabled` to `true` removes
-`/worktree` and `/branch`, `--worktree` is refused, and
-`worktree.auto` has no effect, so Servo never creates a worktree. `/diff` then has
-no uncommitted or branch view.
+`budgeting` never stops a session until you set a limit, so you do not have to turn it off
+to run without one.
 
-`checkpoints` is optional: setting `checkpoints.disabled` to `true` removes
-`/undo`, the last turn and session views of `/diff`, and the hooks that record
-restore points, so nothing is recorded.
-
-`jobs` is optional: setting `jobs.disabled` to `true` removes the `job` command,
-`/jobs`, and the jobs hooks and metadata. The host still supervises background
-jobs, stops a session's jobs at session end, and reconciles their guards on
-resume.
-
-`agents` is optional: setting `agents.disabled` to `true` removes the `agent`
-command and the text form of `/agents`, and no definition files are read, so no
-agent can be started and `servo run --agent` is refused. The terminal's `/agents`
-screen still lists the agents a session has.
-
-`btw` is optional: setting `btw.disabled` to `true` removes `/btw`, and nothing
-else changes.
-
-`reviewer` is optional: setting `reviewer.disabled` to `true` leaves the `auto`
-permission mode without a reviewer, so starting in it or switching to it is an error.
-The other modes are unaffected.
-
-`voice` is optional: setting `voice.disabled` to `true` removes `/voice`, and the
-`dictate` key then does nothing. What it downloaded stays until you run
-`servo voice rm`.
-
-`tui` is optional. A build compiled without the `tui` feature still starts and
-still runs `servo run`; it has no interactive terminal surface. When `tui` is
-linked, setting `tui.disabled` to `true` turns off the terminal frontend and the
-slash commands that act on it, such as `/theme`. `servo run` continues to work
-because it is a command of the binary, not part of the terminal interface.
-
-`commands` is optional: setting `commands.disabled` to `true` removes the slash
-commands that act on the session, such as `/model`, `/config`, and `/reload`. It
-removes `/plugin` too, so turn it back on with `servo plugin enable commands`.
-
-`sandbox` is optional too, and is linked on every platform. Its `macos` executor
-is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode`
-defaults to `macos`, so disabling the plugin while leaving that default makes
-startup fail with no executor for that mode; set `sandbox.mode` to `none` to opt
-out.
-
-`context_files` is optional. Setting `context_files.disabled` to `true` removes
-the repository context files and rule files from the prompt and from command
-output; nothing else depends on it.
-
-`skills` is optional: setting `skills.disabled` to `true` removes the `skill`
-command, the skills prompt block, and the slash command each skill adds, and
-`servo skill` reports the plugin off.
-
-`mcp` is optional. Setting `mcp.disabled` to `true` removes the `mcp-<server>`
-commands, the lifecycle hooks, and `/mcp`, and no MCP server starts. `servo mcp`
-keeps working, because it edits configuration rather than a session.
-
-`budgeting` is optional: setting `budgeting.disabled` to `true` removes the
-limits and `servo usage`, which reports the plugin off. With no limit set it
-registers no gate, only a reply recorder, so it never stops a session until you
-configure a cap.
-
-`hooks` is optional: setting `hooks.disabled` to `true` removes the
-user-configured handlers from `hooks.handlers`, and no `hook.completed` events
-are emitted. Rust plugin hooks remain active.
+A build can also leave `tui` out by compiling without the `tui` feature. It still starts and
+runs `servo run`, with no interactive terminal.
 
 ## Configuration blocks
 
