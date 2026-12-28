@@ -4,6 +4,8 @@
 
 - [`servo run`](DESIGN.md#servo-run-stream) looks like the transcript on a terminal (`S989`), from a mock the owner approved. Pipes, files, and `--json` get
   what they got.
+- A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
+  still has something going is named with it, as before.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

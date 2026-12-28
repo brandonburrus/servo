@@ -546,7 +546,7 @@ without a gap. Older ones come from `SessionHandle::history` as the person scrol
   or `⋯ Older messages could not be loaded. Scroll up to try again.`
 
 What was loaded is kept until the session is left. `/copy` walks back from the newest event to the
-reply it wants, and `/new` only asks whether there is one.
+reply it wants.
 
 ### Trust question
 
