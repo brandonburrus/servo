@@ -40,9 +40,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S156** — Run agent and command steps in order, in parallel, for each entry, and if a condition holds, one run at a time in a session, with every start and end in the log.
   - [x] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
   - [x] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
-  - [x] **S977** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
-  - [x] **S978** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
-  - [x] **S976** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
+  - [x] **S985** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
+  - [x] **S986** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
+  - [x] **S984** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
   - [x] **S966** — Draw a run or a workflow as a diagram on `/workflows` and with `/workflows visualize`, from left to right, scrolling both ways.
   - [ ] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
   - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.

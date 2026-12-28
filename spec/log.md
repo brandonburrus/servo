@@ -5,7 +5,7 @@
 - [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
   `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
   message of the owner. A project's workflows are trusted by name.
-- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S976` to `S978`): the check, agent and command steps, groups and loops, `/workflows`
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S984` to `S986`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
