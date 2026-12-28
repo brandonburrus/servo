@@ -1352,6 +1352,17 @@ fn diagram_style(part: Part, chrome: Chrome) -> Style {
         Part::Store | Part::Active | Part::Code => chrome.accent,
         Part::Other => chrome.agent,
         Part::Critical => chrome.alert,
+        Part::Series(index) => {
+            let tones = [
+                chrome.steer,
+                chrome.heading,
+                chrome.warn,
+                chrome.agent,
+                chrome.accent,
+                chrome.shell,
+            ];
+            tones[usize::from(index) % tones.len()]
+        }
     }
 }
 

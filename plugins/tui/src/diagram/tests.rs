@@ -83,7 +83,7 @@ fn a_diagram_whose_label_is_cut_is_not_drawn() {
 fn a_source_that_does_not_parse_or_is_of_no_drawn_kind_is_not_drawn() {
     for source in [
         "flowchart TD\n  A[unclosed --> B\n",
-        "pie\n  \"a\" : 1\n",
+        "zenuml\n  a->b: hi\n",
         "not a diagram",
         "",
     ] {

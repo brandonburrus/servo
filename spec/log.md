@@ -3,6 +3,7 @@
 ## 2026-12-28
 
 - Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S976`), which the owner asked for.
+  Twelve more kinds are drawn, by Servo itself (`S977`, [ADR-0136](adr/0136-servo-draws-the-kinds-the-renderer-does-not.md)).
 - The owner's feedback is built (`F195` to `F203`): their own [context files](tech/extensions.md), a project's [`.mcp.json`](tech/mcp.md), the help of
   `agent start` with the [first mention](tech/agent-mentions.md), no `agent run`, [`~/.agents/servo.json`](tech/config.md), `~` in [paths](tech/surfaces.md),
   a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way

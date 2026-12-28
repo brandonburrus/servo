@@ -1,5 +1,5 @@
 //! A `mermaid` fence drawn as a diagram, or nothing when the drawing would say
-//! less than its source does (ADR-0070).
+//! less than its source does (ADR-0070, ADR-0136).
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,8 +8,13 @@ use std::sync::{Mutex, PoisonError};
 use unicode_width::UnicodeWidthStr;
 use vt_mermaid::{Canvas, Error, GlyphSet, Paint};
 
+mod kinds;
+mod labels;
 mod outline;
+mod page;
+mod read;
 
+use labels::Labels;
 pub(crate) use outline::{Part, Piece};
 
 /// What the renderer draws in place of the rest of a label it cut.
@@ -109,6 +114,16 @@ fn keeps_its_ends(source: &str, width: u16) -> bool {
 }
 
 fn whole(source: &str, width: u16) -> Option<Vec<Vec<Piece>>> {
+    if let Some(drawn) = kinds::draw(source, usize::from(width)) {
+        return drawn;
+    }
+    laid_out(source, usize::from(width), None)
+}
+
+/// The drawing that `vt-mermaid` makes of `source`, when it says all that the source
+/// does.
+fn laid_out(source: &str, width: usize, labels: Option<&Labels>) -> Option<Vec<Vec<Piece>>> {
+    let width = u16::try_from(width).unwrap_or(u16::MAX);
     let canvas = vt_mermaid::render(source, width).ok()?;
     let cut = text_of(&canvas).iter().any(|row| row.contains(CUT));
     if cut || !keeps_its_ends(source, width) {
@@ -122,7 +137,7 @@ fn whole(source: &str, width: u16) -> Option<Vec<Vec<Piece>>> {
         Ok(_) | Err(Error::Unsupported { .. }) => {}
         Err(_) => return None,
     }
-    let mut rows = outline::pieces(&canvas);
+    let mut rows = outline::pieces(&canvas, labels)?;
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
     }

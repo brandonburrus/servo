@@ -1971,7 +1971,15 @@ What the person has to act on comes first. It stands under a screen too, without
   done, `Accent` under way, and `Alert` when critical. Plain boxes have square
   corners. Every other shape, every line that turns, and every frame has round
   ones, and no border has a slant or a bracket, which do not meet the lines beside
-  them.
+  them. Things that only a tone tells apart, such as slices and series, take
+  `Steer`, `Heading`, `Warn`, `Agent`, `Accent`, and `Shell` in that order, and an
+  XY chart's first line `Shell`. Where a kind's picture does not survive in cells it
+  has a form of its own: a pie is one bar cut into slices over a legend, a Sankey
+  diagram lists each source with a bar for every flow out of it, a radar chart has a
+  row for each axis with a mark for each curve, and a journey's score is five dots.
+  A mindmap that is too wide becomes an indented tree, a kanban board stacks its
+  columns, an XY chart lies down, a treemap becomes a list with bars, and a packet
+  puts fewer bits in a row.
   It stays the source, outlined as any fenced code is, while the fence is still
   open and whenever the drawing would say less than the source: it does not
   parse, is of a kind not drawn, does not fit the width, or would drop or cut a

@@ -10,6 +10,8 @@ use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthChar;
 use vt_mermaid::{Canvas, Emphasis, GlyphSet, Paint, Role};
 
+use super::labels::Labels;
+
 /// What a piece of a diagram is, which decides its tone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Part {
@@ -39,6 +41,8 @@ pub(crate) enum Part {
     Active,
     /// The bar of a critical task.
     Critical,
+    /// One of several things that only their tone tells apart, from 0 to 5.
+    Series(u8),
 }
 
 /// Neighbouring cells of one row that are drawn alike.
@@ -51,19 +55,33 @@ pub(crate) struct Piece {
 
 /// One column of one row.
 #[derive(Clone)]
-struct Cell {
+pub(super) struct Cell {
     /// The character and what combines with it. Empty in the second column of a wide
     /// one.
-    text: String,
-    role: Role,
-    part: Part,
-    emphasis: Modifier,
+    pub(super) text: String,
+    pub(super) role: Role,
+    pub(super) part: Part,
+    pub(super) emphasis: Modifier,
     /// Whether it belongs to a node with an outline.
-    framed: bool,
+    pub(super) framed: bool,
 }
 
 impl Cell {
-    fn glyph(&self) -> char {
+    pub(super) fn new(text: String, part: Part, emphasis: Modifier) -> Self {
+        Self {
+            text,
+            role: Role::Plain,
+            part,
+            emphasis,
+            framed: false,
+        }
+    }
+
+    pub(super) fn blank() -> Self {
+        Self::new(" ".to_owned(), Part::Text, Modifier::empty())
+    }
+
+    pub(super) fn glyph(&self) -> char {
         self.text.chars().next().unwrap_or(' ')
     }
 
@@ -86,8 +104,9 @@ struct Outline {
     bottom: usize,
 }
 
-/// The rows of `canvas`, with every node's kind known and every slant rounded.
-pub(super) fn pieces(canvas: &Canvas<Paint>) -> Vec<Vec<Piece>> {
+/// The rows of `canvas`, with every node's kind known, every slant rounded, and its
+/// `labels` put back. `None` when one of them is not whole.
+pub(super) fn pieces(canvas: &Canvas<Paint>, labels: Option<&Labels>) -> Option<Vec<Vec<Piece>>> {
     let mut grid = cells(canvas);
     let mut found: Vec<Outline> = Vec::new();
     for top in 0..grid.len() {
@@ -99,7 +118,7 @@ pub(super) fn pieces(canvas: &Canvas<Paint>) -> Vec<Vec<Piece>> {
                 continue;
             }
             if let Some(node) = outline_at(&grid, left, top) {
-                draw_node(&mut grid, node);
+                draw_node(&mut grid, node, labels);
                 found.push(node);
             }
         }
@@ -109,7 +128,10 @@ pub(super) fn pieces(canvas: &Canvas<Paint>) -> Vec<Vec<Piece>> {
             cell.set_rounded();
         }
     }
-    grid.into_iter().map(joined).collect()
+    if let Some(labels) = labels {
+        labels.restore(&mut grid)?;
+    }
+    Some(grid.into_iter().map(joined).collect())
 }
 
 impl Cell {
@@ -241,7 +263,7 @@ fn outline_at(grid: &[Vec<Cell>], left: usize, top: usize) -> Option<Outline> {
 }
 
 /// Give a node's cells its kind, and redraw its slants.
-fn draw_node(grid: &mut [Vec<Cell>], node: Outline) {
+fn draw_node(grid: &mut [Vec<Cell>], node: Outline, labels: Option<&Labels>) {
     let Outline {
         left,
         right,
@@ -283,8 +305,15 @@ fn draw_node(grid: &mut [Vec<Cell>], node: Outline) {
             grid[y][x].set(corner);
         }
     }
+    let inside = grid[top..=bottom]
+        .iter()
+        .flat_map(|row| &row[left.min(row.len())..row.len().min(right + 1)]);
+    let own = inside.into_iter().find_map(|cell| labels?.node_of(cell));
+    let part = own.unwrap_or(part);
     // Below the rule of a class or an entity are its members, not its name.
-    let name_ends = rule.filter(|_| part == Part::Step).unwrap_or(bottom);
+    let name_ends = rule
+        .filter(|_| own.is_some() || part == Part::Step)
+        .unwrap_or(bottom);
     for (y, row) in grid.iter_mut().enumerate().take(bottom + 1).skip(top) {
         for cell in row.iter_mut().take(right + 1).skip(left) {
             cell.framed = true;
@@ -298,7 +327,7 @@ fn draw_node(grid: &mut [Vec<Cell>], node: Outline) {
 
 /// A row's cells with neighbours that are drawn alike put together, and without the
 /// spaces at its end.
-fn joined(mut row: Vec<Cell>) -> Vec<Piece> {
+pub(super) fn joined(mut row: Vec<Cell>) -> Vec<Piece> {
     while row.last().is_some_and(|cell| cell.text == " ") {
         row.pop();
     }
