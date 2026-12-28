@@ -402,6 +402,7 @@ async fn a_permanent_failure_ends_the_turn_with_an_error() {
             "user.message",
             "turn.started",
             "model.request",
+            "model.unfinished",
             "model.error",
             "turn.finished",
         ]
@@ -542,6 +543,7 @@ async fn a_reply_that_breaks_off_keeps_the_text_it_had() {
             "user.message",
             "turn.started",
             "model.request",
+            "model.unfinished",
             "model.error",
             "model.response",
             "turn.finished",

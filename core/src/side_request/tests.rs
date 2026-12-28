@@ -6,10 +6,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
-use servo_agent_sdk::{Event, EventPayload, EventSink, ReasoningEffort, TextDelta, WireRequest};
+use servo_agent_sdk::{
+    Event, EventPayload, EventSink, PriceTable, Pricing, ReasoningEffort, SpendCap, TextDelta,
+    WireRequest,
+};
 
 use super::*;
 use crate::config::ReasoningProfile;
+use crate::events::Emitter;
 use crate::session::{ModelChoice, ResolvedProvider};
 
 /// One scripted attempt: the request is refused, or the stream says these.
@@ -193,9 +197,7 @@ async fn ask(
     let reply = ask_summarizer(
         &summarizer(provider, ReasoningProfile::default()),
         &RedactionBoundary::new(Some(Arc::new(Hides)), None),
-        &Emitter::new(log.clone()),
-        |_| true,
-        |_| {},
+        &Meter::alone(log.clone()),
         SummarizerRequest::new("compaction", "shorten this", input),
     )
     .await;
@@ -258,9 +260,7 @@ async fn it_keeps_the_models_knobs_and_leaves_out_what_a_tool_or_a_format_needs(
     ask_summarizer(
         &summarizer(&provider, profile),
         &RedactionBoundary::default(),
-        &Emitter::new(Arc::new(Log::default())),
-        |_| true,
-        |_| {},
+        &Meter::alone(Arc::new(Log::default())),
         SummarizerRequest::new("compaction", "shorten this", "something long"),
     )
     .await
@@ -319,9 +319,7 @@ async fn a_key_resolved_for_the_request_is_scrubbed_from_it() {
     let reply = ask_summarizer(
         &summarizer(&provider, ReasoningProfile::default()),
         &boundary,
-        &Emitter::new(Arc::new(Log::default())),
-        |_| true,
-        |_| {},
+        &Meter::alone(Arc::new(Log::default())),
         SummarizerRequest::new("compaction", "shorten this", format!("KEY={KEY}")),
     )
     .await
@@ -378,7 +376,7 @@ async fn a_reply_that_ended_early_says_so_and_still_counts() {
 }
 
 #[tokio::test]
-async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
+async fn giving_up_on_the_answer_stops_the_request_and_records_an_estimate() {
     let provider = Scripted::new([Attempt::Never]);
     let log = Arc::new(Log::default());
     let asked = tokio::time::timeout(
@@ -386,9 +384,7 @@ async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
         ask_summarizer(
             &summarizer(&provider, ReasoningProfile::default()),
             &RedactionBoundary::default(),
-            &Emitter::new(log.clone()),
-            |_| true,
-            |_| {},
+            &Meter::alone(log.clone()),
             SummarizerRequest::new("compaction", "shorten this", "long"),
         ),
     )
@@ -402,7 +398,12 @@ async fn giving_up_on_the_answer_stops_the_request_and_records_nothing() {
     })
     .await
     .expect("the request was cancelled");
-    assert!(log.0.lock().unwrap().is_empty());
+    let logged = log.0.lock().unwrap();
+    let [EventPayload::ModelUnfinished { purpose, usage, .. }] = &logged[..] else {
+        panic!("one record: {logged:?}");
+    };
+    assert_eq!(purpose.as_deref(), Some("compaction"));
+    assert_eq!(usage.output_tokens, 0);
 }
 
 /// The handle a command holds asks whoever the session published, and says so
@@ -470,12 +471,17 @@ async fn ask_with(
         }),
         retry: RetryPolicy::immediate(),
     };
+    let free = || Pricing::per_mtok(0.0, 0.0).expect("a price");
+    let priced = ["small"].map(|model| ("test", model)).into_iter();
+    let priced = priced.chain(["tiny", "down", "up", "locked"].map(|model| ("other", model)));
+    let prices = priced.fold(PriceTable::new(), |prices, (provider, model)| {
+        prices.with_model(provider, model, free())
+    });
+    let meter = Meter::limited(log.clone(), SpendCap::new(None, None, Some(1)), prices);
     let reply = ask_summarizer(
         &summarizer,
         &RedactionBoundary::new(Some(Arc::new(Hides)), None),
-        &Emitter::new(log.clone()),
-        |model| model.model != "unpriced",
-        |_| {},
+        &meter,
         SummarizerRequest::new("compaction", "shorten this", "something long"),
     )
     .await;

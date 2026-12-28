@@ -937,7 +937,7 @@ fn cache_rates_reach_the_config_and_the_price_table_by_provider_and_by_model() {
     let other = table.get("openai", "other").expect("priced").rates();
     assert_eq!(other.cache_read_per_mtok(), Some(0.2));
     assert_eq!(
-        other.cache_write_micros(),
+        other.cache_write_micros(None),
         2_000_000,
         "a rate nobody states is the input rate"
     );
@@ -1044,7 +1044,7 @@ fn a_stated_price_with_no_cache_rates_prices_the_cache_at_its_input_rate() {
         "not the catalog's 0.125"
     );
     assert_eq!(rates.cache_read_micros(), 4_000_000);
-    assert_eq!(rates.cache_write_micros(), 4_000_000);
+    assert_eq!(rates.cache_write_micros(None), 4_000_000);
 }
 
 #[test]

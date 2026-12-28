@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::permission::{Asked, Gate, Refusal, item_as_text};
 use crate::decision::Asking;
+use crate::metering::Meter;
 use crate::permissions::{Before, Flag, Surroundings, ToReview};
 use crate::review::Reviewing;
 use crate::review::seen::{Seen, branch, read_scripts};
@@ -285,13 +286,16 @@ impl Gate {
             Ok(request) => request,
             Err(why) => return Outcome::failed(why.to_owned()),
         };
-        let spent = |bill| reviews.tree.reviewed(&reviews.session, bill);
+        let meter = Meter::new(
+            self.desk.emitter.clone(),
+            reviews.tree.clone(),
+            reviews.session.clone(),
+        );
         let keep = reviews.session_dir.as_ref().map(|dir| dir.join(KEPT_DIR));
         let asking = Asking {
             judges: &reviewing.judges,
             redaction: &self.desk.redaction,
-            emitter: &self.desk.emitter,
-            spent: &spent,
+            meter: &meter,
             keep: keep.as_deref(),
         };
         let review = reviewing.reviewer.review(&request, &asking);

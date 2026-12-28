@@ -30,6 +30,8 @@ fn a_request_and_its_reply_make_one_record_with_the_usage_the_reply_reported() {
             model: "gpt-5".to_owned(),
             day: "2026-12-18".to_owned(),
             usage: usage(120, 30),
+            cache_ttl: None,
+            estimated: false,
         }]
     );
 }
@@ -617,7 +619,7 @@ fn a_side_request_is_counted_with_its_usage_and_no_turn() {
 #[test]
 fn a_review_is_counted_with_its_usage_and_not_as_a_request() {
     let mut review = Log::default().side("side_1", 900, 40).0.remove(0);
-    review["purpose"] = serde_json::json!(REVIEW_PURPOSE);
+    review["purpose"] = serde_json::json!(servo_agent_sdk::REVIEW_PURPOSE);
     let ledger = Log::default()
         .created()
         .turn("turn_1")
@@ -640,4 +642,83 @@ fn a_side_request_with_an_unreadable_time_is_refused_like_any_other() {
     let error = Log::default().created().push(record).parsed().unwrap_err();
 
     assert!(error.to_string().contains("no UTC timestamp"), "{error}");
+}
+
+fn cut_off(req_id: &str, purpose: Option<&str>, input: u64, output: u64) -> serde_json::Value {
+    let mut record = json!({"type": "model.unfinished", "req_id": req_id, "provider": "openai",
+        "model": "gpt-5", "usage": {"input_tokens": input, "output_tokens": output}});
+    if let Some(purpose) = purpose {
+        record["purpose"] = json!(purpose);
+    }
+    record
+}
+
+/// Whether a record has a turn, whether it counts as a request, and its tokens in and out.
+type Told = (bool, bool, Option<(u64, u64)>);
+
+fn told(ledger: &Ledger) -> Vec<Told> {
+    let told = ledger.requests.iter().map(|record| {
+        let used = record.usage.map(|it| (it.input_tokens, it.output_tokens));
+        (record.turn_id.is_some(), record.counted(), used)
+    });
+    told.collect()
+}
+
+#[test]
+fn a_try_that_was_cut_off_is_beside_its_round_and_no_request() {
+    let ledger = Log::default()
+        .created()
+        .turn("turn_1")
+        .request("turn_1", "req_1", 1)
+        .push(cut_off("req_1", None, 50, 3))
+        .request("turn_1", "req_2", 2)
+        .push(cut_off("req_2", None, 60, 0))
+        .request("turn_1", "req_3", 3)
+        .reply("req_3", 70, 7)
+        .parsed()
+        .unwrap();
+    assert_eq!(
+        told(&ledger),
+        [
+            (true, true, Some((70, 7))),
+            (true, false, Some((50, 3))),
+            (true, false, Some((60, 0))),
+        ]
+    );
+}
+
+/// The record of the reply and the one of the estimate can come in either order.
+#[test]
+fn an_interrupted_reply_with_an_estimate_is_not_one_that_reported_nothing() {
+    let begun = || Log::default().created().request("turn_1", "req_1", 1);
+    let logs = [
+        begun()
+            .push(cut_off("req_1", None, 50, 3))
+            .reply("req_1", 0, 0),
+        begun()
+            .reply("req_1", 0, 0)
+            .push(cut_off("req_1", None, 50, 3)),
+    ];
+    for log in logs {
+        let expected = [(true, true, None), (true, false, Some((50, 3)))];
+        assert_eq!(told(&log.parsed().unwrap()), expected);
+    }
+}
+
+#[test]
+fn titles_side_questions_and_what_was_cut_off_of_them_are_no_requests() {
+    let side = |purpose: &str| {
+        json!({"type": "model.side_request", "req_id": "side_1", "purpose": purpose,
+            "provider": "openai", "model": "gpt-5", "finish_reason": "stop",
+            "usage": {"input_tokens": 5, "output_tokens": 1}, "latency_ms": 1})
+    };
+    let ledger = Log::default()
+        .created()
+        .push(side("title"))
+        .push(side("btw"))
+        .push(cut_off("side_2", Some("btw"), 9, 0))
+        .parsed()
+        .unwrap();
+    let used = [Some((5, 1)), Some((5, 1)), Some((9, 0))];
+    assert_eq!(told(&ledger), used.map(|used| (false, false, used)));
 }

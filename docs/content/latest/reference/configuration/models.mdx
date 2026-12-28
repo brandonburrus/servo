@@ -337,9 +337,8 @@ can carry one, so `markers` is opt-in on `chat_completions`.
 
 `caching.ttl` is how long the `messages` API keeps what a marker wrote: `"5m"` or
 `"1h"`. Left unset, Anthropic keeps it for five minutes. A write that lasts an hour
-costs more, and the models.dev catalog lists only the five-minute price, so set
-[`caching.write_per_mtok`](#pricing) beside `"ttl": "1h"` or the costs Servo shows
-will be too low. `ttl` is refused on any other `api`, and `markers` on `responses`,
+costs more, and Servo counts it at twice the input price, which is what Anthropic charges. If
+your provider charges something else, set [`caching.write_per_mtok`](#cache-rates). `ttl` is refused on any other `api`, and `markers` on `responses`,
 `generate_content`, and `interactions`, which have none.
 
 LiteLLM notes that a marker on a Gemini request takes that prefix out of
@@ -539,6 +538,8 @@ beside `caching.mode` on a provider and under a model:
   you state is flat, and it replaces the catalog's cache rate in the base price
   and in every long-request rate. A rate you leave out is the catalog's when the
   price is the catalog's, and the input rate when you stated the price.
+- With `"ttl": "1h"`, a write costs twice the input rate of the request, unless you state
+  `write_per_mtok`. A write rate you state is for every write, however long it lasts.
 - With no price at all, a cache rate prices nothing, and that is not an error.
 - Like `pricing` and `caching.mode`, they are user-only and a project file may
   not set them, trusted or not.

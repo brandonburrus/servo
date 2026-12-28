@@ -200,7 +200,7 @@ ones past its size.
 |---|---|---|
 | Fresh input | `input_tokens` less the cached and written tokens | Input rate. |
 | Cache reads | `usage.cached_tokens`, at most the input | Cache read rate, else the input rate. |
-| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. |
+| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. Twice the input rate with `caching.ttl` `"1h"`, unless you state a write rate. |
 | Output | `output_tokens` | Output rate. |
 
 The cached and written tokens are parts of `input_tokens`, not additions to it,
@@ -234,8 +234,8 @@ first `TurnStart` or `ModelRequest` of a session, and again on the first after
 each `/reload`, it seeds them from `<servo home>/sessions/<id>/events.jsonl`,
 the session's own log, so a limit holds across a resume and across a reload that
 took the limits out for a while. It reads only `session.created`,
-`model.request`, `model.response`, and `model.side_request` records and ignores
-the rest, including record types a newer Servo adds.
+`model.request`, `model.response`, `model.side_request`, and `model.unfinished` records
+and ignores the rest, including record types a newer Servo adds.
 
 - A missing file is a session that has not written anything: zero.
 - A file that cannot be read, or a line that ends in a newline and is not a
@@ -250,10 +250,11 @@ the rest, including record types a newer Servo adds.
   even when it would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
-- A `model.side_request` with the purpose `review` adds its tokens and cost and is
-  not counted as a request.
-- Retries of one round are one request. A round with no reply counts as a
-  request with no tokens.
+- A `model.side_request` with the purpose `review`, `title`, or `btw` adds its tokens and
+  cost and is not counted as a request.
+- Retries of one round are one request. A `model.unfinished` adds the estimated tokens and
+  cost of a try that was cut off, and no request. A round that the provider refused counts as
+  a request with no tokens.
 - A request is priced at the prices the plugin took when it registered, so a
   price change reaches a running session with `/reload`, which also prices what
   the session already spent at the new prices. A catalog refreshed in the
@@ -267,8 +268,7 @@ the rest, including record types a newer Servo adds.
   session whose limit was reached when it is one above. `turns` is counted for each
   session alone.
 
-The requests that title a session and the side questions asked with `/btw` are not
-recorded. A compaction's summarizer requests are recorded in the session's log and
+A compaction's summarizer requests are recorded in the session's log and
 count toward `requests`, `tokens`, and `cost` at once, and never as turns.
 [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail) lists
 what the budget does not cover.

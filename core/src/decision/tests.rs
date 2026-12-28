@@ -3,7 +3,8 @@ use std::sync::Mutex;
 
 use futures::stream::{self, BoxStream};
 use servo_agent_sdk::{
-    Event, EventPayload, EventSink, ModelDelta, Probabilities, TextDelta, WireRequest,
+    Event, EventPayload, EventSink, FinishReason, ModelDelta, Probabilities, TextDelta, Usage,
+    WireRequest,
 };
 
 use super::*;
@@ -128,7 +129,7 @@ fn two() -> Vec<Question> {
     ]
 }
 
-/// What `judge` answers, what was logged, and how many requests were charged.
+/// What `judge` answers, what was logged, and how many requests were answered.
 async fn ask(
     judge: &Judge,
     request: DecisionRequest,
@@ -141,18 +142,17 @@ async fn ask_all(
     request: DecisionRequest,
 ) -> (Result<Decision>, Vec<EventPayload>, usize) {
     let log = Arc::new(Log::default());
-    let bills = Mutex::new(0);
     let answer = Asking {
         judges,
         redaction: &RedactionBoundary::default(),
-        emitter: &Emitter::new(log.clone()),
-        spent: &|_| *bills.lock().unwrap() += 1,
+        meter: &Meter::alone(log.clone()),
         keep: None,
     }
     .decide(request)
     .await;
     let logged = log.0.lock().unwrap().clone();
-    let bills = *bills.lock().unwrap();
+    let answered = |event: &&EventPayload| matches!(event, EventPayload::ModelSideRequest { .. });
+    let bills = logged.iter().filter(answered).count();
     (answer, logged, bills)
 }
 
@@ -280,7 +280,12 @@ async fn a_try_that_takes_too_long_is_given_up() {
     let (answer, logged, bills) = ask(&deciding(None, 0.2), request(two())).await;
     assert!(matches!(answer, Err(Error::Timeout(_))), "{answer:?}");
     assert!(started.elapsed() >= DECISION_TRY);
-    assert_eq!((logged.len(), bills), (0, 0));
+    let cut_off = |event: &EventPayload| matches!(event, EventPayload::ModelUnfinished { .. });
+    assert!(
+        !logged.is_empty() && logged.iter().all(cut_off),
+        "{logged:?}"
+    );
+    assert_eq!(bills, 0);
 }
 
 #[test]
@@ -460,8 +465,7 @@ async fn what_was_asked_is_kept_without_its_secrets() {
     let decision = Asking {
         judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
         redaction: &RedactionBoundary::new(Some(Arc::new(Hides)), None),
-        emitter: &Emitter::new(Arc::new(Log::default())),
-        spent: &|_| {},
+        meter: &Meter::alone(Arc::new(Log::default())),
         keep: Some(&folder),
     }
     .decide(request)
@@ -494,8 +498,7 @@ async fn what_cannot_be_kept_is_said() {
     let decision = Asking {
         judges: &Judges::new(deciding(Some(0.1), 0.5), Vec::new()),
         redaction: &RedactionBoundary::default(),
-        emitter: &Emitter::new(log.clone()),
-        spent: &|_| {},
+        meter: &Meter::alone(log.clone()),
         keep: Some(&taken),
     }
     .decide(request(two()))

@@ -23,14 +23,14 @@ actions:
   - run: ["run", "--json", "first"]
     write:
       .servo/config.json: |
-        { "checkpoints": { "disabled": true } }
+        { "session": { "auto_title": false }, "checkpoints": { "disabled": true } }
   - run: ["run", "-r", "--json", "second"]
   - run: ["run", "-r", "--json", "third"]
   - run: ["session", "inspect", "request", "{session}", "16"]
   - run: ["run", "-r", "--json", "fourth"]
     write:
       .servo/config.json: |
-        { "checkpoints": { "disabled": true }, "providers": { "mock": { "capabilities": { "reasoning": { "echo": "reasoning_content" } } } } }
+        { "session": { "auto_title": false }, "checkpoints": { "disabled": true }, "providers": { "mock": { "capabilities": { "reasoning": { "echo": "reasoning_content" } } } } }
 expect:
   requests: 4
   processes:

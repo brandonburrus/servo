@@ -372,6 +372,10 @@ impl Details<'_> {
         rows.extend(self.parts(&sum));
         rows.extend(self.tokens(&sum));
         rows.extend(self.shares());
+        if let Some(said) = sum.estimated.note() {
+            rows.push(Drawn::blank());
+            rows.extend(self.text(&said, Role::Dim));
+        }
         rows
     }
 

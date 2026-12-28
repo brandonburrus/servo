@@ -12,9 +12,12 @@ use servo_agent_e2e::common::scenario::Reply;
 /// A workspace whose model costs $10 for a million tokens either way.
 fn priced() -> Workspace {
     let workspace = Workspace::new();
-    workspace.configure(&json!({"providers": {"mock": {"models": {"scenario": {
-        "pricing": {"input_per_mtok": 10, "output_per_mtok": 10}
-    }}}}}));
+    workspace.configure(&json!({
+        "session": {"auto_title": false},
+        "providers": {"mock": {"models": {"scenario": {
+            "pricing": {"input_per_mtok": 10, "output_per_mtok": 10}
+        }}}},
+    }));
     workspace
 }
 
@@ -123,6 +126,7 @@ fn the_first_limit_reached_stops_the_run_whoever_set_it() {
 fn a_flag_replaces_the_definitions_limit_of_the_same_kind_alone() {
     let run = |args: &[&str]| {
         let workspace = Workspace::new();
+        workspace.configure(&json!({"session": {"auto_title": false}}));
         workspace.define(
             "digger",
             "limits:\n  requests: 1\n  tokens: 10000\n",

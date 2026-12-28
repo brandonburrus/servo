@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use servo_agent_sdk::protocol::TurnId;
-use servo_agent_sdk::{PriceTable, Pricing};
+use servo_agent_sdk::protocol::{CacheTtl, TurnId};
+use servo_agent_sdk::{Estimated, PriceTable, Pricing};
 
 use crate::cost;
 use crate::ledger;
@@ -135,6 +135,7 @@ pub struct Figures {
     /// `None` when none of what this counts has a price.
     cost_usd: Option<f64>,
     cost_units: Option<u128>,
+    estimated: Estimated,
 }
 
 impl Figures {
@@ -183,6 +184,12 @@ impl Figures {
     pub fn cost_units(&self) -> Option<u64> {
         self.cost_units
             .map(|units| u64::try_from(units).unwrap_or(u64::MAX))
+    }
+
+    /// What of all this is an estimate, because a request was cut off.
+    #[must_use]
+    pub fn estimated(&self) -> Estimated {
+        self.estimated
     }
 }
 
@@ -417,6 +424,7 @@ impl Report {
                 grouped(count)
             )),
         }
+        notes.extend(self.total.estimated.note());
         let ids = |skipped: &[Unreadable]| {
             skipped
                 .iter()
@@ -466,6 +474,8 @@ impl Report {
             "total": figures_json(&self.total),
             "unpriced_requests": self.unpriced_requests,
             "no_usage_requests": self.no_usage_requests,
+            "estimated_requests": self.total.estimated.requests,
+            "estimated_cost_usd": self.total.estimated.cost.map(|units| cost::to_usd(units.into())),
             "skipped_sessions": self.skipped.iter().map(|skipped| {
                 json!({"id": skipped.id, "reason": skipped.reason})
             }).collect::<Vec<_>>(),
@@ -579,6 +589,8 @@ pub struct Tally {
     /// What the priced requests cost, in [`cost`] units, so that a sum of any length
     /// is exact and becomes dollars once.
     pub(crate) cost_units: u128,
+    /// The part of it all that requests which were cut off used.
+    pub(crate) estimated: Estimated,
 }
 
 impl Tally {
@@ -605,7 +617,7 @@ impl Tally {
     /// The bytes are counted once: the cached and written tokens are parts of the
     /// input, so only the cost tells them apart.
     pub fn add_reply(&mut self, usage: servo_agent_sdk::protocol::Usage, price: Option<&Pricing>) {
-        self.accumulate(usage, price);
+        self.accumulate(usage, None, price);
     }
 
     pub(crate) fn record(
@@ -623,14 +635,28 @@ impl Tally {
         let usage = record.usage.unwrap_or_default();
         if record
             .usage
-            .is_some_and(|usage| usage.input_tokens == 0 && usage.output_tokens == 0)
+            .is_some_and(|usage| ledger::says_nothing(&usage))
         {
             self.no_usage += 1;
         }
-        self.accumulate(usage, price);
+        let cost = self.accumulate(usage, record.cache_ttl, price);
+        if record.estimated {
+            let cost = cost.map(|cost| u64::try_from(cost).unwrap_or(u64::MAX));
+            self.estimated.add(&Estimated::new(1, cost));
+        }
+        // Its round is counted as one without a price already.
+        if record.is_try() && cost.is_none() {
+            self.unpriced -= 1;
+        }
     }
 
-    fn accumulate(&mut self, usage: servo_agent_sdk::protocol::Usage, price: Option<&Pricing>) {
+    /// Add what one reply used, and answer what it cost.
+    fn accumulate(
+        &mut self,
+        usage: servo_agent_sdk::protocol::Usage,
+        ttl: Option<CacheTtl>,
+        price: Option<&Pricing>,
+    ) -> Option<u128> {
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);
         if let Some(cached) = usage.cached_tokens {
@@ -645,13 +671,15 @@ impl Tally {
             self.cache_write_tokens =
                 Some(self.cache_write_tokens.unwrap_or(0).saturating_add(written));
         }
-        match cost::of_usage(usage, price) {
+        let cost = cost::of_usage(usage, ttl, price);
+        match cost {
             Some(cost) => {
                 self.priced += 1;
                 self.cost_units = self.cost_units.saturating_add(cost);
             }
             None => self.unpriced += 1,
         }
+        cost
     }
 
     /// Turns that sent at least one request.
@@ -733,6 +761,7 @@ impl Tally {
             cache_hit_rate: self.cache_hit_rate(),
             cost_usd: self.cost_usd(),
             cost_units: self.is_priced().then_some(self.cost_units),
+            estimated: self.estimated,
         }
     }
 }

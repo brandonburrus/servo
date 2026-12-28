@@ -6,13 +6,15 @@
 //! keeps one record per model request; counting and pricing belong to the caller, so
 //! a report over stored sessions can reuse it unchanged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use servo_agent_sdk::REVIEW_PURPOSE;
-use servo_agent_sdk::protocol::{EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage};
+use servo_agent_sdk::counts_as_request;
+use servo_agent_sdk::protocol::{
+    CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage,
+};
 
 use crate::usage::Day;
 
@@ -22,7 +24,17 @@ pub(crate) struct Ledger {
     pub requests: Vec<RequestRecord>,
 }
 
-/// One model round: the request, and what the model reported using for it.
+/// The records this reader uses.
+const USED: [&str; 5] = [
+    "session.created",
+    "model.request",
+    "model.response",
+    "model.side_request",
+    "model.unfinished",
+];
+
+/// One model round: the request, and what the model reported using for it. Or one try of
+/// a round that was cut off, which is in the ledger beside the round.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequestRecord {
     /// Absent for a request beside the conversation, such as a compaction summary,
@@ -40,13 +52,21 @@ pub(crate) struct RequestRecord {
     pub day: String,
     /// Absent when the round got no reply (an error, or a crash before the reply).
     pub usage: Option<Usage>,
+    /// How long the provider was asked to keep what the request wrote to its cache.
+    pub cache_ttl: Option<CacheTtl>,
+    /// Whether this is a try that was cut off, so that `usage` is an estimate.
+    pub estimated: bool,
 }
 
 impl RequestRecord {
-    /// Whether it counts as a request. A review of a command does not: what it used
-    /// and cost does.
+    /// Whether it counts as a request. What one that does not used and cost still counts.
     pub(crate) fn counted(&self) -> bool {
-        self.purpose.as_deref() != Some(REVIEW_PURPOSE)
+        !self.estimated && counts_as_request(self.purpose.as_deref())
+    }
+
+    /// Whether it is a try of a round that is a record of its own.
+    pub(crate) fn is_try(&self) -> bool {
+        self.estimated && self.turn_id.is_some()
     }
 }
 
@@ -242,6 +262,8 @@ impl Line<'_> {
 struct Parser {
     ledger: Ledger,
     rounds: HashMap<ReqId, usize>,
+    /// The tries that were cut off. A reply to one has no count of its own.
+    cut: HashSet<ReqId>,
     missing_ts: Vec<bool>,
     undated: Vec<(usize, usize)>,
     last_day: Option<String>,
@@ -253,6 +275,7 @@ impl Parser {
         Self {
             ledger: Ledger::default(),
             rounds: HashMap::new(),
+            cut: HashSet::new(),
             missing_ts: Vec::new(),
             undated: Vec::new(),
             last_day: None,
@@ -278,13 +301,13 @@ impl Parser {
         let mut fallback_kind = None;
         if !matches!(
             scanned,
-            Some("session.created" | "model.request" | "model.response" | "model.side_request")
+            Some(kind) if USED.contains(&kind)
         ) {
             let header: Header =
                 serde_json::from_slice(line).map_err(|error| bad(error.to_string()))?;
             if matches!(
                 header.kind.as_deref(),
-                Some("session.created" | "model.request" | "model.response" | "model.side_request")
+                Some(kind) if USED.contains(&kind)
             ) {
                 // The byte scan can miss an escaped spelling of a used type.
                 fallback_kind = header.kind;
@@ -341,6 +364,7 @@ impl Parser {
                 attempt,
                 provider,
                 model,
+                cache_ttl,
                 ..
             } => {
                 // Core mints a new `req_id` for every attempt of a round, so a retry
@@ -350,7 +374,7 @@ impl Parser {
                     .ledger
                     .requests
                     .iter()
-                    .rposition(|record| record.turn_id.is_some());
+                    .rposition(|record| record.turn_id.is_some() && !record.is_try());
                 let retried = last.filter(|last| {
                     attempt > 1 && self.ledger.requests[*last].turn_id.as_ref() == Some(&turn_id)
                 });
@@ -369,6 +393,8 @@ impl Parser {
                             model,
                             day: String::new(),
                             usage: None,
+                            cache_ttl,
+                            estimated: false,
                         },
                         ts.as_deref(),
                         line_no,
@@ -381,6 +407,7 @@ impl Parser {
                 provider,
                 model,
                 usage,
+                cache_ttl,
                 ..
             } => self.push_request(
                 RequestRecord {
@@ -392,13 +419,48 @@ impl Parser {
                     model,
                     day: String::new(),
                     usage: Some(usage),
+                    cache_ttl,
+                    estimated: false,
                 },
                 ts.as_deref(),
                 line_no,
             )?,
+            EventPayload::ModelUnfinished {
+                req_id,
+                purpose,
+                provider,
+                model,
+                usage,
+                cache_ttl,
+            } => {
+                let round = self.rounds.get(&req_id).copied();
+                let round = round.map(|round| &mut self.ledger.requests[round]);
+                let turn_id = round.and_then(|round| {
+                    round.usage = round.usage.filter(|usage| !says_nothing(usage));
+                    round.turn_id.clone()
+                });
+                self.cut.insert(req_id.clone());
+                self.push_request(
+                    RequestRecord {
+                        turn_id,
+                        req_id,
+                        purpose,
+                        at: ts.clone(),
+                        provider,
+                        model,
+                        day: String::new(),
+                        usage: Some(usage),
+                        cache_ttl,
+                        estimated: true,
+                    },
+                    ts.as_deref(),
+                    line_no,
+                )?;
+            }
             EventPayload::ModelResponse { req_id, usage, .. } => {
                 if let Some(round) = self.rounds.get(&req_id).copied() {
-                    self.ledger.requests[round].usage = Some(usage);
+                    let uncounted = self.cut.contains(&req_id) && says_nothing(&usage);
+                    self.ledger.requests[round].usage = (!uncounted).then_some(usage);
                     if self.missing_ts.get(round).copied().unwrap_or(false)
                         && let Some(day) = header_day.clone()
                     {
@@ -453,6 +515,11 @@ impl Parser {
         }
         Ok(self.ledger)
     }
+}
+
+/// Whether a provider that ends with `usage` reported no tokens.
+pub(crate) fn says_nothing(usage: &Usage) -> bool {
+    usage.input_tokens == 0 && usage.output_tokens == 0
 }
 
 /// The top-level `"type"` string of a JSON object line, when it is one the reader

@@ -296,10 +296,10 @@ impl Tree {
         }
     }
 
-    /// Count what a review of one of `session`'s commands used. It is not one of the
-    /// session's requests.
-    pub(crate) fn reviewed(&self, session: &SessionId, bill: Bill) {
-        self.state().accounts.reviewed(session, bill);
+    /// Count what `session` used in a request that is not counted as one of its own, such
+    /// as a review of a command, or that is counted already.
+    pub(crate) fn charge(&self, session: &SessionId, bill: Bill) {
+        self.state().accounts.charge_live(session, bill);
     }
 
     /// Count a request made beside `session`'s conversation, such as a compaction

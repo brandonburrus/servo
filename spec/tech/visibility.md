@@ -215,8 +215,10 @@ The owner approved this on 2026-12-24, and a mock of it with days and periods on
 - **What is not counted is said**: sessions that cannot be read, by ID, and for a project how many have no folder any
   more to tell their project by.
 
-**A provider's bill can be higher**: side questions, titles, requests that were cut off, and deleted sessions are not in it.
-[Usage records](usage-records.md) is the plan for them.
+- **A note says how much is an estimate**, because [requests were cut off](usage-records.md#how-it-is-shown).
+
+**A provider's bill can be higher**: deleted sessions are not in it. [Usage records](usage-records.md#usage-that-outlives-its-session)
+is the plan for them.
 
 This session uses `SessionDriver::spending_report`, asked again as for `/cost`. The other scopes ask the library:
 
@@ -354,7 +356,7 @@ meaning they have on [`agent start`](subagents.md#the-agent-command). Giving one
   that is due to be fetched has been. If an agent then uses such a model, that request is
   stopped, as a configured cost limit does today.
 - Requests are exact. Tokens and cost can pass a limit by what the requests in flight use, as
-  configured ones can. The request for a session's title is not counted, and a `servo run` that
+  configured ones can. The request for a session's title counts toward tokens and cost and is not a request, and a `servo run` that
   the model starts has limits of its own.
 
 ### Structured answers

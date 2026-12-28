@@ -28,7 +28,7 @@ In the field tables, `?` after a name means that the field can be absent.
 | [Waiting messages](#waiting-messages) | [`message.queued`](#messagequeued), [`message.withdrawn`](#messagewithdrawn), [`queue.changed`](#queuechanged), [`steer.refused`](#steerrefused), [`steering.requeued`](#steeringrequeued) |
 | [Turns and runs](#turns-and-runs) | [`turn.started`](#turnstarted), [`turn.finished`](#turnfinished), [`run.started`](#runstarted), [`run.result`](#runresult), [`run.ended`](#runended) |
 | [Model choice](#model-choice) | [`model.changed`](#modelchanged), [`model.backup_skipped`](#modelbackup_skipped), [`reasoning.changed`](#reasoningchanged) |
-| [Model requests](#model-requests) | [`model.request`](#modelrequest), [`model.delta`](#modeldelta), [`model.response`](#modelresponse), [`model.retry`](#modelretry), [`model.error`](#modelerror), [`thinking.dropped`](#thinkingdropped), [`model.side_request`](#modelside_request) |
+| [Model requests](#model-requests) | [`model.request`](#modelrequest), [`model.delta`](#modeldelta), [`model.response`](#modelresponse), [`model.retry`](#modelretry), [`model.error`](#modelerror), [`thinking.dropped`](#thinkingdropped), [`model.side_request`](#modelside_request), [`model.unfinished`](#modelunfinished) |
 | [Tool calls](#tool-calls) | [`tool.started`](#toolstarted), [`tool.output`](#tooloutput), [`tool.finished`](#toolfinished), [`tool.vetoed`](#toolvetoed) |
 | [Commands a person ran](#commands-a-person-ran) | [`shell.started`](#shellstarted), [`shell.output`](#shelloutput), [`shell.finished`](#shellfinished) |
 | [Servo commands](#servo-commands) | [`command.invoked`](#commandinvoked), [`command.finished`](#commandfinished), [`command.reaped`](#commandreaped) |
@@ -454,9 +454,25 @@ turn, and nothing of it is in the transcript.
 | Field | Meaning |
 |---|---|
 | `req_id` | The request. |
-| `purpose` | `compaction` for a compaction summary, or `review` for a [permission review](#permissionreviewed). |
+| `purpose` | `compaction` for a compaction summary, `review` for a [permission review](#permissionreviewed), `title` for the session's title, or `btw` for a [side question](/reference/slash-commands/btw/). |
 | `provider`, `model` | What it asked. |
 | `finish_reason`, `usage`, `latency_ms` | As in `model.response`. |
+| `cache_ttl?` | As in `model.request`. |
+
+#### `model.unfinished`
+
+A try of a request that ended before the provider said what it used. It comes before the
+`model.retry` or `model.error` of the same try. There is none for a try that never reached
+the endpoint, or that the endpoint refused before any of the reply. The `model.response`
+of an interrupted reply has a `usage` of zero tokens, so add the two.
+
+| Field | Meaning |
+|---|---|
+| `req_id` | The `req_id` of the `model.request`. A request beside the conversation has an ID of its own. |
+| `purpose?` | Set for a request beside the conversation, as in `model.side_request`. |
+| `provider`, `model` | What it asked. |
+| `usage` | [An estimate](/reference/commands/usage/#requests-that-were-cut-off). |
+| `cache_ttl?` | As in `model.request`. |
 
 ### Error kinds
 

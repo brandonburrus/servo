@@ -28,6 +28,7 @@ use crate::attention::by_owner;
 use crate::clock::utc_now;
 use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
+use crate::metering::{Gauge, Outstanding};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 use crate::title::retitle;
 use history::{History, Recorded, Span, Starts, fitting};
@@ -113,6 +114,10 @@ struct EmitterInner {
     history: Mutex<SessionSnapshot>,
     /// Told each committed payload after it is written, in the order of the log.
     follower: Mutex<Option<Follower>>,
+    /// The requests that are out, and how large the last ones were. Kept here because
+    /// whoever sends one records what it used through this emitter.
+    outstanding: Outstanding,
+    gauge: Mutex<Gauge>,
 }
 
 /// Hears what a session commits. It runs while the commit is held, so it may not
@@ -168,6 +173,8 @@ impl Emitter {
                 logging: Mutex::new(None),
                 history: Mutex::new(SessionSnapshot::default()),
                 follower: Mutex::new(None),
+                outstanding: Outstanding::default(),
+                gauge: Mutex::default(),
             }),
         }
     }
@@ -200,9 +207,12 @@ impl Emitter {
     /// Take up the history of a resumed log, ahead of anything committed here.
     pub(crate) fn adopt_history(&self, events: &[Event]) {
         let mut earlier = SessionSnapshot::default();
+        let mut gauge = self.gauge();
         for event in events {
             crate::fold::record_ref(&mut earlier, &event.payload);
+            gauge.note(&event.payload);
         }
+        drop(gauge);
         let mut history = self.history_guard();
         earlier.turns.append(&mut history.turns);
         earlier.warnings.append(&mut history.warnings);
@@ -217,6 +227,17 @@ impl Emitter {
     /// edits committed so far, in a snapshot that says nothing else.
     pub(crate) fn history(&self) -> SessionSnapshot {
         self.history_guard().clone()
+    }
+
+    pub(crate) fn outstanding(&self) -> &Outstanding {
+        &self.inner.outstanding
+    }
+
+    pub(crate) fn gauge(&self) -> std::sync::MutexGuard<'_, Gauge> {
+        self.inner
+            .gauge
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn history_guard(&self) -> std::sync::MutexGuard<'_, SessionSnapshot> {
@@ -298,6 +319,7 @@ impl Emitter {
         let observed = (attachment.is_some()
             || logging.is_some()
             || follower.is_some()
+            || Gauge::reads(&payload)
             || is_history_committed(&payload))
         .then(|| EventPayload::from(payload.clone()));
         let written = sink.map_or_else(
@@ -312,6 +334,7 @@ impl Emitter {
             if let Some(follower) = follower {
                 follower(&payload);
             }
+            self.gauge().note(&payload);
             if is_history(&payload) {
                 record(&mut self.history_guard(), payload.clone());
             }
