@@ -58,7 +58,7 @@ The owner's message names these agents, and you do the delegating. Give each the
 - **The line is an ordinary message**: it waits or steers while a turn runs, runs the `user_message` hooks, can carry
   attached files, and names the session.
 - The note holds only definition names, IDs, and states, and no words from a definition or a model.
-- **The first agent-mention note in a conversation also carries the `agent start` help** (planned with `S942`): a separate quiet harness (`developer`) message holds the `agent start` help page, once in the conversation, so the model has its options without asking. It is harness-authored text and agrees with the note's rule; a resumed session whose log already has it does not send it again.
+- **The first agent-mention note in a conversation also carries the `agent start` help** (planned with `S942`): a separate quiet harness (`developer`) message holds the `agent start` help page, so the model has its options without asking. It is sent once while it stays in context, also across a resume; when a compaction or a context edit has dropped it, the next note sends it again. It is harness-authored text and agrees with the note's rule.
 - It is written when the message is delivered, right after it, also when it joins a running turn. So a
   line that waited names what is running then, and a line that was taken back leaves no note.
 - An agent that the line names more than once has one line in the note, which also says how often, and that the owner
@@ -109,7 +109,7 @@ These events are in version 10 of the event schema.
 
 | Area | Cases |
 |---|---|
-| To the main session | A mention at the start, in the middle, and alone; two agents; one agent twice; two running; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none; the first note carries the `agent start` help once and a resume does not repeat it |
+| To the main session | A mention at the start, in the middle, and alone; two agents; one agent twice; two running; the note names what runs at delivery, after a wait in the queue and when steered; a line taken back leaves none; the first note carries the `agent start` help, a resume does not repeat it, and the next note after a compaction dropped it does |
 | Names | A file with an agent's name and `@./name`; a quoted name; ending punctuation; another case; a misspelled name; a pasted `@`; a `/` and a `!` line; a conversation with an agent; `servo run`; a label that is no definition; the plugin off; an untrusted project |
 | Recovery | `/agents`: a crash after an agent was started or told something and before the next request: the model is told once, after the resume; one while a reply is under way does not change what was already sent |
 | Field | Agents before files; the top edge; a running agent's row; the color of an agent, a file, and a half-typed name; a name that starts a longer one; a client in another process |

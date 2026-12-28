@@ -273,7 +273,9 @@ prefix is not rewritten, and with no home directory the absolute path is shown.
 This is the rule for CLI tables, errors, hints, and notices, for the terminal's
 notes, questions, titles, and screens, and for `servo doctor`'s diagnostic
 bundle. Machine-readable output (`--json`) and text the model reads (prompt
-blocks, command output, tool results) keep absolute paths. Planned (`S945`):
+blocks, command output, tool results) keep absolute paths. A command that the model
+runs, such as `servo session ls --all` under `SERVO_BASH`, is text the model reads, so
+its tables and errors are absolute too. Planned (`S945`):
 the places that still print an absolute path, including `servo session ls --all`'s
 `DIR` column and config error sources, follow the rule.
 

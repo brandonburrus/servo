@@ -31,30 +31,46 @@ Read the project root's `.mcp.json` as an MCP server source, only for
 interoperability with Claude Code. The project root is the git repository root,
 or the workspace alone outside a repository.
 
-- **Shape.** A JSON object whose `mcpServers` map names servers. Each entry is a
-  server definition with the same fields and validation as an `mcp.servers`
-  entry (`type`, `command`, `args`, `env`, `cwd`, `url`, `insecure`, `headers`,
-  `oauth`, `description`, `start`, `timeout_s`); `type` defaults to `stdio`, and
-  a `url` with no `type` is `http`. Plain strings in `env` and `headers` and
-  Servo secret references both work. Claude's `${VAR}` interpolation is not
-  performed. Relative `command` and `cwd` values anchor to the project root. An
-  unknown key, malformed file, or invalid entry is a config error naming
-  `.mcp.json` and the key path.
+- **Shape.** A JSON object whose `mcpServers` map names servers, in Claude Code's
+  format. `type` is `stdio`, `http`, its alias `streamable-http`, or `sse`. It
+  defaults to `stdio`, and a `url` with no `type` is `http`. `timeout`, in
+  milliseconds, is read as `timeout_s`, rounded up, and `oauth.clientId` and
+  `oauth.callbackPort` as Servo's own two. The fields of an `mcp.servers` entry are
+  read too. Relative `command` and `cwd` values anchor to the project root.
+- **What Servo cannot use never stops a start.** A field it does not read, such as
+  `alwaysLoad`, is ignored with a notice. A server it cannot run is skipped with a
+  warning that names it and says why, such as one with `headersHelper` or `ws`, or
+  one with a wrong value. A malformed file gives a warning and no servers. The
+  others load. Agent Plugins read this format the same way.
+- **Names.** Capitals, dots, and underscores become lower case and hyphens, as for
+  the servers of Agent Plugins. That name is the one that Servo config overrides and
+  that is approved. Of two that then meet, the first in the file stays and the other
+  is skipped with a warning.
+- **Variables.** `${NAME}` and `${NAME:-default}` in `command`, `args`, `env`, `url`,
+  and `headers` are filled from the environment, else from the default, when the
+  server starts. `CLAUDE_PROJECT_DIR` is the project root. A server with one that has
+  no value does not start, and says which. The approval shows the definition
+  unfilled, names each variable it reads, and covers exactly that text, so a new
+  variable or another address needs a new approval. A filled value is never written,
+  shown, or logged.
 - **Precedence.** `.mcp.json` is the lowest source: every Servo config file
   overrides it, whether the nearest project `.servo.json`, a farther one, user
   config, or `-c`. A losing `.mcp.json` definition is reported as shadowed with
   the file that won, as other losing definitions are.
 - **Trust and approval.** The file is project scope: it contributes no servers
-  while the project is untrusted, and `servo trust grant` is required. Each
-  server also needs the existing exact-definition approval; a changed
+  while the project is untrusted, and `servo trust grant` is required. A project
+  root with a `.mcp.json` counts as one with project config, so the trust question
+  is asked for it outside a repository too. A headless run in an untrusted project
+  goes on without its servers, and a warning names the file and `servo trust grant`.
+  Each server also needs the existing exact-definition approval; a changed
   `.mcp.json` definition invalidates its approval and an added one needs a new
   approval. Project trust's content digest does not include `.mcp.json`; the
   per-server approval already gates what can run.
 - **Writes.** Servo never writes `.mcp.json`. `add --scope project`, `rm`,
-  `enable`, and `disable` still change only `.servo.json`. A name defined in
-  `.mcp.json` counts as defined at project scope for refusing `add`; an
-  operation that would have to change a definition supplied only by `.mcp.json`
-  is refused and names that file. The `macos` executor write-protects the
+  `enable`, and `disable` still change only `.servo.json`. `add --scope project`
+  takes a name that only `.mcp.json` defines, writes the override, and says which
+  file it overrides. `rm`, `enable`, and `disable` of such a name are refused, name
+  that file, and hint at the override. The `macos` executor write-protects the
   project root's `.mcp.json` as it does `.servo.json`.
 
 ## Alternatives Considered
@@ -81,14 +97,22 @@ or the workspace alone outside a repository.
   provenance rules of Servo's own config.
 - **Why rejected:** Servo config files remain the only files its writers touch.
 
-### Expand `${VAR}` in `.mcp.json` like Claude Code
+### Keep `${VAR}` as literal text
 
-- **Pros:** Files relying on interpolation would load unchanged.
-- **Cons:** Expanding the process environment into arguments and headers puts
-  secrets on command lines and makes the approved definition depend on ambient
-  state, which Servo's secret references avoid.
-- **Why rejected:** Servo secret references stay the one way secrets reach a
-  server. Files using `${VAR}` keep it literally, or move to `.servo.json`.
+- **Pros:** Servo's secret references stay the one way a secret reaches a server,
+  and none lands on a command line.
+- **Cons:** `${VAR}` is how a shared file names a key, so `Bearer ${API_KEY}` would
+  load and then fail to sign in.
+- **Why rejected:** Such files are the reason to read `.mcp.json`. The approval
+  names the variables, so none is given without the owner seeing it, and a
+  sandboxed command cannot read another process's arguments
+  ([ADR-0078](0078-a-command-reads-only-its-own-processes.md)).
+
+### Refuse the file at the first field or server Servo does not know
+
+- **Pros:** A typing mistake is found at once, as in Servo's own config.
+- **Cons:** The file is another tool's, and gets fields that Servo has not heard of.
+- **Why rejected:** One server that Servo cannot run would take the others with it.
 
 ## Consequences
 

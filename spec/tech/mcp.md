@@ -121,22 +121,36 @@ A server is defined in **user** config, in **project** config, or in the project
   [ADR-0127](../adr/0127-project-mcp-json-interoperability.md)): the project
   root's `.mcp.json`, in Claude Code's shape, is the lowest server source. The
   root is the git repository root, or the workspace alone outside a repository.
-  The file is a JSON object whose `mcpServers` map holds server definitions with
-  the same fields and validation as an `mcp.servers` entry (`type`, `command`,
-  `args`, `env`, `cwd`, `url`, `insecure`, `headers`, `oauth`, `description`,
-  `start`, `timeout_s`), except that only this one file is read. `type` defaults
-  to `stdio`, and a `url` with no `type` is `http`. Relative `command` and `cwd`
-  anchor to the project root. `env` and `headers` accept plain strings and
-  Servo secret references; Claude's `${VAR}` interpolation is not performed. An
-  unknown key, a malformed file, or an invalid entry is a config error naming
-  `.mcp.json` and the key path. It is project scope: without the trust grant it
-  contributes no servers, and each server still needs its own exact-definition
-  approval, which any change to its `.mcp.json` definition invalidates. Servo
-  never writes `.mcp.json`: `add`, `rm`, `enable`, and `disable` touch only
-  `.servo.json`, a name defined in `.mcp.json` counts as defined at project
-  scope to refuse `add`, and an operation that would have to
-  change a server only `.mcp.json` defines is refused naming that file. `servo mcp ls` names
-  `.mcp.json` as the source.
+  The file is a JSON object whose `mcpServers` map holds the servers:
+  - **Fields.** `type` is `stdio`, `http`, its alias `streamable-http`, or `sse`; it
+    defaults to `stdio`, and a `url` with no `type` is `http`. `timeout`, in
+    milliseconds, is read as `timeout_s`, rounded up, and `oauth.clientId` and
+    `oauth.callbackPort` as `client_id` and `callback_port`. The fields of an
+    `mcp.servers` entry are read too, secret references included. Relative `command`
+    and `cwd` anchor to the project root.
+  - **What Servo cannot use never stops a start.** Any other field is ignored with a
+    notice. A server with `headersHelper`, another transport, or a wrong value is
+    skipped with a warning that names it and says why, and a malformed file gives a
+    warning and no servers. The rest load.
+  - **Names.** Capitals, dots, and underscores become lower case and hyphens, and
+    Servo config overrides and approves a server by that name. Of two that then
+    meet, the first in the file stays and the other is skipped with a warning.
+  - **Variables.** `${NAME}` and `${NAME:-default}` in `command`, `args`, `env`,
+    `url`, and `headers` are filled from the environment, else from the default, when
+    the server starts; `CLAUDE_PROJECT_DIR` is the project root. The checks of a URL,
+    a path, and a header run on the filled value. A server with a variable that has no
+    value does not start, and says which. A filled value is never written, shown, or
+    logged.
+  - **Trust and approval.** It is project scope: without the trust grant it
+    contributes no servers, and each server still needs its own exact-definition
+    approval. The approval shows the definition unfilled and names each variable, and
+    any change to that text invalidates it. A root with a `.mcp.json` counts as one
+    with project config, so the [trust question](surfaces.md#trust-question) is asked
+    for it outside a repository too. A headless run in an untrusted project goes on
+    without its servers, and a warning names the file and `servo trust grant`.
+  - **Writes.** Servo never writes it: `add`, `rm`, `enable`, and `disable` touch only
+    `.servo.json` ([surfaces](#surfaces)). `servo mcp ls` names `.mcp.json` as
+    the source.
 
 When the same name is defined in more than one file, the **nearest** definition
 wins whole: a project file nearer the working directory beats a farther one,
@@ -496,8 +510,9 @@ servo mcp approve <name>
   takes a secret value. `--scope` defaults to `user`. `--scope project` writes the
   trusted project root's `.servo.json`, creating it if absent, and is refused in
   an untrusted project with the `servo trust grant` hint; it never writes
-  `.mcp.json`. A name already defined at that scope, in any file of it
-  (`.mcp.json` included), is refused, naming the file that defines it. The
+  `.mcp.json`. A name already defined at that scope, in any `.servo.json`, is
+  refused with a hint to `rm` it first. One that only `.mcp.json` defines is written
+  as an override, and the output says which file it overrides. The
   entry is validated before anything is written.
 - **`add-json`** takes one server's object, or an `mcpServers` object that holds one, and writes what
   `add` would, with the same validation and refusals. A name given before the JSON wins over the one in
@@ -507,11 +522,11 @@ servo mcp approve <name>
   (default `user`); in project scope, from the nearest `.servo.json` that defines
   it. A name the scope does not define is refused, naming where it is defined,
   and one that only `.mcp.json` defines is refused naming that file, since Servo
-  never writes it.
+  never writes it, with a hint to override it with `add --scope project`.
 - **`enable <name>`** and **`disable <name>`** turn one server off and on. `disable` writes
   `mcp.servers.<name>.disabled = true` in the given scope (default `user`), and `enable` removes the key. A name that scope
   does not define exits `2`, naming the file that does; one that only `.mcp.json`
-  defines exits `2` naming that file, which neither command writes. A disabled server registers no command, is not started, probed, or logged in,
+  defines exits `2` naming that file, which neither command writes, with a hint to override it with `add --scope project`. A disabled server registers no command, is not started, probed, or logged in,
   and still shadows a farther definition of its name. Its login is kept, and so is its approval, since the key is not part of the
   definition that is approved. `ls` shows it as `disabled`, and `tools` on it exits `1`. It applies to the next session or after `/reload`.
   In project scope the edit changes the project's content, as `add` and `rm` do, so the project has to be trusted again before
@@ -646,4 +661,7 @@ the [plugin system](plugin-system.md):
   `mcp-<server>` against the stdio fixture, `servo mcp add`, `ls`, `tools`, and
   `rm` round-trip config, and a project root `.mcp.json` contributes servers only
   when the project is trusted and each server is approved, with Servo config
-  overriding it.
+  overriding it. One such file has a field, a transport, and a name that Servo does
+  not take, a variable with and without a value, and a server that works. An untrusted
+  project with only a `.mcp.json` gets the question in a terminal and the warning in
+  `servo run`.

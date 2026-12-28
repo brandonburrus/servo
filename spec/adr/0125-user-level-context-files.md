@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0125: User-level context files come from the Servo home"
-description: Read AGENTS.md and CONTEXT.md from the Servo home as context files, with AGENTS.md over CONTEXT.md and both ahead of the repository's.
+description: Read AGENTS.md and CONTEXT.md from the Servo home as context files, AGENTS.md first and both before the repository's, whose files win where they differ.
 tags: [spec, adr, context-files]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
@@ -25,9 +25,10 @@ definitions.
 ## Decision
 
 Read the Servo home (`SERVO_HOME`, otherwise `~/.servo`) for two user-level context
-files, in this order: `AGENTS.md`, then `CONTEXT.md`. `AGENTS.md` takes precedence
-over `CONTEXT.md` when both are present, and both come ahead of the workspace root's
-files. `context_files.files` does not replace these two names. They are read under
+files, and load both when both are present: `AGENTS.md` first, then `CONTEXT.md`, then
+the workspace root's files. The order is where they stand in the prompt. The prompt
+says that they are the owner's for every project, and that the project's own files win
+where they differ, because those are about the work at hand. `context_files.files` does not replace these two names. They are read under
 the same per-file limits and deduplication as every other context file, load whether
 or not a project is trusted, and are the only files the plugin reads outside the
 workspace. No other tool's global file, such as `~/.claude/CLAUDE.md`, is read, and

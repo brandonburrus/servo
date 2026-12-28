@@ -95,11 +95,11 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S931** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S928`).
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
 - [ ] **F195 — User-level context files** (P3) ([ADR-0125](../../adr/0125-user-level-context-files.md), [spec](../../tech/extensions.md))
-  - [ ] **S940** — Read `AGENTS.md` and `CONTEXT.md` from the Servo home as user-level context files, `AGENTS.md` over `CONTEXT.md` and both ahead of the workspace root's files, under the same caps and deduplication.
+  - [ ] **S940** — Read `AGENTS.md` and `CONTEXT.md` from the Servo home as user-level context files, both loaded, before the workspace root's files, which win where they differ, under the same caps and deduplication.
 - [ ] **F196 — Project `.mcp.json` interoperability** (P3) ([ADR-0127](../../adr/0127-project-mcp-json-interoperability.md), [spec](../../tech/mcp.md))
-  - [ ] **S941** — Read the project root's `.mcp.json` as the lowest MCP server source, under project trust and per-server approval, with Servo config overriding it and Servo never writing it, and write-protect it in the sandbox.
+  - [ ] **S941** — Read the project root's `.mcp.json`, in Claude Code's format with its `${VAR}`, as the lowest MCP server source, skipping what Servo cannot run, under project trust, which it makes Servo ask for, and per-server approval, with Servo config overriding it and Servo never writing it, and write-protect it in the sandbox.
 - [ ] **F197 — Agent help on first mention** (P3) ([spec](../../tech/agent-mentions.md))
-  - [ ] **S942** — Preload the `agent start` help as a quiet harness message with the first agent-mention note in a conversation, once, including after a resume.
+  - [ ] **S942** — Preload the `agent start` help as a quiet harness message with the first agent-mention note in a conversation, and again only when it is no longer in context.
 - [ ] **F198 — Remove `agent run`** (P2) ([ADR-0128](../../adr/0128-no-agent-run.md), [spec](../../tech/subagents.md))
   - [ ] **S943** — Remove `agent run` from the `agent` command, its summary, usage, help, and docs, and from the result delivery and permission paths; move the tests and e2e scenarios that used it to `agent start` and its results.
 - [ ] **F175 — Goals (proposed)** (M20) (P4)

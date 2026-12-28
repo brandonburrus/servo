@@ -30,4 +30,4 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S535** — Sign in to Amazon Bedrock with AWS credentials.
   - [ ] **S536** — Sign in to Google Vertex AI with Google Cloud credentials.
 - [ ] **F199 — Shared user config `~/.agents/servo.json`** (P3) ([ADR-0126](../../adr/0126-shared-user-config.md), [spec](../../tech/config.md))
-  - [ ] **S944** — Read `~/.agents/servo.json` as the lowest config layer, below the Servo home's config file, as a user layer that Servo never writes, and show it in resolved config and provenance.
+  - [ ] **S944** — Read `~/.agents/servo.json` as the lowest config layer, below the Servo home's config file, as a user layer that Servo never writes, protect it in the sandbox as that file is, and show it in resolved config and provenance.

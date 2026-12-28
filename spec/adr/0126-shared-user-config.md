@@ -40,6 +40,10 @@ priority order, highest first, is: CLI flags, `-c`, environment, project
 - Servo never writes it. Config writers still target only the Servo home's config
   file, and `servo config ls` still lists only that file; `--resolved` shows this
   layer with its source.
+- It is protected as the Servo home's config file is: the `macos` executor denies
+  reading and writing it, whether or not it exists, no grant opens it, and it cannot
+  be attached. It may define MCP servers that run outside the sandbox with no
+  approval, so a sandboxed command that could write it could leave the sandbox.
 
 ## Alternatives Considered
 
