@@ -13010,20 +13010,25 @@ extension Servo {
 
         /// What is being read, drawn exactly as given.
         public struct Text: Codable, Hashable, Sendable {
+            /// The language that it is code in, such as `python`, for a surface that colors code.
+            public var language: Swift.String?
             /// What the part is called, drawn at the right of its first line and again
             /// at the top while it is scrolled through.
             public var marker: Swift.String?
             public var text: Swift.String
 
             public init(
+                language: Swift.String? = nil,
                 marker: Swift.String? = nil,
                 text: Swift.String
             ) {
+                self.language = language
                 self.marker = marker
                 self.text = text
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
+                case language
                 case marker
                 case text
             }
@@ -15694,15 +15699,20 @@ extension Servo {
 
         /// Text exactly as it is, of any number of lines.
         public struct Text: Codable, Hashable, Sendable {
+            /// The language that it is code in, such as `python`, for a surface that colors code.
+            public var language: Swift.String?
             public var text: Swift.String
 
             public init(
+                language: Swift.String? = nil,
                 text: Swift.String
             ) {
+                self.language = language
                 self.text = text
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
+                case language
                 case text
             }
         }

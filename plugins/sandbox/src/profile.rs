@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
 use crate::grant::DNS_SOCKET;
-use crate::layout::{Layout, git_write_patterns, is_shared_temp, project_file_pattern};
+use crate::layout::{Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern};
 
 /// What every spawn's seatbelt profile of one executor is rendered from.
 #[derive(Debug)]
@@ -28,6 +28,33 @@ pub(crate) const MACH_SERVICES: &[&str] = &[
     "com.apple.system.opendirectoryd.libinfo",
     "com.apple.system.opendirectoryd.membership",
 ];
+
+/// The ones that a program with a [`ReadScope`](servo_agent_sdk::ReadScope) can look up.
+const CLOSED_MACH_SERVICES: &[&str] = &[
+    "com.apple.system.logger",
+    "com.apple.system.notification_center",
+    "com.apple.system.opendirectoryd.libinfo",
+];
+
+/// Whom Apple's own builds ask whether a certificate is good. They read no file of roots.
+const APPLE_TRUST: &str = "com.apple.TrustEvaluationAgent";
+
+/// Where those are, besides in an Xcode.
+const APPLE_TOOLS: &[&str] = &["/Library/Developer/CommandLineTools"];
+
+/// What of the system no program starts without, or tells the time without. The libraries of
+/// the system come from a cache that takes no permission.
+pub(crate) const CLOSED_SYSTEM: &str = "\
+(allow file-read* (literal \"/\"))
+(allow file-read* (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\"))
+(allow file-write* (literal \"/dev/null\"))
+(allow file-read* (literal \"/private/etc/localtime\") (subpath \"/private/var/db/timezone\"))
+(allow file-read* (subpath \"/usr/share/zoneinfo\") (subpath \"/usr/share/zoneinfo.default\"))
+(allow file-read-metadata (literal \"/etc\") (literal \"/var\") (literal \"/tmp\"))
+(allow file-read-metadata (literal \"/usr\") (literal \"/usr/share\"))
+(allow file-read-metadata (literal \"/private\") (literal \"/private/etc\"))
+(allow file-read-metadata (literal \"/private/var\") (literal \"/private/var/db\"))
+";
 
 pub(crate) fn quote(value: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
@@ -59,6 +86,9 @@ impl Profile {
         listen: &[u16],
     ) -> String {
         let tagged = format!("(with message {})", quote(tag));
+        if let Some(only) = &self.layout.only {
+            return self.closed(only, &tagged);
+        }
         let open = matches!(
             grant.and_then(|grant| grant.network.as_ref()),
             Some(NetworkGrant::Open)
@@ -278,17 +308,90 @@ impl Profile {
                 ));
             }
         }
-        match self.policy.mode {
-            NetworkMode::Open | NetworkMode::Off => {}
-            NetworkMode::Allowlist => {
-                if let Some(port) = self.broker_port {
-                    out.push_str(&format!(
-                        "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
-                    ));
-                }
-            }
-            _ => {}
+        out.push_str(&self.to_broker());
+        out
+    }
+
+    /// The way to the broker, when the policy has one.
+    fn to_broker(&self) -> String {
+        let port = self.broker_port;
+        let port = port.filter(|_| self.policy.mode == NetworkMode::Allowlist);
+        port.map_or_else(String::new, |port| {
+            format!("(allow network-outbound (remote ip \"localhost:{port}\"))\n")
+        })
+    }
+
+    /// The profile of a spawn that can read `only` that, and write only its temporary files.
+    /// Nothing is granted to one, and it reaches no host but through the broker.
+    fn closed(&self, only: &Only, tagged: &str) -> String {
+        let mut out = format!(
+            "(version 1)\n\
+             (deny default {tagged})\n\
+             (allow process-fork)\n\
+             (allow process-exec)\n\
+             (allow signal (target same-sandbox))\n\
+             (allow sysctl-read)\n\
+             (deny sysctl-read (sysctl-name-prefix \"kern.procargs\") {tagged})\n\
+             (deny process-info-pidinfo {tagged})\n\
+             (allow process-info-pidinfo (target same-sandbox))\n"
+        );
+        let apple = |path: &PathBuf| {
+            APPLE_TOOLS.iter().any(|folder| path.starts_with(folder))
+                || path.to_string_lossy().contains(".app/Contents/Developer/")
+        };
+        let trust = self.broker_port.is_some() && only.paths.iter().any(apple);
+        for service in CLOSED_MACH_SERVICES
+            .iter()
+            .chain(trust.then_some(&APPLE_TRUST))
+        {
+            out.push_str(&format!(
+                "(allow mach-lookup (global-name {}))\n",
+                quote(service)
+            ));
         }
+        out.push_str(CLOSED_SYSTEM);
+        let mut rule = |verb: &str, operation: &str, filter: &str, path: &Path| {
+            if let Some(text) = path.to_str() {
+                let tagged = match verb {
+                    "deny" => format!(" {tagged}"),
+                    _ => String::new(),
+                };
+                out.push_str(&format!(
+                    "({verb} {operation} ({filter} {}){tagged})\n",
+                    quote(text)
+                ));
+            }
+        };
+        for path in &only.paths {
+            rule("allow", "file-read*", "subpath", path);
+        }
+        for link in &only.links {
+            rule("allow", "file-read*", "literal", link);
+        }
+        for path in self.layout.protected.iter().chain(&self.layout.read_deny) {
+            rule("deny", "file-read*", "subpath", path);
+        }
+        if let Some(path) = &self.layout.own_session {
+            rule("allow", "file-read*", "subpath", path);
+        }
+        for path in &self.layout.scratch {
+            rule("allow", "file-read*", "subpath", path);
+            rule("allow", "file-write*", "subpath", path);
+            // Not to be moved, or swapped for a link that the next spawn would follow.
+            rule("deny", "file-write*", "literal", path);
+        }
+        // A program looks up each folder above the file that it opens. That one is there says
+        // nothing of what it holds.
+        let named = only.paths.iter().chain(&only.links);
+        let named = named.chain(&self.layout.own_session);
+        for folder in folders_above(named.chain(&self.layout.scratch)) {
+            rule("allow", "file-read-metadata", "literal", folder);
+        }
+        for pattern in &self.layout.locks {
+            let pattern = quote(pattern);
+            out.push_str(&format!("(deny file-read* (regex {pattern}) {tagged})\n"));
+        }
+        out.push_str(&self.to_broker());
         out
     }
 }

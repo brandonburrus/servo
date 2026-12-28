@@ -34,6 +34,8 @@ pub(crate) struct StartedBy {
     pub(crate) automation: AutomationRun,
     /// What its last run answered.
     pub(crate) last_answer: Option<String>,
+    /// What it is for, as the model reads it.
+    pub(crate) item: Option<String>,
     /// Which ends the owner is told of.
     pub(crate) tells: RunTells,
 }

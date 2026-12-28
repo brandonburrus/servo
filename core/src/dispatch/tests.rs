@@ -3071,9 +3071,7 @@ async fn the_page_of_a_question_is_redacted_before_it_reaches_the_log() {
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
     let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
     let page = |secret: &str| {
-        let task = servo_agent_sdk::QuestionLine::Text {
-            text: format!("use {secret}"),
-        };
+        let task = servo_agent_sdk::QuestionLine::text(format!("use {secret}"));
         let section = servo_agent_sdk::QuestionSection::new("Task", vec![task]);
         servo_agent_sdk::QuestionPage::new(vec![secret.to_owned()], "about", vec![section])
     };

@@ -1572,7 +1572,10 @@ fn code_line(
     }
 }
 
-fn styled_spans(tokens: &[crate::highlight::Styled], chrome: Chrome) -> Vec<Span<'static>> {
+pub(crate) fn styled_spans(
+    tokens: &[crate::highlight::Styled],
+    chrome: Chrome,
+) -> Vec<Span<'static>> {
     let mut spans = Vec::with_capacity(tokens.len());
     for token in tokens {
         // `Code::ALL` is in discriminant order, which a test in the SDK holds.
