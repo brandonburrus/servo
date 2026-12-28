@@ -1027,7 +1027,7 @@ async fn a_command_handler_inherits_process_location_and_no_ambient_credentials(
         ("SERVO_HOME", "/home/u/.servo"),
         ("OPENAI_API_KEY", "sk-openai"),
     ];
-    let kept = crate::hook::forwarded_env(
+    let kept = crate::process::forwarded_env(
         vars.into_iter()
             .map(|(name, value)| (name.into(), value.into())),
     );

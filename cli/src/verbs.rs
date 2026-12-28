@@ -1380,6 +1380,25 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Plugin,
+        name: "update",
+        aliases: &[],
+        topic: HelpTopic::PluginUpdate,
+        access: denied(Denial::PluginToggle),
+        parse: args::plugin_update,
+        help: args::PLUGIN_UPDATE_HELP,
+        needs: PACKAGES,
+        plugin: None,
+        takes: takes(
+            &[Value::Package],
+            &[
+                switch(&["--latest"]),
+                switch(&["--yes", "-y"]),
+                switch(&["--install-packages"]),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
         name: "rm",
         aliases: REMOVE,
         topic: HelpTopic::PluginRm,
