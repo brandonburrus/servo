@@ -10800,3 +10800,27 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
 }
+
+/// A page can come up with a question already on it, and only the question is then seen.
+#[test]
+fn a_question_that_came_with_its_page_takes_the_keys() {
+    use servo_agent_sdk::{Page, PageAnswer, PageChoice, PageQuestion};
+
+    use crate::app::modal::{PageId, Shown};
+
+    let mut app = app();
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let mut pager = Box::new(crate::pager::Pager::new(Page::text("Look", "text"), 24));
+    let choices = vec![PageChoice::new("Keep it"), PageChoice::new("Remove it")];
+    let (to, mut answer) = tokio::sync::oneshot::channel();
+    pager.ask(PageQuestion::new("Remove it?").with_choices(choices), to);
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+
+    drawn(&mut app, 80, 24);
+    pressed(&mut app, KeyCode::Down);
+    app.stands();
+    pressed(&mut app, KeyCode::Down);
+    pressed(&mut app, KeyCode::Enter);
+    assert_eq!(answer.try_recv(), Ok(PageAnswer::Chosen(1)));
+}
