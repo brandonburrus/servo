@@ -217,6 +217,10 @@ somewhere other than where the process started. `project_trusted()` is the trust
 store's answer for the project root and its current content digest; register
 content from the project's own files only when it is true.
 
+`project_identity()` is the folder to keep a project's data under: the main checkout of a repository, for every
+worktree that the repository lists, and otherwise the project's own folder. `project_refused()` is true when
+the owner declined to trust the project.
+
 The host also attaches per-entry approvals for the trusted project's current content:
 `approvals()` returns `ProjectApproval { root, plugin, entry, definition_sha256 }`
 values, and `approves(plugin, entry, definition_sha256)` checks exact plugin id, entry
@@ -300,6 +304,7 @@ impl Registry {
     );
     pub fn slash_command_source(&mut self, source: Arc<dyn SlashCommandSource>);
     pub fn name_source(&mut self, source: Arc<dyn NameSource>);
+    pub fn opening_text(&mut self, text: Arc<dyn OpeningText>);
     pub fn prompt_adornment(&mut self, adornment: Arc<dyn PromptAdornment>);
     pub fn secret_store(&mut self, store: Arc<dyn SecretStore>);
     pub fn redactor(&mut self, redactor: Arc<dyn Redactor>);
@@ -332,8 +337,29 @@ These methods are described on pages of their own:
 | `prompt_adornment` | A prompt adornment, with a slot, ordering, and rendering. | [Front-ends](/reference/plugin-sdk/frontends/#prompt-adornments) |
 | `dictation` | A source of spoken text for the prompt field. | [Dictation](/reference/plugin-sdk/dictation/) |
 | `slash_command_source`, `name_source` | Commands and `@` names that a plugin learns of while a session runs. | [Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go) |
+| `opening_text` | Text a conversation starts with. | [Below](#text-at-the-start-of-a-conversation) |
 | `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
 | `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
+
+### Text at the start of a conversation
+
+`opening_text` adds words that the model reads before the first message, as the
+[`memory`](/reference/built-in-plugins/memory/) plugin does with its list:
+
+```rust
+#[async_trait]
+pub trait OpeningText: Send + Sync + 'static {
+    fn name(&self) -> &str;
+    async fn text(&self, session: Arc<dyn SessionOps>) -> Option<String>;
+}
+```
+
+- `name()` is what the log and the model know the text by. No two in a session share it.
+- `text()` is asked before the first message is recorded, and again at the next turn after the conversation lost
+  the text, to a compaction for example. `None` adds nothing.
+- A resume does not repeat the text, also when it changed meanwhile.
+- The model reads it in the same role as a configured hook's context, so it speaks for nobody and allows
+  nothing. It is recorded as [`hook.context`](/reference/servo-events/#hookcontext), and no surface shows it.
 
 A status id must have the shape of a command name and be unique within its plugin. Two
 plugins may use the same status id, and the first non-empty status by plugin priority wins.

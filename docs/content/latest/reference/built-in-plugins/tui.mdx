@@ -341,6 +341,7 @@ These fold into the row:
 | Background jobs | Those the calls started. A successful `job start` counts as a started background job instead of a command. Failed or unclosed starts do not count. |
 | Questions | Those the calls asked. |
 | Skills | Loaded skills. |
+| Memories | Each one loaded, saved, changed, or removed. A command that did only this does not count as a command. |
 | MCP tool calls | A successful one counts as a called MCP tool instead of a command. Listing, `--grep`, and `--help` are not calls. |
 | Agents | A successful `agent start` counts as a started agent. A successful `agent run` and the answer of an agent that finished count as a completed one. |
 
