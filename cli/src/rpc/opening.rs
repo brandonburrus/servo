@@ -3,14 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_core::{SessionStore, StoreError};
+use servo_agent_core::{SessionStore, StoreError, chats_folder};
 use servo_agent_sdk::protocol::rpc::{
     Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
     StartSession, TrustAnswer, TrustNeed, Which,
 };
 use servo_agent_sdk::{
     EmptyResult, Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _,
-    SessionSource, Warning,
+    SessionSource, Warning, WorktreeChoice,
 };
 
 use super::passing::{Raw, Stance};
@@ -153,17 +153,14 @@ impl App {
                 (Asked::Stored { id, model: None }, dir, None)
             }
             Which::New(new) => {
-                if !new.cwd.is_absolute() || !new.cwd.is_dir() {
-                    let problem = format!("{} is not a whole path of a folder", new.cwd.display());
-                    return Err(refusal(Error::Invalid(problem)));
-                }
+                let cwd = self.folder_for(&new).map_err(refusal)?;
                 let asked = Asked::New {
-                    cwd: Some(new.cwd.clone()),
+                    cwd: Some(cwd.clone()),
                     model: new.model.clone(),
                     worktree: new.worktree.clone(),
                     unsaved: false,
                 };
-                (asked, Some(new.cwd.clone()), Some(new))
+                (asked, Some(cwd), Some(new))
             }
             _ => {
                 let problem = "this servo does not know such a session".to_owned();
@@ -178,8 +175,7 @@ impl App {
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
-        let StartSession { effort, mode, .. } =
-            new.unwrap_or_else(|| StartSession::new(PathBuf::new()));
+        let StartSession { effort, mode, .. } = new.unwrap_or_default();
         let start = Start {
             effort,
             permissions: mode,
@@ -187,6 +183,24 @@ impl App {
             ..self.library.start_in(session, dir.as_deref())
         };
         Ok(Ok((start, warning)))
+    }
+
+    /// Where the session `new` is started. A chat gets a folder of its own below that.
+    fn folder_for(&self, new: &StartSession) -> std::result::Result<PathBuf, Error> {
+        match (&new.cwd, new.chat) {
+            (None, true) if matches!(new.worktree, WorktreeChoice::New(_)) => {
+                Err(Error::Invalid("a chat cannot have a worktree".to_owned()))
+            }
+            (None, true) => Ok(chats_folder(&self.home)),
+            (Some(cwd), false) if cwd.is_absolute() && cwd.is_dir() => Ok(cwd.clone()),
+            (Some(cwd), false) => Err(Error::Invalid(format!(
+                "{} is not a whole path of a folder",
+                cwd.display()
+            ))),
+            _ => Err(Error::Invalid(
+                "a new session has either cwd or chat: true".to_owned(),
+            )),
+        }
     }
 
     /// Fail unless a session `id` is stored.

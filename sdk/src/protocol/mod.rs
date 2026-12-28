@@ -29,6 +29,7 @@ mod hook;
 mod log;
 mod memories;
 mod message;
+mod named;
 mod permission;
 mod pick;
 mod plugin_host;
@@ -81,6 +82,7 @@ pub use message::{
     ReasoningEffort, ReasoningField, Routed, ServedBy, SystemRole, TextBlock, TextDelta, ToolCall,
     Usage, WireRequest, outside_words,
 };
+pub use named::{Excerpt, GithubState, LineRange, MentionKind, NamedFile};
 pub use permission::{
     Allowance, AllowedBy, AskingAgent, AskingShell, COMMAND_PERMISSION_KIND, PERMISSIONS_ID,
     PermissionAccess, PermissionCause, PermissionDecision, PermissionId, PermissionItem,

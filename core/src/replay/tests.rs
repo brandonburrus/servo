@@ -127,6 +127,7 @@ impl Seeded {
             forked_from: None,
             automation: None,
             source: None,
+            chat: false,
         });
         open.write_blob(PROMPT.as_bytes()).expect("the prompt");
         Self {

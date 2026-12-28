@@ -27,10 +27,10 @@ use crate::frontend::{
     SwitchTo, Switched,
 };
 use crate::manager::Presentation;
-use crate::mention::Excerpt;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
+use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,

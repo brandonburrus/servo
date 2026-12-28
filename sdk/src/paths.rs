@@ -26,6 +26,8 @@ pub const GRANTS_FILE: &str = "grants.json";
 pub const SERVO_HOME_DIR: &str = ".servo";
 /// User themes under the servo home.
 pub const THEMES_DIR: &str = "themes";
+/// The folders of chats, each named after its session, under the servo home.
+pub const CHATS_DIR: &str = "app/chats";
 /// Where worktrees go under the servo home when `worktree.root` is unset.
 pub const WORKTREES_DIR: &str = "worktrees";
 /// Session state under the servo home.

@@ -892,8 +892,8 @@ Future domains, owned by existing roadmap slices, are:
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
-  registers only the reply recorder, which never stops a turn or reads the log (a session
-  another one started has the gates all the same, for the limits above it). `requests`,
+  stops nothing. Its gates are registered all the same, for a budget that an app
+  [sets later](rpc.md#what-the-session-connection-gains) and for the limits of a session above. `requests`,
   `tokens`, and `cost` cover the session and everything below it
   ([subagents](subagents.md#budgets)), and `turns` the session alone: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round

@@ -134,7 +134,7 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
     match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
             let setup = loaded.prompt_setup();
-            if !asks_about(&sources.cwd) {
+            if sources.in_chats() || !asks_about(&sources.cwd) {
                 return Ok(Inspection {
                     question: None,
                     loaded,

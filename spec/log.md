@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+- An app can start [a chat](tech/rpc.md#about-sessions), a session in no project, and make one a project later under the same ID
+  ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)). Whether a session is a chat follows from its folder, so one that is started in a
+  chat's folder is a chat too.
+- An app can set [the budget of one session](tech/rpc.md#what-the-session-connection-gains) while it runs, send
+  [lines of a file](tech/terminal-attachments.md#lines-of-a-file) with a message, and read what startup warned about. A row of the listing says what
+  started the session. With this, what `F157` lacks is blocks in the terminal (`S718`).
 - [Goals](tech/goals.md) (`F175`) are built: `/goal` keeps a session working until what the owner asked for is true, which their check and a second model
   decide ([ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)). Loops (`F176`) are parked by owner decision, since `wake --in`, automations, and goals cover what they were for.
 - The model can wait for [a time and nothing else](tech/wakes.md) with `wake --in 10m` (`F206`), for what no command can watch, such as a

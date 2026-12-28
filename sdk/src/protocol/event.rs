@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
-use crate::mention::Excerpt;
+use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -1394,6 +1394,9 @@ event_payload! {
         /// was recorded, and for an agent's.
         @serde(default, skip_serializing_if = "Option::is_none")
         source: Option<SessionSource>,
+        /// Whether it began as a chat, in a folder of its own that is no project.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        chat: bool,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the

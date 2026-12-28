@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::store::is_in_chats;
 
 /// The encoder a provider uses when it names none: the OpenAI-compatible Chat
 /// Completions wire format.
@@ -2326,8 +2327,18 @@ impl Sources {
         self
     }
 
+    /// Whether `cwd` is the folder of a chat, where no project is and nothing is read from.
+    #[must_use]
+    pub fn in_chats(&self) -> bool {
+        let home = self.servo_home();
+        home.is_some_and(|home| is_in_chats(&home, &self.cwd))
+    }
+
     /// The project files a read of these looks at, in merge order.
     pub(super) fn project_files(&self) -> Vec<PathBuf> {
+        if self.in_chats() {
+            return Vec::new();
+        }
         match self.project_config {
             ProjectConfigPolicy::UserOnly => Vec::new(),
             ProjectConfigPolicy::RequireTrust
@@ -2380,7 +2391,7 @@ impl Sources {
     /// whole project, noting what is left to search. `None` leaves it to
     /// [`Self::current`], which says what is wrong.
     fn of_known_files(&self, start: Start) -> Option<Arc<Held>> {
-        if self.project_config == ProjectConfigPolicy::UserOnly {
+        if self.project_config == ProjectConfigPolicy::UserOnly || self.in_chats() {
             return None;
         }
         let root = ProjectRoot::resolve(&self.cwd).ok()?;
@@ -2442,6 +2453,12 @@ impl Sources {
     fn current(&self) -> Result<Arc<Held>, TrustError> {
         // Plugins are registered on what this answers, so a review would let a trusted
         // project's own content in beside a config that left the project out.
+        if self.in_chats() {
+            return Err(TrustError::new(
+                "a chat has no project to trust",
+                "make it a project first, or run this in the folder of one",
+            ));
+        }
         if self.project_config == ProjectConfigPolicy::UserOnly {
             return Err(TrustError::new(
                 "the project's trust was not checked, because only the user's config was read",

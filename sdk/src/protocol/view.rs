@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::mention::{GithubState, LineRange, MentionKind};
+pub use crate::protocol::NamedFile;
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
     CallId, ContentPart, ErrorKind, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint,
@@ -310,57 +310,6 @@ pub struct UserBlock {
     /// What it was called while it waited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_id: Option<QueueId>,
-}
-
-/// Something that a message names and that was sent with it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct NamedFile {
-    #[serde(default, skip_serializing_if = "is_file")]
-    pub kind: MentionKind,
-    /// Where it is, or the server and address of a resource, or the `#` and number of an
-    /// issue or a pull request.
-    pub path: String,
-    /// How many lines of it were sent. 0 when only its name was.
-    #[serde(default, skip_serializing_if = "is_none")]
-    pub lines: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// How an issue or a pull request stood when the message was sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<GithubState>,
-    /// Which lines of a file they are, when a person selected them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub range: Option<LineRange>,
-}
-
-fn is_file(kind: &MentionKind) -> bool {
-    *kind == MentionKind::File
-}
-
-fn is_none(count: &usize) -> bool {
-    *count == 0
-}
-
-impl NamedFile {
-    #[must_use]
-    pub fn new(path: impl Into<String>, lines: usize, title: Option<String>) -> Self {
-        Self {
-            kind: MentionKind::File,
-            path: path.into(),
-            lines,
-            title,
-            state: None,
-            range: None,
-        }
-    }
-
-    with_fields!(
-        with_kind => kind: MentionKind,
-        with_state => state: Option<GithubState>,
-        with_range => range: Option<LineRange>,
-    );
 }
 
 /// A file that was sent with a message.

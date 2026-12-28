@@ -3,7 +3,8 @@
 //! The protocol is `spec/tech/rpc.md`. This process holds no session: each runs in its host,
 //! and what the app says to one is passed on unread (`passing.rs`). What this process answers
 //! itself is which sessions there are (`listing.rs`), what a stored one says (`reading.rs`),
-//! how one is opened (`opening.rs`), what else is done with one that is stored (`keeping.rs`), which providers and models there are
+//! how one is opened (`opening.rs`), what else is done with one that is stored (`keeping.rs`),
+//! how a chat becomes a project (`projecting.rs`), which providers and models there are
 //! (`providing.rs`), and which projects there are (`workspaces.rs`) with their files
 //! (`files.rs`). The settings, and what Servo says about itself, are in `settings.rs`,
 //! and the definitions of agents in `agents.rs`.
@@ -17,6 +18,7 @@ mod keeping;
 mod listing;
 mod opening;
 mod passing;
+mod projecting;
 mod providing;
 mod reading;
 mod settings;
@@ -44,12 +46,12 @@ use servo_agent_sdk::protocol::rpc::{
     CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindRecords,
     ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices, ListFiles,
     ListFolders, ListModels, ListPrompts, ListProviders, ListSessions, ListSettings,
-    ListWorkspaces, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession, PresentSession,
-    ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile,
-    ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice, RemoveProvider, RenameSession,
-    RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace, StopSession,
-    TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent,
+    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    PresentSession, ReadAgent, ReadCard, ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges,
+    ReadForkFile, ReadRecords, ReadSession, ReadStorage, ReadUsage, ReadVoice, RemoveProvider,
+    RenameSession, RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting,
+    SetWorkspace, StopSession, TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles,
+    WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -288,6 +290,7 @@ impl App {
             ReadCard::METHOD => self.run(id, params, card::read),
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),
+            MakeProject::METHOD => self.run(id, params, projecting::make),
             ExportSession::METHOD => self.run(id, params, keeping::export),
             ForkSession::METHOD => self.run(id, params, keeping::fork),
             ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),

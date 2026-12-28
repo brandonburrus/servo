@@ -39,6 +39,10 @@
             }
           ]
         },
+        "chat": {
+          "description": "Whether it began as a chat, in a folder of its own that is no project.",
+          "type": "boolean"
+        },
         "cwd": {
           "type": "string"
         },
@@ -108,6 +112,17 @@
         },
         "session_id": {
           "$ref": "#/$defs/SessionId"
+        },
+        "source": {
+          "description": "What the person or program used that started it. Absent for one from before this\nwas recorded, and for an agent's.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "system_prompt_blob": {
           "$ref": "#/$defs/BlobRef"
@@ -562,6 +577,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ContentPart"
+          }
+        },
+        "excerpts": {
+          "description": "Lines of files that the person selected, redacted.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
           }
         },
         "expand": {
@@ -2373,6 +2395,27 @@
     {
       "type": "object",
       "properties": {
+        "cost_micros": {
+          "description": "Millionths of a US dollar. Absent for no limit.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "budget.changed"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "agent": {
           "description": "The agent that asks, when it comes from one below the session that\nrecords it.",
           "anyOf": [
@@ -3819,6 +3862,41 @@
         "denials"
       ]
     },
+    "Excerpt": {
+      "description": "Lines of a text file, or of a change to one, that a person selected and sends with a\nmessage. The session puts them after the text of the message.",
+      "type": "object",
+      "properties": {
+        "first": {
+          "description": "The number of the first line, from 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "last": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "old": {
+          "description": "Whether a change removed them, so that the file does not have them.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The file, inside the folder the session works in.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The lines as the person saw them. The session opens the file only to tell the model\nif it has other ones there by now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "first",
+        "last",
+        "text"
+      ]
+    },
     "FinishReason": {
       "description": "Why the model stopped. Providers report reasons servo does not enumerate, so\nthis is an open string rather than an enum that would reject them.",
       "type": "string"
@@ -3918,6 +3996,38 @@
         "session_id",
         "turn",
         "seq"
+      ]
+    },
+    "GithubState": {
+      "description": "How an issue or a pull request stands on GitHub.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "open",
+            "merged"
+          ]
+        },
+        {
+          "description": "A pull request that is not ready for review.",
+          "type": "string",
+          "const": "draft"
+        },
+        {
+          "description": "A pull request that was closed and not merged.",
+          "type": "string",
+          "const": "closed"
+        },
+        {
+          "description": "An issue that was closed because it is done.",
+          "type": "string",
+          "const": "completed"
+        },
+        {
+          "description": "An issue that was closed for another reason.",
+          "type": "string",
+          "const": "not_planned"
+        }
       ]
     },
     "GrantDecision": {
@@ -4102,6 +4212,45 @@
       "description": "Identifies one plugin command invocation. It is minted per invocation, so\ntwo calls of the same command stay apart in the log.",
       "type": "string"
     },
+    "LineRange": {
+      "description": "Which lines of a file a message carried, when a person selected them.",
+      "type": "object",
+      "properties": {
+        "changed": {
+          "description": "Whether the file no longer had them there when the message was sent.",
+          "type": "boolean"
+        },
+        "first": {
+          "description": "The number of the first line, from 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "last": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "old": {
+          "description": "Whether a change removed them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ]
+    },
+    "MentionKind": {
+      "description": "What a [`NamedFile`] is.",
+      "type": "string",
+      "enum": [
+        "file",
+        "resource",
+        "issue",
+        "pull_request"
+      ]
+    },
     "ModelChangeReason": {
       "description": "Why a session asks another model than before.",
       "oneOf": [
@@ -4153,6 +4302,56 @@
     "MsgId": {
       "description": "Identifies a message in the transcript.",
       "type": "string"
+    },
+    "NamedFile": {
+      "description": "Something that a message names and that was sent with it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MentionKind"
+        },
+        "lines": {
+          "description": "How many lines of it were sent. 0 when only its name was.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Where it is, or the server and address of a resource, or the `#` and number of an\nissue or a pull request.",
+          "type": "string"
+        },
+        "range": {
+          "description": "Which lines of a file they are, when a person selected them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "description": "How an issue or a pull request stood when the message was sent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
     },
     "NetworkGrant": {
       "description": "Network access added to one run.",
@@ -4710,6 +4909,13 @@
             "type": "string"
           }
         },
+        "excerpts": {
+          "description": "Which lines of files go with it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedFile"
+          }
+        },
         "expand": {
           "description": "Where in `text` are the names that are read when it is sent, in bytes.",
           "type": "array",
@@ -5017,6 +5223,33 @@
       "description": "Identifies a session; also its directory name.",
       "type": "string"
     },
+    "SessionSource": {
+      "description": "Where a session was started.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "terminal",
+            "automation"
+          ]
+        },
+        {
+          "description": "An app, over `servo rpc`.",
+          "type": "string",
+          "const": "app"
+        },
+        {
+          "description": "`servo run`.",
+          "type": "string",
+          "const": "run"
+        },
+        {
+          "description": "One that this version does not know.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
     "Sha256Hex": {
       "description": "Hex-encoded sha256. A stored hash must keep verifying, so this is only ever\nderived from the bytes themselves.",
       "type": "string"
@@ -5227,6 +5460,13 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "excerpts": {
+          "description": "Which lines of files go with it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedFile"
           }
         },
         "expand": {

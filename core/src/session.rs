@@ -108,7 +108,7 @@ use crate::shell::{
 use crate::side_request::Summarizer;
 use crate::spending::{Budget, SessionSpending};
 use crate::steer::{Accepted, Steering};
-use crate::store::TurnLock;
+use crate::store::{TurnLock, is_chat};
 use crate::title::{NameRefusal, chosen_title};
 use crate::tree::Turnstile;
 use servo_agent_sdk::AttachmentKind;
@@ -901,7 +901,7 @@ pub(crate) enum TurnOrigin {
         /// Why nobody could read the provider's key, if it waited for that.
         refused: Option<Error>,
         /// What they named in it.
-        names: Names,
+        names: Box<Names>,
         /// Where it came from, when these are not the owner's words.
         from: Option<String>,
         /// What they typed, when the message holds more than that.
@@ -3231,7 +3231,7 @@ impl Session {
             sent: None,
             queue_id: None,
             refused: None,
-            names: Names::default(),
+            names: Box::default(),
             from: None,
             typed: None,
         };
@@ -3254,7 +3254,7 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         let origin = TurnOrigin::User {
-            names: message.names(),
+            names: Box::new(message.names()),
             sent: message.sent,
             queue_id: message.queue_id,
             refused,
@@ -4482,7 +4482,7 @@ impl Session {
         if preparation.is_some()
             && let TurnOrigin::User { names, .. } = &mut origin
         {
-            let names = std::mem::take(names);
+            let names = std::mem::take(&mut **names);
             let Some(read) = self.read_names(text, names, cancel).await else {
                 return Ok(self.finish_unread(&turn_id, &origin).await);
             };
@@ -5955,6 +5955,7 @@ pub(crate) fn identity_of(
         forked_from: None,
         automation: settings.automation.clone(),
         source: settings.source,
+        chat: settings.parent_id.is_none() && is_chat(&settings.cwd, &settings.session_id),
     }
 }
 

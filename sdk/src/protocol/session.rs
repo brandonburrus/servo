@@ -67,6 +67,9 @@ pub struct SessionMeta {
     /// agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SessionSource>,
+    /// Whether it is a chat, which belongs to no project. One that was moved is none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 impl SessionMeta {
@@ -102,7 +105,14 @@ impl SessionMeta {
             status,
             servo_version,
             source: None,
+            chat: false,
         }
+    }
+
+    #[must_use]
+    pub fn as_chat(mut self, chat: bool) -> Self {
+        self.chat = chat;
+        self
     }
 
     #[must_use]

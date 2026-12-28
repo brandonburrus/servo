@@ -288,10 +288,7 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mention::{
-    Excerpt, GithubState, LineRange, MentionKind, MentionedFile, excerpt_block, mention_block,
-    reference_block, split_mentions,
-};
+pub use mention::{MentionedFile, excerpt_block, mention_block, reference_block, split_mentions};
 #[cfg(feature = "plugin")]
 pub use name_source::{LineName, NameSign, NameSource, NamedLine, Reference};
 #[cfg(feature = "protocol")]
@@ -311,7 +308,7 @@ pub use page_actions::{
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
-    AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE,
+    AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CREDENTIALS_FILE,
     DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE,
     HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE,
     LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,

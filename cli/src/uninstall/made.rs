@@ -79,6 +79,7 @@ const FOLDERS: &[Folder] = &[
         // The owner's own, as their config is, with the log of each.
         name == "log" || name.ends_with(".md") || of_any(name, &["state.json"])
     }),
+    ("app", |name| name == "chats"),
     ("mcp", |name| name == "pids"),
     ("models", |name| name == "voice"),
 ];

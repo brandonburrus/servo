@@ -91,8 +91,9 @@ the paste stays text and the refusal is shown. A paste into a question's answer 
 
 ## Lines of a file
 
-Planned for the [Mac app](mac-app.md), and open to every surface. The owner selects lines of a text
-file or of a change, and they go with the next message.
+Any surface can send lines of a text file or of a change that the owner selected, with the next message.
+The [Mac app](mac-app.md) is to be the first. The terminal cannot select any, and shows a row such as
+`File · src/limit.rs, lines 22-26` under a message that has them.
 
 - **The surface sends what the owner saw**: `excerpts` [{`path`, `first`, `last`, `text`, `old?`}] in `send`
   and `steer`. The host opens the file only to compare, so an edit that the agent makes in the meantime does not

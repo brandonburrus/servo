@@ -71,6 +71,7 @@ fn created() -> CommittedPayload {
         forked_from: None,
         automation: None,
         source: None,
+        chat: false,
     }
 }
 

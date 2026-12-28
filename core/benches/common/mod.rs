@@ -43,6 +43,7 @@ pub(crate) fn created(id: &SessionId) -> Event {
             forked_from: None,
             automation: None,
             source: None,
+            chat: false,
         },
     )
 }

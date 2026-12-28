@@ -7,10 +7,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::name_source::Reference;
 use crate::protocol::transcript::{BLOCK_TAGS, neutralised, without_tags};
+use crate::protocol::{Excerpt, GithubState, LineRange, MentionKind};
 use crate::theme::Role;
 
 /// The tags of the block a file is sent in.
@@ -24,64 +23,7 @@ const RESOURCE: &str = "\n\n<resource ";
 /// How the block of an issue or a pull request begins.
 const GITHUB: &str = "\n\n<github-reference ";
 
-/// What a [`MentionedFile`] is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum MentionKind {
-    #[default]
-    File,
-    Resource,
-    Issue,
-    PullRequest,
-}
-
-/// How an issue or a pull request stands on GitHub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum GithubState {
-    Open,
-    /// A pull request that is not ready for review.
-    Draft,
-    Merged,
-    /// A pull request that was closed and not merged.
-    Closed,
-    /// An issue that was closed because it is done.
-    Completed,
-    /// An issue that was closed for another reason.
-    NotPlanned,
-}
-
 impl GithubState {
-    const ALL: [Self; 6] = [
-        Self::Open,
-        Self::Draft,
-        Self::Merged,
-        Self::Closed,
-        Self::Completed,
-        Self::NotPlanned,
-    ];
-
-    /// Its name, as the block of an issue says it.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Draft => "draft",
-            Self::Merged => "merged",
-            Self::Closed => "closed",
-            Self::Completed => "completed",
-            Self::NotPlanned => "not_planned",
-        }
-    }
-
-    fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| state.name() == name)
-    }
-
     /// The role its number is drawn in, which has the color that GitHub gives it.
     #[must_use]
     pub fn role(self) -> Role {
@@ -90,89 +32,6 @@ impl GithubState {
             Self::Draft | Self::NotPlanned => Role::Dim,
             Self::Merged | Self::Completed => Role::GithubMerged,
             Self::Closed => Role::GithubClosed,
-        }
-    }
-}
-
-/// Lines of a text file, or of a change to one, that a person selected and sends with a
-/// message. The session puts them after the text of the message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct Excerpt {
-    /// The file, inside the folder the session works in.
-    pub path: String,
-    /// The number of the first line, from 1.
-    pub first: u64,
-    pub last: u64,
-    /// The lines as the person saw them. The session opens the file only to tell the model
-    /// if it has other ones there by now.
-    pub text: String,
-    /// Whether a change removed them, so that the file does not have them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub old: bool,
-}
-
-impl Excerpt {
-    /// Lines `first` to `last` of the file at `path`, which say `text`.
-    #[must_use]
-    pub fn new(path: impl Into<String>, first: u64, last: u64, text: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            first,
-            last,
-            text: text.into(),
-            old: false,
-        }
-    }
-
-    with_fields!(with_old => old: bool);
-}
-
-/// Which lines of a file a message carried, when a person selected them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[non_exhaustive]
-pub struct LineRange {
-    /// The number of the first line, from 1.
-    pub first: u64,
-    pub last: u64,
-    /// Whether a change removed them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub old: bool,
-    /// Whether the file no longer had them there when the message was sent.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub changed: bool,
-}
-
-impl LineRange {
-    #[must_use]
-    pub fn new(first: u64, last: u64) -> Self {
-        Self {
-            first,
-            last,
-            ..Self::default()
-        }
-    }
-
-    with_fields!(
-        with_old => old: bool,
-        with_changed => changed: bool,
-    );
-}
-
-impl From<&Excerpt> for LineRange {
-    fn from(excerpt: &Excerpt) -> Self {
-        Self::new(excerpt.first, excerpt.last).with_old(excerpt.old)
-    }
-}
-
-/// As a place in a file is written after its path: `22`, or `22-26`.
-impl std::fmt::Display for LineRange {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.first == self.last {
-            true => write!(f, "{}", self.first),
-            false => write!(f, "{}-{}", self.first, self.last),
         }
     }
 }

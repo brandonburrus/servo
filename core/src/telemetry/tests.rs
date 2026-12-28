@@ -122,6 +122,7 @@ fn session_created(id: &str) -> CommittedPayload {
         forked_from: None,
         automation: None,
         source: None,
+        chat: false,
     }
 }
 

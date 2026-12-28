@@ -73,6 +73,10 @@ impl Plugin for ContextFiles {
         }
         let host = config.host();
         let config = Arc::new(Config::resolve(config.parse::<Settings>()?)?);
+        // A command wrote whatever is in the folder of a chat.
+        if host.is_chat() {
+            return Ok(());
+        }
         registry.prompt(Arc::new(prompt::RootFiles(Arc::clone(&config))));
         if config.has_rules() {
             registry.prompt(Arc::new(prompt::Rules(Arc::clone(&config))));

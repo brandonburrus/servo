@@ -14,19 +14,18 @@ use std::thread;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewSession, OpenSession,
-    PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started, StoreError,
-    StoredLog, TuiConfig,
+    Background, Closer, DiscardEvents, FirstNames, Held, LoadedConfig, NewChat, NewSession,
+    OpenSession, PendingSearch, ProjectConfigPolicy, ProjectWalk, SessionStore, Sources, Started,
+    StoreError, StoredLog, TuiConfig, is_in_chats,
 };
-use servo_agent_sdk::SessionSource;
 use servo_agent_sdk::{
     ConfigAdmin, CreateOpts, EndReason, Error, FileDiff, ForkChanges, ForkOpts, ForkStart, Forked,
     HookOutcome, HookPayload, HookPoint, ListFilter, Listing, ModelNames, OpenOptions, Opened,
     PermissionMode, PermissionModeSource, Placed, PluginAdmin, PluginRuntimeView, Presentation,
     PromptAdornment, Reaped, ReasoningEffort, ReasoningInfo, Result, ResumeOpts, ResumeTarget,
-    SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry, StartupAnswer,
-    StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin, WorktreeChoice,
-    WorktreeRemoved,
+    SessionControl, SessionHandle, SessionSource, SessionSurfaces, Sessions, SlashCommandEntry,
+    StartupAnswer, StartupStep, StatusContribution, Taken, ThemeAdmin, WorktreeAdmin,
+    WorktreeChoice, WorktreeRemoved,
 };
 use servo_agent_sdk::{SessionId, SessionMeta, Warning};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -258,6 +257,8 @@ pub(crate) struct Fresh {
     pub(crate) worktree: WorktreeChoice,
     /// Whether it is deleted once it has ended.
     pub(crate) unsaved: bool,
+    /// The folder made for it, when it is a chat.
+    pub(crate) chat: Option<NewChat>,
     /// Where the first message was typed, for a session that is made because the one it was
     /// typed in moves.
     pub(crate) before: Option<FirstNames>,
@@ -887,6 +888,20 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
     path.map(workspace).transpose()
 }
 
+/// Make the folder of a new chat, when `dir` is where chats are, or else the folder this process
+/// is in.
+fn new_chat(dir: Option<PathBuf>) -> std::result::Result<Option<NewChat>, Fail> {
+    let home = sessions::home()?;
+    let Some(dir) = dir.or_else(|| std::env::current_dir().ok()) else {
+        return Ok(None);
+    };
+    if !is_in_chats(&home, &dir) {
+        return Ok(None);
+    }
+    let chat = SessionStore::new(&home).new_chat();
+    chat.map(Some).map_err(sessions::fail)
+}
+
 /// Settle the commands a killed servo left running, for a resume that may never
 /// get as far as opening the session it names.
 ///
@@ -1143,6 +1158,7 @@ impl Manager {
         let Fresh {
             worktree,
             unsaved,
+            chat,
             before,
             first,
         } = new;
@@ -1192,10 +1208,10 @@ impl Manager {
                     api,
                     servo_version: SERVO_VERSION.to_owned(),
                 };
-                if unsaved {
-                    creator.create_unsaved(new)
-                } else {
-                    creator.create(new)
+                match chat {
+                    Some(chat) => creator.create_chat(chat, new, unsaved),
+                    None if unsaved => creator.create_unsaved(new),
+                    None => creator.create(new),
                 }
             })
             .await
@@ -1372,6 +1388,23 @@ impl Manager {
             }
             worktree = WorktreeChoice::Off;
         }
+        // One that is started where a chat works is a chat too, with a folder of its own.
+        let dir = asked.clone().or_else(|| self.surface_dir());
+        let chat = tokio::task::spawn_blocking(move || new_chat(dir))
+            .await
+            .map_err(|error| {
+                Unopened::Manager(Error::Other(format!(
+                    "the folder of the chat could not be made: {error}"
+                )))
+            })?
+            .map_err(Unopened::Refused)?;
+        let asked = match &chat {
+            Some(chat) => {
+                worktree = WorktreeChoice::Off;
+                Some(chat.folder().to_path_buf())
+            }
+            None => asked,
+        };
         let branching = matches!(worktree, WorktreeChoice::New(_));
         let prepare_model = model.clone();
         let again = self.given().clone();
@@ -1421,6 +1454,7 @@ impl Manager {
         let new = Fresh {
             worktree,
             unsaved,
+            chat,
             before,
             first,
         };

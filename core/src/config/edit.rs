@@ -385,6 +385,12 @@ fn edit_trusted(
 
 /// The project that `sources` is in, which is trusted as it is now.
 fn still_trusted(sources: &Sources, store: &TrustStore) -> Result<ProjectContent, ConfigError> {
+    if sources.in_chats() {
+        return Err(ConfigError::global(
+            "a chat has no project whose config could be written",
+            "make it a project first",
+        ));
+    }
     // Read again, because a review can be older than the files.
     let content = ProjectContent::resolve(&sources.cwd).map_err(trust_error)?;
     match store.status(&content).map_err(trust_error)? {

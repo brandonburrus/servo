@@ -8,6 +8,7 @@ use super::*;
 use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
+mod chats;
 mod deleting;
 mod ending;
 mod keeping;
@@ -174,6 +175,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             forked_from: None,
             automation: None,
             source: None,
+            chat: false,
         },
     )
 }

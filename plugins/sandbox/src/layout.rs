@@ -3,10 +3,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE,
-    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE,
-    WORKTREES_DIR, follow_links, lock_beside,
+    CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, HOME_WRITE_PROTECTED,
+    LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
+    TURN_LOCK_FILE, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -21,7 +21,7 @@ pub(crate) struct Layout {
     /// No executor is created then.
     pub(crate) redirected: Option<PathBuf>,
     /// The workspace, when a deny in `write_denied` that holds it must stop short of it.
-    pub(crate) own_worktree: Option<PathBuf>,
+    pub(crate) own_folder: Option<PathBuf>,
     pub(crate) write_denied: Vec<PathBuf>,
     pub(crate) write_denied_entries: Vec<PathBuf>,
     pub(crate) write_denied_patterns: Vec<String>,
@@ -187,10 +187,15 @@ fn past_system_links(recorded: &Path) -> PathBuf {
 }
 
 /// The workspace, when it is in a linked worktree under the Servo home's
-/// `worktrees` directory: the one part of the Servo home a session may write
-/// besides its scratch. Without the worktree test, a session started in
-/// `worktrees` itself would open every checkout there.
-fn own_worktree(workspace: &Path, servo_home: &Path) -> Option<PathBuf> {
+/// `worktrees` directory, or is the folder of a chat: the parts of the Servo home a
+/// session may write besides its scratch. Without the worktree test, a session started
+/// in `worktrees` itself would open every checkout there.
+fn own_folder(workspace: &Path, servo_home: &Path) -> Option<PathBuf> {
+    // With no link on the way to it, which could lead to the state of another session.
+    let chats = normalized(servo_home).join(CHATS_DIR);
+    if workspace.parent() == Some(chats.as_path()) && normalized(&chats) == chats {
+        return Some(workspace.to_path_buf());
+    }
     let root = normalized(&servo_home.join(WORKTREES_DIR));
     let linked = workspace
         .ancestors()
@@ -432,10 +437,10 @@ impl Layout {
         // session logs, and the runtime socket directory. Only the session's own
         // scratch directory and worktree are writable, and nothing under it is
         // ever granted. A read-only session writes no worktree either.
-        let own_worktree = servo_home
+        let own_folder = servo_home
             .as_ref()
             .filter(|_| !context.read_only)
-            .and_then(|home| own_worktree(&workspace, home));
+            .and_then(|home| own_folder(&workspace, home));
         if let Some(servo_home) = &servo_home {
             let servo_home = normalized(servo_home);
             write_denied.push(servo_home.clone());
@@ -535,7 +540,7 @@ impl Layout {
             read_deny,
             own_session,
             redirected,
-            own_worktree,
+            own_folder,
             write_denied,
             write_denied_entries,
             write_denied_patterns,

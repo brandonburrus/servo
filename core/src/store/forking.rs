@@ -341,12 +341,15 @@ impl SessionStore {
                     parent_id,
                     depth,
                     source: started,
+                    chat,
                     ..
                 } if !named => {
                     if let Some(below) = &child {
                         *parent_id = Some(below.parent.clone());
                         *depth = below.depth;
                     }
+                    // An agent works in the folder of a chat and is none.
+                    *chat &= child.is_none();
                     named = true;
                     changed = true;
                     *session_id = id.clone();

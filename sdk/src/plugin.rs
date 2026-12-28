@@ -143,6 +143,7 @@ pub struct HostContext {
     project_trusted: bool,
     main_checkout: Option<PathBuf>,
     refused: bool,
+    chat: bool,
     home: Option<PathBuf>,
     servo_home: Option<PathBuf>,
     approvals: Vec<ProjectApproval>,
@@ -253,6 +254,14 @@ impl HostContext {
         self
     }
 
+    /// The session is a chat: it works in a folder of its own that is no project.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_chat(mut self) -> Self {
+        self.chat = true;
+        self
+    }
+
     /// Add one approval for a project-scoped plugin entry.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -348,6 +357,12 @@ impl HostContext {
     #[must_use]
     pub fn project_refused(&self) -> bool {
         self.refused
+    }
+
+    /// Whether the session is a chat, whose folder holds nothing to load and no repository.
+    #[must_use]
+    pub fn is_chat(&self) -> bool {
+        self.chat
     }
 
     /// Whether the project's own content may register contributions.

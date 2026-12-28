@@ -166,6 +166,7 @@ impl SessionStore {
             mark_unsaved(&dir, top)?;
         }
         let now = utc_now();
+        let chat = parent.is_none() && is_chat(&new.cwd, &id);
         let meta = SessionMeta::new(
             id.clone(),
             new.cwd,
@@ -180,7 +181,8 @@ impl SessionStore {
             None,
             SessionStatus::Idle,
             new.servo_version,
-        );
+        )
+        .as_chat(chat);
 
         Ok(OpenSession {
             dir,

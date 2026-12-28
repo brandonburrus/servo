@@ -1,0 +1,99 @@
+//! Making a chat a project: `sessions.make_project`.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use servo_agent_core::{ProjectConfigPolicy, SessionStore, copy_files, is_chat};
+use servo_agent_sdk::protocol::rpc::MakeProject;
+use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionId, SessionRef as _};
+
+use super::workspaces::{NewProject, Places, Result, beside};
+use super::{App, failure, refusal};
+use crate::host::Asked;
+use crate::sessions::{self, moving, stopping};
+
+pub(super) async fn make(app: Arc<App>, asked: MakeProject) -> Result<EmptyResult> {
+    let id = asked.id;
+    app.stored(&id).await?;
+    let chat = app.library.cwd_of(&id).await.map_err(refusal)?;
+    let chat = chat.filter(|cwd| cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id)));
+    let chat = chat.ok_or_else(|| {
+        let problem = format!("session {id} is no chat");
+        refusal(Error::Invalid(problem))
+    })?;
+    let places = Arc::clone(&app.places);
+    let project = beside(move || places.plan(&asked.path, asked.name, asked.git)).await?;
+    refuse_busy(&app, &id).await?;
+
+    let links = app.hold(&id);
+    let made = match stopping::stop(&id).await {
+        Ok(()) => {
+            let (places, session, from) = (Arc::clone(&app.places), id.clone(), chat.clone());
+            beside(move || carry_over(&places, &session, &from, project)).await
+        }
+        Err(fail) => Err(failure(&fail)),
+    };
+    let dir = match &made {
+        Ok((project, trusted)) => {
+            // It goes on as it did. Whoever opens it next is asked.
+            let policy = match trusted {
+                true => ProjectConfigPolicy::RequireTrust,
+                false => ProjectConfigPolicy::IgnoreUntrusted,
+            };
+            app.projects.treat(&project.path, policy);
+            &project.path
+        }
+        Err(_) => &chat,
+    };
+    let stored = Asked::Stored {
+        id: id.clone(),
+        model: None,
+    };
+    let start = app.library.start_in(stored, Some(dir));
+    app.go_on(links, id, start).await;
+    made.map(|_| EmptyResult::new())
+}
+
+/// Fail when something still works in the session `id`.
+async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
+    let hosts = app.hosts.for_preview();
+    let Some(session) = hosts.running(id).await.map_err(refusal)? else {
+        return Ok(());
+    };
+    let is_empty = session.standing().empty;
+    let _ = session.leave().await;
+    match is_empty {
+        true => Ok(()),
+        false => Err(RpcError::of(
+            ErrorCode::Busy,
+            format!("session {id} is still at work"),
+            "wait until its turn and its jobs are done",
+        )),
+    }
+}
+
+/// Make `project` with a copy of the files in `chat`, and move the session there. Until it is
+/// moved a failure leaves nothing behind. Answers whether the project is trusted.
+fn carry_over(
+    places: &Places,
+    id: &SessionId,
+    chat: &Path,
+    project: NewProject,
+) -> Result<(NewProject, bool)> {
+    let store = SessionStore::new(places.home());
+    let tree = moving::held(&store, id).map_err(|fail| failure(&fail))?;
+    project.make(|path| copy_files(chat, path).map_err(|error| failure(&sessions::fail(error))))?;
+    if let Err(fail) = moving::move_held(&store, tree, &project.said) {
+        // The log of the session itself is written last.
+        let moved = store.cwd_of(id).is_some_and(|cwd| cwd == project.path);
+        if !moved {
+            project.unmake();
+            return Err(failure(&fail));
+        }
+    }
+    // From here on it is a project. What fails now takes nothing from it.
+    let trusted = places.trust(&project).unwrap_or(false);
+    let _ = places.mark(&project);
+    let _ = store.remove_chat_folder(id);
+    Ok((project, trusted))
+}

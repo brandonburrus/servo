@@ -4,8 +4,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::protocol::{TurnId, id_type};
-use crate::view::NamedFile;
+use crate::protocol::{NamedFile, TurnId, id_type};
 
 id_type! {
     /// Names one queued message, so it can be taken back.
