@@ -205,8 +205,6 @@ tell them from the owner's, and the program runs outside the sandbox.
 | Whether a slash command opens a page, a list, or another session | Which commands to offer |
 | A turn's ID in the view of what it changed | A turn that starts before the changes of the last one were read |
 
-The blocks that `servo acp` reads have to be built first.
-
 ## What the protocol leaves out
 
 - **Unsaved text in the editor.** Servo's commands read files from the disk.

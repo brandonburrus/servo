@@ -72,7 +72,8 @@ impl Live {
             EventPayload::TurnFinished { .. } => {
                 self.turn_since = None;
                 self.reply.clear();
-                self.output.clear();
+                // What a person runs beside the turn goes on.
+                self.output.retain(|output| output.shell);
             }
             EventPayload::ApprovalRequested { approval_id, .. } => self
                 .waiting

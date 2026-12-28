@@ -269,6 +269,71 @@ fn an_app_opens_drives_leaves_and_ends_a_session() {
     assert!(home.nothing_runs());
 }
 
+/// An app that draws only what it is told shows what the log says, and what another process
+/// reads there.
+#[test]
+fn an_app_is_given_the_conversation_as_blocks() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("echo hello"), says("The first answer.")]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.open(json!({"new": {"cwd": home.path()}}));
+    let early = app.refused("session.view.history", within(&handle, json!({})));
+    assert_eq!(early["data"]["code"], "invalid", "{early}");
+    let empty = app.ask(&handle, "view.open", json!({}));
+    assert_eq!(empty["blocks"], json!([]), "{empty}");
+    app.ask(&handle, "send", json!({"text": "say something"}));
+
+    let mut shown = BTreeMap::new();
+    while !shown
+        .values()
+        .any(|block: &Value| block["kind"] == "turn_end")
+    {
+        let (method, change) = app.next("a change", |said| {
+            let method = said["method"].as_str()?.strip_prefix("session.view.")?;
+            Some((method.to_owned(), said["params"]["params"].clone()))
+        });
+        let order = |change: &Value| {
+            let id = change["id"].as_str().expect("an ID");
+            let (seq, place) = id.split_once('.').expect("two numbers");
+            let number = |text: &str| text.parse::<u64>().expect("a number");
+            (number(seq), number(place))
+        };
+        match &*method {
+            "block" => drop(shown.insert(order(&change), change)),
+            "removed" => drop(shown.remove(&order(&change))),
+            "text" => {
+                let block = shown.get_mut(&order(&change)).expect("it was told of");
+                let part = match change["part"].as_str().expect("a part") {
+                    "output" => &mut block["output"]["end"],
+                    part => &mut block[part],
+                };
+                let longer = part.as_str().expect("text").to_owned();
+                *part = (longer + change["add"].as_str().expect("text")).into();
+            }
+            _ => {}
+        }
+    }
+    let shown = Value::from_iter(shown.into_values());
+    let blocks = shown.as_array().expect("blocks").iter();
+    // This folder is no checkout, which a warning says.
+    let blocks: Vec<_> = blocks.filter(|block| block["kind"] != "warning").collect();
+    let kinds: Vec<_> = blocks.iter().map(|block| &block["kind"]).collect();
+    assert_eq!(kinds, ["user", "command", "reply", "turn_end"], "{shown}");
+    let command = blocks[1];
+    assert_eq!(command["output"]["end"], "hello\n", "{shown}");
+    assert_eq!(blocks[2]["markdown"], "The first answer.");
+
+    let page = app.ask(&handle, "view.history", json!({"limit": 1000}));
+    assert_eq!(page["blocks"], shown);
+    app.call("sessions.stop", json!({"id": id}));
+    let stored = app.call("sessions.read", json!({"id": id}));
+    assert_eq!(stored["blocks"], shown);
+    let around = json!({"id": id, "around": command["id"], "limit": 1});
+    let around = app.call("sessions.read", around);
+    assert_eq!(around["blocks"], json!([command]));
+    app.bye();
+}
+
 /// Nothing is answered before the greeting, and nothing after one of another protocol.
 #[test]
 fn an_app_says_hello_first_and_speaks_the_same_protocol() {
