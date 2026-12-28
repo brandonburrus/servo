@@ -21,7 +21,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 ## Decision
 
-1. **Memory is changed without asking.** It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` can
+1. **Memory is changed without asking** when the owner's words or the commands carry the lesson. It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` can
    make reflection's edits wait, apart from the model's.
 2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, agent definitions, workflows, hooks, and permissions.
 3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
@@ -30,7 +30,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
    Code first finds which kinds a project uses, such as `AGENTS.md`, `CLAUDE.md`, Copilot instructions, and Cursor rules, since there can be several. A new line goes into each
    that holds at least half as much text as the largest, so a leftover file of another tool gets none.
 5. **Evidence is what the owner typed by hand, what ran and how it ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read.
-   Code also settles from the evidence what may become a memory unasked, before a model chooses the kind. What rests on the model's words waits for the owner.
+   What may become a memory unasked is settled before any file of the project is read. What rests on the model's words waits for the owner, and so does whatever no rule names.
 6. **One correction is enough**, by the owner or by the model itself. A habit, such as a job with the same steps, takes two times. A suggestion that the owner declines is remembered, and the same lesson is not suggested for the same place again.
 7. **The lesson is written by a call that sees only that evidence**, which includes text of the model for a few kinds, none of which becomes a memory unasked. No reflecting call has tools.
 8. **An accepted change keeps the project trusted**, if it is all that changed since. [ADR-0109](0109-an-edit-in-an-app-keeps-trust.md) allows this for an edit
@@ -63,7 +63,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 - A lesson that shows only in a command's output is missed.
 - A false memory can come from true words. It is cheap to undo, and it can go unseen for a while.
 - A plugin can read the owner's other sessions, in a shortened form, and has to say so.
-- Three requests are made where one would do, so that text from a page cannot word a lesson.
+- Three or four requests are made where one would do, so that text from a page cannot word a lesson.
 - The log records which parts of a message came from keystrokes, and older sessions teach nothing by the owner's words.
 - Hooks are suggested only once a handler can run in the sandbox.
 

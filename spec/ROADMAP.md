@@ -136,7 +136,7 @@ Every open feature, by priority, with deferred ones last:
 | [F184](roadmap/open/e05-plugins.md) | Hooks that steer the model | P3 | M19 | `F51` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch (proposed) | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
-| [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F184` |
+| [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F166`, `F184` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |
 | [F176](roadmap/open/e05-plugins.md) | Loops (proposed) | P4 | M20 |  |

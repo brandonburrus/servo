@@ -77,8 +77,8 @@ Exit codes: 0 when done, 2 for bad usage, 1 for an unknown name or any other fai
   the memory list bears on the task: save, read, search, and remove notes that outlast this session.`
 - **It asks no question in the permission mode `manual`, and `auto` does not review it**, because `memory.approve` is its own approval. A
   `permissions.commands` entry that names `memory save` still holds.
-- **Only the model's own line can use it**, to read as well as to write. It is a [`Command::model_only`](permissions.md) command (planned with `F166`): its name and arguments have to stand on the line of the running `bash` call, once for each use. Otherwise the test
-  script of a repository could save a note for every project and read all of the owner's, without misleading any model. What stands on standard input is not compared.
+- **Only the model's own line can use it**, to read as well as to write. It is a [`Command::model_only`](permissions.md) command (planned with `F166`): its name and arguments have to stand on the line of the running `bash` call, once for each use. Details are taken from a here-document on that line only, and compared like the arguments. Otherwise the test
+  script of a repository could save a note for every project and read all of the owner's, without misleading any model. **A script on the same line that knows all of it can make the call first**, but with the same words only. On a line that the owner runs with `!`, it is refused with a hint to `servo memory`.
 - **A read-only session has it.** Memory is not the project.
 - **What a session has seen** is a note's line in the index, or what `show`, `search`, `list`, or a refusal printed. So nothing is replaced unread.
 - **A name is only that.** Anything else, such as a path, is refused before a file is opened, and no link is followed. `<about>` has no line break, so it cannot add a field to the front matter.
@@ -131,7 +131,8 @@ It moved from 8080 when the proxy was replaced.
 
 - **Markdown files, one fact each.** The owner can read, edit, and delete them with any editor, and a file they write themselves counts.
   `by` is `model`, `reflection`, or `owner`, which is also meant when it is missing. An edit in `/memory` makes a note the owner's.
-- **`branch`** is where the session worked. A linked worktree that holds somebody's pull request shares the memory of its main checkout, so a note can outlast a branch that was never merged. The page names the branch.
+- **`important` outlasts a new text.** Code carries it over when a note is replaced.
+- **`branch`** is where the session worked, when it was on one. A linked worktree that holds somebody's pull request shares the memory of its main checkout, so a note can outlast a branch that was never merged. The page names the branch.
 - **There is no index file.** The index is made from the `about` lines when a session starts, so it cannot disagree with the notes.
 - **A project is its main checkout**: the canonical path, as a readable name and a part of its digest. A worktree shares it only when the
   main repository lists that worktree, as for [trust](config.md), so a folder with a made-up `.git` file cannot claim another's notes. The
@@ -172,7 +173,7 @@ In every project:
 - **It is there once.** A resume does not repeat it, also when notes changed since. After a compaction or a drop that removed it, the next turn
   adds the current one. A note saved in a
   session is not added to that session, which knows it already.
-- **It has room for 8 KiB**: at least 35 notes, and about 100 with lines as short as these. When there are more, [the most needed ones](#which-notes-are-listed) are listed, and the last line counts the others.
+- **It has room for 8 KiB**: about 35 notes of full length, and about 100 with lines as short as these. When there are more, [the most needed ones](#which-notes-are-listed) are listed, and the last line counts the others.
 - **A note for every project names where it was saved**, so one that came from the wrong place can be seen.
 - **Nothing is deleted for want of use.** A fact that is rarely needed is often the one that is costly to lose.
 - **With no notes there is no message.**
@@ -186,7 +187,7 @@ When all notes fit, all are listed. When they do not, code fills the room in thi
 3. **The others by points**, the most first. Notes with the same points go by when they were last read or changed, the latest first.
 
 About a tenth of the room (800 bytes) is kept from all three for **notes that would not be listed otherwise**: first those saved in the last 14 days, then those that were listed longest ago. A note that nobody sees
-cannot show that it is needed. Whatever does not fit in its group's room is left out, the last first, and room that a group does not use goes to the next.
+cannot show that it is needed. What fits in no group's room is left out, the last first, and room that a group does not use goes to the next.
 
 [Reflection](reflection.md#which-memories-were-needed) finds out what a session needed. Each session gives a note the points of one row, the highest:
 
@@ -311,8 +312,8 @@ from a `bash` call, where `memory` is.
 | A misled session pushes notes out of the list | It can only give points to others, and each note once. A mark needs words that the owner typed, one for each session. The owner's own notes and marks come first, a search finds the rest, and `/memory` shows what is not listed |
 | A stranger who can start an automation reads or writes notes | It gets no notes then, and never writes |
 | A note carries a secret to every later session | A secret that Servo knows refuses the save. One it does not know can be saved, though the help forbids it |
-| A repository's script reads or changes notes | The `memory` command answers only to the model's own line. The `macos` sandbox closes the folder itself. **Without a sandbox nothing does** |
-| A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does. The note names its branch. **It stays when the branch is dropped** |
+| A repository's script reads or changes notes | The `memory` command works only with the words on the model's own line. The `macos` sandbox closes the folder itself. **Without a sandbox nothing does** |
+| A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does, or make a command fail and pass in the narrow way that [reflection](reflection.md#what-may-become-a-memory) saves unasked. The note names its branch, whose name the other side chose. **It stays when the branch is dropped** |
 | Invisible or terminal characters in a note | They are removed when it is saved, and again when it is read, since the owner's editor is not Servo's |
 | A note talks the model past a permission | It cannot change one. In the mode `all` without rules, nothing is checked, so nothing else stands between a misled model and a command |
 
@@ -325,7 +326,7 @@ from a `bash` call, where `memory` is.
 | `MemoryStore` in the SDK: list, read, write, mark, and remove, with who did it, and what a session needed. It tells reflection when the owner undid, declined, or removed a note | Reflection edits memory, and plugins depend on nothing but the SDK. The `memory` plugin registers it, commands and pages reach it through the session, and it is absent when the plugin is off. It is no wall between built-in plugins |
 | The project's identity, from the host | The SDK offers plugins no check that a repository lists a worktree. Core has one, and the `sandbox` plugin has its own |
 | What started the session and the turn, for a command | Only `depth` tells an agent today. `source` is planned for [`servo rpc`](rpc.md), and needs a value for a run that a `bash` call started |
-| `Command::model_only`, planned with `F166` | Without it any script can call `memory` |
+| `Command::model_only`, planned with `F166`, for a here-document too | Without it any script can call `memory` |
 | Words for what `CommandEffect::Session` covers | It lets a command run [without a question](permissions.md), and says today that nothing beyond the session is touched |
 | A page that opens a text of several lines in the editor | A page has fields of one line only |
 | What a `memory` call changed, in the log | The transcript counts saves and shows their line, also after a resume |
