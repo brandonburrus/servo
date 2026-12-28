@@ -1087,6 +1087,7 @@ impl SessionTrace {
             EventPayload::OutsideMessage { .. }
             | EventPayload::DeveloperMessage { .. }
             | EventPayload::AgentReport { .. }
+            | EventPayload::HookContext { .. }
             | EventPayload::AgentDirections { .. } => {
                 if let Some(words) = words(attrs) {
                     match &self.turn {

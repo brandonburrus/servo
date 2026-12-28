@@ -185,6 +185,7 @@ pub(crate) fn inspect(events: &[Event]) -> Inspection {
             | EventPayload::OutsideMessage { msg_id, .. }
             | EventPayload::DeveloperMessage { msg_id, .. }
             | EventPayload::AgentReport { msg_id, .. }
+            | EventPayload::HookContext { msg_id, .. }
             | EventPayload::AgentDirections { msg_id, .. } => {
                 ledger.open(&held, msg_id, event, seq);
             }

@@ -891,6 +891,7 @@ fn counter_of(event: &Event) -> u64 {
         | EventPayload::OutsideMessage { msg_id, .. }
         | EventPayload::DeveloperMessage { msg_id, .. }
         | EventPayload::AgentReport { msg_id, .. }
+        | EventPayload::HookContext { msg_id, .. }
         | EventPayload::AgentDirections { msg_id, .. }
         | EventPayload::ModelResponse { msg_id, .. } => msg_id.as_str(),
         EventPayload::TurnStarted { turn_id } | EventPayload::TurnFinished { turn_id, .. } => {
