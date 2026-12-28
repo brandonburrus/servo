@@ -108,7 +108,7 @@ use forking::publish_fork;
 pub use forking::{ForkPlace, ForkPoint};
 pub use index::SessionIndex;
 use index::{Dated, Known, Stamps};
-pub(crate) use keeping::{keep, requests_of, today};
+pub(crate) use keeping::{discard_usage, keep, requests_of, save_usage, today};
 pub(crate) use locking::is_at;
 use locking::{Discard, SessionLock, claim, held_by};
 pub use locking::{LockedDir, OpenSession, TurnLock};

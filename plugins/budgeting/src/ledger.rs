@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use servo_agent_sdk::counts_as_request;
-use servo_agent_sdk::kept::KeptUsage;
+use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
 use servo_agent_sdk::protocol::{
     CacheTtl, EVENT_SCHEMA_VERSION, Event, EventPayload, ReqId, TurnId, Usage,
 };
@@ -520,7 +520,12 @@ impl Parser {
 
 /// The requests that are kept of a session that was deleted, as its log had them.
 pub(crate) fn kept(usage: &KeptUsage) -> impl Iterator<Item = RequestRecord> {
-    usage.requests.iter().map(|request| RequestRecord {
+    usage.requests.iter().map(from_kept)
+}
+
+/// One request written down without its log, as this reader records it.
+pub(crate) fn from_kept(request: &KeptRequest) -> RequestRecord {
+    RequestRecord {
         turn_id: request.turn.map(|turn| TurnId::from(turn.to_string())),
         req_id: ReqId::from(request.round.unwrap_or_default().to_string()),
         purpose: request.purpose.clone(),
@@ -531,7 +536,7 @@ pub(crate) fn kept(usage: &KeptUsage) -> impl Iterator<Item = RequestRecord> {
         usage: request.usage,
         cache_ttl: request.cache_ttl,
         estimated: request.estimated,
-    })
+    }
 }
 
 /// The top-level `"type"` string of a JSON object line, when it is one the reader

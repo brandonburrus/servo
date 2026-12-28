@@ -15778,3 +15778,105 @@ async fn what_a_session_is_started_as_is_written_with_its_identity() {
         servo_agent_sdk::EventPayload::SessionReadOnly {}
     ));
 }
+
+/// A sink that writes the log the way the store's writer does, so the saved usage
+/// can be read back from the same directory.
+struct FileLog(Arc<Mutex<std::fs::File>>);
+
+impl crate::EventSink for FileLog {
+    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+        use std::io::Write as _;
+        if !event.is_committed() {
+            return Ok(());
+        }
+        let mut line = serde_json::to_vec(&event).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .write_all(&line)
+    }
+}
+
+#[tokio::test]
+async fn closing_a_session_saves_what_it_used_beside_its_log() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    let log =
+        std::fs::File::create(session_dir.join(servo_agent_sdk::EVENTS_FILE)).expect("a log file");
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let provider = Plays::new([saying_with_usage("hello", 500)]);
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        provider,
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(FileLog(Arc::new(Mutex::new(log))))),
+    );
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    session
+        .end_with(
+            EndReason::Completed,
+            Some(servo_agent_sdk::AnswerResult::fits(serde_json::json!(null))),
+        )
+        .await
+        .expect("the session ends");
+
+    let log_path = session_dir.join(servo_agent_sdk::EVENTS_FILE);
+    let saved = servo_agent_sdk::usage_file::read_for(&session_dir, &log_path)
+        .expect("its usage is saved for the complete log");
+    let [request] = saved.requests.as_slice() else {
+        panic!("one request: {:?}", saved.requests);
+    };
+    assert_eq!(request.turn, Some(1));
+    assert_eq!(request.round, Some(1));
+    assert_eq!(
+        request
+            .usage
+            .map(|usage| (usage.input_tokens, usage.output_tokens)),
+        Some((500, 1))
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_log_failed_saves_no_usage() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    std::fs::write(servo_agent_sdk::usage_file::path(&session_dir), b"stale")
+        .expect("a stale file");
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        Arc::new(UnusedProvider),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(FailingSink)),
+    );
+    let _ = session.send("hello", &CancellationToken::new()).await;
+    assert!(session.log_failure().is_some());
+    let _ = session.end(EndReason::Completed).await;
+
+    assert!(!servo_agent_sdk::usage_file::path(&session_dir).exists());
+}

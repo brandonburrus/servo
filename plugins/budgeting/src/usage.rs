@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use servo_agent_sdk::kept::KeptUsage;
 use servo_agent_sdk::protocol::{CacheTtl, TurnId};
+use servo_agent_sdk::usage_file;
 use servo_agent_sdk::{Estimated, PriceTable, Pricing};
 
 use crate::cost;
@@ -826,6 +827,19 @@ impl Sums {
     }
 }
 
+/// The requests of `source`: what it saved when it closed, when that still describes
+/// its log, else every request read from the log.
+fn read_source(source: &SessionSource) -> Result<Vec<ledger::RequestRecord>, ledger::LedgerError> {
+    let dir = source
+        .log
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    if let Some(saved) = usage_file::read_for(dir, &source.log) {
+        return Ok(saved.requests.iter().map(ledger::from_kept).collect());
+    }
+    ledger::read(&source.log).map(|ledger| ledger.requests)
+}
+
 /// Report on `query`, pricing every request at `prices`.
 #[must_use]
 pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
@@ -860,8 +874,8 @@ pub fn report_while(
         if !goes_on(index) {
             break;
         }
-        let ledger = match ledger::read(&source.log) {
-            Ok(ledger) => ledger,
+        let records = match read_source(source) {
+            Ok(records) => records,
             Err(error) => {
                 unreadable.push(Unreadable {
                     id: source.id.clone(),
@@ -871,7 +885,7 @@ pub fn report_while(
             }
         };
         sessions += 1;
-        for record in ledger.requests {
+        for record in records {
             sums.add(query, prices, index, record);
         }
     }

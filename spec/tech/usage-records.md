@@ -191,6 +191,25 @@ and the end of a [`--no-session`](visibility.md#runs-that-are-not-saved) run or 
 list of what that deletes. The
 documentation of deletion and of `--no-session` says what stays and how to remove it.
 
+## A closed session's saved usage
+
+`servo usage` reads the log of a session that is open or has no saved usage, and a saved
+summary of one that is closed, so a report does not parse every old log whole.
+
+- **Where**: `<session>/usage.json`, mode `0600`, holding the length and modification time of
+  the log it was made from and one entry per request, in the shape of [what is kept](#what-is-kept).
+  It holds no cost, because prices are applied when the report is made.
+- **When it is written**: when a session closes, after its last record and while its lock is still
+  held. A session whose log failed to write keeps none. A session that sent nothing leaves no file.
+- **When it is ignored**: opening a session removes its saved usage, so an open or crashed session
+  is read from its log; a file that does not parse, is not this version, or no longer matches its
+  log's length or modification time is ignored and the log is read. Nothing wrong with it is reported:
+  the log is the authority.
+- **What it must give**: the same turns, requests, tokens, cache figures, estimated requests, and
+  cost at the prices in force as reading the whole log, including for a resumed session, a fork
+  (whose copied requests are skipped), and a session that was later deleted (`kept.jsonl` is made
+  from the same request extraction).
+
 ## Failure modes
 
 | Failure | What happens |

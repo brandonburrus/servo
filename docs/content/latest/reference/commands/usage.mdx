@@ -5,7 +5,8 @@ order: 32
 ---
 
 `servo usage` adds up what your sessions used, also the ones you
-[deleted](#deleted-sessions). It reads each session's own log, prices the tokens at the prices in force (the ones in your config, else
+[deleted](#deleted-sessions). It reads what each closed session saved beside its log, and the log
+itself for a session that is open or has none saved, prices the tokens at the prices in force (the ones in your config, else
 the [models.dev](https://models.dev) catalog's), and prints a table with a row
 for each UTC day and model. It never contacts a provider. The
 [`budgeting`](/reference/built-in-plugins/budgeting/) plugin produces the

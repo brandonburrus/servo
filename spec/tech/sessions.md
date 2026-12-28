@@ -108,6 +108,7 @@ How later features map onto the API (validation of "zero loop changes"):
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, forked_from, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
+    usage.json                    # what the session used, saved when it closed (usage-records.md)
     lock                          # flock held by the owning process
     turn.lock                     # flock held while a turn runs, or while a fork's changes
                                   # are taken (fork-worktrees.md)
@@ -150,6 +151,9 @@ temporary fallback, its parent directory.
   so the spill a result points at is named `$SESSION/outputs/bash-1.txt`: short
   enough to read at a glance, and — because it is a variable the shell expands —
   already the argument that reads it back.
+- `usage.json` is the closed session's saved usage, a cache read only while it still
+  describes `events.jsonl`: opening the session removes it, and closing it writes it
+  again ([usage records](usage-records.md#a-closed-sessions-saved-usage)).
 - **`plugins/<plugin id>/` is a plugin's own state for this session**
   ([ADR-0034](../adr/0034-checkpoints-plugin.md)). The host never creates it or reads
   it: a plugin finds it through `SessionHandle::plugin_dir` or `SessionCtx::plugin_dir`

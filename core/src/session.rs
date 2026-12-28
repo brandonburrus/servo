@@ -3784,8 +3784,26 @@ impl Session {
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process. The result goes in with it,
         // after every step above, since each of them can still write an event.
-        self.emitter
-            .release_after(answer.map(|result| CommittedPayload::RunResult { result }));
+        //
+        // Once that last record is in, save what the session used beside its log
+        // while the sink still holds the lock, so a report can read that instead of
+        // the whole log. A session whose log failed keeps no summary: a report must
+        // read the failure for itself.
+        let session_dir = self.settings.session_dir.clone();
+        let emitter = &self.emitter;
+        emitter.release_after_with(
+            answer.map(|result| CommittedPayload::RunResult { result }),
+            || {
+                let Some(dir) = &session_dir else {
+                    return;
+                };
+                if emitter.failure().is_some() {
+                    crate::store::discard_usage(dir);
+                } else {
+                    let _ = crate::store::save_usage(dir);
+                }
+            },
+        );
         forget_adopted_background(&self.settings.session_id);
         match (stopped, swept) {
             (Err(first), Err(second)) => Err(Error::Other(format!("{first}; {second}"))),

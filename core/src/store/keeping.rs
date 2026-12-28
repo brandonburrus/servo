@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use servo_agent_sdk::kept::{self, KeptRequest, KeptUsage};
+use servo_agent_sdk::usage_file::{self, SessionUsage};
 use servo_agent_sdk::{LOCKS_DIR, ReqId, TurnId, resume};
 
 use super::*;
@@ -17,6 +18,50 @@ const LOCK: &str = "usage.lock";
 
 /// How long to wait for another process to add its line.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+impl SessionStore {
+    /// Save what the session `id` used beside its log, for a report to read without
+    /// the log. The caller holds the session's lock, so the log cannot change under it.
+    ///
+    /// A session that sent nothing leaves no file. A log that cannot be read leaves
+    /// none either, so the report reads it and says what is wrong with it.
+    pub fn save_usage(&self, id: &SessionId) -> Result<(), StoreError> {
+        save_usage(&self.dir(id)?)
+    }
+}
+
+/// Write what the session in `dir` used beside its log.
+pub(crate) fn save_usage(dir: &Path) -> Result<(), StoreError> {
+    let read = match read_log(dir) {
+        Ok(read) => read,
+        Err(error) => {
+            discard_usage(dir);
+            return Err(error);
+        }
+    };
+    let requests = requests_of(&read.events);
+    let path = usage_file::path(dir);
+    if requests.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    let log = dir.join(EVENTS_FILE);
+    let meta = fs::metadata(&log).ok();
+    let log_bytes = meta.as_ref().map_or(read.good, fs::Metadata::len);
+    let log_modified = meta.as_ref().and_then(usage_file::modified_ns);
+    let saved = SessionUsage::new(log_bytes, log_modified, requests);
+    let bytes = serde_json::to_vec(&saved).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    durable::atomic_write(&path, &bytes).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Forget the saved usage beside the log of the session in `dir`, so a report reads
+/// the log again.
+pub(crate) fn discard_usage(dir: &Path) {
+    let _ = fs::remove_file(usage_file::path(dir));
+}
 
 impl SessionStore {
     /// Write down what the session `locked` holds used, unless that is nothing.
