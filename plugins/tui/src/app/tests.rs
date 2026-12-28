@@ -2281,6 +2281,15 @@ fn a_call_the_thought_led_to_ends_the_thought() {
 }
 
 #[test]
+fn a_spinner_that_is_an_image_is_drawn_again_at_each_tick() {
+    let mut app = app();
+    app.spin();
+    assert!(!app.spin(), "nothing moves");
+    app.turning_images = true;
+    assert!(app.spin() && app.spin());
+}
+
+#[test]
 fn finishing_a_turn_leaves_the_turns_still_queued() {
     let mut app = app();
     app.sent(&"second".into());
@@ -10502,5 +10511,32 @@ fn a_wedge_turns_while_github_is_asked() {
         app.numbers.offer(typed, Completions::default());
         assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
         assert!((0..WEDGE).all(|_| !app.spin()));
+    }
+}
+
+/// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.
+#[test]
+fn the_wedge_of_the_issue_list_can_be_an_arc() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
+    use servo_agent_sdk::{Completions, Palette, Theme};
+    for typed in ["", "9"] {
+        let mut app = with_agents();
+        app.palette = Palette::new(Theme::dark(), true, false);
+        let reading = Completions::default().with_reading(true);
+        app.numbers.offer(typed, reading);
+        chars(&mut app, &format!("see #{typed}"));
+        let mut terminal = Terminal::new(TestBackend::new(80, 14)).expect("terminal");
+        let frame = terminal
+            .draw(|frame| {
+                crate::view::draw(frame, &crate::view::View::from(&app));
+            })
+            .expect("draw");
+        let cells = &frame.buffer.content;
+        let at = cells.iter().position(|cell| cell.symbol() == "◜");
+        let at = at.expect("a wedge");
+        assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
+        assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
 }

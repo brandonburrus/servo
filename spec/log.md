@@ -30,6 +30,7 @@
 
 ## 2026-12-27
 
+- In kitty and Ghostty the [spinner](DESIGN.md) is a smooth drawn arc (`S939`), by owner decision. Other terminals keep `◜◝◞◟`.
 - [Web search](tech/web-search.md) (`F56`, planned) is designed: one `search` command with keyless Exa as a trial. When its limit is reached, the session halts until the
   owner sets up a service with a key or continues without search, which the model is told as an error ([ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)),
   by owner decision.
