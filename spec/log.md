@@ -3,7 +3,7 @@
 ## 2026-12-28
 
 - The [Mac app](tech/mac-app.md#what-comes-first) (`F66`) is being built in `app/`, and its first release is smaller, by owner decision: setup, the
-  sidebar, and working sessions (`S963`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
+  sidebar, and working sessions (`S967`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
