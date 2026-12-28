@@ -120,8 +120,8 @@ fn without_a_sandbox_or_checkpoints_every_edit_is_reviewed() {
 #[test]
 fn an_agents_edit_is_plain_in_its_own_worktree_only() {
     for (start, reviewed) in [
-        ("agent run --worktree --name w 'do it'", false),
-        ("agent run 'do it'", true),
+        ("agent start --worktree --name w 'do it'", false),
+        ("agent start 'do it'", true),
     ] {
         let world = World::scripted(
             vec![
@@ -129,6 +129,7 @@ fn an_agents_edit_is_plain_in_its_own_worktree_only() {
                 to("do it", runs("touch made")),
                 to("do it", says("did it")),
                 to("go", says("done")),
+                to("go", says("noted")),
             ],
             [],
         );
@@ -147,10 +148,14 @@ fn a_shell_that_was_changed_has_no_plain_edits() {
         reply.tool_calls[0].arguments["shell"] = json!("py");
         reply
     };
-    let lines = ["export ANY=x", "touch made", "agent run 'do it'"];
+    let lines = ["export ANY=x", "touch made", "agent start 'do it'"];
     let mut replies = vec![to("go", in_shell("touch first"))];
     replies.extend(lines.map(|line| to("go", in_shell(line))));
-    replies.extend([to("do it", says("did it")), to("go", says("done"))]);
+    replies.extend([
+        to("do it", says("did it")),
+        to("go", says("done")),
+        to("go", says("noted")),
+    ]);
     let world = furnished(World::scripted(replies, [])).sandboxed();
     world.goes();
     // The first one is reviewed too where Git was slow to say that it can be undone.

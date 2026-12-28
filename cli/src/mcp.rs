@@ -8,7 +8,9 @@
 //! because it is the server that failed and not the way it was asked about.
 
 use servo_agent_sdk::json::sorted;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
+use std::path::Path;
 
 use serde_json::{Value, json};
 use servo_agent_core::{
@@ -18,10 +20,10 @@ use servo_agent_core::{
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo, add_edit,
     escape_json, forget_removed_login, login_report, logout, logout_report, named_for_editor,
-    remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
+    overridden, remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
-use servo_agent_sdk::{ConfigScope, SecretsHandle};
+use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
 
 use crate::app;
 use crate::args::{Fail, McpArgs};
@@ -149,13 +151,13 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
     } else {
         write!(out, "{}", table(&rows)).map_err(write_error)?;
     }
-    for gate in loaded.skipped.iter().filter(|gate| defines_servers(gate)) {
+    for root in untrusted(loaded) {
         writeln!(
             err,
             "{}",
             style::stderr(format_args!(
                 "warning: the project at {} is not trusted, so its MCP servers are not listed",
-                gate.root()
+                root
             ))
         )
         .map_err(write_error)?;
@@ -166,11 +168,28 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
         )
         .map_err(write_error)?;
     }
-    for warning in &loaded.resolved.left_out {
+    let file = &loaded.resolved.project_file;
+    if let Some(ignored) = &file.ignored {
+        writeln!(err, "{}", style::stderr(ignored)).map_err(write_error)?;
+    }
+    for warning in file.warnings.iter().chain(&loaded.resolved.left_out) {
         let problem = style::stderr(format_args!("warning: {}", warning.problem));
         writeln!(err, "{problem}\n{}", style::hint(&warning.hint)).map_err(write_error)?;
     }
     Ok(0)
+}
+
+/// The untrusted projects whose MCP servers were left out, from config or `.mcp.json`.
+fn untrusted(loaded: &Loaded) -> BTreeSet<String> {
+    let gates = loaded.skipped.iter().filter(|gate| defines_servers(gate));
+    let file = loaded.resolved.project_file.untrusted.as_deref();
+    gates
+        .map(|gate| gate.root().to_string())
+        .chain(
+            file.and_then(Path::parent)
+                .map(|root| root.display().to_string()),
+        )
+        .collect()
 }
 
 /// Whether the config a gate skipped held MCP servers, which are all this lists.
@@ -217,11 +236,15 @@ fn add(
         ),
         false => "It starts with the next session, or after /reload in a running one.".to_owned(),
     };
+    let instead = match overridden(&loaded.resolved, &def.name) {
+        Some(file) => format!("\nIt is used instead of the one in {}.", file.display()),
+        None => String::new(),
+    };
     writeln!(
         out,
         "{}",
         style::stdout(format_args!(
-            "Added MCP server {} to {}\n{next}",
+            "Added MCP server {} to {}{instead}\n{next}",
             def.name,
             report.file.display()
         ))
@@ -338,8 +361,7 @@ fn login(
 }
 
 fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
-    if let Some(gate) = loaded.skipped.iter().find(|gate| defines_servers(gate)) {
-        let root = gate.root();
+    if let Some(root) = untrusted(loaded).first() {
         return Err(Fail::new(
             format!("the project at {root} is not trusted, so its MCP servers are not loaded"),
             format!("run servo trust grant in {root}, then approve {name} again"),
@@ -378,11 +400,19 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
     store
         .approve(&content, "mcp", name, &entry.def.definition_sha256())
         .map_err(trust_fail)?;
+    let variables = entry.def.variables();
+    let reads = match variables.is_empty() {
+        true => String::new(),
+        false => format!(
+            "\nIt reads {} from Servo's environment.",
+            joined(&variables)
+        ),
+    };
     writeln!(
         out,
         "{}",
         style::stdout(format_args!(
-            "Approved MCP server {name} for project {}\nIt starts with the next session, or after /reload in a running one.",
+            "Approved MCP server {name} for project {}{reads}\nIt starts with the next session, or after /reload in a running one.",
             content.root()
         ))
     )

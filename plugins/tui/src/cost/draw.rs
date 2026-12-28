@@ -2,7 +2,6 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -14,11 +13,12 @@ use servo_agent_sdk::{
 use super::sum::{self, Sum, money};
 use super::{Place, Screen, VIEWS, View};
 use crate::app::plain;
+use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, BESIDE, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, Spans, asked, bold, left_edge,
-    row_of, sides, text, trail, window, wrapped,
+    Around, BESIDE, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, asked, bold, left_edge, row_of,
+    sides, tabs, text, trail, window, wrapped,
 };
 use crate::picker;
 
@@ -66,17 +66,27 @@ pub(crate) fn draw(
     let inner = width - 2;
     let edge = palette.style(Role::Dim);
     let mut drawn = vec![title(width, screen, around, palette)];
-    let full = |row: Drawn| {
+    screen.clicks.clear();
+    // Where a row between the edges goes that has `width` cells.
+    let at = |row: usize, width: usize| Rect {
+        x: area.x + 1,
+        y: area.y + row as u16,
+        width: width as u16,
+        height: 1,
+    };
+    let full = |drawn: &mut Vec<Line<'static>>, row: Drawn| {
+        row.place(&screen.clicks, at(drawn.len(), inner));
         let mut spans = vec![left_edge(row.picked, palette)];
         spans.extend(row.at(inner));
         spans.push(Span::styled("│", edge));
-        Line::from(spans)
+        drawn.push(Line::from(spans));
     };
     let beside = screen.wide();
     let open = screen.over_the_list();
     let roomy = area.height >= ROOMY;
-    let head = head(screen, around, open, inner - 2, roomy, palette);
-    drawn.extend(head.into_iter().map(full));
+    for row in head(screen, around, open, inner - 2, roomy, palette) {
+        full(&mut drawn, row);
+    }
     let said = screen.notice.as_ref().map(|(said, failed)| {
         let role = if *failed { Role::Warn } else { Role::Dim };
         let said = fit(said, inner - 2);
@@ -90,6 +100,7 @@ pub(crate) fn draw(
             let right = inner - left - 1;
             let (beside, _) = details(screen, report, right - 2, room, palette);
             for (row, beside) in rows.into_iter().zip(beside) {
+                row.place(&screen.clicks, at(drawn.len(), left));
                 let mut spans = vec![left_edge(row.picked, palette)];
                 spans.extend(row.at(left));
                 spans.push(Span::styled("│", palette.style(Role::Faint)));
@@ -104,17 +115,23 @@ pub(crate) fn draw(
                 true => details(screen, report, inner - 2, room, palette),
                 false => listed(screen, report, inner - 2, room, palette),
             };
-            drawn.extend(rows.into_iter().map(full));
+            for row in rows {
+                full(&mut drawn, row);
+            }
             range
         }
         None => {
             let mut rows = text(empty(screen), Role::Dim, inner - 2, palette);
             rows.resize_with(room, Drawn::blank);
-            drawn.extend(rows.into_iter().map(full));
+            for row in rows {
+                full(&mut drawn, row);
+            }
             None
         }
     };
-    drawn.extend(said.map(full));
+    if let Some(said) = said {
+        full(&mut drawn, said);
+    }
     drawn.push(list::bottom(width, range, palette));
     frame.render_widget(Paragraph::new(drawn), area);
 }
@@ -173,7 +190,7 @@ fn head(
     roomy: bool,
     palette: &Palette,
 ) -> Vec<Drawn> {
-    let mut rows = vec![Drawn::plain(crumbs(screen, room, palette))];
+    let mut rows = vec![crumbs(screen, room, palette)];
     if roomy {
         let rule = Span::styled("─".repeat(room), palette.style(Role::Faint));
         rows.push(Drawn::plain(vec![rule]));
@@ -182,18 +199,8 @@ fn head(
         rows.push(asked(asks, room, palette));
     }
     if screen.report().is_some() && !open {
-        let mut tabs = Vec::new();
-        for view in VIEWS {
-            if !tabs.is_empty() {
-                tabs.push(Span::raw("  "));
-            }
-            let style = match view == screen.view {
-                true => bold(palette.style(Role::Prose)).add_modifier(Modifier::UNDERLINED),
-                false => palette.style(Role::Dim),
-            };
-            tabs.push(Span::styled(view.name(), style));
-        }
-        rows.push(Drawn::plain(tabs));
+        let names = VIEWS.map(|view| (view.name(), view == screen.view));
+        rows.push(tabs(names, palette));
         if roomy {
             rows.push(Drawn::blank());
         }
@@ -202,7 +209,7 @@ fn head(
 }
 
 /// Where the person is, from the session down to the row under the cursor.
-fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
+fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Drawn {
     let mut parts = vec!["Cost".to_owned(), screen.view.name().to_owned()];
     let picked = screen.picked();
     if let Some(report) = screen.report()
@@ -282,7 +289,8 @@ fn listed(
         if on {
             at = rows.len();
         }
-        rows.push(place_row(report, &place, &screen.names, on, width, palette));
+        let row = place_row(report, &place, &screen.names, on, width, palette);
+        rows.push(row.takes(Zone::Row(index)));
     }
     screen.room.set(room);
     let first = screen.first.get().clamp((at + 1).saturating_sub(room), at);

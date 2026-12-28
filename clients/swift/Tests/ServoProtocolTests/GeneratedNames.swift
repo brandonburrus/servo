@@ -199,6 +199,7 @@ let everyType: [String: any Codable.Type] = [
     "InvocationId": Servo.InvocationId.self,
     "KeepSession": Servo.KeepSession.self,
     "Kept": Servo.Kept.self,
+    "KeyNames": Servo.KeyNames.self,
     "LastEvent": Servo.LastEvent.self,
     "LastEventKind": Servo.LastEventKind.self,
     "LineCounts": Servo.LineCounts.self,

@@ -81,8 +81,34 @@ pub trait NameSource: Send + Sync + 'static {
     ///
     /// The model reads it right after the message as Servo's own words, so it must hold
     /// none that the owner, a model, or a file wrote.
-    async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<String> {
+    async fn note(&self, _line: &NamedLine, _session: Arc<dyn SessionOps>) -> Option<NameNote> {
         None
+    }
+}
+
+/// What a [source](NameSource::note) tells the model about the names in a message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NameNote {
+    pub text: String,
+    /// What the model needs to have read to act on the text, such as the help of a command.
+    /// It gets this as a message of its own, and only when it does not have it any more.
+    pub manual: Option<String>,
+}
+
+impl NameNote {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            manual: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_manual(mut self, manual: impl Into<String>) -> Self {
+        self.manual = Some(manual.into());
+        self
     }
 }
 

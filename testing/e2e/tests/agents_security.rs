@@ -9,14 +9,12 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, after, messages, runs, says, text, to, told, tool_result, wait_until,
+    Terminal, UNTIL_DONE, Workspace, after, asks, messages, runs, says, text, to, told,
+    tool_result, wait_until,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
-
-/// Ends a command that started agents once none of them has work left.
-const UNTIL_DONE: &str = "while agent list | grep -Eq 'queued|running'; do sleep 0.05; done";
 
 /// What marks the answers of the last delivery `request` carries.
 fn token(request: &Value) -> String {
@@ -162,14 +160,13 @@ fn a_stored_secret_an_agent_repeats_reaches_no_request_and_no_log() {
     workspace.write("payload.txt", &format!("{secret}\n"));
     // Long enough that the whole of it is kept in a file beside the log.
     let long = format!("{}{secret}", "a long finding\n".repeat(2_000));
-    let command = format!(
-        "agent run 'dig here'\nagent transcript 1 --full\nagent start 'dig below'\n{UNTIL_DONE}"
-    );
+    let command =
+        format!("ask 'dig here'\nagent transcript 1 --full\nagent start 'dig below'\n{UNTIL_DONE}");
     let mock = Mock::start(vec![
         to("dig here", runs("cat payload.txt")),
         to("dig here", says(&format!("the key is {secret}"))),
         to("dig below", says(&long)),
-        to("lead the work", runs(&command)),
+        to("lead the work", asks(&command)),
         to("lead the work", says("done")),
     ]);
     let fixture = |args: &[&str]| -> Command {
@@ -235,9 +232,9 @@ fn an_agent_gets_no_command_that_the_session_above_it_lacks() {
         workspace.define("narrow", "commands: [agent, job]\n", "Lead.");
         workspace.define("greedy", "commands: ['*']\n", "Take all.");
         let mock = Mock::start(vec![
-            to("lead the work", runs("agent run --agent narrow 'dig here'")),
+            to("lead the work", asks("ask --agent narrow 'dig here'")),
             to("lead the work", says("done")),
-            to("dig here", runs("agent run --agent greedy 'dig below'")),
+            to("dig here", asks("ask --agent greedy 'dig below'")),
             to("dig here", says("led")),
             to("dig below", runs("job list; context; echo code $?")),
             to("dig below", says("took")),
@@ -271,7 +268,7 @@ fn no_agent_can_ask_the_owner_even_as_a_copy_of_a_session_that_can() {
         to("copy this", says("copied")),
         to(
             "lead the work",
-            runs("agent run 'dig here'; agent run --fork 'copy this'"),
+            asks("ask 'dig here'; ask --fork 'copy this'"),
         ),
         to("lead the work", says("all led")),
     ]);
@@ -314,7 +311,7 @@ fn the_definitions_of_a_project_are_used_only_while_it_is_trusted_as_it_is() {
             to("dig here", says("dug")),
             to(
                 "lead the work",
-                runs("agent run --agent local 'dig here'; echo code $?"),
+                asks("ask --agent local 'dig here'; echo code $?"),
             ),
             to("lead the work", says("done")),
         ]);
@@ -322,7 +319,9 @@ fn the_definitions_of_a_project_are_used_only_while_it_is_trusted_as_it_is() {
         let asked = mock.requests_to("lead the work");
         let listed = told(&asked[0], "system")[0].contains("- local: The local definition.");
         let result = tool_result(&asked[1]);
-        let used = result.ends_with("s\ndug\ncode 0\n");
+        let used = result.ends_with("\ncode 0\n");
+        let heard = told(&asked[1], "user").join("\n");
+        assert_eq!(heard.contains("\ndug\n"), used, "{heard}");
         assert_eq!(listed, used, "{result}");
         let refused = "no agent definition is called local, and there are no others\ncode 2\n";
         assert_eq!(result.ends_with(refused), !used, "{result}");
@@ -355,10 +354,10 @@ fn an_agent_started_from_another_directory_works_in_its_sessions_own() {
     )
     .expect("a definition");
     let command = "cd ../other || exit 9\n\
-                   agent run --agent foreign 'dig below'; echo code $?\n\
-                   agent run 'dig here'";
+                   ask --agent foreign 'dig below'; echo code $?\n\
+                   ask 'dig here'";
     let mock = Mock::start(vec![
-        to("lead the work", runs(command)),
+        to("lead the work", asks(command)),
         to("lead the work", says("done")),
         to("dig here", runs("pwd")),
         to("dig here", says("dug")),
@@ -390,11 +389,10 @@ fn an_agent_cannot_change_what_its_own_worktree_is_trusted_with() {
                   rm .servo/agents/local.md.bak\n\
                   sed 's/local/planted/' .servo/agents/local.md > .servo/agents/planted.md\n\
                   ls .servo/agents";
-    let command = format!(
-        "agent run --worktree --name digger 'dig here'\nagent send 1 'dig on'\n{UNTIL_DONE}"
-    );
+    let command =
+        format!("ask --worktree --name digger 'dig here'\nagent send 1 'dig on'\n{UNTIL_DONE}");
     let mock = Mock::start(vec![
-        to("lead the work", runs(&command)),
+        to("lead the work", asks(&command)),
         to("lead the work", says("done")),
         to("dig here", runs(change)),
         to("dig here", says("dug")),

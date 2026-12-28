@@ -14,8 +14,9 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{AgentWorktree, PROJECT_FILE};
+use servo_agent_sdk::AgentWorktree;
 
+use super::take::is_protected;
 use super::turns::Snapshot;
 use super::{
     Checkout, HEAD_COMMIT, Head, LIST, MAX_NAME, RANDOM_NAME_TRIES, Refusal, With, branch_exists,
@@ -518,9 +519,7 @@ impl Repo {
         let mut any = false;
         let mut links = Vec::new();
         for (mode, id, name) in listed.split('\0').filter_map(committed) {
-            let protected = name.rsplit('/').next() == Some(PROJECT_FILE)
-                || name.split('/').any(|part| part.ends_with(".git"));
-            if !protected {
+            if !is_protected(name) {
                 continue;
             }
             any = true;

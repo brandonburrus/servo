@@ -198,12 +198,21 @@ impl Screen {
         self.cells[self.row][self.col..].fill(' ');
     }
 
-    /// What the screen says, one line per row, with the padding trimmed.
+    /// What the screen says, one line per row, with the padding trimmed. On a Mac, where the
+    /// terminal draws the modifiers as symbols, they are spelled out here, so that a test
+    /// reads the same keys on every system.
     #[must_use]
     pub fn text(&self) -> String {
         self.cells
             .iter()
             .map(|row| row.iter().collect::<String>().trim_end().to_owned())
+            .map(|row| match cfg!(target_os = "macos") {
+                true => row
+                    .replace('⌃', "Ctrl+")
+                    .replace('⌥', "Option+")
+                    .replace('⇧', "Shift+"),
+                false => row,
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

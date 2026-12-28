@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, listed, messages, offers, printed, runs, says, stderr, text, to, tool_result,
+    Workspace, asks, listed, messages, offers, printed, runs, says, stderr, text, to, tool_result,
 };
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
@@ -24,9 +24,17 @@ fn allowing_unenforced() -> Value {
 /// A session that runs `command` and ends.
 fn session(command: &str) -> Vec<Reply> {
     vec![
-        to("the session", runs(command)),
+        to("the session", asks(command)),
         to("the session", says("done")),
     ]
+}
+
+/// The same without waiting in the command, for a mode in which waiting would need the
+/// owner. How many turns the answers take depends on when they arrive.
+fn started(command: &str) -> Vec<Reply> {
+    let mut script = vec![to("the session", runs(command))];
+    script.extend((0..3).map(|_| to("the session", says("noted"))));
+    script
 }
 
 #[cfg(target_os = "macos")]
@@ -37,7 +45,7 @@ fn a_read_only_agent_writes_to_its_temporary_directory_and_not_to_the_project() 
         echo new > planted; echo \"planted $?\"
         rm README; echo \"removed $?\"
         echo kept > \"$TMPDIR/note\"; echo \"noted $?\"; command cat \"$TMPDIR/note\" README";
-    let mut script = session("agent run --read-only 'look around'; agent list; agent list --json");
+    let mut script = session("ask --read-only 'look around'; agent list; agent list --json");
     script.extend([
         to("look around", runs(command)),
         to("look around", says("ok")),
@@ -73,7 +81,7 @@ fn a_read_only_agent_in_a_linked_worktree_cannot_write_the_history_it_shares() {
         let workspace = Workspace::repo();
         let linked = workspace.project.with_file_name("linked");
         workspace.git(&["worktree", "add", "--quiet", "--detach", "../linked"]);
-        let mut script = session(&format!("agent run {option} 'look around'"));
+        let mut script = session(&format!("ask {option} 'look around'"));
         script.extend([
             to(
                 "look around",
@@ -123,7 +131,7 @@ fn no_approval_gives_a_read_only_agent_the_project_back() {
         workspace.configure(&json!({
             "permissions": { "approval": { "headless": "always", "roots": roots(&workspace) } }
         }));
-        let mut script = session("agent run --read-only 'look around'");
+        let mut script = session("ask --read-only 'look around'");
         script.extend([
             to("look around", runs("echo new > planted && echo planted")),
             to(
@@ -163,12 +171,12 @@ fn path(workspace: &Workspace, name: &str) -> String {
 fn what_a_read_only_agent_starts_cannot_write_either() {
     let workspace = Workspace::repo();
     workspace.define("isolated", "worktree: true\n", "Work apart.");
-    let mut script = session("agent run --read-only 'look around'; agent list --all --json");
+    let mut script = session("ask --read-only 'look around'; agent list --all --json");
     script.extend([
         to(
             "look around",
-            runs(
-                "agent run 'dig deeper'
+            asks(
+                "ask 'dig deeper'
                 agent start --worktree 'dig apart'; echo \"option $?\"
                 agent start --agent isolated 'dig apart'; echo \"definition $?\"",
             ),
@@ -224,7 +232,7 @@ fn what_a_read_only_agent_starts_cannot_write_either() {
 #[test]
 fn a_job_of_a_read_only_agent_cannot_write_to_the_project() {
     let workspace = Workspace::repo();
-    let mut script = session("agent run --read-only 'look around'");
+    let mut script = session("ask --read-only 'look around'");
     script.extend([
         to(
             "look around",
@@ -254,7 +262,7 @@ fn a_run_that_follows_a_read_only_definition_is_held_to_it_whole() {
     }));
     let mut script = session(
         "echo new > planted; echo \"planted $?\"
-        agent run 'dig deeper'; agent list --json",
+        ask 'dig deeper'; agent list --json",
     );
     script.extend([
         to("dig deeper", runs("echo new > deeper; echo \"deeper $?\"")),
@@ -316,7 +324,7 @@ fn a_read_only_agent_is_refused_where_nothing_can_enforce_it() {
     workspace.define("reader", "read_only: true\n", "Only read.");
     let mock = Mock::start(session(
         "agent start --read-only 'look around'; echo \"option $?\"
-        agent run --agent reader 'look around'; echo \"definition $?\"
+        ask --agent reader 'look around'; echo \"definition $?\"
         agent list",
     ));
     workspace.succeeds(&mock, &["-c", "sandbox.mode=none", "run", "the session"]);
@@ -339,12 +347,12 @@ fn an_agent_nothing_holds_to_read_only_is_told_so_and_listed_so() {
     let workspace = Workspace::new();
     workspace.configure(&json!({ "agents": allowing_unenforced() }));
     let mut script = session(
-        "agent run --read-only 'look around'
-        agent run 'change things'
+        "ask --read-only 'look around'
+        ask 'change things'
         agent list --all; job list; agent list --all --json",
     );
     script.extend([
-        to("look around", runs("agent run 'dig deeper'; agent list")),
+        to("look around", asks("ask 'dig deeper'; agent list")),
         to("look around", says("ok")),
         to("dig deeper", says("dug")),
         to("change things", says("changed")),
@@ -389,7 +397,7 @@ fn an_agent_nothing_holds_to_read_only_is_told_so_and_listed_so() {
 fn a_command_that_does_not_honor_read_only_is_not_offered() {
     let workspace = Workspace::new();
     workspace.configure(&json!({ "agents": allowing_unenforced() }));
-    let mut script = session("agent run --read-only 'look around'; agent run 'change things'");
+    let mut script = session("ask --read-only 'look around'; ask 'change things'");
     for task in ["look around", "change things"] {
         script.extend([
             to(task, runs("hello you; echo \"code $?\"")),
@@ -427,7 +435,7 @@ fn a_read_only_copy_is_refused_the_commands_its_prompt_still_lists() {
         to("look around", runs("hello you; echo \"code $?\"")),
         to("look around", says("ok")),
     ];
-    script.extend(session("agent run --fork --read-only 'look around'"));
+    script.extend(session("ask --fork --read-only 'look around'"));
     let mock = Mock::start(script);
     let output = workspace
         .command_for("servo-fixture", &mock)
@@ -507,7 +515,7 @@ fn a_read_only_agent_may_call_only_the_tools_tagged_as_reading() {
         mcp-fixture; echo \"list: $?\"
         mcp-fixture structured --help; echo \"help: $?\""
     );
-    let mut script = session("agent run --read-only 'look around'; agent run 'change things'");
+    let mut script = session("ask --read-only 'look around'; ask 'change things'");
     for task in ["look around", "change things"] {
         script.extend([to(task, runs(&command)), to(task, says("ok"))]);
     }
@@ -621,7 +629,7 @@ fn an_untagged_tool_is_opened_to_a_read_only_agent_by_an_entry_that_names_it() {
         let workspace = with_tools_under(&permissions, &tags);
         workspace.write("calls.sh", &each(&["pid", "fail"]));
         let tools = ["pid", "cwd", "structured", "image", "echo --text hi"];
-        let mut script = session("agent run --read-only 'look around'");
+        let mut script = started("agent start --read-only 'look around'");
         script.extend([
             to("look around", runs(&each(&tools))),
             to("look around", runs("sh calls.sh; mcp-fixture")),
@@ -669,7 +677,7 @@ fn an_untagged_tool_is_opened_to_a_read_only_agent_by_an_entry_that_names_it() {
 fn an_untagged_tool_nobody_named_is_refused_in_manual_without_a_question() {
     let permissions = json!({ "mode": "manual", "commands": { "agent": "allow" } });
     let workspace = with_tools_under(&permissions, &json!({}));
-    let mut script = session("agent run --read-only 'look around'; agent run 'change things'");
+    let mut script = started("agent start --read-only 'look around'\nagent start 'change things'");
     for task in ["look around", "change things"] {
         script.extend([to(task, runs(&each(&["pid"]))), to(task, says("ok"))]);
     }

@@ -79,3 +79,13 @@ fn a_lock_file_is_beside_what_it_is_for_and_keeps_its_whole_name() {
         assert_eq!(lock_beside(Path::new(path)), Path::new(lock));
     }
 }
+
+/// It can say what Servo starts outside the sandbox, so it is refused like the user's own.
+#[test]
+fn the_config_that_tools_share_is_never_attached() {
+    let home = Path::new("/home/me");
+    let denied = attachment_read_denied(Some(home), Some(Path::new("/state")), None, &[]);
+    assert!(denied.contains(&home.join(".agents/servo.json")));
+    let nowhere = attachment_read_denied(None, None, None, &[]);
+    assert!(nowhere.is_empty(), "{nowhere:?}");
+}

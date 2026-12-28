@@ -388,17 +388,18 @@ impl Session {
         let result = check
             .filter(|_| went.reason == TurnReason::Completed)
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
+        self.permissions.release_run();
+        self.approvals.hold_to(&RunTerms::default());
+        if let Some(released) = released {
+            self.approvals.set_report(released());
+        }
+        // Whoever reads that the run is over finds a session that nothing of it holds any more.
         self.emitter.commit(CommittedPayload::RunEnded {
             turn_id: run.turn,
             reason: went.reason,
             stopped_by: went.stopped_by,
             result,
         });
-        self.permissions.release_run();
-        self.approvals.hold_to(&RunTerms::default());
-        if let Some(released) = released {
-            self.approvals.set_report(released());
-        }
         if terms.output_schema.is_some() {
             self.settings.params.remove("response_format");
             self.publish_aside();

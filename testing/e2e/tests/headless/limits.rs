@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use servo_agent_e2e::common::agents::{Workspace, runs, says, stderr, to, tool_result};
+use servo_agent_e2e::common::agents::{Workspace, asks, runs, says, stderr, to, told};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -84,7 +84,7 @@ fn what_a_session_used_before_does_not_count() {
 fn agents_count_and_what_they_used_before_does_not() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", runs("true")),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
@@ -157,7 +157,7 @@ fn a_flag_replaces_the_definitions_limit_of_the_same_kind_alone() {
 fn a_log_that_cannot_be_read_does_not_stop_a_limited_run() {
     let workspace = Workspace::new();
     let mock = Mock::start(vec![
-        to("lead the work", runs("agent run 'dig here'")),
+        to("lead the work", asks("ask 'dig here'")),
         to("dig here", says("dug")),
         to("lead the work", says("done")),
     ]);
@@ -214,17 +214,17 @@ fn an_agent_on_a_model_with_no_price_is_stopped_under_a_cost_limit() {
     let mock = Mock::start(vec![
         to(
             "lead the work",
-            runs("agent run --model mock/unpriced 'dig here'; echo code $?"),
+            asks("ask --model mock/unpriced 'dig here'"),
         ),
         to("lead the work", says("done")),
         says("never asked"),
     ]);
     workspace.succeeds(&mock, &["run", "--max-cost", "5", "lead the work"]);
     assert_eq!(mock.requests_to("dig here").len(), 0);
-    let result = tool_result(&mock.requests_to("lead the work")[1]);
+    let heard = told(&mock.requests_to("lead the work")[1], "user").join("\n");
     assert!(
-        result.contains("mock/unpriced has no known price for --max-cost"),
-        "{result}"
+        heard.contains("mock/unpriced has no known price for --max-cost"),
+        "{heard}"
     );
 }
 
@@ -275,9 +275,9 @@ fn a_time_limit_stops_a_request_and_a_command_and_the_session_goes_on_after() {
 /// An agent the turn waits for, and one the run waits for between its turns.
 #[test]
 fn a_time_limit_covers_agents_and_the_wait_between_turns() {
-    for command in ["agent run 'dig here'", "agent start 'dig here'"] {
+    for start in [asks("ask 'dig here'"), runs("agent start 'dig here'")] {
         let mock = Mock::start(vec![
-            to("lead the work", runs(command)),
+            to("lead the work", start),
             to("dig here", late()),
             to("lead the work", says("waiting for it")),
         ]);

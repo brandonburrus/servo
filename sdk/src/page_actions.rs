@@ -39,6 +39,10 @@ pub struct PageAction {
     /// while the end of them is on screen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_first: bool,
+    /// Whether it lets something in or run, so that its key has to be pressed: a click on
+    /// the word for it does nothing. With `read_first` that is so anyway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_only: bool,
 }
 
 impl PageAction {
@@ -49,10 +53,11 @@ impl PageAction {
             key,
             label: label.into(),
             read_first: false,
+            key_only: false,
         }
     }
 
-    with_fields!(with_read_first => read_first: bool);
+    with_fields!(with_read_first => read_first: bool, with_key_only => key_only: bool);
 }
 
 /// A key that does a [`PageAction`].

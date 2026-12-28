@@ -131,6 +131,12 @@ impl Starter for Transports {
             elicitation,
         }: StartContext<'_>,
     ) -> Result<(Client, Option<Arc<StderrTail>>), StartFailure> {
+        // What a failure names the program by.
+        let shown = match &def.transport {
+            Transport::Stdio { command, .. } => command.as_str(),
+            _ => "",
+        };
+        let def = def.filled().map_err(permanent)?;
         let name = def.name.as_str();
         let remote = |url, headers, oauth| RemoteRequest {
             server: name,
@@ -155,6 +161,7 @@ impl Starter for Transports {
                     let start = stdio::Start {
                         server: name,
                         program: &program,
+                        shown: &program,
                         args: &args,
                         env: &env,
                         only_base_env: true,
@@ -188,6 +195,7 @@ impl Starter for Transports {
                     stdio::Start {
                         server: name,
                         program: command,
+                        shown,
                         args,
                         env: &env,
                         only_base_env: false,
@@ -208,6 +216,7 @@ impl Starter for Transports {
                 insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
+                let url = url.ready(name).map_err(permanent)?;
                 remote::start_http(remote(url, headers, oauth.as_ref()))
                     .await
                     .map(|client| (client, None))
@@ -219,6 +228,7 @@ impl Starter for Transports {
                 insecure: _,
             } => {
                 let headers = resolve(name, headers, secrets).await.map_err(permanent)?;
+                let url = url.ready(name).map_err(permanent)?;
                 remote::start_sse(remote(url, headers, oauth.as_ref()))
                     .await
                     .map(|client| (client, None))

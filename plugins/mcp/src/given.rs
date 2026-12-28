@@ -13,8 +13,8 @@ use servo_agent_sdk::{CommandSpec, ConfigScope, GivenServers, HostContext};
 use url::Url;
 
 use crate::config::{
-    Entry, MAX_NAME_LEN, Resolved, ServerDef, Start, Transport, ValueSource, is_valid_name,
-    valid_header_name,
+    Address, Entry, MAX_NAME_LEN, Resolved, ServerDef, Start, Transport, ValueSource,
+    is_valid_name, valid_header_name,
 };
 
 /// The largest settings file of an editor that is read.
@@ -105,6 +105,7 @@ fn entry(
         timeout_s: None,
         disabled: false,
         packaged: None,
+        template: None,
     };
     let of_project = project.names(&server, &def.name);
     let approved = !of_project || host.approves("mcp", &def.name, &def.definition_sha256());
@@ -122,6 +123,7 @@ fn entry(
         default_cwd: crate::config::neutral_dir(host),
         approved,
         given: Some(server),
+        fixed: true,
     })
 }
 
@@ -130,9 +132,10 @@ fn shown(entry: &Entry) -> String {
     match &entry.def.transport {
         Transport::Stdio { command, .. } => command.clone(),
         // Without the path and the query, which can hold a key.
-        Transport::Http { url, .. } | Transport::Sse { url, .. } => {
-            url.origin().ascii_serialization()
-        }
+        Transport::Http { url, .. } | Transport::Sse { url, .. } => match url {
+            Address::Ready(url) => url.origin().ascii_serialization(),
+            Address::Unfilled(_) => String::new(),
+        },
     }
 }
 
@@ -194,13 +197,13 @@ fn transport(reached: &ServerReached) -> Result<Transport, String> {
             })
         }
         ServerReached::Http { url, headers } => Ok(Transport::Http {
-            url: address(url)?,
+            url: Address::Ready(address(url)?),
             headers: headers_of(headers)?,
             oauth: None,
             insecure: false,
         }),
         ServerReached::Sse { url, headers } => Ok(Transport::Sse {
-            url: address(url)?,
+            url: Address::Ready(address(url)?),
             headers: headers_of(headers)?,
             oauth: None,
             insecure: false,

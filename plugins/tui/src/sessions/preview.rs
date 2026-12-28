@@ -23,6 +23,7 @@ use super::Place;
 use super::drafts::Drafts;
 use crate::app::vim::Field;
 use crate::app::{Action, App, Front};
+use crate::clicks::Clicked;
 use crate::history::History;
 use crate::input::Draft;
 use crate::input::vim::Hands;
@@ -117,6 +118,7 @@ pub(crate) enum Foot {
 /// What a keypress did in a preview.
 pub(super) enum Did {
     Stay,
+    Copy(crate::app::Copying),
     Back,
     Open,
     Refuse(&'static str),
@@ -278,6 +280,12 @@ impl Preview {
     /// A key while the message field has the keyboard: the field's and the conversation's
     /// own, except for the ones that would act on the session.
     fn write(&mut self, keymap: &Keymap, key: &KeyEvent) -> Did {
+        if self.app.browses() {
+            return match self.app.route(keymap, key) {
+                Action::Copy(copying) => Did::Copy(copying),
+                _ => Did::Stay,
+            };
+        }
         let Some(key) = &self.app.vim_key(keymap, key, Field::Prompt) else {
             return Did::Stay;
         };
@@ -375,6 +383,12 @@ impl Preview {
             _ => self.app.paste(text),
         }
         self.arrange();
+    }
+
+    pub(super) fn click(&mut self, event: &MouseEvent) -> Clicked {
+        let clicked = self.app.clicked(event);
+        self.arrange();
+        clicked
     }
 
     pub(super) fn wheel(&mut self, event: &MouseEvent) -> bool {

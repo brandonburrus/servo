@@ -1431,6 +1431,33 @@ fn a_page_says_what_it_is_under_and_why_it_is_empty() {
     desk.closes();
 }
 
+/// What lets something in is done by its key, and a click on its word or its row does nothing.
+#[test]
+fn an_action_for_a_key_alone_takes_no_click() {
+    let key_only = |key: PageKey| PageAction::new("yes", Some(key), "Install").with_key_only(true);
+    let mut page = rules();
+    page.actions.push(key_only(PageKey::Letter('i')));
+    let desk = Desk::of(page.clone(), 140, 24);
+    assert!(desk.browser.takes_key("i", "Install"));
+    assert!(!desk.browser.takes_key("/", "Find"));
+
+    for row in &mut page.rows {
+        row.actions = vec![key_only(PageKey::Enter)];
+    }
+    let mut desk = Desk::of(page, 140, 24);
+    let at = desk.browser.at;
+    let spot = |browser: &Browser| {
+        let mut cells = (0..24).flat_map(|y| (0..140).map(move |x| (x, y)));
+        cells.find(|(x, y)| browser.under(*x, *y) == Some(Zone::Row(at)))
+    };
+    let (x, y) = spot(&desk.browser).expect("the row is on screen");
+    desk.browser.click(x, y);
+    assert!(desk.browser.take_act().is_none());
+    assert_eq!(desk.browser.told(), Some("Press Enter to install"));
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Enter));
+    assert_eq!(action, "yes");
+}
+
 /// A yes that has to be read first does nothing until the end was on screen. Its key goes
 /// on reading instead, and it is not in the list of what can be done.
 #[test]

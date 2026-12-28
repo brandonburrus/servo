@@ -1334,6 +1334,8 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     let world = World::new();
     commit(&world.repo, "plain", "p\n", "plain");
     commit(&world.repo, "a/.servo.json", "{}\n", "config");
+    commit(&world.repo, ".zed/settings.json", "{}\n", "editor");
+    commit(&world.repo, "b/.zed/tasks.json", "[]\n", "tasks");
     std::os::unix::fs::symlink("a/.servo.json", world.repo.join(".servo.json")).expect("link");
     script(
         &world.repo.join("fixtures/bare.git/hooks/pre-push"),
@@ -1349,6 +1351,9 @@ fn files_the_sandbox_protects_are_written_before_it_runs() {
     tree.fill(&path, &|line| {
         assert!(!path.join("plain").exists());
         assert_eq!(read(&path, "a/.servo.json"), "{}\n");
+        assert_eq!(read(&path, ".zed/settings.json"), "{}\n");
+        // A command could not make the folder.
+        assert_eq!(read(&path, "b/.zed/tasks.json"), "[]\n");
         assert_eq!(
             fs::read_link(path.join(".servo.json")).expect("a link"),
             Path::new("a/.servo.json")

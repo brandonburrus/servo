@@ -10,6 +10,7 @@ use servo_agent_sdk::palette::{Palette, Role};
 
 use super::topics::{Item, Place, Topic, below};
 use super::{BESIDE, Laid, Screen, Shape};
+use crate::clicks::Zone;
 use crate::list::{GAP, cells, fit};
 use crate::markdown::{self, Chrome};
 use crate::palette_style::PaletteStyle;
@@ -58,8 +59,14 @@ pub(crate) fn draw(
     }
     let reading = screen.reading.get();
 
+    let zone = |x: usize, width: usize| Rect {
+        x: area.x + 2 + x as u16,
+        width: width as u16,
+        ..area
+    };
+    screen.clicks.clear();
     let mut above = vec![
-        pen.path(inner, narrow),
+        pen.path(zone(0, inner), narrow),
         vec![pen.span("─".repeat(inner), Role::Faint)],
     ];
     let mut caret = None;
@@ -118,17 +125,33 @@ pub(crate) fn draw(
     };
     screen.shape.set(shape);
 
+    // Beside the topics is what is in the one the person is on.
+    let within = screen.find.is_none() && screen.item.is_none() && beside_width > 0;
+    let items = screen.topic().items.len();
+    let from = screen.scroll.get().min(shape.furthest);
+    let (_, picked) = screen.rows();
+
     let mut drawn = vec![seam('╭', '╮', Vec::new(), Vec::new(), width, palette)];
     drawn.extend(above.into_iter().map(|line| pen.boxed(line, inner, false)));
     for at in 0..body {
         let mut line = Vec::new();
         let mut on = false;
         if list_width > 0 {
-            let (row, chosen) = list.get(at).cloned().unwrap_or_default();
-            on = chosen;
-            line = pen.filled(row, list_width, chosen);
+            let (row, place) = list.get(at).cloned().unwrap_or_default();
+            if let Some(place) = place {
+                let zone = zone(0, list_width);
+                screen.clicks.add_row(zone, drawn.len(), Zone::Row(place));
+            }
+            on = place == Some(picked);
+            line = pen.filled(row, list_width, on);
         }
         if beside_width > 0 {
+            if within && at < shape.rows && from + at < items {
+                let zone = zone(list_width + 3, beside_width);
+                screen
+                    .clicks
+                    .add_row(zone, drawn.len(), Zone::Within(from + at));
+            }
             if list_width > 0 {
                 line.push(pen.span(" │ ", Role::Faint));
             }
@@ -198,8 +221,10 @@ impl Pen<'_> {
         line
     }
 
-    /// Where the person is, from the whole of the help down.
-    fn path(&self, width: usize, narrow: bool) -> Spans {
+    /// Where the person is, from the whole of the help down, on the row under the edge of
+    /// `area`.
+    fn path(&self, area: Rect, narrow: bool) -> Spans {
+        let width = usize::from(area.width);
         let screen = self.screen;
         let mut path = vec!["Help".to_owned()];
         match (&screen.find, screen.place()) {
@@ -225,6 +250,14 @@ impl Pen<'_> {
                 room -= 3;
             }
             let text = fit(&text, room);
+            if at < last {
+                let part = Rect {
+                    x: area.x + (width - room) as u16,
+                    width: cells(&text) as u16,
+                    ..area
+                };
+                screen.clicks.add_row(part, 1, Zone::Path(at));
+            }
             room -= cells(&text);
             spans.push(match at == last {
                 true => self.bold(text, Role::Prose),
@@ -254,25 +287,25 @@ impl Pen<'_> {
         }
     }
 
-    /// The rows of the list that fit in `body`, each with whether the person is on it.
-    fn list(&self, width: usize, body: usize) -> Vec<(Spans, bool)> {
+    /// The rows of the list that fit in `body`, each with its place when it has one.
+    fn list(&self, width: usize, body: usize) -> Vec<(Spans, Option<usize>)> {
         let screen = self.screen;
         let narrow = screen.reading.get() || width > TOPICS && screen.item.is_none();
         let mut pinned = Vec::new();
-        let mut rows: Vec<(Spans, bool)> = Vec::new();
+        let mut rows: Vec<(Spans, Option<usize>)> = Vec::new();
         let (_, on) = screen.rows();
         if screen.find.is_some() {
             if screen.found.is_empty() {
                 let text = "Nothing matches. Keys are in `/keybinds`.";
                 let said = self.markdown(text, width);
-                rows.extend(said.into_iter().map(|line| (line, false)));
+                rows.extend(said.into_iter().map(|line| (line, None)));
             }
             let names = screen.found.iter().map(|place| self.named(place).0);
             let names = names.map(|name| cells(&name)).max().unwrap_or(0);
             for (at, place) in screen.found.iter().enumerate() {
                 let (name, role, summary) = self.named(place);
                 let row = self.row(&name, role, &summary, names.min(TOPICS), width);
-                rows.push((self.marked(row), at == on));
+                rows.push((self.marked(row), Some(at)));
             }
         } else if screen.item.is_some() {
             let topic = screen.topic();
@@ -280,12 +313,12 @@ impl Pen<'_> {
             let alone = width > TOPICS.max(names(&topic.items) + 1);
             if topic.items.is_empty() {
                 let said = self.markdown(&topic.empty, width);
-                rows.extend(said.into_iter().map(|line| (line, false)));
+                rows.extend(said.into_iter().map(|line| (line, None)));
             }
             for (at, item) in topic.items.iter().enumerate() {
                 let summary = if alone { item.summary.as_str() } else { "" };
                 let row = self.row(&item.name, ink(item), summary, names(&topic.items), width);
-                rows.push((row, at == on));
+                rows.push((row, Some(at)));
             }
             if alone {
                 pinned = self.about(topic, width);
@@ -297,7 +330,7 @@ impl Pen<'_> {
             let names = names.max().unwrap_or(0);
             for (at, topic) in screen.topics.iter().enumerate() {
                 if at == commands && apart {
-                    rows.push((Spans::new(), false));
+                    rows.push((Spans::new(), None));
                 }
                 let mut within = String::new();
                 if narrow {
@@ -309,7 +342,7 @@ impl Pen<'_> {
                     };
                 }
                 let row = self.row(&topic.name, Role::Prose, &within, names, width);
-                rows.push((dimmed(row, self.palette), at == on));
+                rows.push((dimmed(row, self.palette), Some(at)));
             }
         }
         if body < pinned.len() + LISTED {
@@ -317,7 +350,7 @@ impl Pen<'_> {
         }
         let room = body - pinned.len();
         // The row the person is on is always one of those that are drawn.
-        let at = rows.iter().position(|(_, on)| *on).unwrap_or(0);
+        let at = rows.iter().position(|(_, at)| *at == Some(on)).unwrap_or(0);
         let mut first = screen.first.get().min(rows.len().saturating_sub(room));
         if at < first {
             first = at;
@@ -325,10 +358,11 @@ impl Pen<'_> {
             first = at + 1 - room;
         }
         screen.first.set(first);
-        let mut drawn: Vec<(Spans, bool)> = rows.into_iter().skip(first).take(room).collect();
+        let mut drawn: Vec<(Spans, Option<usize>)> =
+            rows.into_iter().skip(first).take(room).collect();
         if !pinned.is_empty() {
-            drawn.resize(room, (Spans::new(), false));
-            drawn.extend(pinned.into_iter().map(|line| (line, false)));
+            drawn.resize(room, (Spans::new(), None));
+            drawn.extend(pinned.into_iter().map(|line| (line, None)));
         }
         drawn
     }

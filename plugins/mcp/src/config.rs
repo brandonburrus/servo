@@ -1,5 +1,6 @@
 //! Server definitions: the config shape, its validation, and which file wins.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,6 +22,7 @@ use url::Url;
 use crate::error::McpError;
 use crate::given;
 use crate::packaged::{self, Packaged};
+use crate::project_file::{self, Template};
 
 /// The longest server name: `mcp-<name>` is a command name, and those stop at 32.
 pub const MAX_NAME_LEN: usize = 28;
@@ -73,6 +75,34 @@ pub struct OAuthConfig {
     pub callback_port: Option<u16>,
 }
 
+/// Where a remote server is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Address {
+    /// One that was checked, and can be connected to.
+    Ready(Url),
+    /// A text with variables in it, which is an address once they are filled in.
+    Unfilled(String),
+}
+
+impl Address {
+    /// As the file writes it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Ready(url) => url.as_str(),
+            Self::Unfilled(text) => text,
+        }
+    }
+
+    /// The address itself, for the server called `server`.
+    pub(crate) fn ready(&self, server: &str) -> Result<&Url, McpError> {
+        match self {
+            Self::Ready(url) => Ok(url),
+            Self::Unfilled(_) => Err(McpError::connect(server, "its address is not filled in")),
+        }
+    }
+}
+
 /// How to reach a server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transport {
@@ -90,7 +120,7 @@ pub enum Transport {
     /// Streamable HTTP.
     Http {
         /// The MCP endpoint.
-        url: Url,
+        url: Address,
         /// Headers sent with every request.
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
@@ -101,7 +131,7 @@ pub enum Transport {
     /// The legacy HTTP+SSE transport (protocol 2024-11-05).
     Sse {
         /// The SSE stream's URL.
-        url: Url,
+        url: Address,
         /// Headers sent with every request.
         headers: BTreeMap<String, ValueSource>,
         /// A pre-registered OAuth client, when the server needs one.
@@ -124,7 +154,7 @@ impl Transport {
 
     /// The URL of a remote server.
     #[must_use]
-    pub fn url(&self) -> Option<&Url> {
+    pub fn url(&self) -> Option<&Address> {
         match self {
             Self::Stdio { .. } => None,
             Self::Http { url, .. } | Self::Sse { url, .. } => Some(url),
@@ -171,6 +201,8 @@ pub struct ServerDef {
     pub disabled: bool,
     /// What it really starts from, when an Agent Plugin brings it.
     pub packaged: Option<Packaged>,
+    /// What fills in its variables, when it is from a project's `.mcp.json`.
+    pub(crate) template: Option<Template>,
 }
 
 impl ServerDef {
@@ -179,6 +211,25 @@ impl ServerDef {
     pub fn call_timeout(&self) -> Duration {
         self.timeout_s
             .map_or(DEFAULT_CALL_TIMEOUT, Duration::from_secs)
+    }
+
+    /// The definition with every variable filled in, which only what starts it may see.
+    pub(crate) fn filled(&self) -> Result<Cow<'_, Self>, McpError> {
+        match &self.template {
+            None => Ok(Cow::Borrowed(self)),
+            Some(template) => template
+                .fill(self, |name| std::env::var(name).ok())
+                .map(Cow::Owned),
+        }
+    }
+
+    /// The variables of Servo's environment that it is filled in from when it starts.
+    #[must_use]
+    pub fn variables(&self) -> Vec<String> {
+        match &self.template {
+            None => Vec::new(),
+            Some(_) => project_file::variables(self),
+        }
     }
 
     /// The command this server is reached through.
@@ -246,7 +297,7 @@ impl ServerDef {
                 insecure,
             } => {
                 entry.insert("type".into(), Value::String(self.transport.kind().into()));
-                entry.insert("url".into(), Value::String(url.to_string()));
+                entry.insert("url".into(), Value::String(url.as_str().to_owned()));
                 if !headers.is_empty() {
                     entry.insert("headers".into(), sources_json(headers));
                 }
@@ -516,6 +567,8 @@ fn keys<T: for<'de> Deserialize<'de>>(at: &Where<'_>, value: &Value) -> Result<T
 /// Where a problem is, for the message that names it.
 struct Where<'a> {
     file: &'a str,
+    /// The path of the object that the file has its servers in.
+    servers: &'a str,
     server: &'a str,
 }
 
@@ -527,9 +580,9 @@ impl Where<'_> {
             format!("{}: ", self.file)
         };
         let path = if key.is_empty() {
-            format!("mcp.servers.{}", self.server)
+            format!("{}.{}", self.servers, self.server)
         } else {
-            format!("mcp.servers.{}.{key}", self.server)
+            format!("{}.{}.{key}", self.servers, self.server)
         };
         McpError::config(format!("{place}{path} {problem}"), hint)
     }
@@ -539,7 +592,65 @@ impl Where<'_> {
 ///
 /// `file` is only for the message, and may be empty.
 pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, McpError> {
-    let at = Where { file, server: name };
+    let at = Where {
+        file,
+        servers: "mcp.servers",
+        server: name,
+    };
+    parse_entry(&at, entry, None)
+}
+
+/// Parse and validate one server of a project's `.mcp.json`, in the shape of an
+/// `mcp.servers` entry. What `template` fills in is checked once it is.
+pub(crate) fn parse_template(
+    name: &str,
+    entry: &Value,
+    template: Template,
+) -> Result<ServerDef, McpError> {
+    let at = Where {
+        file: "",
+        servers: "mcpServers",
+        server: name,
+    };
+    parse_entry(&at, entry, Some(template))
+}
+
+/// The keys a server of the transport `kind` takes.
+pub(crate) fn accepted_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "stdio" => &[
+            "type",
+            "command",
+            "args",
+            "env",
+            "cwd",
+            "description",
+            "start",
+            "timeout_s",
+            "disabled",
+        ],
+        _ => &[
+            "type",
+            "url",
+            "headers",
+            "oauth",
+            "insecure",
+            "description",
+            "start",
+            "timeout_s",
+            "disabled",
+        ],
+    }
+}
+
+fn parse_entry(
+    at: &Where<'_>,
+    entry: &Value,
+    template: Option<Template>,
+) -> Result<ServerDef, McpError> {
+    let Where {
+        file, server: name, ..
+    } = *at;
     if !is_valid_name(name) {
         return Err(McpError::config(
             format!(
@@ -572,30 +683,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     };
-    let accepted: &[&str] = match kind {
-        "stdio" => &[
-            "type",
-            "command",
-            "args",
-            "env",
-            "cwd",
-            "description",
-            "start",
-            "timeout_s",
-            "disabled",
-        ],
-        _ => &[
-            "type",
-            "url",
-            "headers",
-            "oauth",
-            "insecure",
-            "description",
-            "start",
-            "timeout_s",
-            "disabled",
-        ],
-    };
+    let accepted = accepted_keys(kind);
     for key in entry.keys() {
         if !accepted.contains(&key.as_str()) {
             let problem = if is_remote_only(key) && kind == "stdio" {
@@ -612,7 +700,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
             ));
         }
     }
-    let common: CommonKeys = keys(&at, written)?;
+    let common: CommonKeys = keys(at, written)?;
     let description = match &common.description {
         None => None,
         Some(Value::String(text)) if !text.trim().is_empty() => {
@@ -671,20 +759,20 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
     };
     let transport = match kind {
         "stdio" => {
-            let stdio: StdioKeys = keys(&at, written)?;
+            let stdio: StdioKeys = keys(at, written)?;
             Transport::Stdio {
-                command: required_string(&at, "command", stdio.command.as_ref())?,
-                args: string_list(&at, "args", stdio.args.as_ref())?,
-                env: sources(&at, "env", stdio.env.as_ref(), |name| {
+                command: required_string(at, "command", stdio.command.as_ref())?,
+                args: string_list(at, "args", stdio.args.as_ref())?,
+                env: sources(at, "env", stdio.env.as_ref(), |name| {
                     CommandSpec::is_valid_env_name(name)
                         .then_some(())
                         .ok_or("is not a valid environment variable name")
                 })?,
-                cwd: optional_path(&at, "cwd", stdio.cwd.as_ref())?,
+                cwd: optional_path(at, "cwd", stdio.cwd.as_ref())?,
             }
         }
         kind => {
-            let remote: RemoteKeys = keys(&at, written)?;
+            let remote: RemoteKeys = keys(at, written)?;
             let insecure = match &remote.insecure {
                 None => false,
                 Some(Value::Bool(insecure)) => *insecure,
@@ -696,12 +784,18 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
                     ));
                 }
             };
-            let url = remote_url(&at, remote.url.as_ref(), insecure)?;
-            let headers = sources(&at, "headers", remote.headers.as_ref(), valid_header_name)?;
+            let url = required_string(at, "url", remote.url.as_ref())?;
+            let url = if template.is_some() && project_file::has_variables(&url) {
+                Address::Unfilled(url)
+            } else {
+                let checked = checked_url(&url, insecure);
+                Address::Ready(checked.map_err(|(problem, hint)| at.error("url", problem, hint))?)
+            };
+            let headers = sources(at, "headers", remote.headers.as_ref(), valid_header_name)?;
             let oauth = remote
                 .oauth
                 .as_ref()
-                .map(|oauth| parse_oauth(&at, oauth))
+                .map(|oauth| parse_oauth(at, oauth))
                 .transpose()?;
             if kind == "http" {
                 Transport::Http {
@@ -728,6 +822,7 @@ pub fn parse_server(name: &str, entry: &Value, file: &str) -> Result<ServerDef, 
         timeout_s,
         disabled,
         packaged: None,
+        template,
     })
 }
 
@@ -855,33 +950,23 @@ fn secret_reference(
     Ok(name.clone())
 }
 
-fn remote_url(at: &Where<'_>, value: Option<&Value>, insecure: bool) -> Result<Url, McpError> {
-    let text = required_string(at, "url", value)?;
-    let url = Url::parse(&text).map_err(|error| {
-        at.error(
-            "url",
-            format!("is not a URL: {error}"),
-            "write an absolute http or https URL",
-        )
-    })?;
+/// `text` as the URL of a server, or what is wrong with it and what to do. Neither says
+/// what the text is, which may have been filled in.
+pub(crate) fn checked_url(text: &str, insecure: bool) -> Result<Url, (String, &'static str)> {
+    const WRITE: &str = "write an absolute http or https URL";
+    let url = Url::parse(text).map_err(|error| (format!("is not a URL: {error}"), WRITE))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err(at.error(
-            "url",
-            "must be an http or https URL with a host",
-            "write an absolute http or https URL",
-        ));
+        return Err(("must be an http or https URL with a host".to_owned(), WRITE));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(at.error(
-            "url",
-            "must not carry a user name or password",
+        return Err((
+            "must not carry a user name or password".to_owned(),
             "put credentials in headers as a secret reference",
         ));
     }
     if url.scheme() == "http" && !insecure {
-        return Err(at.error(
-            "url",
-            "is a plain http URL; its headers and tokens would travel in cleartext",
+        return Err((
+            "is a plain http URL; its headers and tokens would travel in cleartext".to_owned(),
             "use an https URL, or opt in with \"insecure\": true (and --insecure) for a trusted local server",
         ));
     }
@@ -977,6 +1062,8 @@ pub struct Entry {
     pub approved: bool,
     /// What an editor or an app gave the session, for a server that no config has.
     pub given: Option<GivenServer>,
+    /// Whether the file is one that Servo reads and never writes.
+    pub fixed: bool,
 }
 
 /// A definition that lost to a nearer file's definition of the same name.
@@ -992,6 +1079,8 @@ pub struct Shadowed {
     pub by: PathBuf,
     /// Whether the losing definition is turned off.
     pub disabled: bool,
+    /// Whether the file is one that Servo reads and never writes.
+    pub fixed: bool,
 }
 
 /// Every server in effect, and every definition that lost.
@@ -1005,6 +1094,8 @@ pub struct Resolved {
     pub left_out: Vec<PackageWarning>,
     /// All that were given to the session, as they are now.
     pub given: GivenServers,
+    /// What the project's `.mcp.json` has that is not among them, or not all used.
+    pub project_file: project_file::Report,
     /// The project root exposed to servers as an MCP root.
     pub project_root: Option<PathBuf>,
     /// Where processes coordinate credential refreshes, when the host names a home.
@@ -1058,6 +1149,8 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             .map(|home| home.join(CACHE_DIR).join("mcp")),
         ..Resolved::default()
     };
+    // The lowest source, so whatever a layer defines takes its place below.
+    let mut skipped = project_file::add(&mut resolved, host);
     for layer in layers {
         let file = layer.file.display().to_string();
         for key in layer.settings.keys() {
@@ -1097,9 +1190,8 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
             let written = parse_server(name, entry, &file)?;
             let mut def = written.clone();
             anchor_paths(&mut def, &layer.file);
-            let approved = layer.scope == ConfigScope::User
-                || host.approves("mcp", name, &def.definition_sha256())
-                || approved_in_checkout(host, name, &written, &layer.file);
+            let approved =
+                layer.scope == ConfigScope::User || is_approved(host, &def, &written, &layer.file);
             let entry = Entry {
                 def,
                 scope: layer.scope,
@@ -1109,6 +1201,7 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                     .flatten(),
                 approved,
                 given: None,
+                fixed: layer.shared,
             };
             if let Some(lost) = resolved.servers.insert(name.clone(), entry) {
                 resolved.shadowed.push(Shadowed {
@@ -1117,10 +1210,20 @@ pub fn resolve(config: &PluginConfig) -> Result<Resolved, McpError> {
                     file: lost.file,
                     by: layer.file.clone(),
                     disabled: lost.def.disabled,
+                    fixed: lost.fixed,
                 });
             }
         }
     }
+    // Nobody misses one that Servo's own config defines.
+    skipped.retain(|skipped| {
+        let used = resolved.servers.get(&skipped.name);
+        used.is_none_or(project_file::has)
+    });
+    resolved
+        .project_file
+        .warnings
+        .extend(project_file::warnings(&skipped));
     packaged::add(&mut resolved, host);
     given::add(&mut resolved, host);
     Ok(resolved)
@@ -1132,6 +1235,18 @@ pub(crate) fn neutral_dir(host: &HostContext) -> Option<PathBuf> {
         host.home()
             .map(|home| home.join(servo_agent_sdk::SERVO_HOME_DIR))
     })
+}
+
+/// Whether the project may use the server that `file` defines, as it is: `written` there,
+/// and `def` with its paths read from there.
+pub(crate) fn is_approved(
+    host: &HostContext,
+    def: &ServerDef,
+    written: &ServerDef,
+    file: &Path,
+) -> bool {
+    host.approves("mcp", &def.name, &def.definition_sha256())
+        || approved_in_checkout(host, &def.name, written, file)
 }
 
 /// Whether an approval a linked worktree inherits from its main checkout covers
@@ -1163,11 +1278,18 @@ pub(crate) fn anchor_paths(def: &mut ServerDef, file: &Path) {
     let Transport::Stdio { command, cwd, .. } = &mut def.transport else {
         return;
     };
-    if is_relative_path(command) {
-        *command = normalize_path(&base.join(&*command)).display().to_string();
+    // What starts with a variable is read from there once that is filled in.
+    if !(def.template.is_some() && project_file::has_variables(command)) {
+        anchor_command(command, base);
     }
     if let Some(path) = cwd.as_mut().filter(|path| path.is_relative()) {
         *path = normalize_path(&base.join(&*path));
+    }
+}
+
+pub(crate) fn anchor_command(command: &mut String, base: &Path) {
+    if is_relative_path(command) {
+        *command = normalize_path(&base.join(&*command)).display().to_string();
     }
 }
 

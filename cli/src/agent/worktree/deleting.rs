@@ -11,7 +11,7 @@ use servo_agent_core::SessionStore;
 use servo_agent_core::storage::{Contents, Going, GoingBranch, GoingRef, GoingWorktree};
 use servo_agent_plugin_worktree::git::agent::{self, Branch};
 use servo_agent_plugin_worktree::git::{self, Checkout};
-use servo_agent_sdk::{HookPoint, SessionId, Stays};
+use servo_agent_sdk::{HookPoint, SessionId, Stays, shown_path};
 
 use super::{Confined, Ground, ran};
 use crate::app::{self, Given};
@@ -117,7 +117,7 @@ pub(crate) fn look(
                     true => "An agent's worktree",
                     false => "Its worktree",
                 };
-                let place = shown(&checkout.root, home);
+                let place = shown_path(&checkout.root, home);
                 let what = format!("{whose}, {}", why.why);
                 if why.work && found.work.is_none() {
                     found.work = Some(format!("{what}: {place}"));
@@ -222,7 +222,7 @@ pub(crate) fn remove(
             Said::Go => {}
             Said::Blocked(reason) => {
                 kept.push(servo_agent_sdk::Kept::new(
-                    shown(&gone.path, home.as_deref()),
+                    shown_path(&gone.path, home.as_deref()),
                     reason,
                 ));
                 return false;
@@ -306,13 +306,6 @@ fn keeps(checkout: &Checkout, others: &[PathBuf], overrides: &Given, hooks: Hook
 /// The main checkout of the repository `checkout` is of. A bare one has none.
 fn main_of(checkout: &Checkout) -> PathBuf {
     checkout.main().unwrap_or_else(|| checkout.root.clone())
-}
-
-fn shown(path: &Path, home: Option<&Path>) -> String {
-    match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// One such sandbox, or why it could not be made.

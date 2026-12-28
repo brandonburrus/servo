@@ -117,6 +117,15 @@ impl Picker {
         self.follow();
     }
 
+    /// Mark `row`. Says whether it was marked already.
+    pub(crate) fn marks(&mut self, row: usize) -> bool {
+        let before = self.picked() == Some(row);
+        self.marked = true;
+        self.window.picked = row.min(self.rows.len().saturating_sub(1));
+        self.follow();
+        before
+    }
+
     /// Whether a row lies beyond the cursor that way: what the wheel moves onto,
     /// which unlike a key does not wrap from one end to the other.
     pub(crate) fn has_row(&self, down: bool) -> bool {
@@ -249,10 +258,10 @@ pub(crate) fn draw(
     picker: &Picker,
     palette: &Palette,
     keymap: &Keymap,
-) {
+) -> (Rect, Vec<usize>) {
     let area = boxed(area, picker);
     if area.width < 8 || area.height < 3 {
-        return;
+        return (area, Vec::new());
     }
     frame.render_widget(Clear, area);
     // Clearing puts back the terminal's own background, which would leave a hole
@@ -277,24 +286,32 @@ pub(crate) fn draw(
         &keys_line(keymap, picker.typing),
         palette,
     ));
+    let rows = shown.iter().map(|(index, _)| *index).collect();
     for (index, row) in shown {
         drawn.push(line(width, row, picker.picked() == Some(index), palette));
     }
     drawn.push(bottom(width, picker.range(first, last), palette));
     frame.render_widget(Paragraph::new(drawn), area);
+    (area, rows)
 }
 
 /// Draw the list in the prompt field's place, as wide as that is. Its keys are on the status
-/// line.
-pub(crate) fn draw_in_field(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: &Palette) {
+/// line. Returns the rows it drew, from the one under the top edge.
+pub(crate) fn draw_in_field(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    picker: &Picker,
+    palette: &Palette,
+) -> Vec<usize> {
     if area.width < 8 || area.height < 3 {
-        return;
+        return Vec::new();
     }
     let width = area.width as usize;
     let shown = picker.shown(area.height as usize - 2);
     let first = shown.first().map_or(0, |(index, _)| *index);
     let last = shown.last().map_or(0, |(index, _)| *index);
     let mut drawn = vec![top(width, picker, "", palette)];
+    let rows = shown.iter().map(|(index, _)| *index).collect();
     for (index, row) in shown {
         drawn.push(line(width, row, picker.picked() == Some(index), palette));
     }
@@ -302,6 +319,7 @@ pub(crate) fn draw_in_field(frame: &mut Frame<'_>, area: Rect, picker: &Picker, 
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, palette.page_style());
     frame.render_widget(Paragraph::new(drawn), area);
+    rows
 }
 
 /// One edge of the box, exactly `width` cells wide.

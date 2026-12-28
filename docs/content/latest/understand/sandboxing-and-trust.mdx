@@ -68,8 +68,9 @@ The limits follow from what a command could do later, as well as what it could d
 - **Credentials and shell history** cannot be read, because a key that reaches the
   model's output has left your computer.
 - **Other programs' environments** cannot be read, because keys often sit there.
-- **Git hooks, `.servo.json`, and `.zed/settings.json`** cannot be written, even in your
-  project. You, Servo, or your editor would run what they say afterwards, outside the sandbox.
+- **Git hooks, `.servo.json`, `.mcp.json`, and `.zed/settings.json`** cannot be written, even
+  in your project. You, Servo, or your editor would run what they say afterwards, outside the
+  sandbox.
 - **The network** is off by default, because a command that can read your code and
   reach any address can send it there.
 
@@ -107,6 +108,7 @@ file can do by what it could cost you:
 
 The sandbox cannot help with the last group, because those programs run outside it.
 Reading the project's `.servo.json` before you say yes is the check that matters there.
+An MCP server needs a second yes of its own, also when a `.mcp.json` defines it.
 [What a project can set](/docs/customize/configuration-and-trust/#what-a-project-can-set)
 lists the settings in each group.
 
@@ -161,7 +163,7 @@ your other programs, Servo included.
 - Permission reads a command before it starts. The sandbox limits what any program can
   reach while it runs. Each stops things the other cannot see.
 - A reviewing model can be wrong, so a `deny` rule and the sandbox never depend on it.
-- The sandbox also protects what would run later, such as git hooks and `.servo.json`.
+- The sandbox also protects what would run later, such as git hooks, `.servo.json`, and `.mcp.json`.
 - An approved rerun covers one run and no later command.
 - A project can tighten your limits freely, never loosen them, and add programs and
   instructions only after you trust it.

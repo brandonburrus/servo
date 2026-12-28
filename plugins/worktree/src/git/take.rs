@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILE};
+use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILES};
 
 use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
@@ -486,10 +486,17 @@ fn settled(checkout: &Checkout) -> Result<(), Refusal> {
     }
 }
 
-/// Whether no command of a session may write `path`.
-fn is_protected(path: &str) -> bool {
-    path.rsplit('/').next() == Some(PROJECT_FILE)
-        || path.split('/').any(|part| part.ends_with(".git"))
+/// Whether no command of a session may write `path`, or it is beside a file of which that
+/// is so and which has a folder of its own: a command may not make that folder either.
+pub(super) fn is_protected(path: &str) -> bool {
+    let is_beside = |file: &str| {
+        let folder = Path::new(file).parent();
+        let folder = folder.filter(|folder| !folder.as_os_str().is_empty());
+        let beside = Path::new(path).ancestors().skip(1);
+        folder.is_some_and(|folder| beside.into_iter().any(|dir| dir.ends_with(folder)))
+    };
+    let named = |file: &&str| Path::new(path).ends_with(file) || is_beside(file);
+    PROJECT_FILES.iter().any(named) || path.split('/').any(|part| part.ends_with(".git"))
 }
 
 /// The submodules that differ between two trees.

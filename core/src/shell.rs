@@ -48,6 +48,43 @@ pub(crate) use named::{Kept, NamedShells};
 /// exits; this window only collects what the child already wrote.
 pub const DRAIN: Duration = Duration::from_millis(100);
 
+/// How long a read past [`DRAIN`] gets to show that there is still something to read.
+const LATE_WAIT: Duration = Duration::from_millis(5);
+
+/// How many reads past [`DRAIN`] can find something. They are four times what a pipe holds
+/// by default, and with [`LATE_WAIT`] they bound what a child that goes on writing can add.
+const LATE_READS: usize = 32;
+
+/// How long what a command left in its pipe is still collected.
+///
+/// [`DRAIN`] bounds the wait for more, and not the time it takes to read what is there: on
+/// a busy machine the window can pass while the command's own last words are in the pipe.
+pub(crate) struct Closing {
+    until: tokio::time::Instant,
+    late: usize,
+}
+
+impl Closing {
+    /// The command has just exited.
+    pub(crate) fn new() -> Self {
+        Self {
+            until: tokio::time::Instant::now() + DRAIN,
+            late: 0,
+        }
+    }
+
+    /// When the collecting ends, unless something is read before.
+    pub(crate) fn end(&self) -> tokio::time::Instant {
+        self.until.max(tokio::time::Instant::now() + LATE_WAIT)
+    }
+
+    /// Something was read. Answers whether to read on.
+    pub(crate) fn read(&mut self) -> bool {
+        self.late += usize::from(tokio::time::Instant::now() > self.until);
+        self.late < LATE_READS
+    }
+}
+
 /// How long a stopped command gets between SIGINT and SIGKILL.
 pub const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 
@@ -1518,13 +1555,13 @@ async fn drain(
     capture: &mut Capture,
     live: &mut Live<'_>,
 ) {
-    let window = tokio::time::sleep(DRAIN);
+    let mut closing = Closing::new();
+    let window = tokio::time::sleep_until(closing.end());
     tokio::pin!(window);
     let mut chunk = [0u8; CHUNK];
     loop {
         tokio::select! {
             biased;
-            _ = &mut window => return,
             // The pipe closing is what this waits for, but output that arrives while
             // it is closing is still output: it goes out on the same timer as a
             // running call's does instead of waiting the window out.
@@ -1534,8 +1571,13 @@ async fn drain(
                 Ok(count) => {
                     capture.push(&chunk[..count]).await;
                     live.push(&chunk[..count]);
+                    if !closing.read() {
+                        return;
+                    }
+                    window.as_mut().reset(closing.end());
                 }
             },
+            _ = &mut window => return,
         }
     }
 }

@@ -58,7 +58,7 @@ pub(crate) fn run(
     out.text(if args.json {
         format!("{}\n", sorted(as_json(&args.line, &found)))
     } else {
-        as_text(&found)
+        crate::style::paths(&as_text(&found)).into_owned()
     })?;
     Ok(0)
 }

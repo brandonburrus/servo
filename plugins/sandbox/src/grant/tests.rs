@@ -293,17 +293,21 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
     ));
     let _ = std::fs::remove_dir_all(&base);
     let git_repo = base.join("git-repo");
-    let project_repo = base.join("project-repo");
+    let project_repos = PROJECT_FILES.map(|name| base.join(name.trim_matches('.')));
     let plain = base.join("plain");
     let editor = base.join("editor/.zed");
-    for folder in [&git_repo, &project_repo, &plain, &editor] {
+    for folder in project_repos.iter().chain([&git_repo, &plain, &editor]) {
         std::fs::create_dir_all(folder).expect("fixture folder");
     }
     std::fs::create_dir_all(git_repo.join(".git")).expect("git marker");
-    std::fs::write(project_repo.join(PROJECT_FILE), "{}").expect("project marker");
+    for (folder, name) in project_repos.iter().zip(PROJECT_FILES) {
+        let marker = folder.join(name);
+        std::fs::create_dir_all(marker.parent().expect("a folder")).expect("marker folder");
+        std::fs::write(marker, "{}").expect("project marker");
+    }
     let fixture = Fixture::new(NetworkMode::Off);
 
-    for folder in [&git_repo, &project_repo, &editor] {
+    for folder in project_repos.iter().chain([&git_repo, &editor]) {
         let target = folder.join("out.txt");
         let target = target.to_str().expect("utf-8 path");
         assert_eq!(
@@ -326,13 +330,11 @@ fn a_folder_holding_git_or_the_project_file_grants_only_the_path() {
         )]),
         None
     );
-    assert_eq!(
-        fixture.grant(&[(
-            "file-write-create",
-            project_repo.join(PROJECT_FILE).to_str().expect("path")
-        )]),
-        None
-    );
+    for (folder, name) in project_repos.iter().zip(PROJECT_FILES) {
+        let file = folder.join(name);
+        let file = file.to_str().expect("path");
+        assert_eq!(fixture.grant(&[("file-write-create", file)]), None);
+    }
     let _ = std::fs::remove_dir_all(&base);
 }
 

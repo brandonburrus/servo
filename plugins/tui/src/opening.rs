@@ -35,7 +35,7 @@ use crate::frontend::{
 use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
-use crate::keymap::Keymap;
+use crate::keymap::{Key, Keymap};
 use crate::sessions::{Ask, Chosen, Place, Screen as List, Watch, why};
 use crate::setup::Purpose;
 use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
@@ -388,20 +388,18 @@ impl Choosing<'_> {
             }
             return;
         }
-        match event {
-            Input::Key(key) => {
-                let Action::Sessions(ask) = pressed(self.shared, key) else {
-                    return;
-                };
-                let Ask::Open(chosen) = ask else {
-                    return self.watch.ask(ask, self.shared);
-                };
-                self.opens(chosen);
+        let done = match event {
+            Input::Key(key) => Some(pressed(self.shared, key)),
+            Input::Mouse(mouse) => self.shared.app().mouse(&mouse),
+            Input::Paste(text) => {
+                self.shared.app().paste(&text);
+                None
             }
-            Input::Paste(text) => self.shared.app().paste(&text),
-            Input::Mouse(mouse) => {
-                self.shared.app().wheel(&mouse);
-            }
+            _ => None,
+        };
+        match done {
+            Some(Action::Sessions(Ask::Open(chosen))) => self.opens(chosen),
+            Some(Action::Sessions(ask)) => self.watch.ask(ask, self.shared),
             _ => {}
         }
     }
@@ -433,9 +431,6 @@ enum Over {
     /// The process was told to end.
     Signalled,
 }
-
-/// What the activity line adds once a first interrupt has not left.
-const AGAIN: &str = "press Ctrl+C again to quit";
 
 /// The loop itself. It awaits nothing the host does: that is all in `work`.
 async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Over> {
@@ -518,15 +513,19 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                 if again == Some(true) {
                     return Ok(Over::Left);
                 }
-                match event {
-                    Input::Key(key) => {
-                        let action = pressed(shared, key);
-                        if does(shared, action).await {
-                            return Ok(Over::Left);
-                        }
+                let done = match event {
+                    Input::Key(key) => Some(pressed(shared, key)),
+                    Input::Mouse(mouse) => shared.app().mouse(&mouse),
+                    Input::Paste(text) => {
+                        shared.app().paste(&text);
+                        None
                     }
-                    Input::Paste(text) => shared.app().paste(&text),
-                    _ => {}
+                    _ => None,
+                };
+                if let Some(action) = done
+                    && does(shared, action).await
+                {
+                    return Ok(Over::Left);
                 }
                 let mut app = shared.app();
                 if interrupted || app.activity.is_some() {
@@ -609,7 +608,9 @@ fn is_press(event: &Input) -> bool {
 /// What the activity line says while the start is `doing` something.
 fn waiting_for(doing: &str, interrupted: bool) -> String {
     match interrupted {
-        true => format!("{doing}, {AGAIN}"),
+        true => {
+            format!("{doing}, press {} again to quit", Key::ctrl('c').spelled())
+        }
         false => doing.to_owned(),
     }
 }

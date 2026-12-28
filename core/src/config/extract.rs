@@ -10,9 +10,9 @@ use std::path::{Component, Path as FsPath, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
-    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, NetworkMode,
-    NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort, SubmitWhileRunning,
-    SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
+    AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames,
+    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort,
+    SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
 };
 
 use crate::packages::PackagesConfig;
@@ -1711,6 +1711,18 @@ fn extract_tui(
                 )
             })?;
     }
+    if let Some(block) = merged.get("tui")
+        && let Some(names) = string_field(block, "key_names", origins, &key("tui.key_names"))?
+    {
+        tui.key_names = KeyNames::parse(&names).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.key_names"),
+                format!("tui.key_names is {names}, which is no way to name keys"),
+                "use auto, symbols, or words".to_owned(),
+            )
+        })?;
+    }
     if let Some(width) = merged.pointer("/tui/max_width") {
         tui.max_width = extract_max_width(width, origins)?;
     }
@@ -2244,11 +2256,15 @@ pub(crate) const PLUGIN_LAYERS_KEY: &str = "$layers";
 fn plugin_layers(id: &str, layers: &[LayerSource]) -> Value {
     let found = layers.iter().filter_map(|layer| {
         let block = layer.value.get(id)?.as_object()?;
-        Some(serde_json::json!({
+        let mut said = serde_json::json!({
             "scope": layer.scope.as_str(),
             "file": layer.path.display().to_string(),
             "settings": block,
-        }))
+        });
+        if layer.shared {
+            said["shared"] = Value::Bool(true);
+        }
+        Some(said)
     });
     Value::Array(found.collect())
 }

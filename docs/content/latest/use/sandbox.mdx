@@ -28,8 +28,8 @@ platforms commands run with your own user permissions, and
 | Your environment | Only the variables that `sandbox.env_allow` names. |
 
 Some places stay closed even inside the project. A command cannot change git hooks or
-git configuration, or write a `.servo.json` or `.zed/settings.json`, because those decide what runs later
-outside the sandbox.
+git configuration, or write a `.servo.json`, `.mcp.json`, or `.zed/settings.json`, because
+those decide what runs later outside the sandbox.
 
 `~/.ssh`, `~/.gnupg`, your keychains, and your Servo config are always protected.
 Credential files such as `~/.aws` and `~/.netrc` cannot be read either. To cover more

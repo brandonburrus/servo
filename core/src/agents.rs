@@ -138,8 +138,6 @@ struct Cell {
     /// This process has had its session open. Until then `below` is only what its log
     /// says, with nothing in it settled or told.
     opened: bool,
-    /// The caller that started it takes the answer.
-    awaited: bool,
     /// Its last ending sent no answer that starts a turn.
     silent: bool,
     stop: CancellationToken,
@@ -383,14 +381,7 @@ impl AgentTable {
 }
 
 impl Agent {
-    fn new(
-        number: u64,
-        label: String,
-        seat: Seat,
-        task: String,
-        spec: ChildSpawnSpec,
-        awaited: bool,
-    ) -> Self {
+    fn new(number: u64, label: String, seat: Seat, task: String, spec: ChildSpawnSpec) -> Self {
         let (changed, _) = watch::channel(AgentState::Queued);
         seat.stands(AgentState::Queued);
         Self {
@@ -409,7 +400,6 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
-                awaited,
                 silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
@@ -444,7 +434,6 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
-                awaited: false,
                 silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
@@ -674,7 +663,6 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         place.tree.seat(),
         spec.task.clone(),
         recorded,
-        spec.awaited,
     ));
     place.agents.insert(Arc::clone(&agent));
     drop(building);
@@ -1127,15 +1115,10 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     let place = hosting.place();
     // Nothing below asks the model, so the slot is somebody else's already.
     agent.seat.release();
-    let (spec, session, stopped, awaited) = {
+    let (spec, session, stopped) = {
         let mut cell = agent.cell();
         cell.open = None;
-        (
-            cell.spec.clone(),
-            cell.session.clone(),
-            cell.stopped,
-            cell.awaited,
-        )
+        (cell.spec.clone(), cell.session.clone(), cell.stopped)
     };
     let work = if spec.worktree.is_some() {
         lineage.host.close_agent(&spec).await
@@ -1143,8 +1126,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         AgentWork::default()
     };
     // One that finished before the stop reached it has an answer nobody has heard.
-    let reported =
-        awaited || (stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped);
+    let reported = stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped;
     let id = agent.number.to_string();
     lineage.emitter.commit(CommittedPayload::AgentEnded {
         id: id.clone(),
@@ -1192,7 +1174,6 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         cell.ended_at_ms = Some(now_ms());
         cell.notes = work.facts;
         cell.files = work.files;
-        cell.awaited = false;
         cell.silent = silent;
     }
     agent.seat.stands(ending.state);

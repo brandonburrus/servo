@@ -8,7 +8,7 @@ use rmcp::model::Tool;
 use serde_json::Value;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
-    CommandSpec, ConfigScope, Page, PageAction, PageKey, PagePart, Role, Sheet,
+    CommandSpec, ConfigScope, Page, PageAction, PageKey, PagePart, Role, Sheet, joined,
 };
 
 use crate::config::{Entry, Transport, ValueSource};
@@ -450,8 +450,12 @@ impl Shown {
     fn actions(&self) -> Vec<PageAction> {
         let enter = |id, label| PageAction::new(id, Some(PageKey::Enter), label);
         let more = |id, label| PageAction::new(id, None, label);
+        // One of an Agent Plugin, of an editor, of `.mcp.json`, or of the config that tools share has no
+        // entry that Servo may change.
+        let own = self.entry.def.packaged.is_none() && !self.entry.fixed;
         let mut actions = Vec::new();
         match self.state {
+            State::Off if !own => {}
             State::Changed => return actions,
             State::NeedsLogin => actions.push(enter(act::LOG_IN, "Log in")),
             State::Failed(_) => actions.push(enter(act::TRY_AGAIN, "Try again")),
@@ -460,8 +464,6 @@ impl Shown {
             State::Ready(_) => actions.push(more(act::RESTART, "Restart")),
             State::Starting => {}
         }
-        // One of an Agent Plugin or an editor has no entry in a config to change.
-        let own = self.entry.def.packaged.is_none() && self.entry.given.is_none();
         if own && !matches!(self.state, State::Off | State::NeedsApproval) {
             actions.push(more(act::TURN_OFF, "Turn off"));
         }
@@ -572,6 +574,11 @@ impl Shown {
                 parts.extend(sources("Sends", headers, |_| false));
             }
         }
+        let variables = self.entry.def.variables();
+        if !variables.is_empty() {
+            let said = format!("{} from Servo's environment", joined(&variables));
+            parts.push(field("Reads", said, Role::Prose));
+        }
         let used = match self.entry.scope {
             _ if self.entry.given.is_some() => "this session, from your editor",
             ConfigScope::User => "all your projects",
@@ -642,14 +649,9 @@ fn quoted(word: &str) -> String {
 }
 
 /// `file` as a person writes it.
-pub(super) fn place(file: &Path) -> String {
-    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    let within = home.as_ref().and_then(|home| file.strip_prefix(home).ok());
-    let text = match within {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => file.display().to_string(),
-    };
-    escape_line(&text)
+pub(crate) fn place(file: &Path) -> String {
+    let home = servo_agent_sdk::home_dir();
+    escape_line(&servo_agent_sdk::shown_path(file, home.as_deref()))
 }
 
 /// All that is known of why a server did not start, with what it wrote.

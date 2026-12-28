@@ -96,8 +96,7 @@ block is checked on its own, before precedence is applied.
 A server is defined in **user** config, in **project** config, or in the project root's `.mcp.json`:
 
 - **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
-  `~/.servo/config.json`, over the shared `~/.agents/servo.json` when it exists
-  (`S944`).
+  `~/.servo/config.json`, over the shared `~/.agents/servo.json` when it exists.
 - **Project:** the `.servo.json` files from the project root to the working
   directory. Project `mcp` entries are plugin entries, so they need a project
   trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)) exactly as
@@ -117,15 +116,15 @@ A server is defined in **user** config, in **project** config, or in the project
   the checkout and run as it anchors in the worktree
   ([ADR-0072](../adr/0072-linked-worktrees-inherit-trust.md)).
   User-scope servers are always approved.
-- **Project `.mcp.json`** (planned: `S941`,
-  [ADR-0127](../adr/0127-project-mcp-json-interoperability.md)): the project
+- **Project `.mcp.json`** ([ADR-0127](../adr/0127-project-mcp-json-interoperability.md)): the project
   root's `.mcp.json`, in Claude Code's shape, is the lowest server source. The
   root is the git repository root, or the workspace alone outside a repository.
   The file is a JSON object whose `mcpServers` map holds the servers:
   - **Fields.** `type` is `stdio`, `http`, its alias `streamable-http`, or `sse`; it
     defaults to `stdio`, and a `url` with no `type` is `http`. `timeout`, in
     milliseconds, is read as `timeout_s`, rounded up, and `oauth.clientId` and
-    `oauth.callbackPort` as `client_id` and `callback_port`. The fields of an
+    `oauth.callbackPort` as `client_id` and `callback_port`. `oauth.scopes` can be one
+    string with spaces between the scopes. The fields of an
     `mcp.servers` entry are read too, secret references included. Relative `command`
     and `cwd` anchor to the project root.
   - **What Servo cannot use never stops a start.** Any other field is ignored with a

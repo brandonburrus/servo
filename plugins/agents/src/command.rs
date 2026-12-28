@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    AgentInfo, AgentSent, AgentState, ChildHandle, Command, CommandEffect, CommandIo, CommandSpec,
-    Error, Invocation, Result, SessionOps,
+    AgentInfo, AgentSent, ChildHandle, Command, CommandEffect, CommandIo, CommandSpec, Error,
+    Invocation, Result, SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -15,15 +15,11 @@ use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
 
-/// Neutral on purpose: it says what the command does and never when to use an agent. How to
-/// wait for one is the exception, because a session that sleeps for an agent pays for the
-/// sleep, and one that picks `run` out of habit holds its turn open.
-const SUMMARY: &str = "Give a self-contained task to another session, which works in its own \
-     context and reports its answer back here by itself. Use `agent start`; `agent run` waits and \
-     prints the answer, for a pipe.";
+/// Neutral on purpose: it says what the command does and never when to use an agent.
+const SUMMARY: &str = "Give a self-contained task to another session with `agent start`. It works \
+     in its own context and reports its answer back here by itself.";
 
 const USAGE: &str = "usage: agent start [options] \"<task>\"
-       agent run   [options] \"<task>\"
        agent list  [--all] [--json]
        agent send  <id> \"<message>\"
        agent stop  <id>...
@@ -41,18 +37,14 @@ message is its answer.
 
 `agent start` prints the agent's id and returns at once. The answer reaches this
 session by itself when the agent ends: at the next model request if a turn is
-running, otherwise as a new turn. `agent run` waits for the agent and prints the
-answer instead, and the shell's timeout does not run while it waits. The task is one
-argument, or standard input when there is no argument.
-
-Prefer `agent start` over `agent run` for most uses. Use `agent run` to pipe the answer
-into another command.
+running, otherwise as a new turn. The task is one argument, or standard input when
+there is no argument.
 
 To wait for agents, you can safely end your turn: each answer starts a new one. To have
 several answers arrive together, run `wake` first, with their ids or with
 `--only agents`. Never wait with `sleep`.
 
-Options of start and run:
+Options of start:
 {OPTIONS}
 
 An agent without --worktree works in the directory of this session and can change the
@@ -60,9 +52,9 @@ same files as everyone else there. Jobs and agents that an agent leaves running 
 when it ends, so a server it starts does not outlive it. An agent cannot ask the owner
 anything; one that needs a decision ends with the question.
 
-A limited number of agents work at once and the others wait in a queue. A session that
-is inside `agent run`, or whose turn has ended while its agents work, takes no place.
-One that polls, with `agent list` in a loop, keeps its place, so end the turn instead.
+A limited number of agents work at once and the others wait in a queue. A session whose
+turn has ended while its agents work takes no place. One that polls, with `agent list`
+in a loop, keeps its place, so end the turn instead.
 
 `agent list` shows this session's agents, and with --all the ones below them too.
 Agent 3's own agent 1 is called 3.1. `agent send` reaches a running agent at its next
@@ -72,13 +64,9 @@ prints an agent's messages, its commands with their output shortened, and the ag
 started: --tail N prints only the last N of those, and --full shortens nothing.
 
 Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any
-other failure. `agent run` also exits 1 when its agent failed or was stopped, and 4
-when a limit ended it."
+other failure."
     )
 }
-
-/// The exit code of `agent run` when a limit ended its agent.
-const LIMITED: i32 = 4;
 
 /// The model-facing `agent` command.
 pub(crate) struct AgentCommand {
@@ -113,9 +101,7 @@ impl Command for AgentCommand {
             return CommandEffect::Session;
         }
         match parse(argv) {
-            Ok(Request::Start { .. } | Request::Run { .. } | Request::Send { .. }) => {
-                CommandEffect::Acts
-            }
+            Ok(Request::Start { .. } | Request::Send { .. }) => CommandEffect::Acts,
             Ok(Request::List { .. } | Request::Stop { .. } | Request::Transcript { .. }) => {
                 CommandEffect::Session
             }
@@ -173,7 +159,7 @@ impl AgentCommand {
         match request {
             Request::Start { options, task } => {
                 let task = task_from(task, invocation)?;
-                let agent = self.agents.start(session, options, task, false).await?;
+                let agent = self.agents.start(session, options, task).await?;
                 let id = agent.info().await.id;
                 say(io.stdout(), &format!("{id}\n")).await;
                 // Apart from the id, so that a script can keep what is printed.
@@ -182,12 +168,6 @@ impl AgentCommand {
                     say(io.stderr(), &format!("caution: {caution}\n")).await;
                 }
                 Ok(0)
-            }
-            Request::Run { options, task } => {
-                let task = task_from(task, invocation)?;
-                let agent = self.agents.start(session, options, task, true).await?;
-                note(agent.start_notes(), session, io).await;
-                run(agent.as_ref(), session, invocation, io).await
             }
             Request::List { all, json } => {
                 let redact = |text: &str| session.redact_text(text);
@@ -237,62 +217,6 @@ async fn note(notes: Vec<String>, session: &dyn SessionOps, io: &mut CommandIo) 
     for note in notes {
         say(io.stderr(), &format!("{}\n", session.redact_text(&note))).await;
     }
-}
-
-/// Wait for `agent` and print its answer.
-async fn run(
-    agent: &dyn ChildHandle,
-    session: &dyn SessionOps,
-    invocation: &Invocation,
-    io: &mut CommandIo,
-) -> Result<i32> {
-    // An agent takes as long as it takes. The limit on the call is for a command that
-    // hangs, and this one ends when the agent does.
-    let paused = invocation.pause_timeout();
-    let ended = invocation.cancel.run_until_cancelled(agent.wait()).await;
-    drop(paused);
-    let Some(outcome) = ended else {
-        // Nobody is left to read what it would answer.
-        let info = agent.stop().await?;
-        return Err(Error::Other(format!(
-            "agent {} was stopped because this call was interrupted",
-            info.id
-        )));
-    };
-    let outcome = outcome?;
-    if let Some(answer) = &outcome.answer {
-        let answer = session.redact_text(answer.trim_end());
-        say(io.stdout(), &format!("{answer}\n")).await;
-    }
-    note(outcome.notes, session, io).await;
-    if !outcome.files.is_empty() {
-        let redact = |text: &str| session.redact_text(text);
-        let files: Vec<String> = outcome
-            .files
-            .iter()
-            .map(|file| render::one_line(file, &redact))
-            .collect();
-        let files = format!("Files changed:\n{}\n", files.join("\n"));
-        say(io.stderr(), &files).await;
-    }
-    let info = &outcome.info;
-    let (verb, code) = match info.state {
-        AgentState::Finished if outcome.answer.is_some() => return Ok(0),
-        AgentState::Finished => ("finished without an answer", 0),
-        AgentState::Limited => ("was stopped by a limit", LIMITED),
-        AgentState::Failed => ("failed", 1),
-        AgentState::Interrupted => ("was cut off", 1),
-        _ => ("was stopped", 1),
-    };
-    let reason = info.reason.as_deref().map_or_else(String::new, |reason| {
-        format!(": {}", session.redact_text(reason))
-    });
-    say(
-        io.stderr(),
-        &format!("agent: agent {} {verb}{reason}\n", info.id),
-    )
-    .await;
-    Ok(code)
 }
 
 /// The task, from the argument or else from standard input.
@@ -379,10 +303,6 @@ enum Request {
         options: Options,
         task: Option<String>,
     },
-    Run {
-        options: Options,
-        task: Option<String>,
-    },
     List {
         all: bool,
         json: bool,
@@ -408,10 +328,6 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
         "start" => {
             let (options, task) = parse_start(rest)?;
             Ok(Request::Start { options, task })
-        }
-        "run" => {
-            let (options, task) = parse_start(rest)?;
-            Ok(Request::Run { options, task })
         }
         "list" => parse_list(rest),
         "send" => match rest {

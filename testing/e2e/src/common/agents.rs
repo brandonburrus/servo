@@ -45,6 +45,29 @@ pub fn runs_within(seconds: u64, command: &str) -> Reply {
     reply
 }
 
+/// Ends a command that started agents once none of them has work left.
+pub const UNTIL_DONE: &str = "while agent list | grep -Eq 'queued|running'; do sleep 0.05; done";
+
+/// `command`, where `ask` starts an agent and waits until that one has ended. Its answer
+/// is then in the session's next request, so the number and the order of the requests are
+/// certain. It exits as `agent start` does.
+#[must_use]
+pub fn asking(command: &str) -> String {
+    format!(
+        "ask() {{\n\
+         id=$(agent start \"$@\") || return\n\
+         while agent list | grep \"^$id[[:space:]]\" | grep -Eq 'queued|running'; do sleep 0.05; done\n\
+         }}\n\
+         {command}"
+    )
+}
+
+/// A reply that runs [`asking`] in one `bash` call.
+#[must_use]
+pub fn asks(command: &str) -> Reply {
+    runs(&asking(command))
+}
+
 /// A reply that outlasts any test, for a session that is stopped while it waits.
 #[must_use]
 pub fn never() -> Reply {
@@ -408,6 +431,15 @@ impl Workspace {
     #[must_use]
     pub fn worktree(&self, label: &str) -> PathBuf {
         self.home.join("worktrees/project/agents").join(label)
+    }
+
+    /// `path` as a person is shown it, with `~` for the home.
+    #[must_use]
+    pub fn shown(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(below) => format!("~/{}", below.display()),
+            Err(_) => path.display().to_string(),
+        }
     }
 
     /// The `servo` binary in the project, ready for its arguments.

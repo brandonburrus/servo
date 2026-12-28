@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -15,6 +14,7 @@ use super::{Copy, Place, Screen, file_name, folder, tab};
 use crate::app::plain;
 use crate::changed::draw::{Drawn, Note, Spans, Window, bold, drawn_lines, totals, wrapped};
 use crate::changed::{Body, Lines, Shown, spelled};
+use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
@@ -47,17 +47,24 @@ pub(crate) fn draw(
     let inner = width - 2;
     let edge = palette.style(Role::Dim);
     let mut drawn = vec![title(width, screen, around, palette)];
-    let full = |row: Drawn| {
+    screen.clicks.clear();
+    // Where a row between the edges goes that starts `x` cells in and has `width`.
+    let at = |row: usize, x: usize, width: usize| Rect {
+        x: area.x + 1 + x as u16,
+        y: area.y + row as u16,
+        width: width as u16,
+        height: 1,
+    };
+    let full = |drawn: &mut Vec<Line<'static>>, row: Drawn| {
+        row.place(&screen.clicks, at(drawn.len(), 0, inner));
         let mut spans = vec![left_edge(row.picked, palette)];
         spans.extend(row.at(inner));
         spans.push(Span::styled("│", edge));
-        Line::from(spans)
+        drawn.push(Line::from(spans));
     };
-    drawn.extend(
-        head(screen, around, inner - 2, area.height >= ROOMY, palette)
-            .into_iter()
-            .map(full),
-    );
+    for row in head(screen, around, inner - 2, area.height >= ROOMY, palette) {
+        full(&mut drawn, row);
+    }
     let said = screen.notice.as_ref().map(|notice| {
         let role = match notice.failed {
             true => Role::Warn,
@@ -73,7 +80,9 @@ pub(crate) fn draw(
         Some(line) => {
             screen.split.set(0);
             let (rows, range) = opened(screen, line, inner, room, palette);
-            drawn.extend(rows.into_iter().map(full));
+            for row in rows {
+                full(&mut drawn, row);
+            }
             range
         }
         None if width >= BESIDE && !screen.places().is_empty() => {
@@ -85,6 +94,9 @@ pub(crate) fn draw(
             let right = inner - left - 1;
             let mut beside = beside(screen, right, room, palette).into_iter();
             for row in rows {
+                row.place(&screen.clicks, at(drawn.len(), 0, left));
+                let file = at(drawn.len(), left + 1, right);
+                screen.clicks.add(file, Zone::Inside);
                 let mut spans = vec![left_edge(row.picked, palette)];
                 spans.extend(row.at(left));
                 spans.push(Span::styled("│", palette.style(Role::Faint)));
@@ -97,11 +109,15 @@ pub(crate) fn draw(
         None => {
             screen.split.set(0);
             let (rows, range) = listed(screen, inner - 2, room, palette);
-            drawn.extend(rows.into_iter().map(full));
+            for row in rows {
+                full(&mut drawn, row);
+            }
             range
         }
     };
-    drawn.extend(said.map(full));
+    if let Some(said) = said {
+        full(&mut drawn, said);
+    }
     drawn.push(list::bottom(width, range, palette));
     frame.render_widget(Paragraph::new(drawn), area);
 }
@@ -154,7 +170,7 @@ fn title(width: usize, screen: &Screen, around: &Around<'_>, palette: &Palette) 
 }
 
 /// Where the person is, from the session down to the change under the cursor.
-fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
+fn crumbs(screen: &Screen, room: usize, palette: &Palette) -> Drawn {
     let mut parts = vec!["Diff".to_owned()];
     parts.push(match &screen.level.agent {
         Some(agent) => format!("Agent {agent}"),
@@ -189,7 +205,7 @@ fn head(
     palette: &Palette,
 ) -> Vec<Drawn> {
     let (dim, faint) = (palette.style(Role::Dim), palette.style(Role::Faint));
-    let mut rows = vec![Drawn::plain(crumbs(screen, room, palette))];
+    let mut rows = vec![crumbs(screen, room, palette)];
     if roomy {
         rows.push(Drawn::plain(vec![Span::styled("─".repeat(room), faint)]));
     }
@@ -212,7 +228,7 @@ fn head(
         return rows;
     }
     if screen.outer.is_none() && screen.views().len() > 1 {
-        rows.push(Drawn::plain(tabs(screen, room, palette)));
+        rows.push(tabs(screen, room, palette));
     } else if screen.finding || !screen.find.is_empty() {
         rows.push(Drawn::plain(looked_for(screen, room, palette)));
     }
@@ -246,28 +262,23 @@ fn looked_for(screen: &Screen, room: usize, palette: &Palette) -> Spans {
 }
 
 /// The views, with the one that is shown marked, and what is looked for.
-fn tabs(screen: &Screen, room: usize, palette: &Palette) -> Spans {
-    let mut spans = Vec::new();
-    for view in screen.views() {
-        if !spans.is_empty() {
-            spans.push(Span::raw("  "));
-        }
-        let style = match *view == screen.level.view {
-            true => bold(palette.style(Role::Prose)).add_modifier(Modifier::UNDERLINED),
-            false => palette.style(Role::Dim),
-        };
-        spans.push(Span::styled(tab(view), style));
-    }
+fn tabs(screen: &Screen, room: usize, palette: &Palette) -> Drawn {
+    let names = screen
+        .views()
+        .iter()
+        .map(|view| (tab(view), *view == screen.level.view));
+    let mut row = crate::panes::tabs(names, palette);
     if screen.finding || !screen.find.is_empty() {
-        let used: usize = spans.iter().map(Span::width).sum();
+        let used: usize = row.spans.iter().map(Span::width).sum();
         // It is what is being typed, so with no room for both the views give way.
         if used + 14 > room {
-            return looked_for(screen, room, palette);
+            return Drawn::plain(looked_for(screen, room, palette));
         }
-        spans.push(Span::raw("   "));
-        spans.extend(looked_for(screen, room - used - 3, palette));
+        row.spans.push(Span::raw("   "));
+        row.spans
+            .extend(looked_for(screen, room - used - 3, palette));
     }
-    spans
+    row
 }
 
 /// What the list says when it has no row.
@@ -305,6 +316,12 @@ fn listed(
     let mut rows = Vec::new();
     let mut at = 0;
     let mut group = None;
+    // As the places of the screen are counted.
+    let mut places = (0..).map(Zone::Row);
+    let mut takes = |row: Drawn| match places.next() {
+        Some(zone) => row.takes(zone),
+        None => row,
+    };
     for (_, file) in screen.files() {
         let folder = folder(&file.path);
         if group != Some(folder) {
@@ -323,7 +340,7 @@ fn listed(
             at = rows.len();
         }
         let comments = screen.comments.on(screen.agent(), &file.path).count();
-        rows.push(file_row(file, comments, on, width, palette));
+        rows.push(takes(file_row(file, comments, on, width, palette)));
     }
     let copies = screen.copies();
     if !copies.is_empty() {
@@ -337,7 +354,7 @@ fn listed(
         if on {
             at = rows.len();
         }
-        rows.push(copy_row(copy, on, width, palette));
+        rows.push(takes(copy_row(copy, on, width, palette)));
     }
     // With no file of the view's own it says so, also over the agents that have some.
     if screen.files().is_empty() {
