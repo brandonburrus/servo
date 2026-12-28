@@ -84,29 +84,45 @@ runs `servo run`, with no interactive terminal.
 
 ## Configuration blocks
 
-Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox`
-are shared blocks: the host owns their domain settings, and the plugin reads
-only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `secrets`,
-`copilot`, `context`, `compaction`, `worktree`, and `commands` reject unknown keys.
-`checkpoints` takes
-[`max_history`, `max_file_size`, and `exclude`](/reference/built-in-plugins/checkpoints/#settings)
-and rejects any other key. `jobs` takes
-[`max_log_bytes`](/reference/built-in-plugins/jobs/#settings) and rejects any
-other key. `agents` takes the
-[settings](/reference/built-in-plugins/agents/#settings) for its limits, model
-names, and definition directories.
+Each plugin has a top-level block in `config.json`, keyed by its ID. Two keys work in the
+block of any plugin you can turn off, and only your user config can set them:
 
-`context_files` takes its own
-[settings](/reference/built-in-plugins/context-files/#settings), `skills` takes
-`global_dirs` and `project_dirs`, `mcp` accepts one plugin-owned key, `servers`,
-`budgeting` takes `limits` and `predictive_stopping`, and `hooks` takes
-`handlers`. See [Configuration](/reference/configuration/) for host-owned keys.
+| Key | Meaning |
+|---|---|
+| `disabled` | `true` turns the plugin off. |
+| `hook_timeout_s` | The seconds one of its hooks may run before it is switched off for the session. |
 
-```jsonc
+```jsonc title="~/.servo/config.json"
 {
-  "tui": { "disabled": true, "hook_timeout_s": 5 }
+  "tui": { "disabled": true }
 }
 ```
+
+These plugins have settings of their own. Any other key in their blocks is an error:
+
+| Plugin | Settings |
+|---|---|
+| [`compaction`](/reference/configuration/plugin-settings/#compaction) | `auto`, `auto_threshold_percent`, `strategy` |
+| [`worktree`](/reference/configuration/plugin-settings/#worktree) | `root`, `auto`, `default_prefix`, `snapshots` |
+| [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints) | `max_history`, `max_file_size`, `exclude` |
+| [`jobs`](/reference/configuration/plugin-settings/#jobs) | `max_log_bytes` |
+| [`agents`](/reference/configuration/plugin-settings/#agents) | `max_depth`, `caution_at`, `max_running`, `limits`, `models`, `allow_unenforced_read_only`, `global_dirs`, `project_dirs` |
+| [`voice`](/reference/configuration/plugin-settings/#voice) | `language`, `record`, `max_recording_s` |
+| [`context_files`](/reference/configuration/plugin-settings/#context_files) | `files`, `read_nested`, `max_context_read_tokens`, `max_context_read_lines`, `rule_files`, `instruction_files` |
+| [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
+| [`mcp`](/reference/configuration/plugin-settings/#mcp) | `servers` |
+| [`budgeting`](/reference/configuration/plugin-settings/#budgeting) | `limits`, `predictive_stopping` |
+| [`hooks`](/reference/configuration/plugin-settings/#hooks) | `handlers` |
+
+The rest have none:
+
+- **`secrets`, `copilot`, `context`, `btw`, `reviewer`, and `commands`** refuse any other
+  key.
+- **`tui` and `sandbox`** share their block with Servo itself, which reads the
+  [terminal](/reference/configuration/terminal/#tui) and
+  [sandbox](/reference/configuration/sandbox-and-permissions/#sandbox) settings in it.
+- **`core`** is set through top-level keys such as `bash` and `providers`. See
+  [Configuration](/reference/configuration/).
 
 ## Built-in plugin pages
 
