@@ -14,9 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{
-    BackgroundKill, BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus,
-    CallId, Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR, SessionCtx, SessionOps,
-    without_escapes,
+    BackgroundEntryState, BackgroundKill, BackgroundProcesses, BackgroundStart, BackgroundState,
+    BackgroundStatus, CallId, Error, JOBS_DIR, PLUGIN_STATE_DIR, Result, SESSION_RUN_DIR,
+    SessionCtx, SessionOps, without_escapes,
 };
 use tokio::sync::Mutex;
 
@@ -254,6 +254,26 @@ async fn load_all(host: &Host) -> Result<Vec<Record>> {
     in_store(move || read_all_records(&dir)).await
 }
 
+/// Write the record of each `bash` call that became a job, which only the host has seen
+/// start.
+async fn adopt(host: &Host) -> Result<()> {
+    let (Some(background), Some(dir)) = (host.background(), host.metadata_dir()) else {
+        return Ok(());
+    };
+    for entry in background.entries() {
+        let (Some(line), BackgroundEntryState::Command(status)) = (entry.line, &entry.state) else {
+            continue;
+        };
+        if !safe_id(&entry.id) || dir.join(format!("{}.json", entry.id)).exists() {
+            continue;
+        }
+        let name = entry.label.as_deref();
+        let record = record_from_status(entry.id, name, &[line], status, now_ms());
+        persist(host, &record).await?;
+    }
+    Ok(())
+}
+
 async fn persist(host: &Host, record: &Record) -> Result<()> {
     let dir = host.metadata_dir().ok_or_else(unavailable)?.to_path_buf();
     let record = record.clone();
@@ -481,6 +501,7 @@ fn sort_rows(rows: &mut [(Record, Option<PathBuf>)]) {
 }
 
 async fn refresh_with_paths_locked(host: &Host) -> Result<Vec<(Record, Option<PathBuf>)>> {
+    adopt(host).await?;
     let now = now_ms();
     let mut rows = Vec::new();
     for record in load_all(host).await? {
@@ -501,6 +522,7 @@ async fn refresh_with_paths_locked(host: &Host) -> Result<Vec<(Record, Option<Pa
 }
 
 async fn get_locked(host: &Host, id: &str) -> Result<(Record, Option<PathBuf>)> {
+    adopt(host).await?;
     let record = load_record(host, id).await?;
     let status = host_status(host, &record.id).await;
     let log = host.log_path(

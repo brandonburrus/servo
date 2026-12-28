@@ -69,7 +69,10 @@ async fn a_wrong_setting_is_refused_by_name() {
         (json!({"limit": 3}), "limit"),
     ] {
         let refused = registered(settings, trusted(folder.path())).await;
-        let refused = refused.err().expect("it is refused").to_string();
+        let Err(refused) = refused else {
+            panic!("{named} is taken");
+        };
+        let refused = refused.to_string();
         assert!(refused.contains(named), "{refused}");
     }
 }

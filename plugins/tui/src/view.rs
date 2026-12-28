@@ -5059,7 +5059,10 @@ fn block_lines_stream(
             if !tool.expanded
                 && let (Some(name), true) = (
                     tool.skill_load(),
-                    matches!(tool.state, ToolState::Ok | ToolState::Running),
+                    matches!(
+                        tool.state,
+                        ToolState::Ok | ToolState::Job | ToolState::Running
+                    ),
                 )
             {
                 let said = match tool.state {
@@ -5674,7 +5677,7 @@ fn tool_lines(
 fn finished(tool: &Tool) -> bool {
     matches!(
         tool.state,
-        ToolState::Ok | ToolState::Failed | ToolState::Stopped
+        ToolState::Ok | ToolState::Job | ToolState::Failed | ToolState::Stopped
     )
 }
 
@@ -6022,6 +6025,9 @@ fn outcome(tool: &Tool, ink: Ink, hide_timers: bool) -> (Span<'static>, String) 
         // turn that asked for it are the same kind of news. The two marks stay
         // different shapes so the green is never asked to say which is which.
         ToolState::Ok => ("✓".to_owned(), ink.mark),
+        // Neither worked nor failed yet, so it is as quiet as the words that say where
+        // it went.
+        ToolState::Job => ("→".to_owned(), ink.dim),
         ToolState::Failed => ("✗".to_owned(), ink.alert),
         ToolState::Stopped => ("■".to_owned(), ink.warn),
     };
@@ -6039,6 +6045,17 @@ fn outcome(tool: &Tool, ink: Ink, hide_timers: bool) -> (Span<'static>, String) 
         // running it yet. A word for that would be the readout's `Executing` said
         // twice in the same frame.
         ToolState::Composing => String::new(),
+        ToolState::Job => {
+            let job = tool.job.as_deref().unwrap_or_default();
+            match tool.duration_ms.filter(|_| !hide_timers) {
+                // The limit is most often whole minutes, which need no seconds.
+                Some(ran) => {
+                    let ran = elapsed(ran);
+                    format!(" Job {job} · {}", ran.strip_suffix(" 00s").unwrap_or(&ran))
+                }
+                None => format!(" Job {job}"),
+            }
+        }
         _ => {
             let summary = if hide_timers {
                 tool.summary_without_duration()

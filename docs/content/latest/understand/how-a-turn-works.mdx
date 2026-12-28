@@ -58,8 +58,10 @@ are still gone when the command ends, and quitting Servo clears every shell.
 
 Commands have limits you will notice eventually:
 
-- A command runs under the session's timeout: 120 seconds by default, up to 3600
-  seconds with `bash.max_timeout_s`.
+- A command that runs for more than 120 seconds goes on as a
+  [background job](/docs/use/background-jobs/), so the model can do something else.
+  The model can also set a timeout of up to 3600 seconds, and then the command is
+  killed when it runs out.
 - Output shows inline up to 16384 bytes and 400 lines. More than that is written
   to `outputs/bash-<n>.txt` and the model is given the path. The file keeps up
   to 64 MiB, set by `bash.max_output_bytes`.

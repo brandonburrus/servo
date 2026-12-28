@@ -20,19 +20,23 @@ assert spec.loader is not None
 spec.loader.exec_module(golden)
 
 PROMPT = '{"session_id":"01REAL","cwd":"/tmp/home","system_prompt_sha256":"f00d"}\n'
+TOOLS = '{"tools_blob":"sha256:7001"}\n'
 REPLIES = "".join(f'{{"reply_sha256":"{digest}"}}\n' for digest in ("0b1", "0c2", "0d3"))
 
 
 class ScrubTests(unittest.TestCase):
     def test_replaces_the_session_paths_and_hashes(self) -> None:
-        log = golden.scrub(PROMPT + PROMPT + REPLIES, "01REAL", "/tmp/home")
+        log = golden.scrub(PROMPT + PROMPT + REPLIES + TOOLS + TOOLS, "01REAL", "/tmp/home")
         records = [json.loads(line) for line in log.splitlines()]
         self.assertEqual(records[0]["session_id"], golden.SESSION_ID)
         self.assertEqual(records[0]["cwd"], "/work")
         self.assertEqual(records[1]["system_prompt_sha256"], "a" * 64)
         self.assertEqual(
-            [record["reply_sha256"] for record in records[2:]],
+            [record["reply_sha256"] for record in records[2:5]],
             ["b" * 64, "c" * 64, "d" * 64],
+        )
+        self.assertEqual(
+            [record["tools_blob"] for record in records[5:]], [f"sha256:{'e' * 64}"] * 2
         )
 
     def test_refuses_a_log_with_a_reply_missing(self) -> None:
@@ -40,7 +44,7 @@ class ScrubTests(unittest.TestCase):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
             golden.scrub(short, "01REAL", "/tmp/home")
-        self.assertIn("found 1 and 1", stderr.getvalue())
+        self.assertIn("found 1, 1, and 0", stderr.getvalue())
 
 
 class ModelServerTests(unittest.TestCase):

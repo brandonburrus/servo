@@ -52,7 +52,7 @@ Servo when the schema is newer.
 | `model.side_request` | Yes | `req_id`, `purpose`, `provider`, `model`, `finish_reason`, `usage`, `latency_ms`. A request Servo sent to a model beside the conversation and got an answer to; `purpose` is `compaction` for a compaction summary and `review` for a [permission review](#permissions). It belongs to no turn and nothing of it is in the transcript |
 | `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?`, `allowed?` (`by`, `mode?`, `entry?`, `source?`: [what let it run](#permissions)) |
 | `tool.output` | No | `call_id`, `data` |
-| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary`, `job?` (the [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs) the command goes on as; it has no exit code or signal then), `annotations?`, `shell?`, `shell_cwd?`, `shell_unsaved?`, `shell_replaced?` ([named shells](#named-shells)) |
 | `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
 | `shell.started` | Yes | `shell_id`, `command`, `timeout_s` |
 | `shell.output` | No | `shell_id`, `data` |

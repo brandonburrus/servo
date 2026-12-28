@@ -6,6 +6,8 @@ use servo_agent_sdk::ExecChild;
 use super::*;
 use crate::exec::LocalExecutor;
 
+mod handover;
+
 /// A shell that runs in `root` with only `PATH` inherited, so the machine
 /// running the test cannot change what these assert.
 fn shell(root: &Path) -> Shell {
@@ -1695,6 +1697,7 @@ async fn a_nonzero_exit_is_a_result() {
 fn a_result_is_the_header_and_the_output_under_it() {
     let bare = Outcome {
         state: None,
+        job: None,
         denials: Vec::new(),
         status: ExitStatus::new(Some(0), None),
         stopped: None,
