@@ -68,7 +68,7 @@ fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
     let world = two_commands(World::running(&["sh ./both.sh"], []));
     let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
-    assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
+    assert_eq!(world.reviewed().len(), 1, "{output:?}");
     assert!(!world.has("second"));
 
     // The limit of the session above holds in an agent.
@@ -84,6 +84,6 @@ fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
     ));
     let output = world.servo(&["run", "--max-tokens", "1000", "go"]);
     assert_eq!(output.status.code(), Some(4), "{output:?}");
-    assert_eq!(world.reviewed().len(), 1, "{:?}", world.reviewed());
+    assert_eq!(world.reviewed().len(), 1, "{output:?}");
     assert!(!world.has("second"));
 }
