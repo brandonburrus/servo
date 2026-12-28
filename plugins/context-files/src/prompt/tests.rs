@@ -46,7 +46,11 @@ async fn the_users_own_files_come_before_the_repositorys_and_give_way_to_them() 
              Use tabs.\n"
         )
     );
-    let paths: Vec<String> = block.instructions.into_iter().map(|source| source.path).collect();
+    let paths: Vec<String> = block
+        .instructions
+        .into_iter()
+        .map(|source| source.path)
+        .collect();
     assert_eq!(
         paths,
         [

@@ -45,8 +45,7 @@ impl PromptContribution for RootFiles {
             .map(|home| files::user_files(home, limits, &mut read))
             .unwrap_or_default();
         let found = files::root_files(root, &self.config.files, limits, &mut read);
-        let nested =
-            self.config.read_nested && files::has_nested(root, &self.config.nested_names);
+        let nested = self.config.read_nested && files::has_nested(root, &self.config.nested_names);
         if own.is_empty() && found.is_empty() && !nested {
             return None;
         }
