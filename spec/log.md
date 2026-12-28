@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- Mermaid diagrams have a [tone for each kind of node](DESIGN.md) and round corners in place of slants (`S982`), which the owner asked for.
+  Twelve more kinds are drawn, by Servo itself (`S983`, [ADR-0137](adr/0137-servo-draws-the-kinds-the-renderer-does-not.md)).
+- The [system prompt](tech/agent-loop.md#system-prompt) closes by asking for plain language in Markdown with `mermaid` diagrams, in words that the owner approved.
+  `session.output_instructions` replaces that line or leaves it out (`S984`).
 - An app can start [a chat](tech/rpc.md#about-sessions), a session in no project, and make one a project later under the same ID
   ([ADR-0108](adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md)). Whether a session is a chat follows from its folder, so one that is started in a
   chat's folder is a chat too.

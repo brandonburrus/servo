@@ -606,6 +606,7 @@ impl LoadedConfig {
         };
         PromptSetup {
             budgets: settings.budgets.clone(),
+            output_instructions: settings.session.output_instructions.clone(),
             plugins: settings.plugins.clone(),
             sensitive_values,
             trust: settings.trust,

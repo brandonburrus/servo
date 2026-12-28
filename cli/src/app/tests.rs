@@ -971,6 +971,33 @@ fn a_prompt_describes_the_directory_it_is_rendered_for() {
     assert_ne!(here.text(), there.text());
 }
 
+/// What the user wrote about replies takes the place of the closing line for a session
+/// and for its agents, one with a prompt of its own included.
+#[test]
+fn a_sessions_and_an_agents_prompt_end_with_the_users_output_instructions() {
+    let mut config: serde_json::Value = serde_json::from_str(USER_CONFIG).expect("JSON");
+    config["experimental"] =
+        serde_json::json!({ "session": { "output_instructions": "Be brief." } });
+    let dir = tree(&[("home/config.json", config.to_string().as_str())]);
+    let sources = Sources::new(dir.path().join("."))
+        .with_user_config(dir.path().join("home/config.json"))
+        .with_env("K", "sk-prompt-secret");
+    let prepared = prepare_from(sources, None, None).expect("loads");
+
+    for prompt in [
+        prepared.prompt_for("/work", true),
+        prepared.child_prompt("/work", &[], false, None, &[]),
+        prepared.child_prompt("/work", &[], false, Some("Review the change."), &[]),
+    ] {
+        assert!(
+            prompt.text().ends_with("\n\nBe brief."),
+            "{}",
+            prompt.text()
+        );
+        assert!(!prompt.text().contains("mermaid"), "{}", prompt.text());
+    }
+}
+
 /// A child is told about the commands it was given and no others: the index is
 /// also the list of shims its dispatcher installs, so advertising a command the
 /// child cannot run is an invitation to a failure it cannot see coming.
