@@ -75,7 +75,7 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 - **`all`** is every fix, with `resolve` and `reply`. `resolve` or `reply` alone turns `comments` on.
 - **With words while something is followed**, it changes the settings of that pull request. When there are several, it asks for which.
 - **The first one with words** opens the form with those ticked.
-- **The answer says what will happen**: `Auto-merge is on for #312: fixes failed checks, doesn't merge`.
+- **The answer says what will happen**: `Auto-Merge is on for #312: fixes failed checks, doesn't merge`.
 - An unknown word is refused with the list of words. Each is completed.
 
 ## Which pull requests
@@ -300,7 +300,8 @@ settings of that pull request, and it can change them, stop, continue, and merge
   requests chosen this time, all of them alike, and leaves the defaults. In a narrow terminal the settings take the place of the list, which then sums them up in one line.
 - **A turn that Servo starts begins like a [wake](wakes.md)**, since the owner didn't send it: the [activation note](../DESIGN.md) with `↵`, as in
   `Servo activated from a failed check on #312: macOS`, `Servo activated from a comment by @sam on #312: upload.rs, line 88`, or, with several causes,
-  `Servo activated from 2 failed checks and a comment on #312`. Names from GitHub in it are cut to one line.
+  `Servo activated from 2 failed checks and a comment on #312`. The one that [opens a pull request](#opening-one) says `Servo activated from Auto-Merge, to open a pull request`.
+  The terminal writes the name as `Auto-Merge` everywhere, and the command as `/auto-merge`. Names from GitHub in it are cut to one line.
 
 The owner is [notified](visibility.md#notifications) of the question, a pause, and a merge. The Mac app has the same settings as switches and the same list of fixes, by the
 messages below. Its design needs a mock of its own.
