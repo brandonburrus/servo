@@ -155,7 +155,10 @@ impl Drop for Service {
 
 #[test]
 fn what_is_due_runs_by_itself_and_its_owner_is_told() {
-    let place = Place::new(Mock::start(vec![says("Good morning.")]));
+    let place = Place::new(Mock::start(vec![
+        says("Good morning."),
+        says("You are welcome."),
+    ]));
     place.hello();
     let asked = services(&place.work.home);
     assert!(!asked.is_empty(), "the service is installed");
@@ -179,7 +182,7 @@ fn what_is_due_runs_by_itself_and_its_owner_is_told() {
     let mut terminal = Terminal::start(&place.command(&[]));
     terminal.wait_for("1 automation ran since last time · /automation");
     terminal.enter("thanks");
-    terminal.wait_for("Working");
+    terminal.wait_for("You are welcome.");
     assert!(!terminal.text().contains("since last time"));
     terminal.kill();
     let terminal = Terminal::start(&place.command(&[]));
