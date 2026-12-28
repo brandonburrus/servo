@@ -307,6 +307,7 @@ impl Registry {
     pub fn dictation(&mut self, source: Arc<dyn Dictation>);
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
     pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>);
+    pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
@@ -334,6 +335,7 @@ These methods are described on pages of their own:
 | `slash_command_source`, `name_source` | Commands and `@` names that a plugin learns of while a session runs. | [Front-ends](/reference/plugin-sdk/frontends/#commands-and-names-that-come-and-go) |
 | `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
 | `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
+| `github_reader` | What answers questions about the project's repository on GitHub. | [Reading GitHub](#reading-github) |
 
 A status id must have the shape of a command name and be unique within its plugin. Two
 plugins may use the same status id, and the first non-empty status by plugin priority wins.
@@ -601,6 +603,25 @@ For a redactor, `known` holds those resolved values:
   everything until the field is finished.
 - `bounded_stream` offers a stateful stream for one field. It must not keep an
   unbounded tail.
+
+## Reading GitHub
+
+The [`github`](/reference/built-in-plugins/github/) plugin registers a `GitHubReader`, and another plugin
+reaches it through `HostContext::github()` once registration is over:
+
+```rust
+#[async_trait]
+pub trait GitHubReader: Send + Sync + 'static {
+    async fn repository(&self) -> Option<GitHubRepository>;
+    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem>;
+    async fn query(&self, query: &str, number: Option<u64>) -> Result<Value, GitHubProblem>;
+    async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem>;
+}
+```
+
+It only reads, and only the project's own repository. `get` takes a path under the repository and a `jq`
+expression for what to keep. `query` takes a GraphQL query and refuses a mutation. `job_log` gives the end of
+the log of an Actions job.
 
 ## Related
 

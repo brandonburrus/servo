@@ -68,8 +68,8 @@ use servo_agent_sdk::{
 };
 
 use crate::trust::{
-    ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, TrustError, TrustReview,
-    TrustStore,
+    KnownFiles, PendingSearch, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust,
+    SLOW_SEARCH, TrustError, TrustReview, TrustStore,
 };
 pub use files::ConfigEdit;
 use files::Origins;

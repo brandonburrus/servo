@@ -69,6 +69,7 @@ fn created() -> CommittedPayload {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 
@@ -87,6 +88,8 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         multiple: true,
         allow_blank: false,
         own_words: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     };
     let resolved = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_1"),
@@ -1148,6 +1151,8 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
                 multiple: false,
                 allow_blank: false,
                 own_words: false,
+                look: servo_agent_sdk::QuestionLook::default(),
+                page: None,
             },
         ),
     ]);

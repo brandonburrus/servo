@@ -388,11 +388,12 @@ fn a_host_is_told_what_was_answered_and_only_the_first_what_was_found() {
                 assert!(matches!(asked, StartupStep::Ask(_)), "{asked:?}");
                 sessions.answer_startup(accept).await.expect("answered");
 
-                for walk in [found.clone(), json!({})] {
+                for found in [found.clone(), json!({})] {
                     sessions.create(new_in(&root)).await.unwrap_err();
                     let told = std::fs::read(&told).expect("it was told");
                     let start: Start = serde_json::from_slice(&told).expect("what to open");
                     assert_eq!(start.project, policy);
+                    let walk = json!({"found": found, "is_kept": false});
                     assert_eq!(serde_json::to_value(start.walk).expect("JSON"), walk);
                 }
             }

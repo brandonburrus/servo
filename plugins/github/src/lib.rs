@@ -15,11 +15,13 @@ use servo_agent_sdk::{
 };
 
 use crate::gh::Gh;
+use crate::reader::Reader;
 use crate::references::References;
 use crate::repository::Finder;
 use crate::settings::Settings;
 
 mod gh;
+mod reader;
 mod references;
 mod repository;
 mod settings;
@@ -74,6 +76,8 @@ impl Plugin for GitHub {
         };
         let finder = Arc::new(Finder::new(cwd, settings.repo));
         registry.prompt(Arc::new(Explains(Arc::clone(&finder))));
+        let reader = Reader::new(Arc::clone(&finder), self.gh.clone(), cwd);
+        registry.github_reader(Arc::new(reader));
         registry.name_source(Arc::new(References::new(
             finder,
             self.gh.clone(),

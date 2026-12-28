@@ -28,14 +28,18 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
-use nix::fcntl::Flock;
+use nix::fcntl::{Flock, OFlag};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PROJECT_FILE, Sha256Hex, folded_name, lock_beside};
 use sha2::{Digest as _, Sha256};
 
+mod lists;
 #[cfg(any(test, feature = "testing"))]
 mod walks;
+
+pub use lists::PendingSearch;
+pub(crate) use lists::{KnownFiles, SLOW_SEARCH};
 
 #[cfg(any(test, feature = "testing"))]
 pub use walks::project_walks;
@@ -384,33 +388,59 @@ impl ProjectContent {
 /// reads them, and asks the trust store, as they are then. A project that could not be walked
 /// is not walked again: it is refused for the same reason, which trusts nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectWalk(BTreeMap<PathBuf, Result<Vec<String>, TrustError>>);
+pub struct ProjectWalk {
+    found: BTreeMap<PathBuf, Result<Vec<String>, TrustError>>,
+    /// Whether an earlier start found it. It then lacks what was added since where a start
+    /// opens nothing, so it can only say that a project is trusted ([`TrustReview::is_settled`]).
+    is_kept: bool,
+}
 
 impl ProjectWalk {
     /// The walk of the project at `root` that failed with `error`.
     pub(crate) fn refused(root: &ProjectRoot, error: TrustError) -> Self {
-        Self(BTreeMap::from([(root.0.clone(), Err(error))]))
+        Self {
+            found: BTreeMap::from([(root.0.clone(), Err(error))]),
+            is_kept: false,
+        }
+    }
+
+    /// The same, as found by an earlier start when `is_kept`.
+    pub(crate) fn kept(mut self, is_kept: bool) -> Self {
+        self.is_kept = is_kept;
+        self
+    }
+
+    pub(crate) fn is_kept(&self) -> bool {
+        self.is_kept
     }
 
     /// The content of the project at `root` as it is now, walking it only when what was found
-    /// no longer says where a start in `cwd` finds its files.
+    /// no longer says where a start in `cwd` finds its files. A walk that was kept fails then
+    /// instead, because whoever uses it has more to search than this project.
     pub(crate) fn content(
         &self,
         root: ProjectRoot,
         cwd: &Path,
     ) -> Result<ProjectContent, TrustError> {
-        let found = match self.0.get(root.as_path()) {
+        let found = match self.found.get(root.as_path()) {
             Some(Err(error)) => return Err(error.clone()),
             Some(Ok(files)) => Some(files),
             None => None,
         };
         let still = found.and_then(|files| {
             let opened = opened_files(root.as_path(), cwd).ok()?;
-            let known = opened.iter().all(|file| files.contains(file));
+            let known = opened.iter().all(|file| files.binary_search(file).is_ok())
+                && knows_linked_skills(root.as_path(), files);
             // One that is gone, or cannot be read, is for the walk to judge.
             known.then(|| project_digest(root.as_path(), files.clone()).ok())?
         });
         let Some((digest, files)) = still else {
+            if self.is_kept {
+                return Err(TrustError::new(
+                    format!("the files of {root} are not where an earlier start found them"),
+                    "this is a bug in servo",
+                ));
+            }
             return ProjectContent::of(root);
         };
         Ok(ProjectContent {
@@ -428,7 +458,10 @@ impl From<&TrustReview> for ProjectWalk {
             let files = content.files.iter().map(|(path, _)| path.clone());
             (content.root.0.clone(), Ok(files.collect()))
         });
-        Self(found.collect())
+        Self {
+            found: found.collect(),
+            is_kept: false,
+        }
     }
 }
 
@@ -482,6 +515,56 @@ fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
 fn is_opened(relative: &Path, cwd: &Path) -> bool {
     let is_hidden = relative.as_os_str().as_encoded_bytes().starts_with(b".");
     cwd.starts_with(relative) || (is_hidden && relative.components().count() <= 3)
+}
+
+/// Whether `files` has each skill that a start opens by a path that [`opened_files`] does not
+/// list.
+///
+/// A walk leaves out a link to a folder above it, and finds the skill where it is. The default
+/// folders are looked up by name too, because a file system can ignore characters of a listed
+/// name.
+fn knows_linked_skills(root: &Path, files: &[String]) -> bool {
+    let knows = |folder: &Path| {
+        let file = folder.join(SKILL_FILE);
+        file.to_str().is_some_and(|file| {
+            files
+                .binary_search_by(|known| known.as_str().cmp(file))
+                .is_ok()
+        })
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return false;
+    };
+    let Ok(names) = entries
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let listed = names.iter().map(std::ffi::OsString::as_os_str);
+    let hidden = listed.filter(|name| name.as_encoded_bytes().starts_with(b"."));
+    let mut folders = hidden.chain(servo_agent_sdk::SKILL_PARENTS.iter().map(OsStr::new));
+    folders.all(|name| {
+        let folder = Path::new(name).join(SKILLS);
+        let skills = match fs::read_dir(root.join(&folder)) {
+            Ok(skills) => skills,
+            Err(error) => {
+                return matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                );
+            }
+        };
+        skills.into_iter().all(|skill| {
+            let Ok(skill) = skill.map(|skill| folder.join(skill.file_name())) else {
+                return false;
+            };
+            let path = root.join(&skill);
+            !path.join(SKILL_FILE).is_file()
+                || knows(&skill)
+                || fs::canonicalize(path).is_ok_and(|path| path.strip_prefix(root).is_ok_and(knows))
+        })
+    })
 }
 
 /// How a walk is shared out.
@@ -692,14 +775,14 @@ fn project_digest(
 /// The length goes first, so it has to be known before the bytes are read. A file that
 /// turns out to have another one is read again with that, as one in `/proc` always is.
 fn hash_file(path: &Path, project: &mut Sha256) -> std::io::Result<[u8; 32]> {
-    let mut length = fs::metadata(path)?.len();
+    let mut length = open_regular(path)?.metadata()?.len();
     for _ in 0..READS_OF_A_CHANGING_FILE {
         let mut both = Both {
             project: project.clone(),
             own: Sha256::new(),
         };
         both.project.update(length.to_be_bytes());
-        let read = std::io::copy(&mut fs::File::open(path)?, &mut both)?;
+        let read = std::io::copy(&mut open_regular(path)?, &mut both)?;
         if read == length {
             *project = both.project;
             return Ok(both.own.finalize().into());
@@ -707,6 +790,19 @@ fn hash_file(path: &Path, project: &mut Sha256) -> std::io::Result<[u8; 32]> {
         length = read;
     }
     Err(std::io::Error::other("it kept changing while it was read"))
+}
+
+/// Open the file at `path`, which has to be a regular one: a pipe or a device that took the
+/// place of one would have the start wait for it.
+fn open_regular(path: &Path) -> std::io::Result<fs::File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_NONBLOCK.bits())
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("it is not a regular file"));
+    }
+    Ok(file)
 }
 
 /// Hashes what is written to it for the project and for the file alone.
@@ -908,6 +1004,8 @@ pub struct TrustReview {
     approvals: Vec<ProjectApproval>,
     /// The main checkout, when trust was to be taken from it.
     checkout: Option<ProjectContent>,
+    /// Whether the main checkout was to be looked at and could not be read.
+    is_checkout_unread: bool,
 }
 
 impl TrustReview {
@@ -926,6 +1024,20 @@ impl TrustReview {
 
     pub fn is_trusted(&self) -> bool {
         self.standing.is_trusted()
+    }
+
+    /// Whether the store trusts the project, and all of this was read. It is the one answer
+    /// that is taken from a walk that was kept from an earlier start, and the one after which
+    /// a walk is kept.
+    pub(crate) fn is_settled(&self) -> bool {
+        matches!(self.standing, Standing::Granted | Standing::Inherited(_))
+            && !self.is_checkout_unread
+    }
+
+    /// The projects that were looked at: this one, and the main checkout if it was.
+    pub(crate) fn roots(&self) -> Vec<ProjectRoot> {
+        let looked_at = std::iter::once(&self.content).chain(&self.checkout);
+        looked_at.map(|content| content.root.clone()).collect()
     }
 }
 
@@ -1115,8 +1227,9 @@ fn read_directory(
         }));
     }
     // Looked for only beside a dot name, because this runs for every directory of
-    // the project. No filesystem folds another character to a dot.
-    if hidden {
+    // the project. In the root, where a start opens them, they are always looked for: a
+    // filesystem can ignore a character before the dot.
+    if hidden || directory.parent.is_none() {
         add_agent_files(root, &directory.relative, files)?;
     }
     Ok(found)
@@ -1318,7 +1431,7 @@ impl StoreState {
         let root = &content.root.0;
         let granted = self.granted(&content);
         let run = run.filter(|run| run.covers(&content));
-        let mut walked = None;
+        let mut walked = Ok(None);
         let inheritance = if granted && self.entries().all(|(other, _, _)| other == root) {
             Standing::Untrusted(None)
         } else {
@@ -1357,22 +1470,24 @@ impl StoreState {
             content,
             standing,
             approvals,
-            checkout: walked,
+            is_checkout_unread: walked.is_err(),
+            checkout: walked.unwrap_or_default(),
         }
     }
 
     /// Whether `content` takes the trust of its repository's main checkout,
     /// whatever its own root was granted: `Inherited`, or `Untrusted` with why.
     fn inheritance(&self, content: &ProjectContent) -> Standing {
-        self.inheritance_from(content, &ProjectWalk::default(), &mut None)
+        self.inheritance_from(content, &ProjectWalk::default(), &mut Ok(None))
     }
 
-    /// [`Self::inheritance`], with the checkout looked at through `walk` and left in `walked`.
+    /// [`Self::inheritance`], with the checkout looked at through `walk` and left in `walked`,
+    /// or why it could not be read.
     fn inheritance_from(
         &self,
         content: &ProjectContent,
         walk: &ProjectWalk,
-        walked: &mut Option<ProjectContent>,
+        walked: &mut Result<Option<ProjectContent>, TrustError>,
     ) -> Standing {
         let Some(main) =
             main_checkout(content.root.as_path()).filter(|main| self.grants.contains_key(main))
@@ -1384,18 +1499,25 @@ impl StoreState {
         // The error names a path in the repository, which is not for the reason: running
         // `servo trust status` in that checkout says it.
         let checkout = ProjectRoot::resolve(&main).and_then(|root| walk.content(root, &main));
-        let Ok(checkout) = checkout.map(|checkout| walked.insert(checkout)) else {
-            return untrusted(format!("{worktree}, which could not be read"));
+        let checkout = match checkout {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                *walked = Err(error);
+                return untrusted(format!("{worktree}, which could not be read"));
+            }
         };
-        if !self.granted(checkout) {
-            return untrusted(format!(
+        let standing = if !self.granted(&checkout) {
+            untrusted(format!(
                 "{worktree}, which has changed since it was trusted"
-            ));
-        }
-        match difference(content, checkout, |name| self.knows(&checkout.root, name)) {
-            None => Standing::Inherited(checkout.root.clone()),
-            Some(why) => untrusted(format!("{worktree}, but {why}")),
-        }
+            ))
+        } else {
+            match difference(content, &checkout, |name| self.knows(&checkout.root, name)) {
+                None => Standing::Inherited(checkout.root.clone()),
+                Some(why) => untrusted(format!("{worktree}, but {why}")),
+            }
+        };
+        *walked = Ok(Some(checkout));
+        standing
     }
 }
 

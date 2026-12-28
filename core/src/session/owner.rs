@@ -10,12 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    GrantDecision, GrantId, OnAsk, OwnerNeed, PermissionAnswer, PermissionId, PermissionItem,
-    PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest, Result,
-    RunTerms, display_safe,
+    GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
+    PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, QuestionRequest,
+    Result, RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -26,8 +27,8 @@ use crate::permissions::Allowed;
 pub(in crate::session) mod asking;
 pub(super) mod waiting;
 
-pub(crate) use waiting::Waiting;
 use waiting::Watched;
+pub(crate) use waiting::{Waited, Waiting};
 
 /// Nobody was there to answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +121,8 @@ struct RunSays {
     on_ask: Option<OnAsk>,
     /// Whether it has answered already what a command wants past the sandbox.
     approves: bool,
+    /// How long a question may wait, whoever is there.
+    ask_timeout: Option<Duration>,
 }
 
 /// The requests a session is waiting on, shared with the handle that answers
@@ -140,6 +143,8 @@ pub(crate) struct OwnerRequests {
     nobody: AtomicBool,
     /// Says who is there, for a session whose terminals come and go.
     watched: OnceLock<Watched>,
+    /// How long questions have waited.
+    waited: Arc<Waited>,
 }
 
 pub(crate) struct PendingQuestion {
@@ -192,6 +197,7 @@ impl OwnerRequests {
             told: Mutex::default(),
             nobody: AtomicBool::new(false),
             watched: OnceLock::new(),
+            waited: Arc::default(),
         }
     }
 
@@ -239,6 +245,7 @@ impl OwnerRequests {
         *self.run.lock().unwrap_or_else(PoisonError::into_inner) = RunSays {
             on_ask: terms.on_ask,
             approves: terms.approve.is_some(),
+            ask_timeout: terms.ask_timeout_ms.map(Duration::from_millis),
         };
     }
 
@@ -277,6 +284,13 @@ impl OwnerRequests {
         }
         if let Some(attention) = self.attention.get() {
             attention.needs_you(need);
+        }
+    }
+
+    /// Tell the owner something that waits for no answer.
+    pub(crate) fn news(&self, news: OwnerNews) {
+        if let Some(attention) = self.attention.get() {
+            attention.news(news);
         }
     }
 

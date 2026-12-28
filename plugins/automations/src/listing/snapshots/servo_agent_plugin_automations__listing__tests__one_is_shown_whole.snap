@@ -1,0 +1,38 @@
+---
+source: plugins/automations/src/listing/tests.rs
+expression: "tidy(&text.expect(\"shown\"), &office)"
+---
+news
+  Read the news
+  State          On
+  Waits for you  sess_1, since Today 08:00
+  Today          $0.84, 1 run
+  File           /home/me/.servo/automations/news.md
+
+When
+  Runs       Every day at 09:00
+  Next       Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00
+  If missed  Runs once, when the computer is awake again
+
+Task
+  Read it.
+
+What it may do
+  Folder    ~/news
+  Commands  Asks you first, unless a rule allows it. Waits up to 24 hours for your answer, then takes it as no
+  Sandbox   None here, so its commands can reach everything that you can
+  Project   Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+
+What it can cost
+  One run  At most $2.00, then it stops
+  One day  At most $10.00, and at most 20 runs
+  Time     At most 1 hour, without the time it waits for you
+
+Left at the default
+  Session    A new one for each run, without a worktree
+  Model      Yours: test/model
+  Tells you  About problems and questions
+
+Last runs
+  Dec 27 09:00  completed  $0.42  sess_old  Two need you.<U+001B>
+  Today 07:00   skipped    $0.00  -         the machine was off

@@ -173,6 +173,7 @@ fn record() -> HostRecord {
         agents: 0,
         surfaces: 0,
         attended: false,
+        automation: false,
         news: None,
     }
 }
@@ -190,6 +191,8 @@ fn question() -> Event {
             multiple: false,
             allow_blank: false,
             own_words: false,
+            look: servo_agent_sdk::QuestionLook::default(),
+            page: None,
         },
     )
 }

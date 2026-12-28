@@ -12,7 +12,7 @@ use super::installed::{By, Installed};
 use super::release::Releases;
 use super::version::Version;
 use super::{Versions, outside_a_session, replace};
-use crate::app;
+use crate::app::{self, Given};
 use crate::args::Fail;
 use crate::host::open::Hosts;
 use crate::manager::{Manager, failed};
@@ -88,6 +88,11 @@ impl Updates {
 
     pub(super) fn hosts(&self) -> &Hosts {
         &self.hosts
+    }
+
+    /// The `-c` options of this terminal.
+    pub(super) fn given(&self) -> &Given {
+        self.manager.given()
     }
 
     /// What the owner set. The keys are theirs alone, so they are read as from a folder with

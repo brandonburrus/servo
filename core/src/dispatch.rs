@@ -1676,6 +1676,11 @@ impl QuestionHost for ModelQuestionHost {
             for choice in &mut request.choices {
                 pass.text(choice);
             }
+            if let Some(page) = request.page.as_mut() {
+                for text in page.texts_mut() {
+                    pass.text(text);
+                }
+            }
         }
         let request = request.validate()?;
         let question_id = QuestionId::new(self.wiring.ids.next("q"));
@@ -1703,6 +1708,8 @@ impl QuestionHost for ModelQuestionHost {
             multiple: request.multiple,
             allow_blank: request.allow_blank,
             own_words: request.own_words,
+            look: request.look,
+            page: request.page,
         });
         if self.emitter.failure().is_some() {
             return Err(Error::Invalid(

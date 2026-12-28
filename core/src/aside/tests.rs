@@ -358,6 +358,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         session_id: "sess_parent".into(),
         parent_id: None,
         depth: 0,
+        automation: None,
         cwd: cwd.display().to_string(),
         model: "alpha".to_owned(),
         provider: "test".to_owned(),

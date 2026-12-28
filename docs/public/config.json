@@ -145,6 +145,40 @@
       },
       "type": "object"
     },
+    "auto_merge": {
+      "additionalProperties": false,
+      "description": "Fixes what is in the way of a pull request, and merges it when you say so.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "automations": {
+      "additionalProperties": false,
+      "description": "Starts tasks by itself at set times, and adds /automation.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "bash": {
       "additionalProperties": false,
       "description": "Limits for the `bash` tool.",
