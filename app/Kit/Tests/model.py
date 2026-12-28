@@ -1,8 +1,8 @@
 """A model that answers from a script, for the tests of the Mac app.
 
 `model.py <script.json>` prints the port it listens on. The script is a list of replies, each with
-`text`, `thought`, `run` (commands), and `pause` (seconds before each word). Past the last one it
-says "Done.".
+`text`, `thought`, `run` (commands), `pause` (seconds before each word), and `refuse` (a status).
+Past the last one it says "Done.".
 """
 
 import json
@@ -57,6 +57,9 @@ class Model(BaseHTTPRequestHandler):
         # A session's title is asked for beside its first turn.
         titled = b"You write short titles" in asked
         reply = {"text": "The title"} if titled else next_reply()
+        if reply.get("refuse"):
+            self.refuse(reply["refuse"])
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -69,6 +72,14 @@ class Model(BaseHTTPRequestHandler):
         except BrokenPipeError:
             # The turn was stopped.
             pass
+
+    def refuse(self, status: int) -> None:
+        body = json.dumps({"error": {"message": "Refused by the script"}}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_GET(self) -> None:
         body = json.dumps({"data": [{"id": "scenario"}, {"id": "other"}]}).encode()

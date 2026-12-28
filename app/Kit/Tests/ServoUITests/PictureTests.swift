@@ -93,7 +93,8 @@ import XCTest
         page.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         var y: CGFloat = 10
         for row in rows {
-            let layout = composer.lay(.init(row: row, cost: "$0.40"))
+            let layout = composer.lay(
+                .init(row: row, cost: "$0.40", remedies: [.tryAgain]))
             let view = RowView(frame: CGRect(x: 0, y: y, width: width, height: layout.height))
             view.show(layout)
             view.isUnderPointer = true

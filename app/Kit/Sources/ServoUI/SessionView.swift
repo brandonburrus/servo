@@ -23,7 +23,7 @@ struct SessionView: View {
                     ReaderView(
                         conversation: conversation, reading: place.reading,
                         top: room.safeAreaInsets.top + 8, bottom: foot + 8,
-                        spending: conversation.spending
+                        spending: conversation.spending, failed: conversation.failed
                     ) { place.focus.type($0) }
                     .ignoresSafeArea()
                     .overlay(alignment: .top) { pinned }
@@ -99,7 +99,7 @@ struct SessionView: View {
     // MARK: At the foot
 
     private var question: Ask.Question? { conversation.asks.first?.question }
-    private var isAnswering: Bool { question != nil }
+    private var isAnswering: Bool { question?.takesWords == true }
 
     private func footer(most: CGFloat) -> some View {
         VStack(spacing: 8) {
@@ -182,7 +182,7 @@ struct SessionView: View {
     }
 
     private var hint: String {
-        if let question {
+        if let question, question.takesWords {
             return question.choices.isEmpty ? "Answer" : "Or answer in your own words"
         }
         if conversation.isNew {

@@ -46,6 +46,7 @@ final class Reader: NSObject {
     /// Counts what changes how a row looks and is not in it, such as colors that came.
     private var extras: [Row.ID: Int] = [:]
     private var costs: [Row.ID: String] = [:]
+    private var failed: Failed?
 
     private var isMeasuring = false
     private var isScheduled = false
@@ -143,6 +144,18 @@ final class Reader: NSObject {
         }
     }
 
+    /// Bring the buttons of the turn that failed up to date.
+    func failedChanged() {
+        let old = failed
+        guard conversation.failed != old else { return }
+        failed = conversation.failed
+        for id in Set([old?.id, failed?.id].compactMap(\.self)) {
+            if let at = shown.firstIndex(where: { !$0.id.isFold && $0.id.order == id }) {
+                again(at)
+            }
+        }
+    }
+
     private func schedule() {
         guard !isScheduled else { return }
         isScheduled = true
@@ -200,6 +213,7 @@ final class Reader: NSObject {
             }
         }
         costsChanged()
+        failedChanged()
         look()
     }
 
@@ -226,7 +240,13 @@ final class Reader: NSObject {
 
     // MARK: Measuring
 
-    private func input(_ row: Row) -> RowInput { RowInput(row: row, cost: costs[row.id]) }
+    private func input(_ row: Row) -> RowInput {
+        var input = RowInput(row: row, cost: costs[row.id])
+        if !row.id.isFold, let failed, failed.id == row.id.order {
+            input.remedies = failed.remedies
+        }
+        return input
+    }
 
     private func isMeasured(_ row: Row) -> Bool {
         guard let known = heights[row.id] else { return false }
@@ -558,6 +578,7 @@ final class Reader: NSObject {
         case .copy(let text):
             put(text)
             view(row)?.shows(copied: text)
+        case .remedy(let remedy): conversation.take(remedy)
         }
     }
 
@@ -825,6 +846,8 @@ struct ReaderView: NSViewRepresentable {
     var bottom: CGFloat
     /// Read so that a cost that came is drawn.
     var spending: Servo.SpendingTotals?
+    /// Read for its buttons.
+    var failed: Failed?
     var types: (NSEvent) -> Void
 
     func makeCoordinator() -> Reader { Reader(conversation, reading) }
@@ -841,7 +864,10 @@ struct ReaderView: NSViewRepresentable {
         reader.types = types
         reader.set(top: top, bottom: bottom)
         // Telling SwiftUI of a change while it updates would be another update.
-        Task { reader.costsChanged() }
+        Task {
+            reader.costsChanged()
+            reader.failedChanged()
+        }
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: Reader) { coordinator.leave() }

@@ -15,6 +15,7 @@ struct AskCard: View {
     /// Changes when the gate opens, which nothing else tells.
     @State private var isReady = false
     @State private var picked: Set<String> = []
+    @State private var edits: [Ask.Rule: RuleEdit] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -58,6 +59,7 @@ struct AskCard: View {
         .onChange(of: ask, initial: true) { _, new in
             isReady = false
             picked = []
+            edits = [:]
             gate.show(new)
             AccessibilityNotification.Announcement("Servo is asking: \(new.title)").post()
         }
@@ -67,22 +69,28 @@ struct AskCard: View {
         }
     }
 
-    /// What `This session` and `Always` would allow from now on.
+    /// What `This session` and `Always` would allow from now on, which the owner can change.
     private var rules: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(ask.rules, id: \.self) { rule in
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text(rule.lead)
-                    Text(rule.glob).font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(Color.ink).textSelection(.enabled)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.paper, in: .rect(cornerRadius: 8))
-                    Text(rule.covers)
-                }
-                .accessibilityElement(children: .combine)
+                RuleRow(conversation: conversation, rule: rule, edit: edit(of: rule))
             }
         }
-        .font(.system(size: 13)).foregroundStyle(Color.dim)
+        .disabled(!isReady)
+    }
+
+    private func edit(of rule: Ask.Rule) -> Binding<RuleEdit> {
+        Binding {
+            edits[rule] ?? RuleEdit(glob: rule.glob)
+        } set: {
+            edits[rule] = $0
+        }
+    }
+
+    /// The globs as they stand, when each covers what the card asks about.
+    private var globs: [String]? {
+        let edits = ask.rules.map { edits[$0] ?? RuleEdit(glob: $0.glob) }
+        return edits.allSatisfy(\.isGood) ? edits.map(\.glob) : nil
     }
 
     private var buttons: some View {
@@ -104,14 +112,18 @@ struct AskCard: View {
 
     @ViewBuilder private func button(_ choice: Ask.Choice) -> some View {
         let isLast = choice == ask.choices.last && choice.kind != .no
+        // Only these two keep a rule.
+        let lasts = !ask.rules.isEmpty && (choice.kind == .always || choice.kind == .session)
+        let detail = lasts ? globs?.joined(separator: ", ") : choice.detail
         Button(choice.name) {
             guard gate.allows(choice.kind) else { return }
-            conversation.answer(ask, with: choice)
+            guard lasts else { return conversation.answer(ask, with: choice) }
+            if let globs { conversation.answer(ask, with: choice, globs: globs) }
         }
         .buttonStyle(CardButton(isProminent: isLast))
-        .disabled(!isReady || !gate.allows(choice.kind))
-        .help(choice.detail.map { "\(choice.name): \($0)" } ?? choice.name)
-        .accessibilityHint(choice.detail ?? "")
+        .disabled(!isReady || !gate.allows(choice.kind) || lasts && globs == nil)
+        .help(detail.map { "\(choice.name): \($0)" } ?? choice.name)
+        .accessibilityHint(detail ?? "")
     }
 
     @ViewBuilder private func choices(of question: Ask.Question) -> some View {
@@ -164,6 +176,63 @@ struct AskCard: View {
             }
             .disabled(!isReady)
         }
+    }
+}
+
+/// A rule as the owner has written it so far.
+struct RuleEdit: Equatable {
+    var glob: String
+    /// Whether Servo was asked about it as it stands. What Servo suggested itself is good.
+    var isChecked = true
+    /// Why it can't be the rule.
+    var objection: String?
+
+    var isGood: Bool { isChecked && objection == nil }
+}
+
+/// One rule, in a field.
+private struct RuleRow: View {
+    let conversation: Conversation
+    let rule: Ask.Rule
+    @Binding var edit: RuleEdit
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Text(rule.lead)
+            TextField("What to allow", text: text)
+                .textFieldStyle(.plain).labelsHidden()
+                .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.ink)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 10).frame(minWidth: 120, maxWidth: 260).frame(height: 28)
+                .background(Color.paper, in: .rect(cornerRadius: 8))
+                .accessibilityLabel("What This session and Always allow")
+            Text(edit.objection ?? rule.covers(edit.glob))
+                .foregroundStyle(edit.objection == nil ? Color.dim : .bad)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 13)).foregroundStyle(Color.dim)
+        .task(id: edit.glob) { await check() }
+    }
+
+    private var text: Binding<String> {
+        Binding {
+            edit.glob
+        } set: { new in
+            guard new != edit.glob else { return }
+            // What it said about the text before stands until there is an answer about this one.
+            edit = RuleEdit(glob: new, isChecked: false, objection: edit.objection)
+        }
+    }
+
+    private func check() async {
+        guard !edit.isChecked else { return }
+        try? await Task.sleep(for: .milliseconds(150))
+        let glob = edit.glob
+        guard !Task.isCancelled else { return }
+        let objection = await conversation.objection(to: glob, for: rule)
+        // It may have been changed while Servo thought.
+        guard !Task.isCancelled, glob == edit.glob else { return }
+        edit = RuleEdit(glob: glob, isChecked: true, objection: objection)
     }
 }
 

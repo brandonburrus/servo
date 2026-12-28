@@ -17,14 +17,22 @@ public struct Ask: Identifiable, Hashable, Sendable {
     /// What `This session` and `Always` allow from now on.
     public struct Rule: Hashable, Sendable {
         public var pattern: Servo.PermissionPattern
+        var permission: Servo.PermissionId
+        /// Which parts of the question it is for, counted from 0.
+        var items: [Int]
 
         public var glob: String { pattern.pattern }
+
+        static func trimmed(_ glob: String) -> String {
+            glob.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         public var lead: String {
             guard pattern.kind == .file else { return "From now on, allow" }
             return "From now on, allow \(pattern.access == .write ? "writing" : "reading")"
         }
         /// What it covers, in words.
-        public var covers: String {
+        public var covers: String { covers(glob) }
+        public func covers(_ glob: String) -> String {
             if glob.contains(where: "*?[{".contains) { return "All that it matches" }
             // Anything may follow the glob of a command.
             return pattern.kind == .file ? "Only this file" : "Whatever follows it"
@@ -36,6 +44,8 @@ public struct Ask: Identifiable, Hashable, Sendable {
         public var id: Servo.QuestionId
         public var choices: [String]
         public var takesSeveral: Bool
+        /// Whether what the owner writes in the field is an answer.
+        public var takesWords: Bool
         public var allowsBlank: Bool
     }
 
@@ -83,6 +93,7 @@ public struct Ask: Identifiable, Hashable, Sendable {
         if let title = asked.title { reasons = [Seen.spelled(title)] }
         question = Question(
             id: asked.questionId, choices: asked.choices, takesSeveral: asked.multiple,
+            takesWords: asked.choices.isEmpty || asked.ownWords,
             allowsBlank: asked.allowBlank)
     }
 
@@ -114,7 +125,13 @@ public struct Ask: Identifiable, Hashable, Sendable {
         reasons = reasons.uniqued()
         choices = Ask.choices(asked)
         if choices.count > 2 {
-            rules = Ask.globs(of: asked).uniqued().map(Rule.init)
+            // Each part has a glob, or there would be no more than two choices.
+            let globs = Ask.globs(of: asked)
+            rules = globs.uniqued().map { glob in
+                Rule(
+                    pattern: glob, permission: asked.permissionId,
+                    items: globs.indices.filter { globs[$0] == glob })
+            }
         }
     }
 
@@ -159,6 +176,23 @@ public struct Ask: Identifiable, Hashable, Sendable {
             guard let glob = item.suggested, !glob.unicodeScalars.contains(where: Seen.isHidden)
             else { return nil }
             return Servo.PermissionPattern(access: item.access, kind: item.kind, pattern: glob)
+        }
+    }
+
+    /// The answer of `choice` when the owner wrote `globs` in place of those of ``rules``.
+    func answer(of choice: Choice, globs: [String]) -> Servo.Answer {
+        guard globs.count == rules.count, let permission = rules.first?.permission else {
+            return choice.answer
+        }
+        let patterns = zip(rules, globs).map { rule, glob in
+            var pattern = rule.pattern
+            pattern.pattern = Rule.trimmed(glob)
+            return pattern
+        }.uniqued()
+        return switch choice.kind {
+        case .session: .answer(.init(answer: .session(patterns), permissionId: permission))
+        case .always: .answer(.init(answer: .always(patterns), permissionId: permission))
+        case .no, .once: choice.answer
         }
     }
 

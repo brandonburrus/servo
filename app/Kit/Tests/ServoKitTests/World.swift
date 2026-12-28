@@ -11,6 +11,8 @@ import XCTest
         var thought = ""
         var run: [String] = []
         var pause = 0.0
+        /// The status of an answer that refuses, such as 401.
+        var refuse = 0
     }
 
     let home: URL

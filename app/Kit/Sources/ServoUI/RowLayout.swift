@@ -7,6 +7,8 @@ nonisolated struct RowInput: Sendable {
     var row: Row
     /// What the turn cost that it ends.
     var cost: String?
+    /// What can be done about the failure that it shows.
+    var remedies: [Failed.Remedy] = []
 }
 
 /// Everything in a row, with its place.
@@ -31,6 +33,7 @@ nonisolated final class RowLayout: @unchecked Sendable {
     enum Press: Equatable {
         case toggle
         case copy(String)
+        case remedy(Failed.Remedy)
     }
 
     struct Button {
@@ -151,7 +154,7 @@ nonisolated struct Composer {
         case .block(let block, let isOpen, let isInside):
             pen.y = isInside ? 5 : 11
             if isInside { pen.x = 18 }
-            pen.draw(block, isOpen: isOpen, cost: input.cost)
+            pen.draw(block, isOpen: isOpen, cost: input.cost, remedies: input.remedies)
             pen.y += isInside ? 5 : 11
         }
         layout.height = pen.y.rounded(.up)
@@ -169,7 +172,9 @@ nonisolated struct Composer {
 
         // MARK: Blocks
 
-        mutating func draw(_ block: Servo.Block, isOpen: Bool, cost: String?) {
+        mutating func draw(
+            _ block: Servo.Block, isOpen: Bool, cost: String?, remedies: [Failed.Remedy]
+        ) {
             let isLive = block.state == .live
             let since = isLive ? block.at.flatMap(Sidebar.date) : nil
             switch block.content {
@@ -221,7 +226,7 @@ nonisolated struct Composer {
                 }
             case .turnEnd(let it): end(it, cost: cost)
             case .failure(let it):
-                failure(block.text, it.hint)
+                failure(block.text, it.hint, remedies)
             case .warning(let it):
                 note(block.text, "exclamationmark.triangle", Look.need, color: Look.ink)
                 if let hint = it.hint { under(hint) }
@@ -413,9 +418,20 @@ nonisolated struct Composer {
         }
 
         /// Why a turn failed, on a ground of its own.
-        private mutating func failure(_ text: String, _ hint: String?) {
+        private mutating func failure(
+            _ text: String, _ hint: String?, _ remedies: [Failed.Remedy]
+        ) {
             let whole = (x: x, y: y, width: width)
             (x, y, width) = (x + 14, y + 12, width - 14)
+            let look = Look.attributes(Look.text(12.5, weight: .semibold), Look.ink, height: 20)
+            let names = remedies.map { remedy in
+                let name = NSAttributedString(string: remedy.name, attributes: look)
+                return (remedy, name, name.size().width.rounded(.up))
+            }
+            let room = names.reduce(0) { $0 + $1.2 + 26 + 7 }
+            // They stand beside the text, or below it when that leaves too little for it.
+            let isBeside = room > 0 && left - 21 - room >= 230
+            if isBeside { width -= room }
             layout.shapes.append(
                 .icon("xmark", CGRect(x: x, y: y + 4, width: 12, height: 12), Look.bad))
             let ink = Look.attributes(Look.text(14, weight: .semibold), Look.ink, height: 20)
@@ -423,6 +439,23 @@ nonisolated struct Composer {
             layout.add(.init(box: box, origin: CGPoint(x: x + 21, y: y)))
             y += box.size.height
             if let hint { under(hint) }
+            if isBeside { width += room }
+            if room > 0 {
+                let high: CGFloat = 30
+                if !isBeside { y += 10 }
+                var at = isBeside ? width - room + 7 : x + 21
+                let line = isBeside ? max((whole.y + 12 + y - high) / 2, whole.y + 7) : y
+                for (remedy, name, wide) in names {
+                    let rect = CGRect(x: at, y: line, width: wide + 26, height: high)
+                    layout.shapes.append(.ground(rect, radius: high / 2, Look.chip))
+                    layout.marks.append(
+                        (TextBox(name, width: wide + 4), CGPoint(x: at + 13, y: line + 5)))
+                    layout.buttons.append(
+                        .init(rect: rect, press: .remedy(remedy), name: remedy.name))
+                    at = rect.maxX + 7
+                }
+                if !isBeside { y += high }
+            }
             y += 12
             (x, width) = (whole.x, whole.width)
             let ground = CGRect(x: x, y: whole.y, width: left, height: y - whole.y)

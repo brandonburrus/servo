@@ -17,7 +17,9 @@ final class SidebarTests: XCTestCase {
     }
 
     private func now(_ state: Servo.RunState, event: Servo.LastEvent? = nil) -> Servo.Now {
-        Servo.Now(agents: 0, event: event, since: "2026-12-01T09:00:00Z", state: state, surfaces: 0)
+        Servo.Now(
+            agents: 0, attended: false, event: event, since: "2026-12-01T09:00:00Z", state: state,
+            surfaces: 0)
     }
 
     func testTheLatestWorkspaceAndSessionAreFirst() {
@@ -46,7 +48,9 @@ final class SidebarTests: XCTestCase {
     func testWhatWaitsIsFirstWhicheverWorkspaceItIsOf() {
         var rows = [row("one", 1), row("two", 5), row("b", 3, root: "/b")]
         func waits(since at: String) -> Servo.Now {
-            Servo.Now(agents: 0, line: "Run it?", since: at, state: .needsYou, surfaces: 0)
+            Servo.Now(
+                agents: 0, attended: false, line: "Run it?", since: at, state: .needsYou,
+                surfaces: 0)
         }
         rows[1].running = waits(since: "2026-12-01T11:30:00Z")
         rows[2].running = waits(since: "2026-12-01T11:10:00Z")

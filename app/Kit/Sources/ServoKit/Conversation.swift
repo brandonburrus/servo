@@ -55,6 +55,9 @@ import ServoProtocol
     public private(set) var queue: [Servo.QueuedInput] = []
     public private(set) var unsent: [Servo.UnsentInput] = []
 
+    /// The newest turn, when it failed and nothing has happened since.
+    public private(set) var failed: Failed?
+
     // How it stands.
     public private(set) var activity: Servo.ActivityState?
     public private(set) var model: Servo.ModelState?
@@ -77,6 +80,8 @@ import ServoProtocol
     @ObservationIgnored private var outbox: [Letter] = []
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var hasView = false
+    /// A turn that failed is being tried again.
+    @ObservationIgnored private var isTrying = false
     @ObservationIgnored private var movedFrom: Servo.SessionId?
     @ObservationIgnored private var lastAsked = ContinuousClock.now - .seconds(60)
     @ObservationIgnored private var asksLater: Task<Void, Never>?
@@ -150,9 +155,26 @@ import ServoProtocol
     }
 
     private func changed() {
+        findFailure()
         if hasBlocks == transcript.isEmpty { hasBlocks = !transcript.isEmpty }
         let asks = transcript.waiting.compactMap { Ask($0, ran: transcript.command) }
         if asks != self.asks { self.asks = asks }
+    }
+
+    /// Find out whether the newest turn failed.
+    private func findFailure() {
+        var failed: Failed?
+        if !isWorking, !isTrying {
+            failed =
+                transcript.lastBlock { block -> Failed?? in
+                    switch block.content {
+                    case .turnEnd, .note, .warning, .hook: nil
+                    case .failure(let it): .some(Failed(it, block))
+                    default: .some(nil)
+                    }
+                } ?? nil
+        }
+        if failed != self.failed { self.failed = failed }
     }
 
     /// Load the blocks before the first one.
@@ -392,6 +414,7 @@ import ServoProtocol
         if let activity = state.activity {
             let was = isWorking
             self.activity = activity
+            if was != isWorking { findFailure() }
             if was, !isWorking {
                 refresh()
                 desk.isDone(self)
@@ -463,6 +486,29 @@ import ServoProtocol
         return Problem(
             "The app can't run \(word) yet",
             hint: "Use it in a terminal, or begin with another word to send it as a message.")
+    }
+
+    /// Do what the owner chose about the turn that failed.
+    public func take(_ remedy: Failed.Remedy) {
+        guard failed != nil, !isTrying else { return }
+        isTrying = true
+        findFailure()
+        Task {
+            defer {
+                isTrying = false
+                findFailure()
+            }
+            do {
+                let handle = try await open()
+                if remedy == .compact {
+                    _ = try await server.call(Servo.RunSlash(name: "compact"), in: handle)
+                }
+                _ = try await server.call(Servo.RetryTurn(), in: handle)
+            } catch {
+                if case .needs = stage { return }
+                fail(Problem(of: error))
+            }
+        }
     }
 
     /// Whether something the owner sent has not reached Servo.
@@ -537,8 +583,32 @@ import ServoProtocol
     // MARK: Answering
 
     /// Give the answer of a card. The card goes when Servo says that it is answered.
-    public func answer(_ ask: Ask, with choice: Ask.Choice) {
-        give(choice.answer)
+    ///
+    /// - Parameter globs: What the owner wrote in place of the globs of its rules, in their order.
+    public func answer(_ ask: Ask, with choice: Ask.Choice, globs: [String]? = nil) {
+        give(globs.map { ask.answer(of: choice, globs: $0) } ?? choice.answer)
+    }
+
+    /// Why `rule` can't be `glob`, or nothing when that covers what the card asks about.
+    public func objection(to glob: String, for rule: Ask.Rule) async -> String? {
+        let glob = Ask.Rule.trimmed(glob)
+        if glob.isEmpty { return "Write what to allow" }
+        if glob.unicodeScalars.contains(where: Seen.isHidden) {
+            return "It has a character that can't be seen"
+        }
+        guard let handle else { return "Servo is starting again" }
+        do {
+            for item in rule.items {
+                let question = Servo.CheckGlob(
+                    glob: glob, item: item, permissionId: rule.permission)
+                let check = try await server.call(question, in: handle)
+                if let problem = check.problem { return Seen.spelled(problem).capitalizedFirst }
+                if !check.covers { return "Doesn't cover this command" }
+            }
+            return nil
+        } catch {
+            return Problem(of: error).message
+        }
     }
 
     /// Answer in the owner's own words, which come back to the field when Servo does not take them.

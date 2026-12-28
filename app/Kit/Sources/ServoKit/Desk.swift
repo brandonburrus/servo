@@ -292,7 +292,8 @@ extension Desk: ServerListener {
                 workspaces = spaces.workspaces
                 regroup()
             }
-        case .filesChanged, .piece, .newer: break
+        // The app asks for none of the others yet.
+        default: break
         }
     }
 

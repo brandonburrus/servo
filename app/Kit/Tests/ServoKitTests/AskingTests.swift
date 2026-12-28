@@ -40,6 +40,75 @@ import XCTest
         }
     }
 
+    func testARuleIsChangedBeforeItIsKept() async throws {
+        let replies: [World.Reply] = [
+            .init(run: ["touch made.txt"]), .init(run: ["touch made-too.txt"]),
+            .init(run: ["touch other.txt"]), .init(text: "Fine."),
+        ]
+        try await inWorld(replies, mode: "manual") { world in
+            let (_, it) = try await begin(world, "Make files")
+            try await until("it asks") { !it.asks.isEmpty }
+            let ask = try XCTUnwrap(it.asks.first)
+            let rule = try XCTUnwrap(ask.rules.first)
+            for (glob, isGood) in [
+                ("touch", true), (" touch made* ", true), ("touch other*", false), ("", false),
+                ("git", false), ("touch\u{202E}", false),
+            ] {
+                let objection = await it.objection(to: glob, for: rule)
+                XCTAssertEqual(objection == nil, isGood, "\(glob): \(objection ?? "")")
+            }
+            let session = try XCTUnwrap(ask.choices.first { $0.kind == .session })
+            it.answer(ask, with: session, globs: [" touch made* "])
+            // The second line is allowed by it, and the third is not.
+            try await until("it asks about another") { it.asks.first?.command == "touch other.txt" }
+            it.answer(it.asks[0], with: it.asks[0].choices[0])
+            try await until("the turn ends") { it.lines.last?.hasPrefix("end") == true }
+            let made = world.project.path + "/made-too.txt"
+            XCTAssert(FileManager.default.fileExists(atPath: made))
+        }
+    }
+
+    func testAFailedTurnIsTriedAgain() async throws {
+        let replies: [World.Reply] = [.init(refuse: 401), .init(refuse: 401), .init(text: "Now.")]
+        try await inWorld(replies) { world in
+            let (_, it) = try await begin(world, "Begin")
+            try await until("it fails") { it.failed != nil }
+            XCTAssertEqual(it.failed?.remedies, [.tryAgain])
+            let first = it.failed?.id
+            it.take(.tryAgain)
+            XCTAssertNil(it.failed)
+            try await until("it fails again") { it.failed.map { $0.id != first } ?? false }
+            it.take(.tryAgain)
+            try await until("it answers") { it.lines.last == "end: completed" }
+            XCTAssertNil(it.failed)
+            XCTAssertNil(it.notice)
+            XCTAssertEqual(it.lines.filter { $0.hasPrefix("user") }, ["user: Begin"])
+            XCTAssert(it.lines.contains("reply: Now."))
+        }
+    }
+
+    func testAQuestionWithChoicesTakesOwnWords() async throws {
+        let line = "ask-user -c 'The same' -c 'No limit' -- Which limit?"
+        try await inWorld([.init(run: [line]), .init(text: "Good.")]) { world in
+            let (_, it) = try await begin(world, "Begin")
+            try await until("it asks") { it.asks.first?.question != nil }
+            let question = try XCTUnwrap(it.asks.first?.question)
+            XCTAssertEqual(question.choices, ["The same", "No limit"])
+            XCTAssert(question.takesWords)
+            it.reply(to: question, "Ten times more")
+            try await until("the turn ends") { it.lines.last == "end: completed" }
+            XCTAssertNil(it.notice)
+            XCTAssertEqual(it.draft, "")
+            let said = it.transcript.lastBlock { block -> String? in
+                guard case .question(let it) = block.content else { return nil }
+                return block.text + String(describing: it.outcome)
+            }
+            XCTAssert(
+                said?.contains("Ten") ?? false || said?.contains("answered") ?? false,
+                "\(said ?? "")")
+        }
+    }
+
     func testMessagesWaitAndAreTakenBack() async throws {
         let long = String(repeating: "word ", count: 60)
         let replies: [World.Reply] = [

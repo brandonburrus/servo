@@ -43,6 +43,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 
 Until the setup is there, the app takes the `servo` that the login shell finds, and a provider is set up in a terminal.
 Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
+A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
 
 ## The window
 
