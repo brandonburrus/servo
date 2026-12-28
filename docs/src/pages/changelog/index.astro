@@ -50,9 +50,41 @@ const currentReleaseLabel = releases.find(({ latest }) => latest)?.label ?? `v${
   crumbs={[{ name: 'Changelog', href: '/changelog/' }]}
 >
   <div class="standalone changelog-page">
-    <div class="standalone-head">
-      <h1>Changelog</h1>
-      <p>What changed in each Servo release, newest first.</p>
+    <div class="standalone-head changelog-head">
+      <div>
+        <h1>Changelog</h1>
+        <p>What changed in each Servo release, newest first.</p>
+      </div>
+      <nav class="changelog-jump" aria-label="Releases">
+        <span class="changelog-picker-label" id="changelog-picker-label">Jump to release</span>
+        <details class="changelog-picker">
+          <summary
+            aria-labelledby="changelog-picker-label changelog-picker-current"
+            aria-controls="changelog-release-menu"
+          >
+            <Icon name="history" size={15} />
+            <span class="changelog-picker-current" id="changelog-picker-current">{currentReleaseLabel}</span>
+            <Icon name="chevron-down" size={15} class="chev" />
+          </summary>
+          <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
+            <ul class="version-options">
+              {releases.map(({ entry, anchor, latest, label }, index) => (
+                <li>
+                  <a
+                    href={index < RECENT ? `#${anchor}` : releaseNotesHref(entry.data.version)}
+                    data-release={anchor}
+                    data-release-label={label}
+                    aria-current={latest ? 'true' : undefined}
+                  >
+                    <span>{label}</span>
+                    <Icon name="check" size={15} class="changelog-picker-check" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      </nav>
     </div>
     {upcoming.length > 0 && (
       <aside class="changelog-upcoming" aria-label="Upcoming release">
@@ -60,36 +92,6 @@ const currentReleaseLabel = releases.find(({ latest }) => latest)?.label ?? `v${
         <p>Release candidates preview the next release. The latest stable release is v{manifest.current}.</p>
       </aside>
     )}
-    <nav class="changelog-jump" aria-label="Releases">
-      <span class="changelog-picker-label" id="changelog-picker-label">Jump to release</span>
-      <details class="changelog-picker">
-        <summary
-          aria-labelledby="changelog-picker-label changelog-picker-current"
-          aria-controls="changelog-release-menu"
-        >
-          <Icon name="history" size={15} />
-          <span class="changelog-picker-current" id="changelog-picker-current">{currentReleaseLabel}</span>
-          <Icon name="chevron-down" size={15} class="chev" />
-        </summary>
-        <div class="version-menu changelog-picker-menu" id="changelog-release-menu">
-          <ul class="version-options">
-            {releases.map(({ entry, anchor, latest, label }, index) => (
-              <li>
-                <a
-                  href={index < RECENT ? `#${anchor}` : releaseNotesHref(entry.data.version)}
-                  data-release={anchor}
-                  data-release-label={label}
-                  aria-current={latest ? 'true' : undefined}
-                >
-                  <span>{label}</span>
-                  <Icon name="check" size={15} class="changelog-picker-check" />
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </details>
-    </nav>
     {recent.map(({ entry, anchor, latest, Content }) => {
       const { version, date } = entry.data;
       const candidates = candidatesOf(manifest, version);

@@ -4754,12 +4754,18 @@ html.has-liquid-glass .area-card {
   width: min(100% - 48px, 52rem);
 }
 
-.changelog-jump {
+.changelog-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  margin: 0 0 30px;
+  justify-content: space-between;
+  gap: 18px 24px;
+}
+
+.changelog-jump {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .changelog-picker-label {
@@ -4830,9 +4836,9 @@ html.has-liquid-glass .area-card {
 
 .changelog-picker-menu {
   top: calc(100% + 8px);
-  right: auto;
+  right: 0;
   bottom: auto;
-  left: 0;
+  left: auto;
 }
 
 .changelog-picker .version-options a .changelog-picker-check {
