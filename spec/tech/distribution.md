@@ -49,8 +49,8 @@ starts the rest, which runs on GitHub:
    (`scripts/release-assets.py check`).
 4. The run waits for the owner to approve the environment `release`. Then it publishes the crates (`scripts/publish-crates.sh --ci`), through
    [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md).
-5. The next job checks the draft again and publishes it, then starts `.github/workflows/docs-pages.yml` for the tag, except for a
-   candidate (`scripts/release-steps.py publish`).
+5. The next job checks the draft again and publishes it, then starts `.github/workflows/docs-pages.yml` for the tag
+   (`scripts/release-steps.py publish`).
 6. The last job comments the outcome on the release pull request, also when a job failed.
 
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.

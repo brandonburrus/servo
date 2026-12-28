@@ -1,5 +1,5 @@
 interface SurfaceSpec {
-  kind: 'header' | 'footer' | 'cards' | 'install' | 'search';
+  kind: 'header' | 'footer' | 'cards' | 'search';
   rootSelector: string;
   glassSelector: string;
   optional?: boolean;
@@ -94,7 +94,6 @@ const SURFACES: SurfaceSpec[] = [
   { kind: 'header', rootSelector: '.liquid-root--header', glassSelector: '.site-header', optional: true },
   { kind: 'footer', rootSelector: '.liquid-root--footer', glassSelector: '.site-footer', optional: true },
   { kind: 'cards', rootSelector: '.liquid-root--cards', glassSelector: '.area-card', optional: true },
-  { kind: 'install', rootSelector: '.liquid-root--install', glassSelector: '.install-bar', optional: true },
   { kind: 'search', rootSelector: '.liquid-root--search', glassSelector: '.search-dialog', optional: true },
 ];
 
@@ -199,38 +198,6 @@ const LOOKS: Record<SurfaceSpec['kind'], { light: GlassLook; dark: GlassLook }> 
       shadowInset: 26,
       shadowOffsetY: 16,
       accentRing: true,
-    },
-  },
-  install: {
-    light: {
-      tint: 0.36,
-      brightness: -0.01,
-      saturation: 1.06,
-      blurMix: 0.45,
-      refraction: 11,
-      chroma: 1,
-      lens: 14,
-      radius: 14,
-      highlight: 0.42,
-      shadowAlpha: 0.12,
-      shadowSpread: 26,
-      shadowInset: 18,
-      shadowOffsetY: 10,
-    },
-    dark: {
-      tint: 0.6,
-      brightness: 0.035,
-      saturation: 1.06,
-      blurMix: 0.45,
-      refraction: 11,
-      chroma: 1,
-      lens: 14,
-      radius: 14,
-      highlight: 0.11,
-      shadowAlpha: 0.12,
-      shadowSpread: 26,
-      shadowInset: 18,
-      shadowOffsetY: 10,
     },
   },
   search: {
@@ -1122,7 +1089,6 @@ async function boot(): Promise<void> {
       entranceFrame = 0;
       if (disposed || settled) return;
       markKind('cards');
-      markKind('install');
       entranceFrame = requestAnimationFrame(tick);
     };
     entranceFrame = requestAnimationFrame(tick);
@@ -1135,7 +1101,6 @@ async function boot(): Promise<void> {
         entranceFrame = 0;
       }
       markKind('cards');
-      markKind('install');
     });
   };
 
@@ -1281,7 +1246,6 @@ async function boot(): Promise<void> {
           if (disposed) return;
           markKind('header');
           markKind('cards');
-          markKind('install');
           markKind('footer');
         });
       },

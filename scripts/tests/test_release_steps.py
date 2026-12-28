@@ -107,12 +107,15 @@ class NotesTests(unittest.TestCase):
 
 
 class ReleasedVersionTests(unittest.TestCase):
-    def version(self, subject: str, current: str = VERSION) -> str | None:
+    def version(
+        self, subject: str, current: str = VERSION, version: str = VERSION, listed: str = VERSION
+    ) -> str | None:
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             (root / "docs").mkdir()
-            (root / "docs/versions.json").write_text(json.dumps({"current": current}))
-            (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n')
+            manifest = {"current": current, "releases": [{"version": listed}]}
+            (root / "docs/versions.json").write_text(json.dumps(manifest))
+            (root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{version}"\n')
             with mock.patch.object(steps, "run", return_value=f"{subject}\n"):
                 result = steps.released_version(COMMIT, root)
         assert result is None or isinstance(result, str)
@@ -133,6 +136,13 @@ class ReleasedVersionTests(unittest.TestCase):
     def test_a_manifest_of_another_version_is_refused(self) -> None:
         with self.assertRaisesRegex(steps.StepError, "names 1.2.2"):
             self.version("chore: release v1.2.3", current="1.2.2")
+
+    def test_a_candidate_is_listed_and_never_current(self) -> None:
+        candidate = "1.3.0-rc.1"
+        subject = f"chore: release v{candidate}"
+        self.assertEqual(self.version(subject, version=candidate, listed=candidate), candidate)
+        with self.assertRaisesRegex(steps.StepError, "does not list 1.3.0-rc.1"):
+            self.version(subject, version=candidate)
 
 
 class StepsTestCase(unittest.TestCase):
@@ -214,10 +224,11 @@ class PublishTests(StepsTestCase):
         self.checks.assert_not_called()
         self.assertEqual(len(self.github.started), 1)
 
-    def test_a_candidate_leaves_the_docs_alone(self) -> None:
+    def test_a_candidate_deploys_the_docs_for_its_notes(self) -> None:
         self.release(draft=True, version="1.2.3-rc.1")
         self.publish("1.2.3-rc.1")
-        self.assertEqual(self.github.started, [])
+        [run] = self.github.started
+        self.assertEqual((run[0], run[-1]), ("docs-pages.yml", "ref=v1.2.3-rc.1"))
 
     def test_a_failed_check_keeps_the_draft(self) -> None:
         self.release(draft=True)

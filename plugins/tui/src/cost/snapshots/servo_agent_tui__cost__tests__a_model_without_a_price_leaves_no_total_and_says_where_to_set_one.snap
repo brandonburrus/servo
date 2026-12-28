@@ -12,7 +12,7 @@ expression: surface.wide()
  │                                              │                                                                     │
  │ ● This session only                  $0.7200 │ local/qwen has no known price, so there is no total.                │
  │   ◇ money types                      Unknown │ Set one in your config:                                             │
- │     ◇ rounding                       $0.0600 │ https://getservo.dev/reference/configuration/config-json/#pricing   │
+ │     ◇ rounding                       $0.0600 │ https://getservo.dev/reference/configuration/models/#pricing        │
  │   ◇ Write tests for the invoice …    $0.1000 │                                                                     │
  │                                              │ Limits                                                              │
  │                                              │ Cost          ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░              │

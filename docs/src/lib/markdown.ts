@@ -160,6 +160,59 @@ function textContent(node: Node): string {
   return (node.children ?? []).map(textContent).join('');
 }
 
+/** The words of a breaking entry's bold headline, without `Breaking:` and the period. */
+function breakingHeadline(item: Node): Node[] | null {
+  let lead = item.children?.find((child) => child.type === 'element' || child.value?.trim());
+  if (lead?.tagName === 'p') lead = lead.children?.[0];
+  if (lead?.tagName !== 'strong') return null;
+  const [first, ...rest] = structuredClone(lead.children ?? []);
+  if (first?.type !== 'text' || !/^Breaking:\s/.test(first.value ?? '')) return null;
+  first.value = (first.value ?? '').replace(/^Breaking:\s+/, '').replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
+  const words = [first, ...rest].filter((node) => node.type !== 'text' || node.value !== '');
+  const last = words.at(-1);
+  if (last?.type === 'text') last.value = (last.value ?? '').replace(/\.$/, '');
+  return words;
+}
+
+/** Lists a release's breaking entries above its first category, each linked to its entry. */
+function addUpgradeList(tree: Node, prefix: string) {
+  const links: Node[] = [];
+  const visit = (node: Node) => {
+    if (node.tagName === 'li') {
+      const headline = breakingHeadline(node);
+      if (headline) {
+        const id = `${prefix}-breaking-${links.length + 1}`;
+        node.properties = { ...(node.properties ?? {}), id };
+        links.push({
+          type: 'element',
+          tagName: 'li',
+          properties: {},
+          children: [{ type: 'element', tagName: 'a', properties: { href: `#${id}` }, children: headline }],
+        });
+        return;
+      }
+    }
+    node.children?.forEach(visit);
+  };
+  visit(tree);
+  const firstHeading = (tree.children ?? []).findIndex((node) => HEADING_TAGS.has(node.tagName ?? ''));
+  if (links.length === 0 || firstHeading < 0) return;
+  tree.children?.splice(firstHeading, 0, {
+    type: 'element',
+    tagName: 'section',
+    properties: { class: 'changelog-upgrade', 'aria-label': 'Before you upgrade' },
+    children: [
+      {
+        type: 'element',
+        tagName: 'p',
+        properties: { class: 'changelog-upgrade-title' },
+        children: [{ type: 'text', value: 'Before you upgrade' }],
+      },
+      { type: 'element', tagName: 'ul', properties: {}, children: links },
+    ],
+  });
+}
+
 /**
  * Adds stable heading ids before Astro's rehypeHeadingIds runs (which preserves
  * an existing id), then enhances h2/h3 headings with permalink anchors.
@@ -180,6 +233,7 @@ export function rehypeDocEnhance() {
       node.children?.forEach(ensureIds);
     };
     ensureIds(tree);
+    if (prefix) addUpgradeList(tree, prefix);
 
     const walk = (node: Node) => {
       if (!node.children) return;

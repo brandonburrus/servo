@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { Release } from '../lib/versioning';
-import { changelogHref, formatDate } from '../lib/versioning';
+import { releaseNotesHref, formatDate } from '../lib/versioning';
 
 interface Props {
   release: Release;
@@ -20,7 +20,7 @@ const { release, latestHref } = Astro.props;
     </p>
     <div class="archive-links">
       <a href={latestHref}>Read the latest docs</a>
-      <a href={changelogHref(release.version)}>{release.version} release notes</a>
+      <a href={releaseNotesHref(release.version)}>{release.version} release notes</a>
     </div>
   </div>
 </aside>

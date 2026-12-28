@@ -81,12 +81,12 @@ servo -c sandbox.network.mode=open
 ```
 
 This setting also lets every command in that session reach the internet.
-[Sandbox and Permissions](/docs/use/sandbox-and-permissions/) explains what the sandbox
+[Sandbox](/docs/use/sandbox/) explains what the sandbox
 blocks and why.
 
 ## When a job needs your permission
 
-A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) holds
+A [permission entry](/docs/use/permissions/#ask-before-a-command-runs) holds
 for a command in the background too. With `"npm install": "ask"`, Servo asks you before
 a job runs `npm install`. A file you already allowed for the session is open to the job.
 
@@ -151,5 +151,6 @@ the model to start the ones you still need. A fork of the session starts without
 ## Next
 
 - [Agents](/docs/use/agents/)
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Jobs reference](/reference/built-in-plugins/jobs/)

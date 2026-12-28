@@ -323,7 +323,7 @@ servo session fork <id> --at 2
 Turns count from 1 in the order they ran. The fork keeps the earlier
 conversation, its model and reasoning effort, permission mode, context edits, and
 question history. What you allowed for the session is not copied, so the fork asks
-again. A pending question in the copy is marked cancelled. The original is
+again. A pending question in the copy is marked canceled. The original is
 untouched and can keep running.
 
 Checkpoints stay with the session that made them, so a fork starts without its
@@ -395,7 +395,7 @@ so finished work is on disk.
 
 When you reopen the session, Servo marks the unfinished turn as interrupted and
 keeps every completed step. A question still waiting for an answer is marked
-cancelled, and the model is told no answer was given. Commands and background
+canceled, and the model is told no answer was given. Commands and background
 jobs that were still running are checked on resume. See
 [How Sessions Remember](/docs/understand/sessions-and-memory/) for the full
 behavior.
