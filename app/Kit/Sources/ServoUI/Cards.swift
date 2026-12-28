@@ -99,8 +99,8 @@ struct AskCard: View {
 
     /// The globs as they stand, when each covers what the card asks about.
     private var globs: [String]? {
-        let edits = ask.rules.map { edits[$0] ?? RuleEdit(glob: $0.glob) }
-        return edits.allSatisfy(\.isGood) ? edits.map(\.glob) : nil
+        let written = ask.rules.map { edits[$0] ?? RuleEdit(glob: $0.glob) }
+        return written.allSatisfy(\.isGood) ? written.map(\.glob) : nil
     }
 
     private var buttons: some View {
