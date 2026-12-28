@@ -1292,6 +1292,26 @@ extension Servo {
         }
     }
 
+    /// What a session is a run of, when an automation started it.
+    public struct AutomationRun: Codable, Hashable, Sendable {
+        /// The `id` of the item that started it. Absent for one that a time or a person started.
+        public var item: Swift.String?
+        public var name: Swift.String
+
+        public init(
+            item: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.item = item
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case item
+            case name
+        }
+    }
+
     /// A stretch of a file.
     public struct BlobPart: Codable, Hashable, Sendable {
         /// How many bytes the whole file has.
@@ -1667,6 +1687,8 @@ extension Servo {
         public var columns: [Servo.BrowserColumn]
         /// What the page says while it has no rows.
         public var empty: [Servo.PagePart]
+        /// What the top edge says at its right while no row is open.
+        public var facts: [Servo.BrowserCell]
         public var rows: [Servo.BrowserRow]
         /// The row the page opens on.
         public var start: Swift.Int
@@ -1680,6 +1702,7 @@ extension Servo {
             actions: [Servo.PageAction] = [],
             columns: [Servo.BrowserColumn] = [],
             empty: [Servo.PagePart] = [],
+            facts: [Servo.BrowserCell] = [],
             rows: [Servo.BrowserRow],
             start: Swift.Int = 0,
             view: Swift.Int = 0,
@@ -1688,6 +1711,7 @@ extension Servo {
             self.actions = actions
             self.columns = columns
             self.empty = empty
+            self.facts = facts
             self.rows = rows
             self.start = start
             self.view = view
@@ -1698,6 +1722,7 @@ extension Servo {
             case actions
             case columns
             case empty
+            case facts
             case rows
             case start
             case view
@@ -1709,6 +1734,7 @@ extension Servo {
             actions = try box.decodeIfPresent([Servo.PageAction].self, forKey: .actions) ?? []
             columns = try box.decodeIfPresent([Servo.BrowserColumn].self, forKey: .columns) ?? []
             empty = try box.decodeIfPresent([Servo.PagePart].self, forKey: .empty) ?? []
+            facts = try box.decodeIfPresent([Servo.BrowserCell].self, forKey: .facts) ?? []
             rows = try box.decode([Servo.BrowserRow].self, forKey: .rows)
             start = try box.decodeIfPresent(Swift.Int.self, forKey: .start) ?? 0
             view = try box.decodeIfPresent(Swift.Int.self, forKey: .view) ?? 0
@@ -1720,6 +1746,7 @@ extension Servo {
             if actions != [] { try box.encode(actions, forKey: .actions) }
             if columns != [] { try box.encode(columns, forKey: .columns) }
             if empty != [] { try box.encode(empty, forKey: .empty) }
+            if facts != [] { try box.encode(facts, forKey: .facts) }
             try box.encode(rows, forKey: .rows)
             if start != 0 { try box.encode(start, forKey: .start) }
             if view != 0 { try box.encode(view, forKey: .view) }
@@ -1768,6 +1795,8 @@ extension Servo {
     /// What one cell of each row is.
     public struct BrowserColumn: Codable, Hashable, Sendable {
         public var name: Swift.String
+        /// Whether a table goes without it when there is no room for all of them.
+        public var optional: Swift.Bool
         /// What the rows are said to be when the person puts the highest
         /// `BrowserCell::value` of this column first, such as `Slowest`. They cannot when
         /// there is none.
@@ -1775,15 +1804,32 @@ extension Servo {
 
         public init(
             name: Swift.String,
+            optional: Swift.Bool = false,
             sorted: Swift.String? = nil
         ) {
             self.name = name
+            self.optional = optional
             self.sorted = sorted
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
             case name
+            case optional
             case sorted
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            optional = try box.decodeIfPresent(Swift.Bool.self, forKey: .optional) ?? false
+            sorted = try box.decodeIfPresent(Swift.String.self, forKey: .sorted)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(name, forKey: .name)
+            if optional != false { try box.encode(optional, forKey: .optional) }
+            try box.encodeIfPresent(sorted, forKey: .sorted)
         }
     }
 
@@ -1981,6 +2027,10 @@ extension Servo {
         public var name: Swift.String
         /// Whether a row says its `BrowserRow::other` text here.
         public var other: Swift.Bool
+        /// What the text of the rows is under, when they are a table that has the whole page.
+        /// The cells then begin where their headings do, and what is behind a row takes the place
+        /// of the table when the row is opened.
+        public var table: Swift.String?
         /// Whether it also lists the rows within other rows.
         public var within: Swift.Bool
 
@@ -1989,12 +2039,14 @@ extension Servo {
             headings: Swift.Bool = false,
             name: Swift.String,
             other: Swift.Bool = false,
+            table: Swift.String? = nil,
             within: Swift.Bool = false
         ) {
             self.columns = columns
             self.headings = headings
             self.name = name
             self.other = other
+            self.table = table
             self.within = within
         }
 
@@ -2003,6 +2055,7 @@ extension Servo {
             case headings
             case name
             case other
+            case table
             case within
         }
 
@@ -2012,6 +2065,7 @@ extension Servo {
             headings = try box.decodeIfPresent(Swift.Bool.self, forKey: .headings) ?? false
             name = try box.decode(Swift.String.self, forKey: .name)
             other = try box.decodeIfPresent(Swift.Bool.self, forKey: .other) ?? false
+            table = try box.decodeIfPresent(Swift.String.self, forKey: .table)
             within = try box.decodeIfPresent(Swift.Bool.self, forKey: .within) ?? false
         }
 
@@ -2021,6 +2075,7 @@ extension Servo {
             if headings != false { try box.encode(headings, forKey: .headings) }
             try box.encode(name, forKey: .name)
             if other != false { try box.encode(other, forKey: .other) }
+            try box.encodeIfPresent(table, forKey: .table)
             if within != false { try box.encode(within, forKey: .within) }
         }
     }
@@ -4925,6 +4980,8 @@ extension Servo {
             public struct SessionCreated: Codable, Hashable, Sendable {
                 /// The encoder implementation serving `provider`.
                 public var api: Swift.String
+                /// The automation that started this session. A fork of it was started by a person.
+                public var automation: Servo.AutomationRun?
                 public var cwd: Swift.String
                 /// How many spawns separate this session from one a person started.
                 public var depth: Swift.Int
@@ -4948,6 +5005,7 @@ extension Servo {
 
                 public init(
                     api: Swift.String,
+                    automation: Servo.AutomationRun? = nil,
                     cwd: Swift.String,
                     depth: Swift.Int = 0,
                     executor: Swift.String,
@@ -4964,6 +5022,7 @@ extension Servo {
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
+                    self.automation = automation
                     self.cwd = cwd
                     self.depth = depth
                     self.executor = executor
@@ -4982,6 +5041,7 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case api
+                    case automation
                     case cwd
                     case depth
                     case executor
@@ -5001,6 +5061,7 @@ extension Servo {
                 public init(from decoder: any Decoder) throws {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     api = try box.decode(Swift.String.self, forKey: .api)
+                    automation = try box.decodeIfPresent(Servo.AutomationRun.self, forKey: .automation)
                     cwd = try box.decode(Swift.String.self, forKey: .cwd)
                     depth = try box.decodeIfPresent(Swift.Int.self, forKey: .depth) ?? 0
                     executor = try box.decode(Swift.String.self, forKey: .executor)
@@ -5020,6 +5081,7 @@ extension Servo {
                 public func encode(to encoder: any Encoder) throws {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode(api, forKey: .api)
+                    try box.encodeIfPresent(automation, forKey: .automation)
                     try box.encode(cwd, forKey: .cwd)
                     if depth != 0 { try box.encode(depth, forKey: .depth) }
                     try box.encode(executor, forKey: .executor)
@@ -7225,6 +7287,7 @@ extension Servo {
                 public var callId: Servo.CallId
                 public var choices: [Swift.String]
                 public var multiple: Swift.Bool
+                public var page: Servo.QuestionPage?
                 public var question: Swift.String
                 public var questionId: Servo.QuestionId
                 public var title: Swift.String?
@@ -7234,6 +7297,7 @@ extension Servo {
                     callId: Servo.CallId,
                     choices: [Swift.String] = [],
                     multiple: Swift.Bool = false,
+                    page: Servo.QuestionPage? = nil,
                     question: Swift.String,
                     questionId: Servo.QuestionId,
                     title: Swift.String? = nil
@@ -7242,6 +7306,7 @@ extension Servo {
                     self.callId = callId
                     self.choices = choices
                     self.multiple = multiple
+                    self.page = page
                     self.question = question
                     self.questionId = questionId
                     self.title = title
@@ -7252,6 +7317,7 @@ extension Servo {
                     case callId = "call_id"
                     case choices
                     case multiple
+                    case page
                     case question
                     case questionId = "question_id"
                     case title
@@ -7263,6 +7329,7 @@ extension Servo {
                     callId = try box.decode(Servo.CallId.self, forKey: .callId)
                     choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
                     multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
+                    page = try box.decodeIfPresent(Servo.QuestionPage.self, forKey: .page)
                     question = try box.decode(Swift.String.self, forKey: .question)
                     questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
                     title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
@@ -7274,6 +7341,7 @@ extension Servo {
                     try box.encode(callId, forKey: .callId)
                     if choices != [] { try box.encode(choices, forKey: .choices) }
                     if multiple != false { try box.encode(multiple, forKey: .multiple) }
+                    try box.encodeIfPresent(page, forKey: .page)
                     try box.encode(question, forKey: .question)
                     try box.encode(questionId, forKey: .questionId)
                     try box.encodeIfPresent(title, forKey: .title)
@@ -7413,10 +7481,15 @@ extension Servo {
                 /// How requests to go past the sandbox are answered, when whoever started the run
                 /// said so.
                 public var approve: Servo.ApprovalPolicy?
+                /// How long a question waits before it is refused, also while somebody is there.
+                public var askTimeoutMs: Swift.UInt64?
                 /// What started the run, in the words of whoever did.
                 public var from: Swift.String?
                 /// What the session and everything below it may spend.
                 public var limits: Servo.SpendLimits?
+                /// How long the run may work, without the time in which a question of it
+                /// waits for the owner. After a crash it starts over with the session.
+                public var maxActiveMs: Swift.UInt64?
                 /// How long the run may take, counted from when it began.
                 public var maxTimeMs: Swift.UInt64?
                 /// What becomes of a question. Absent when whoever started the run did not say.
@@ -7426,15 +7499,19 @@ extension Servo {
 
                 public init(
                     approve: Servo.ApprovalPolicy? = nil,
+                    askTimeoutMs: Swift.UInt64? = nil,
                     from: Swift.String? = nil,
                     limits: Servo.SpendLimits? = nil,
+                    maxActiveMs: Swift.UInt64? = nil,
                     maxTimeMs: Swift.UInt64? = nil,
                     onAsk: Servo.OnAsk? = nil,
                     outputSchema: [Swift.String: JSONValue]? = nil
                 ) {
                     self.approve = approve
+                    self.askTimeoutMs = askTimeoutMs
                     self.from = from
                     self.limits = limits
+                    self.maxActiveMs = maxActiveMs
                     self.maxTimeMs = maxTimeMs
                     self.onAsk = onAsk
                     self.outputSchema = outputSchema
@@ -7442,8 +7519,10 @@ extension Servo {
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case approve
+                    case askTimeoutMs = "ask_timeout_ms"
                     case from
                     case limits
+                    case maxActiveMs = "max_active_ms"
                     case maxTimeMs = "max_time_ms"
                     case onAsk = "on_ask"
                     case outputSchema = "output_schema"
@@ -11358,6 +11437,9 @@ extension Servo {
         /// Words that lead to another row of the browser, to another sheet of this one, or to
         /// a sheet of another row.
         case link(Link)
+        /// One of several things on a line, which the person goes through and takes. The command
+        /// is told of it with a `PageAct` of `action` and `id`.
+        case entry(Entry)
         /// One record of the log, for a surface to lay out or to show as it is stored.
         case record(Record)
         /// Parts under a line of their own, which the person opens and closes.
@@ -11585,6 +11667,72 @@ extension Servo {
             }
         }
 
+        /// One of several things on a line, which the person goes through and takes. The command
+        /// is told of it with a `PageAct` of `action` and `id`.
+        public struct Entry: Codable, Hashable, Sendable {
+            public var action: Swift.String
+            public var id: Swift.String
+            /// What taking it does, in a word or two.
+            public var label: Swift.String
+            public var mark: Servo.BrowserCell
+            /// What it is called, in a column of its own, such as when it was.
+            public var name: Swift.String
+            /// What there is to say of it. This gives way when there is no room.
+            public var text: Swift.String
+            /// What is said at the right of the line, such as what it cost.
+            public var value: Swift.String
+
+            public init(
+                action: Swift.String,
+                id: Swift.String,
+                label: Swift.String,
+                mark: Servo.BrowserCell,
+                name: Swift.String,
+                text: Swift.String,
+                value: Swift.String = ""
+            ) {
+                self.action = action
+                self.id = id
+                self.label = label
+                self.mark = mark
+                self.name = name
+                self.text = text
+                self.value = value
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case action
+                case id
+                case label
+                case mark
+                case name
+                case text
+                case value
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                action = try box.decode(Swift.String.self, forKey: .action)
+                id = try box.decode(Swift.String.self, forKey: .id)
+                label = try box.decode(Swift.String.self, forKey: .label)
+                mark = try box.decode(Servo.BrowserCell.self, forKey: .mark)
+                name = try box.decode(Swift.String.self, forKey: .name)
+                text = try box.decode(Swift.String.self, forKey: .text)
+                value = try box.decodeIfPresent(Swift.String.self, forKey: .value) ?? ""
+            }
+
+            public func encode(to encoder: any Encoder) throws {
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(action, forKey: .action)
+                try box.encode(id, forKey: .id)
+                try box.encode(label, forKey: .label)
+                try box.encode(mark, forKey: .mark)
+                try box.encode(name, forKey: .name)
+                try box.encode(text, forKey: .text)
+                if value != "" { try box.encode(value, forKey: .value) }
+            }
+        }
+
         /// One record of the log, for a surface to lay out or to show as it is stored.
         public struct Record: Codable, Hashable, Sendable {
             /// When it was written, as a clock shows it.
@@ -11773,6 +11921,7 @@ extension Servo {
             case "output": self = .output(try Output(from: decoder))
             case "bar": self = .bar(try Bar(from: decoder))
             case "link": self = .link(try Link(from: decoder))
+            case "entry": self = .entry(try Entry(from: decoder))
             case "record": self = .record(try Record(from: decoder))
             case "fold": self = .fold(try Fold(from: decoder))
             case "file": self = .file(try File(from: decoder))
@@ -11822,6 +11971,10 @@ extension Servo {
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("link", forKey: .type)
                 try it.encode(to: encoder)
+            case .entry(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("entry", forKey: .type)
+                try it.encode(to: encoder)
             case .record(let it):
                 var box = encoder.container(keyedBy: CodingKeys.self)
                 try box.encode("record", forKey: .type)
@@ -11854,6 +12007,9 @@ extension Servo {
         /// Why the last answer was not taken. To refuse one is to ask again with this.
         public var error: Swift.String?
         public var field: Servo.PageField?
+        /// What has to be read first. The question is then this with its choices, the last of
+        /// which changes nothing, and it uses none of the other fields.
+        public var page: Servo.QuestionPage?
         /// The way to this step, such as `Permissions`, `Rules`, `Add a rule`.
         public var path: [Swift.String]
         /// The choice it opens on.
@@ -11869,6 +12025,7 @@ extension Servo {
             choices: [Servo.PageChoice] = [],
             error: Swift.String? = nil,
             field: Servo.PageField? = nil,
+            page: Servo.QuestionPage? = nil,
             path: [Swift.String] = [],
             start: Swift.Int = 0,
             text: [Servo.PagePart] = [],
@@ -11878,6 +12035,7 @@ extension Servo {
             self.choices = choices
             self.error = error
             self.field = field
+            self.page = page
             self.path = path
             self.start = start
             self.text = text
@@ -11889,6 +12047,7 @@ extension Servo {
             case choices
             case error
             case field
+            case page
             case path
             case start
             case text
@@ -11901,6 +12060,7 @@ extension Servo {
             choices = try box.decodeIfPresent([Servo.PageChoice].self, forKey: .choices) ?? []
             error = try box.decodeIfPresent(Swift.String.self, forKey: .error)
             field = try box.decodeIfPresent(Servo.PageField.self, forKey: .field)
+            page = try box.decodeIfPresent(Servo.QuestionPage.self, forKey: .page)
             path = try box.decodeIfPresent([Swift.String].self, forKey: .path) ?? []
             start = try box.decodeIfPresent(Swift.Int.self, forKey: .start) ?? 0
             text = try box.decodeIfPresent([Servo.PagePart].self, forKey: .text) ?? []
@@ -11913,6 +12073,7 @@ extension Servo {
             if choices != [] { try box.encode(choices, forKey: .choices) }
             try box.encodeIfPresent(error, forKey: .error)
             try box.encodeIfPresent(field, forKey: .field)
+            try box.encodeIfPresent(page, forKey: .page)
             if path != [] { try box.encode(path, forKey: .path) }
             if start != 0 { try box.encode(start, forKey: .start) }
             if text != [] { try box.encode(text, forKey: .text) }
@@ -13692,6 +13853,9 @@ extension Servo {
         public var multiple: Swift.Bool
         /// Absent while it waits.
         public var outcome: Servo.QuestionOutcome?
+        /// What has to be read before it can be answered. The last of `choices` then changes
+        /// nothing.
+        public var page: Servo.QuestionPage?
         public var question: Swift.String
         public var questionId: Servo.QuestionId
         public var title: Swift.String?
@@ -13702,6 +13866,7 @@ extension Servo {
             choices: [Swift.String] = [],
             multiple: Swift.Bool = false,
             outcome: Servo.QuestionOutcome? = nil,
+            page: Servo.QuestionPage? = nil,
             question: Swift.String,
             questionId: Servo.QuestionId,
             title: Swift.String? = nil
@@ -13711,6 +13876,7 @@ extension Servo {
             self.choices = choices
             self.multiple = multiple
             self.outcome = outcome
+            self.page = page
             self.question = question
             self.questionId = questionId
             self.title = title
@@ -13722,6 +13888,7 @@ extension Servo {
             case choices
             case multiple
             case outcome
+            case page
             case question
             case questionId = "question_id"
             case title
@@ -13734,6 +13901,7 @@ extension Servo {
             choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
             multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
             outcome = try box.decodeIfPresent(Servo.QuestionOutcome.self, forKey: .outcome)
+            page = try box.decodeIfPresent(Servo.QuestionPage.self, forKey: .page)
             question = try box.decode(Swift.String.self, forKey: .question)
             questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
@@ -13746,6 +13914,7 @@ extension Servo {
             if choices != [] { try box.encode(choices, forKey: .choices) }
             if multiple != false { try box.encode(multiple, forKey: .multiple) }
             try box.encodeIfPresent(outcome, forKey: .outcome)
+            try box.encodeIfPresent(page, forKey: .page)
             try box.encode(question, forKey: .question)
             try box.encode(questionId, forKey: .questionId)
             try box.encodeIfPresent(title, forKey: .title)
@@ -13758,6 +13927,169 @@ extension Servo {
 
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
+        }
+    }
+
+    /// What a `QuestionSection` says.
+    public enum QuestionLine: Codable, Hashable, Sendable {
+        /// One thing and what it is.
+        case field(Field)
+        /// Text exactly as it is, of any number of lines.
+        case text(Text)
+        /// Words of Servo's own about the rest.
+        case note(Note)
+        /// A line that a change adds.
+        case added(Added)
+        /// A line that a change takes away.
+        case removed(Removed)
+        /// Something that this version does not know.
+        case unknown
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        /// One thing and what it is.
+        public struct Field: Codable, Hashable, Sendable {
+            public var name: Swift.String
+            public var value: Swift.String
+            /// Whether it deserves a second look.
+            public var warns: Swift.Bool
+
+            public init(
+                name: Swift.String,
+                value: Swift.String,
+                warns: Swift.Bool = false
+            ) {
+                self.name = name
+                self.value = value
+                self.warns = warns
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case name
+                case value
+                case warns
+            }
+
+            public init(from decoder: any Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                name = try box.decode(Swift.String.self, forKey: .name)
+                value = try box.decode(Swift.String.self, forKey: .value)
+                warns = try box.decodeIfPresent(Swift.Bool.self, forKey: .warns) ?? false
+            }
+
+            public func encode(to encoder: any Encoder) throws {
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(name, forKey: .name)
+                try box.encode(value, forKey: .value)
+                if warns != false { try box.encode(warns, forKey: .warns) }
+            }
+        }
+
+        /// Text exactly as it is, of any number of lines.
+        public struct Text: Codable, Hashable, Sendable {
+            public var text: Swift.String
+
+            public init(
+                text: Swift.String
+            ) {
+                self.text = text
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case text
+            }
+        }
+
+        /// Words of Servo's own about the rest.
+        public struct Note: Codable, Hashable, Sendable {
+            public var text: Swift.String
+
+            public init(
+                text: Swift.String
+            ) {
+                self.text = text
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case text
+            }
+        }
+
+        /// A line that a change adds.
+        public struct Added: Codable, Hashable, Sendable {
+            public var text: Swift.String
+
+            public init(
+                text: Swift.String
+            ) {
+                self.text = text
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case text
+            }
+        }
+
+        /// A line that a change takes away.
+        public struct Removed: Codable, Hashable, Sendable {
+            public var text: Swift.String
+
+            public init(
+                text: Swift.String
+            ) {
+                self.text = text
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case text
+            }
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case type
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            switch try box.decode(Swift.String.self, forKey: .type) {
+            case "field": self = .field(try Field(from: decoder))
+            case "text": self = .text(try Text(from: decoder))
+            case "note": self = .note(try Note(from: decoder))
+            case "added": self = .added(try Added(from: decoder))
+            case "removed": self = .removed(try Removed(from: decoder))
+            case "unknown": self = .unknown
+            default: self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .field(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("field", forKey: .type)
+                try it.encode(to: encoder)
+            case .text(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("text", forKey: .type)
+                try it.encode(to: encoder)
+            case .note(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("note", forKey: .type)
+                try it.encode(to: encoder)
+            case .added(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("added", forKey: .type)
+                try it.encode(to: encoder)
+            case .removed(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("removed", forKey: .type)
+                try it.encode(to: encoder)
+            case .unknown:
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("unknown", forKey: .type)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
         }
     }
 
@@ -13789,6 +14121,35 @@ extension Servo {
             case .cancelled: "cancelled"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// The page of a question whose choices are only taken once it was read.
+    ///
+    /// The last choice is the one that changes nothing. It is selected when the page opens, and
+    /// it can be taken at once. A surface takes the others only after the end of the page was on
+    /// screen.
+    public struct QuestionPage: Codable, Hashable, Sendable {
+        /// What it is about, on one line.
+        public var about: Swift.String
+        /// The way to it, such as `Proposed automation` and then its name.
+        public var path: [Swift.String]
+        public var sections: [Servo.QuestionSection]
+
+        public init(
+            about: Swift.String,
+            path: [Swift.String],
+            sections: [Servo.QuestionSection]
+        ) {
+            self.about = about
+            self.path = path
+            self.sections = sections
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case about
+            case path
+            case sections
         }
     }
 
@@ -13865,6 +14226,25 @@ extension Servo {
             case .newer(let it):
                 try it.encode(to: encoder)
             }
+        }
+    }
+
+    /// A part of a `QuestionPage` under a title of its own.
+    public struct QuestionSection: Codable, Hashable, Sendable {
+        public var lines: [Servo.QuestionLine]
+        public var title: Swift.String
+
+        public init(
+            lines: [Servo.QuestionLine],
+            title: Swift.String
+        ) {
+            self.lines = lines
+            self.title = title
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case lines
+            case title
         }
     }
 

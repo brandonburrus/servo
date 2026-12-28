@@ -407,3 +407,41 @@ async fn a_run_can_have_a_question_wait_that_the_config_refuses() {
         assert_eq!(ended(kind.asks(&desk)).await, (Became::Refused, 0));
     }
 }
+
+/// A run's own time for a question holds whoever is there, and goes before the config.
+#[tokio::test(start_paused = true)]
+async fn a_run_can_give_a_question_a_time() {
+    for kind in KINDS {
+        for config in [OnAskDetached::Refuse, OnAskDetached::Wait] {
+            let desk = Desk::attended(config);
+            let terms = RunTerms::default().with_ask_timeout_ms(Some(5 * 60_000));
+            desk.requests.hold_to(&terms);
+            let asked = kind.asks(&desk);
+            waits(&asked, 4 * MINUTE, "it has a minute left").await;
+            assert_eq!(ended(asked).await, (Became::Refused, 5));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_time_that_questions_wait_is_counted_once() {
+    let desk = Desk::new(OnAskDetached::Wait);
+    let waited = desk.requests.waited();
+    let up = tokio::spawn({
+        let waited = Arc::clone(&waited);
+        let at = Instant::now() + 2 * MINUTE;
+        async move {
+            let started = Instant::now();
+            waited.passed(at, Duration::ZERO).await;
+            started.elapsed()
+        }
+    });
+    tokio::time::sleep(MINUTE).await;
+    let first = Kind::Question.asks(&desk);
+    waits(&first, 10 * MINUTE, "nobody answers").await;
+    assert_eq!(waited.so_far().as_secs(), 600);
+    assert!(!up.is_finished(), "the time stands still");
+    Kind::Question.answer(&desk).expect("it is still open");
+    first.await.expect("it ends");
+    assert_eq!(up.await.expect("it ends").as_secs(), 12 * 60);
+}

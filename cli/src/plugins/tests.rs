@@ -849,3 +849,13 @@ fn the_build_links_the_github_plugin() {
         ids()
     );
 }
+
+/// The `automations` plugin is linked in every build, because its service is the program itself.
+#[test]
+fn the_build_links_the_automations_plugin() {
+    let linked = ids();
+    assert!(
+        linked.contains(&servo_agent_plugin_automations::PLUGIN_ID),
+        "{linked:?}"
+    );
+}

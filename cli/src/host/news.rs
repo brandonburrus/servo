@@ -14,7 +14,7 @@ pub(super) struct Told {
 
 impl Told {
     /// What is new in `hosts` since the last look, a line for each session that no surface
-    /// shows. The first look finds nothing new, and `looked_at` is on screen in this terminal,
+    /// shows and that a person started. The first look finds nothing new, and `looked_at` is on screen in this terminal,
     /// although it is not open here.
     pub(super) fn look(
         &mut self,
@@ -25,7 +25,7 @@ impl Told {
         let told = self.at.get_or_insert_default();
         let mut lines = Vec::new();
         for host in hosts {
-            let Some(news) = host.news.filter(|_| host.surfaces == 0) else {
+            let Some(news) = host.news.filter(|_| host.surfaces == 0 && !host.automation) else {
                 continue;
             };
             if told.get(&host.session) == Some(&news.at) {

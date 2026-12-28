@@ -3908,6 +3908,17 @@
           ],
           "description": "Absent while it waits."
         },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What has to be read before it can be answered. The last of `choices` then changes\nnothing."
+        },
         "question": {
           "type": "string"
         },
@@ -3932,6 +3943,117 @@
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
     },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change adds.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "added",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change takes away.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
       "oneOf": [
@@ -3951,6 +4073,53 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ],
+      "type": "object"
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
     },
     "QueueId": {
       "description": "Names one queued message, so it can be taken back.",

@@ -217,6 +217,7 @@ fn questions_are_logged_with_their_text_optional_and_never_an_answer() {
                 choices: vec!["Staging".to_owned(), "Production".to_owned()],
                 multiple: true,
                 allow_blank: false,
+                page: None,
             },
         );
         handle.observe(
@@ -736,6 +737,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
             system_prompt_blob: BlobRef::new("blob_prompt"),
             reasoning_effort: None,
             forked_from: None,
+            automation: None,
         },
     );
     let text = read_log(&log);
@@ -769,6 +771,7 @@ fn reasoning_events_record_the_effort_they_use() {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             reasoning_effort: Some(high.clone()),
             forked_from: None,
+            automation: None,
         },
     );
     handle.observe(

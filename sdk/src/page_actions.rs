@@ -16,6 +16,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::frontend::{Page, PagePart};
+use crate::protocol::QuestionPage;
 
 /// One thing that can be done to a row, or on a page.
 ///
@@ -124,6 +125,10 @@ pub struct PageQuestion {
     /// is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// What has to be read first. The question is then this with its choices, the last of
+    /// which changes nothing, and it uses none of the other fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Box<QuestionPage>>,
 }
 
 impl PageQuestion {
@@ -144,6 +149,7 @@ impl PageQuestion {
         with_path => path: Vec<String>,
         with_error => error: Option<String>,
         with_verb => verb: Option<String>,
+        with_page => page: Option<Box<QuestionPage>>,
     );
 }
 

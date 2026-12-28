@@ -45,6 +45,8 @@ mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
 #[cfg(feature = "plugin")]
+mod automation;
+#[cfg(feature = "plugin")]
 mod background;
 #[cfg(feature = "plugin")]
 mod base_env;
@@ -186,6 +188,10 @@ pub use attention::{
     AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
 };
 #[cfg(feature = "plugin")]
+pub use automation::{
+    RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun,
+};
+#[cfg(feature = "plugin")]
 pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
     BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
@@ -295,16 +301,16 @@ pub use page_actions::{
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
-    BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR,
-    KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE,
-    NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR,
-    PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
-    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE,
-    UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied,
-    default_read_deny, follow_links, lock_beside, network_denials_path, resolve_links,
-    resolve_read_deny,
+    AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE,
+    DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE,
+    HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE,
+    LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
+    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
+    SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
+    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
+    THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE,
+    WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links, lock_beside,
+    network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

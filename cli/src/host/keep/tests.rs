@@ -171,6 +171,7 @@ fn record() -> HostRecord {
         line: None,
         agents: 0,
         surfaces: 0,
+        automation: false,
         news: None,
     }
 }
@@ -187,6 +188,7 @@ fn question() -> Event {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            page: None,
         },
     )
 }

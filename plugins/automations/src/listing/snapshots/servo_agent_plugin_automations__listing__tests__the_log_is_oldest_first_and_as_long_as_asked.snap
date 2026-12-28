@@ -1,0 +1,7 @@
+---
+source: plugins/automations/src/listing/tests.rs
+expression: "text.expect(\"a log\")"
+---
+WHEN          OUTCOME    COST   SESSION   NOTE
+Dec 27 09:00  completed  $0.42  sess_old  Two need you.<U+001B>
+Today 07:00   skipped    $0.00  -         the machine was off

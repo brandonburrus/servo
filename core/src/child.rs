@@ -1268,6 +1268,10 @@ impl SessionRef for CurrentSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.lineage.hosting.identity.automation()
+    }
 }
 
 #[async_trait]

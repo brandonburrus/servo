@@ -2,6 +2,14 @@
 
 ## 2026-12-28
 
+- [Automations](tech/automations.md#what-is-built) that start at a time are built (`S337` to `S340`, `S734`): one file each, shown whole before it is on,
+  with limits for a run and a day, `servo automation`, `/automation`, and a service that is there only while one is on. It takes 15 MB on Linux.
+  By owner decision the model can ask to turn one on, a run by hand can go past a limit of the day after a question, and the next start of
+  `servo` says what ran, in place of a note in every open terminal.
+  Checks, `continue`, `dispatch`, and `auto` follow in two more parts.
+- [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
+  [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
+  turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
 - [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
   the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
   agent is given. Only `/plugin` (`S846`) is left.

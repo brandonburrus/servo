@@ -172,6 +172,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         marks: Vec::new(),
         shell: false,
         notice: None,
+        news: &[],
         model: "claude-sonnet-5",
         on_backup: None,
         dictation: None,
@@ -3160,6 +3161,25 @@ fn the_attention_line_says_what_became_of_a_closed_side_question() {
     assert_eq!(frame.hue(x, 22), hue(Role::Steer));
 }
 
+/// What ran since the last start is dim, and only what went wrong is not.
+#[test]
+fn the_attention_line_says_what_happened_since_the_last_start() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let news = [
+        BrowserCell::new("4 automation runs, ", Role::Dim),
+        BrowserCell::new("1 did not finish", Role::Warn),
+    ];
+    let view = View {
+        news: &news,
+        ..queued_view(&blocks, &status, &[])
+    };
+    let frame = probe_at(&view, 80, 24);
+    let x = column(frame.row(22), "4 automation runs, 1 did not finish").expect("it is said");
+    assert_eq!(frame.hue(x, 22), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 20, 22), hue(Role::Warn));
+}
+
 /// The pending box has a spinner of its own that the tick turns, so the
 /// answer is seen to be on its way whether or not a turn is running.
 #[test]
@@ -5081,6 +5101,55 @@ fn a_force_stop_question_that_does_not_fit_is_not_shown() {
         let (text, shown) = force_stop_frame(band(width, height), &view);
         assert!(!shown, "{width}x{height}: {text}");
     }
+}
+
+/// The page of a question is over the conversation, down to the status row, which says the
+/// keys that it takes.
+#[test]
+fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let field = |name: &str, value: &str, warns| QuestionLine::Field {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        warns,
+    };
+    let when = vec![
+        field("Runs", "Monday to Friday at 09:00", false),
+        field(
+            "Next",
+            "Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00",
+            false,
+        ),
+    ];
+    let text = "Look at the issues that were opened since yesterday.".to_owned();
+    let may = vec![
+        field("Folder", "~/servo", false),
+        field("Commands", "Runs every command without asking", true),
+    ];
+    let page = QuestionPage::new(
+        vec!["Proposed automation".to_owned(), "triage".to_owned()],
+        "Tell me which new issues need me",
+        vec![
+            QuestionSection::new("When", when),
+            QuestionSection::new("Task", vec![QuestionLine::Text { text }]),
+            QuestionSection::new("What it may do", may),
+        ],
+    );
+    let choices = ["Save and turn on", "Save", "No"].map(str::to_owned);
+    let mut question = crate::app::Question::new(
+        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        "Save this automation?".to_owned(),
+        None,
+        choices.to_vec(),
+        false,
+        false,
+    );
+    question.reading = Some(ReadFirst::of(page, choices.to_vec()));
+    let blocks = vec![turn("every weekday, tell me what needs me")];
+    let mut view = view(&blocks, &Status::Thinking);
+    view.question = Some(&question);
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
 
 /// Every mark on the surface sits in one column, on every block type: a fourth

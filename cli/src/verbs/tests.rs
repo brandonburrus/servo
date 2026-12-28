@@ -438,6 +438,16 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::ConfigEdit,
         HelpTopic::Voice,
         HelpTopic::VoiceRm,
+        HelpTopic::Automation,
+        HelpTopic::AutomationLs,
+        HelpTopic::AutomationShow,
+        HelpTopic::AutomationAdd,
+        HelpTopic::AutomationEnable,
+        HelpTopic::AutomationDisable,
+        HelpTopic::AutomationRun,
+        HelpTopic::AutomationLog,
+        HelpTopic::AutomationRm,
+        HelpTopic::AutomationServe,
     ];
     let mut names = BTreeSet::new();
     for topic in &topics {
@@ -525,6 +535,16 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::ConfigEdit => "config edit",
             HelpTopic::Voice => "voice",
             HelpTopic::VoiceRm => "voice rm",
+            HelpTopic::Automation => "automation",
+            HelpTopic::AutomationLs => "automation ls",
+            HelpTopic::AutomationShow => "automation show",
+            HelpTopic::AutomationAdd => "automation add",
+            HelpTopic::AutomationEnable => "automation enable",
+            HelpTopic::AutomationDisable => "automation disable",
+            HelpTopic::AutomationRun => "automation run",
+            HelpTopic::AutomationLog => "automation log",
+            HelpTopic::AutomationRm => "automation rm",
+            HelpTopic::AutomationServe => "automation serve",
         };
         assert!(names.insert(name), "duplicate help topic: {name}");
     }
@@ -907,6 +927,15 @@ const LINES: &[&str] = &[
     "config unset a",
     "config edit",
     "voice rm",
+    "automation ls",
+    "automation show a",
+    "automation add a",
+    "automation enable a",
+    "automation disable a",
+    "automation run a",
+    "automation log a --limit 3",
+    "automation rm a --yes",
+    "automation serve",
     "doctor",
     "docs",
     "docs use/sessions",
@@ -934,6 +963,8 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("config", "config ls"),
     ("config --json", "config ls"),
     ("config --resolved", "config ls"),
+    ("automation", "automation ls"),
+    ("automation --json", "automation ls"),
 ];
 
 fn invoked(line: &str) -> args::Invocation {
