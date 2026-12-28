@@ -10,12 +10,13 @@ use serde_json::{Map, Value};
 use crate::attention::AttentionKind;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
-    AssistantBlock, CacheTtl, ContentPart, Dialect, Escalation, FinishReason, ForkWorkspace,
-    ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef, OutputAnnotation,
-    PermissionAccess, PermissionDecision, PermissionId, PermissionItem, PermissionKind,
-    PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QueueId, QueuedInput,
-    ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext, ReviewResult, RunTerms, ServedBy,
-    ToolCall, UnsentInput, Usage, Withdrawal, display_safe, id_type,
+    AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
+    ForkWorkspace, ForkedFrom, GrantDecision, GrantId, GrantRequest, HookPoint, ModelRef,
+    OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
+    PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
+    QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
+    ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
+    id_type,
 };
 
 id_type! {
@@ -1288,6 +1289,9 @@ event_payload! {
         /// Absent for a session started from nothing.
         @serde(default, skip_serializing_if = "Option::is_none")
         forked_from: Option<ForkedFrom>,
+        /// The automation that started this session. A fork of it was started by a person.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        automation: Option<AutomationRun>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -2101,6 +2105,8 @@ event_payload! {
         allow_blank: bool,
         @serde(flatten)
         look: crate::protocol::QuestionLook,
+        @serde(default, skip_serializing_if = "Option::is_none")
+        page: Option<Box<QuestionPage>>,
     },
     /// The pending question was answered, declined, or cancelled.
     QuestionResolved("question.resolved") {

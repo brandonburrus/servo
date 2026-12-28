@@ -69,6 +69,7 @@ impl Team {
             session_id: id.clone(),
             parent_id: parent,
             depth,
+            automation: None,
             hooks: self.hooks.lock().unwrap().clone(),
             ..settings(&self.cwd)
         };

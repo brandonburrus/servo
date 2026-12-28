@@ -43,6 +43,7 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
+use crate::browser::reading::ReadFirst;
 use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -63,7 +64,7 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
-use servo_agent_sdk::{GithubState, MentionKind, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
 use cache::{Changed, Settings, range};
@@ -131,6 +132,8 @@ pub(crate) struct View<'a> {
     pub(crate) dictating: bool,
     /// What stays on screen about how the surface was started.
     pub(crate) notice: Option<&'a str>,
+    /// What happened since the last start.
+    pub(crate) news: &'a [BrowserCell],
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
     /// How many agents wait for permission.
@@ -434,6 +437,7 @@ impl<'a> From<&'a App> for View<'a> {
             dictation: app.dictation_sign(),
             dictating: app.dictation.is_some(),
             notice: app.notice.as_deref(),
+            news: &app.news,
             effort: app.effort.as_deref(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -919,6 +923,22 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             ..band
         };
         crate::pager::draw(frame, band, open, view.palette);
+    }
+    if let Some(question) = view.question.filter(|_| questioning)
+        && view.permission.is_none()
+        && let Some(reading) = &question.reading
+    {
+        let band = Rect {
+            height: layout[7].y.saturating_sub(layout[1].y),
+            ..band
+        };
+        crate::browser::reading::draw(
+            frame,
+            band,
+            reading,
+            question.standing.settled(),
+            view.palette,
+        );
     }
     settled
 }
@@ -1531,6 +1551,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(question) = view.question
         && view.startup.is_none()
     {
+        if question.reading.is_some() {
+            let moves = ReadFirst::KEYS.map(|(keys, verb)| Hint {
+                keys: vec![keys.to_owned()],
+                verb: verb.into(),
+            });
+            let answers = [
+                hint(KeyAction::QuestionSubmit, "Answer"),
+                hint(KeyAction::QuestionDecline, "No"),
+            ];
+            return moves
+                .into_iter()
+                .chain(answers.into_iter().flatten())
+                .collect();
+        }
         if question.is_choice() {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
@@ -2800,6 +2834,10 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
     }
     left.extend(notice);
+    if !view.news.is_empty() {
+        let piece = |cell: &BrowserCell| Span::styled(cell.text.clone(), palette.style(cell.tone));
+        left.push(view.news.iter().map(piece).collect());
+    }
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));
     let gap = if left.is_empty() { 0 } else { GAP };
     let room = (area.width as usize).saturating_sub(pieces_width(&left, GAP) + gap);
@@ -3365,7 +3403,10 @@ pub(crate) fn draw_preview(
         layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
     } else {
         let whole = |ask| permission::fits(&view, ask, width, most);
-        view.permission.is_none_or(whole)
+        let paged = view
+            .question
+            .is_some_and(|question| question.reading.is_some());
+        view.permission.map_or(!paged, whole)
     };
     let rows = if !fits {
         2.min(most)
@@ -4053,6 +4094,10 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     } else {
         question_input(&question.answer, inner).lines.len().max(1)
     };
+    // Its page covers it.
+    if question.reading.is_some() {
+        return 1;
+    }
     let desired = q_rows.max(1) + 1 + body;
     desired.min(most.max(1)).max(1)
 }

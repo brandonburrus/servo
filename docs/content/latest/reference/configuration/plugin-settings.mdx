@@ -108,6 +108,21 @@ with an error naming it. The
 [plugin reference](/reference/built-in-plugins/agents/#settings) has the rules for
 the directory lists.
 
+## `automations`
+
+Settings of the [`automations`](/reference/built-in-plugins/automations/) plugin, which starts tasks
+at set times. Unknown keys are refused.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": { "automations": { "day_cost": 40 } }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `day_cost` | number | `25` | What all automations together may cost in a day, in US dollars, above 0. Only user config may set it, under [`experimental`](/reference/configuration/config-json/#experimental). |
+
 ## `budgeting`
 
 Settings of the [`budgeting`](/reference/built-in-plugins/budgeting/) plugin.

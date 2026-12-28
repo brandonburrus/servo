@@ -104,6 +104,27 @@ pub(crate) fn render_message<C: Into<Column>, T: Into<Cell>>(
     fit::table(columns, rows, width, &Ink::plain_text())
 }
 
+/// Rows for stdout below a heading that says what they are: without a line of headers, and
+/// each line `indent` cells in.
+pub(crate) fn render_below<C: Into<Column>, T: Into<Cell>>(
+    columns: Vec<C>,
+    rows: Vec<Vec<T>>,
+    indent: usize,
+) -> String {
+    let width = width_of(&std::io::stdout()).map(|width| width.saturating_sub(indent));
+    let text = fit::laid_out(columns, rows, width, false, &crate::style::stdout_ink());
+    indented(&text, indent)
+}
+
+fn indented(text: &str, indent: usize) -> String {
+    let space = " ".repeat(indent);
+    let line = |line: &str| match line.is_empty() {
+        true => "\n".to_owned(),
+        false => format!("{space}{line}\n"),
+    };
+    text.lines().map(line).collect()
+}
+
 /// `text` for stdout behind something `indent` cells wide: on a terminal, the lines it takes
 /// more begin below its first word.
 pub(crate) fn hanging(indent: usize, text: &str) -> String {

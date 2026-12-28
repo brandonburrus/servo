@@ -56,6 +56,7 @@ pub(crate) async fn ask(
         multiple: request.multiple,
         allow_blank: request.allow_blank,
         look: request.look,
+        page: request.page,
     });
     if emitter.failure().is_some() {
         return Asked::Cancelled("the session log cannot record a question".to_owned());

@@ -118,7 +118,7 @@ The published file describes the latest release.
 | [`<plugin id>`](/reference/configuration/plugin-settings/#plugin-and-built-in-blocks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 These plugins have settings of their own too:
-[`agents`](/reference/configuration/plugin-settings/#agents), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
+[`agents`](/reference/configuration/plugin-settings/#agents), [`automations`](/reference/configuration/plugin-settings/#automations), [`checkpoints`](/reference/configuration/plugin-settings/#checkpoints),
 [`compaction`](/reference/configuration/plugin-settings/#compaction), [`github`](/reference/configuration/plugin-settings/#github), [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge), [`jobs`](/reference/configuration/plugin-settings/#jobs), [`mcp`](/reference/configuration/plugin-settings/#mcp),
 [`skills`](/reference/built-in-plugins/skills/#configuration), and
 [`worktree`](/reference/configuration/plugin-settings/#worktree).
@@ -127,7 +127,7 @@ A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
 `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`,
 `jobs`, `agents`, `btw`, `reviewer`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`github`, `auto_merge`, `mcp`, `budgeting`, and `hooks`.
+`github`, `auto_merge`, `mcp`, `budgeting`, `hooks`, and `automations`.
 
 `$schema` names the JSON Schema an editor checks the file against. Servo does not
 read it, and a project `.servo.json` that sets it needs no trust for it.
@@ -308,8 +308,11 @@ on for safety, such as `sandbox` and `permissions`, at the root.
 ```jsonc title="~/.servo/config.json"
 {
   "packages": {
+    "auto_update": true,
+    "min_age_days": 7,
     "overrides": {
       "team-tools": {
+        "min_age_days": 14,
         "env": {
           "TRACKER_TOKEN": { "secret": "tracker" },
           "TRACKER_USER": { "env": "USER" },
@@ -321,9 +324,15 @@ on for safety, such as `sandbox` and `permissions`, at the root.
 }
 ```
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_update` | boolean | `false` | Looks for updates once a day when a terminal starts, and installs those that change nothing about what runs outside the sandbox. The others wait for you. `servo run` never looks. |
+| `min_age_days` | integer | `7` | How many days Servo has to have known a version before an update takes it, from 0 to 365. `servo plugin update --latest` does not wait. |
+
 | Key under `overrides.<name>` | Type | Default | Meaning |
 |---|---|---|---|
 | `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `auto_update`, `min_age_days` | as above | as above | What counts for this Agent Plugin instead. |
 | `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
 
 A change applies after `/reload`.
@@ -449,6 +458,8 @@ Every plugin and built-in defaults to
   },
 
   "packages": {
+    "auto_update": false,
+    "min_age_days": 7,
     "overrides": {}
   },
 
@@ -488,7 +499,7 @@ Every plugin and built-in defaults to
     }
   },
 
-  // `agents`, `auto_merge`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `hooks`, `jobs`, `mcp`,
+  // `agents`, `auto_merge`, `automations`, `budgeting`, `checkpoints`, `compaction`, `context_files`, `github`, `hooks`, `jobs`, `mcp`,
   // `voice`, and `worktree` are the default-build plugins with settings of their own; see the plugin settings reference.
   // `skills` also ships by default, but its `global_dirs`/`project_dirs` defaults, like those of
   // `agents`, are computed from the environment (home directory, `SERVO_HOME`) rather than a fixed

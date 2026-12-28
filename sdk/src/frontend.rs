@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::attachment::Attachment;
-use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
+use crate::browser::{Browser, BrowserCell, BrowserSheets, BrowserSource, Sheet};
 use crate::changes::{ChangeStatus, FileDiff, LineCounts};
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
@@ -159,6 +159,9 @@ pub struct FrontendStart {
     pub attachments: Vec<Attachment>,
     /// A line about this start that stays on screen for as long as the surface is open.
     pub notice: Option<String>,
+    /// What happened since the last start, as pieces of one line that goes away with the
+    /// first line that is sent.
+    pub news: Vec<BrowserCell>,
     /// Whether to let the person choose among the sessions of
     /// [`FrontendHost::library`] rather than open one. Until they have, there is no session,
     /// and leaving opens none. A host sets it only when it has a library, and with nothing
@@ -178,6 +181,7 @@ impl FrontendStart {
         with_theme => theme: Theme,
         with_attachments => attachments: Vec<Attachment>,
         with_notice => notice: Option<String>,
+        with_news => news: Vec<BrowserCell>,
         with_sessions => sessions: bool,
     );
 }
@@ -971,6 +975,22 @@ pub enum PagePart {
         row: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sheet: Option<Sheet>,
+    },
+    /// One of several things on a line, which the person goes through and takes. The command
+    /// is told of it with a [`PageAct`](crate::PageAct) of `action` and `id`.
+    Entry {
+        mark: BrowserCell,
+        /// What it is called, in a column of its own, such as when it was.
+        name: String,
+        /// What there is to say of it. This gives way when there is no room.
+        text: String,
+        /// What is said at the right of the line, such as what it cost.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        value: String,
+        action: String,
+        id: String,
+        /// What taking it does, in a word or two.
+        label: String,
     },
     /// One record of the log, for a surface to lay out or to show as it is stored.
     Record {

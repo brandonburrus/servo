@@ -1039,3 +1039,9 @@ fn nothing_more_is_written_while_the_disk_is_nearly_full() {
     assert_eq!(room.full(), None);
     assert_eq!(room.answer("checkpoints"), StorageRoom::Free);
 }
+
+#[test]
+fn a_disk_that_cannot_be_measured_does_not_count_as_full() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert_eq!(room::full(&dir.path().join("gone")), None);
+}

@@ -19,6 +19,7 @@ use tokio::sync::oneshot;
 use super::Ask;
 use super::form::{Form, Pressed};
 use super::lay::{Layout, Read, Way};
+use super::reading::{self, ReadFirst};
 use crate::app::Standing;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
@@ -108,6 +109,8 @@ pub(crate) struct Question {
     verb: Option<String>,
     /// What is set here, in place of a field and choices.
     form: Option<Form>,
+    /// What is read before it is answered. It draws the choices then, and selects one.
+    reading: Option<ReadFirst>,
     /// The choice that `Enter` takes. None while that is what is typed.
     on: Option<usize>,
     to: Option<To>,
@@ -165,7 +168,12 @@ impl Question {
             })
             .collect();
         let last = choices.len().checked_sub(1);
+        let reading = question.page.map(|page| {
+            let labels = choices.iter().map(|choice| choice.label.clone());
+            ReadFirst::of(*page, labels.collect())
+        });
         Self {
+            reading,
             title: one_line(&question.title),
             text: Read::of(question.text),
             on: match field {
@@ -248,12 +256,20 @@ impl Question {
                 return Said::Done;
             }
             KeyCode::Enter if plain => {
+                if let Some(reading) = &self.reading {
+                    self.on = Some(reading.pick());
+                }
                 return match self.awaited || self.standing.settled() {
                     true => self.answer(),
                     false => Said::Stay,
                 };
             }
             _ if self.form.is_some() => return self.form_key(keymap, key, plain),
+            _ if self.reading.is_some() => {
+                if let Some(reading) = &self.reading {
+                    reading.key(keymap, key);
+                }
+            }
             KeyCode::Up | KeyCode::BackTab => self.step(false),
             KeyCode::Down | KeyCode::Tab => self.step(true),
             _ if self.on.is_none() && self.type_key(key, ctrl, plain) => {
@@ -387,6 +403,10 @@ impl Question {
     }
 
     pub(crate) fn scroll_by(&self, down: bool, lines: usize) {
+        if let Some(reading) = &self.reading {
+            reading.scroll_by(down, lines);
+            return;
+        }
         self.scroll.set(match down {
             true => self.scroll.get().saturating_add(lines),
             false => self.scroll.get().saturating_sub(lines),
@@ -403,6 +423,13 @@ impl Question {
                 self.error = None;
             }
             return Said::Stay;
+        }
+        if let Some(reading) = &self.reading {
+            if !reading.click(x, y) {
+                return Said::Stay;
+            }
+            self.on = Some(reading.pick());
+            return self.answer();
         }
         let under = {
             let spots = self.spots.borrow();
@@ -434,6 +461,11 @@ impl Question {
             return hints;
         }
         let mut hints = Vec::new();
+        if self.reading.is_some() {
+            hints.extend(ReadFirst::KEYS.map(|(key, verb)| hint(key, verb)));
+            hints.extend([hint("Enter", "Answer"), hint("Esc", "No")]);
+            return hints;
+        }
         if self.choices.len() + usize::from(self.field.is_some()) > 1 {
             hints.push(hint("↑↓", "Move"));
         }
@@ -627,6 +659,12 @@ pub(crate) fn draw(
     near: Option<(u16, u16)>,
     palette: &Palette,
 ) {
+    if let Some(reading) = &question.reading {
+        return {
+            let ready = question.awaited || question.standing.settled();
+            reading::draw(frame, area, reading, ready, palette)
+        };
+    }
     let most = (area.width as usize).saturating_sub(4);
     if most < 8 || area.height < 5 {
         return;
@@ -725,7 +763,7 @@ pub(crate) fn draw(
 }
 
 /// The way to a step, the last of it standing out.
-fn way(path: &[String], width: usize, palette: &Palette) -> Vec<Span<'static>> {
+pub(super) fn way(path: &[String], width: usize, palette: &Palette) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     let mut room = width;
     for (at, step) in path.iter().enumerate() {

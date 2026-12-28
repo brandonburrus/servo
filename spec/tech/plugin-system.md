@@ -378,9 +378,9 @@ the model text at the events below. `additionalContext`,
 `updatedInput`, `systemMessage`, and unknown fields are ignored. A non-object
 answer, or an object with no recognized decision field, is a no-op; a recognized
 field with an invalid value is a handler error. Observational events ignore
-decision fields. On a command question (`kind: "command.permission"`), an `allow` counts
-only from a handler in the user's config and lets that line run once; from a project's it leaves the
-question to the owner. On a sandbox rerun, a permission `allow` grants only the exact offered
+decision fields. A permission `allow` counts only from a handler in the user's config; from a project's it
+leaves the question to the owner. On a command question (`kind: "command.permission"`) it lets that line run
+once. On a sandbox rerun it grants only the exact offered
 `Capabilities` once (`AllowOnce`) and never grants unsandboxed access; with no
 offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
@@ -1338,7 +1338,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | `servo acp`: Servo in an editor, through the Agent Client Protocol ([editors](editors.md)) |
 | `auto_merge` | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
-| `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
+| `automations` | servo-agent-plugin-automations | `automation` command (`propose`, `enable`, `ls`, `show`) and `/automation`, for tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
 | `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
 | `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |

@@ -541,3 +541,20 @@ fn a_plugin_that_panics_hides_no_other_that_waits() {
     assert_eq!(need_of(&[waits(|| None), Arc::clone(&broken)]), None);
     assert_eq!(need_of(&[broken, keychain]), Some(OwnerNeed::Keychain));
 }
+
+/// A package manager puts each version in a folder of its own and links to it.
+#[test]
+fn a_program_is_known_by_the_link_that_stays() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let (bin, cellar) = (folder.path().join("bin"), folder.path().join("cellar/1.0"));
+    std::fs::create_dir_all(&bin).expect("made");
+    std::fs::create_dir_all(&cellar).expect("made");
+    let program = cellar.join("servo");
+    std::fs::write(&program, "").expect("written");
+    let path = std::env::join_paths([Path::new("relative"), &bin, &cellar]).expect("a path");
+    assert_eq!(linked(&program, &path).as_deref(), Some(&*program));
+    std::os::unix::fs::symlink(&program, bin.join("servo")).expect("linked");
+    assert_eq!(linked(&program, &path), Some(bin.join("servo")));
+    assert_eq!(linked(&program, "".as_ref()), None);
+    assert_eq!(linked(&cellar.join("other"), &path), None);
+}

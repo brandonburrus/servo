@@ -270,6 +270,7 @@ fn question() -> CommittedPayload {
         multiple: false,
         allow_blank: false,
         look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     }
 }
 

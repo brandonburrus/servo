@@ -714,6 +714,7 @@ impl Fold {
                 multiple,
                 allow_blank,
                 look,
+                page,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
                     self.facts.entry(order).or_default().inside.questions += 1;
@@ -727,6 +728,8 @@ impl Fold {
                 asked.allow_blank = *allow_blank;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
+                // As it is written: a surface has to show what would mislead the owner.
+                asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);
                 let order = self.ask(BlockKind::Question(asked), text);
                 self.questions.insert(question_id.clone(), order);
