@@ -1106,10 +1106,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         },
     };
 
-    let place = Place {
-        read_only,
-        ..Place::default()
-    };
+    let mut place = Place::default();
+    place.read_only = read_only;
     let given = resumed.as_ref().map(|Resumed { limits, .. }| *limits);
     if let Some(given) = given.or(run_as.as_ref().map(|spec| spec.limits)) {
         child::check_limits_kept(&prepared.plugins, !given.is_empty())?;

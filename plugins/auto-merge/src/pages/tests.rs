@@ -43,8 +43,8 @@ async fn the_list_says_what_each_waits_for_and_opens_one() {
     let pages = screen.pages.lock().unwrap();
     assert_eq!(
         drawn(&pages[0]),
-        "Auto-Merge status\n✕ #309 Change upload  1 check failed, Auto-Merge is off\n\
-         ✓ #312 Change retry  ready, Auto-Merge is off\n[]"
+        "Auto-Merge status\n✕ #309 Change upload  1 check failed, off\n\
+         ✓ #312 Change retry  ready, off\n[]"
     );
     let one = drawn(&pages[1]);
     assert!(one.starts_with("Auto-Merge #309 Change upload\n"), "{one}");

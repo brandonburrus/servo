@@ -30,11 +30,16 @@ type Said<T> = Result<T, String>;
 
 /// What a pull request waits for, or what Servo does with it.
 pub(crate) fn waits(state: &State, pull: &Pull) -> String {
+    stands(state, pull, "Auto-Merge is off")
+}
+
+/// The same, with `off` for one that Servo does not look after.
+fn stands(state: &State, pull: &Pull, off: &str) -> String {
     let Some(followed) = state.kept.followed.get(&pull.number) else {
         return match pull.is_open() {
             true => match pull.waits_for() {
-                Some(why) => format!("{why}, Auto-Merge is off"),
-                None => "ready, Auto-Merge is off".to_owned(),
+                Some(why) => format!("{why}, {off}"),
+                None => format!("ready, {off}"),
             },
             false => pull.state.name().to_owned(),
         };
@@ -112,7 +117,8 @@ fn list(state: &State, limits: Limits) -> Page {
         let mark = BrowserCell::new(marks.first().cloned().unwrap_or_default(), tone);
         let row = BrowserRow::new(format!("#{} {}", pull.number, pull.title), mark, vec![0])
             .with_id(pull.number.to_string())
-            .with_cells(vec![BrowserCell::new(waits(state, pull), Role::Dim)])
+            // Beside the titles there is room for one word.
+            .with_cells(vec![BrowserCell::new(stands(state, pull, "off"), Role::Dim)])
             .with_sheets(vec![Sheet::Details])
             .with_actions(vec![PageAction::new(OPEN, Some(PageKey::Enter), "Open")]);
         Line {
@@ -229,15 +235,11 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
             .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
         Line { row, parts }
     };
-    let url = state
-        .repository
-        .as_ref()
-        .map(|repository| repository.pull_url(number));
     let top = label(&mut lines, "Pull request");
     lines.push(line(
         top,
         "pull".to_owned(),
-        url.unwrap_or_else(|| format!("#{number}")),
+        format!("#{number} into {}", crate::pull::line(&pull.base, 60)),
         BrowserCell::new("●", pull.state.role()),
         waits(state, pull),
         about(state, pull, limits),
@@ -275,6 +277,8 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
     }
     if let Some(followed) = followed {
         let top = label(&mut lines, "Fixes");
+        let running = state.running.as_ref();
+        let works = running.is_some_and(|run| run.number == number);
         if followed.fixes.is_empty() {
             let none = "None yet".to_owned();
             lines.push(line(
@@ -291,7 +295,8 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
             let (id, message) = match fix.commits.first() {
                 Some((id, message)) => (id.clone(), message.clone()),
                 None if fix.over => (String::new(), "No commit".to_owned()),
-                None => (String::new(), "Working on it".to_owned()),
+                None if works => (String::new(), "Working on it".to_owned()),
+                None => (String::new(), "Not pushed".to_owned()),
             };
             let mut parts = vec![PagePart::text(shown(fix))];
             for (id, answer) in &fix.answers {

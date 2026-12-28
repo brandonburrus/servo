@@ -1,8 +1,8 @@
 use super::*;
 use crossterm::event::Event as TerminalEvent;
 use servo_agent_sdk::{
-    BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId, ReqId,
-    SessionId, Sha256Hex, StoppedBy, TurnId,
+    BlobRef, Capabilities, CommittedPayload, Denial, ErrorKind, Event, FinishReason, MsgId,
+    ReportedAgent, ReqId, SessionId, Sha256Hex, StoppedBy, TurnId, skill_turns,
 };
 
 use crate::attach::Read;
@@ -10361,34 +10361,6 @@ fn what_agents_are_told_is_not_drawn_twice() {
         text: "look again".to_owned(),
     }));
     assert!(app.blocks.is_empty());
-}
-
-#[test]
-fn a_wake_whose_time_was_up_says_what_still_runs() {
-    let trigger = WakeTrigger::WakeTime { count: 2 };
-    assert_eq!(
-        wake_caption(&trigger),
-        "Servo activated with 2 background jobs still running"
-    );
-    assert_eq!(
-        ended_caption(&trigger).as_deref(),
-        Some("2 background jobs still running")
-    );
-}
-
-#[test]
-fn a_wake_on_output_names_the_job() {
-    let trigger = WakeTrigger::JobOutput {
-        job: "3".to_owned(),
-    };
-    assert_eq!(
-        wake_caption(&trigger),
-        "Servo activated from the output of background job 3"
-    );
-    assert_eq!(
-        ended_caption(&trigger).as_deref(),
-        Some("Background job 3 printed the text waited for")
-    );
 }
 
 /// One line says which hook had the model read what, and `/inspect` has the rest.

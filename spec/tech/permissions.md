@@ -141,7 +141,7 @@ install` is also checked as `npm install`, because a command says where the one 
 `ask-user`, [`wake`](wakes.md), `job` with `list`, `logs`, or `kill`, and `agent` with `list`, `transcript`,
 or `stop`. So is an MCP tool tagged read-only and not destructive. The planned
 [`canvas`](canvases.md) and [`browser`](browser.md) will be too, and ask about sites by themselves. `job start`,
-`agent start`, `agent run`, `agent send`, and every other MCP tool are not. In `manual`, a command
+`agent start`, `agent send`, and every other MCP tool are not. In `manual`, a command
 nothing else settled is asked whether these arguments act (`Command::effect`), and one that does not
 say is treated as acting. An MCP server is asked for its tags then, and only then, and again each
 time, since they can change. It cannot

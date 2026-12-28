@@ -258,7 +258,14 @@ impl App {
 
     /// Whether a key read now was typed with the modal on screen, when one is up.
     pub(super) fn modal_seen(&self) -> Option<bool> {
-        self.modal.as_ref().map(|up| up.standing.seen())
+        self.modal.as_ref().map(|up| {
+            // A page that opened with a question was only ever on screen with it.
+            let question = match &up.shown {
+                Shown::Page { pager, .. } => pager.question(),
+                _ => None,
+            };
+            up.standing.seen() || question.is_some_and(|question| question.standing.seen())
+        })
     }
 
     /// Whether what was typed before the modal was on screen was typed at the step before
