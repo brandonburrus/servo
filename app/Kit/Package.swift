@@ -19,3 +19,14 @@ let package = Package(
         .testTarget(name: "ServoKitTests", dependencies: ["ServoKit"]),
     ]
 )
+
+// What is drawn needs AppKit. The rest is also tested on Linux.
+#if os(macOS)
+    package.products.append(.library(name: "ServoUI", targets: ["ServoUI"]))
+    package.targets += [
+        .target(
+            name: "ServoUI", dependencies: ["ServoKit"], resources: [.copy("Highlight")],
+            swiftSettings: [.defaultIsolation(MainActor.self)]),
+        .testTarget(name: "ServoUITests", dependencies: ["ServoUI"]),
+    ]
+#endif

@@ -114,6 +114,13 @@ import ServoProtocol
     }
     public var isNew: Bool { stage == .new }
 
+    /// What a turn cost, when a price is known.
+    public func cost(of turn: Servo.TurnEndBlock) -> UInt64? {
+        guard let costs = spending?.messages else { return nil }
+        let known = turn.messages.compactMap { costs[$0.rawValue] }
+        return known.isEmpty ? nil : known.reduce(0, +)
+    }
+
     // MARK: Looking
 
     /// Bring what is shown up to date. It starts no host.

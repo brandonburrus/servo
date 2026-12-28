@@ -1,0 +1,675 @@
+import AppKit
+import ServoKit
+import ServoProtocol
+
+/// What a row is made from.
+nonisolated struct RowInput: Sendable {
+    var row: Row
+    /// What the turn cost that it ends.
+    var cost: String?
+}
+
+/// Everything in a row, with its place.
+nonisolated final class RowLayout: @unchecked Sendable {
+    struct Piece {
+        var box: TextBox
+        var origin: CGPoint
+        /// What a copy has before it, such as the marker of a list item.
+        var lead = ""
+        /// What a copy has between it and the piece before.
+        var gap = "\n\n"
+        /// Where its text starts in the text of the row.
+        var start = 0
+        var isCode = false
+    }
+
+    enum Shape {
+        case ground(CGRect, radius: CGFloat, NSColor)
+        case icon(String, CGRect, NSColor)
+    }
+
+    enum Press: Equatable {
+        case toggle
+        case copy(String)
+    }
+
+    struct Button {
+        var rect: CGRect
+        var press: Press
+        var name: String
+        /// Whether it is there only under the pointer.
+        var isHidden = false
+    }
+
+    var pieces: [Piece] = []
+    var shapes: [Shape] = []
+    var buttons: [Button] = []
+    var spinner: CGRect?
+    /// A time that counts, with its right end at the top right of the rectangle.
+    var clock: (since: Date, rect: CGRect)?
+    /// A time that shows under the pointer.
+    var took: (String, CGRect)?
+    var height: CGFloat = 0
+    /// Code that has no colors yet.
+    var plain: [(text: String, language: String)] = []
+    /// The slabs that the pieces were made from, for the next one of the same row.
+    var slabs: [(slab: Slab, boxes: [TextBox])] = []
+    /// The code in it, with the colors it has so far.
+    var codes: [NSAttributedString] = []
+    /// Text that is not selected with the rest, such as the markers of a list.
+    var marks: [(text: NSAttributedString, origin: CGPoint)] = []
+    var width: CGFloat = 0
+
+    var length: Int { pieces.last.map { $0.start + $0.box.length } ?? 0 }
+
+    fileprivate func add(_ piece: Piece) {
+        var piece = piece
+        piece.start = length
+        pieces.append(piece)
+    }
+
+    // MARK: Text
+
+    /// The text of `range`, as a copy has it.
+    func text(in range: NSRange) -> String {
+        var out = ""
+        for piece in pieces {
+            let own = NSRange(location: piece.start, length: piece.box.length)
+            let part = NSIntersectionRange(own, range)
+            let isWhole = range.location <= own.location && NSMaxRange(range) >= NSMaxRange(own)
+            guard part.length > 0 || (isWhole && own.length == 0) else { continue }
+            if !out.isEmpty { out += piece.gap }
+            if part.location == own.location { out += piece.lead }
+            let inside = NSRange(location: part.location - own.location, length: part.length)
+            out += (piece.box.string as NSString).substring(with: inside)
+        }
+        return out
+    }
+
+    /// The place in the row's text that is nearest to `point`.
+    func offset(at point: CGPoint) -> Int {
+        guard var best = pieces.first else { return 0 }
+        var distance = CGFloat.infinity
+        for piece in pieces {
+            let rect = CGRect(origin: piece.origin, size: piece.box.size)
+            let down = max(rect.minY - point.y, point.y - rect.maxY, 0)
+            let across = max(rect.minX - point.x, point.x - rect.maxX, 0)
+            // What is on the same line is nearer than what is above.
+            let far = down * 1000 + across
+            if far < distance { (best, distance) = (piece, far) }
+        }
+        let local = CGPoint(x: point.x - best.origin.x, y: point.y - best.origin.y)
+        return best.start + (best.box.offset(at: local, nearest: true) ?? 0)
+    }
+
+    func link(at point: CGPoint) -> String? {
+        for piece in pieces {
+            let local = CGPoint(x: point.x - piece.origin.x, y: point.y - piece.origin.y)
+            guard local.y >= 0, local.y < piece.box.size.height, local.x >= 0,
+                local.x <= piece.box.size.width
+            else { continue }
+            if let link = piece.box.link(at: local) { return link }
+        }
+        return nil
+    }
+
+    func isText(at point: CGPoint) -> Bool {
+        pieces.contains {
+            CGRect(origin: $0.origin, size: $0.box.size).insetBy(dx: -2, dy: 0).contains(point)
+        }
+    }
+
+    /// The word, or the paragraph, around `offset`.
+    func part(around offset: Int, isParagraph: Bool) -> NSRange {
+        guard let piece = pieces.last(where: { $0.start <= offset }), piece.box.length > 0 else {
+            return NSRange(location: offset, length: 0)
+        }
+        let at = min(offset - piece.start, piece.box.length - 1)
+        let own =
+            isParagraph
+            ? (piece.box.string as NSString).paragraphRange(for: NSRange(location: at, length: 0))
+            : piece.box.text.doubleClick(at: at)
+        return NSRange(location: piece.start + own.location, length: own.length)
+    }
+}
+
+/// Lays rows out. It is safe on any thread.
+nonisolated struct Composer {
+    /// How wide the conversation is, without its margins.
+    var width: CGFloat
+
+    /// `old` is the layout that the same row had, whose text is used again where it stayed.
+    func lay(_ input: RowInput, after old: RowLayout? = nil) -> RowLayout {
+        let layout = RowLayout()
+        layout.width = width
+        var pen = Pen(layout: layout, width: width, old: old?.width == width ? old : nil)
+        switch input.row.content {
+        case .fold(let fold):
+            pen.y = 5
+            pen.line(fold.line, isOpen: fold.isOpen, took: fold.tookMs)
+            pen.y += 5
+        case .block(let block, let isOpen, let isInside):
+            pen.y = isInside ? 5 : 11
+            if isInside { pen.x = 18 }
+            pen.draw(block, isOpen: isOpen, cost: input.cost)
+            pen.y += isInside ? 5 : 11
+        }
+        layout.height = pen.y.rounded(.up)
+        return layout
+    }
+
+    private struct Pen {
+        let layout: RowLayout
+        let width: CGFloat
+        var old: RowLayout?
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var left: CGFloat { width - x }
+
+        // MARK: Blocks
+
+        mutating func draw(_ block: Servo.Block, isOpen: Bool, cost: String?) {
+            let isLive = block.state == .live
+            let since = isLive ? block.at.flatMap(Sidebar.date) : nil
+            switch block.content {
+            case .user(let it): message(it.message, files: it.attachments.map(\.name))
+            case .outside(let it):
+                note(block.text, "arrow.down.message", Look.dim)
+                if isOpen { markdown(it.message, dim: true) }
+            case .reply(let it):
+                markdown(it.markdown)
+                if let cut = it.cut, !isLive {
+                    if !it.markdown.isEmpty { y += 8 }
+                    note(cut == "interrupted" ? "Stopped here" : "Cut short: \(cut)", nil, Look.dim)
+                }
+                if !isLive, !it.markdown.isEmpty {
+                    layout.buttons.append(
+                        .init(
+                            rect: CGRect(x: width + 3, y: 11, width: 22, height: 22),
+                            press: .copy(it.markdown), name: "Copy the reply", isHidden: true))
+                }
+            case .thought(let it):
+                if isLive {
+                    running("Thinking", since: since)
+                } else {
+                    line(
+                        it.tookMs.map { "Thought for \(Words.took($0))" } ?? "Thought",
+                        isOpen: block.opens ? isOpen : nil, took: nil)
+                }
+                if isOpen || isLive, !it.markdown.isEmpty {
+                    y += 6
+                    markdown(it.markdown, dim: true)
+                }
+            case .command(let it), .shell(let it):
+                command(it, text: block.text, isLive: isLive, isOpen: isOpen, since: since)
+            case .agent(let it):
+                if isLive, it.ended == nil {
+                    running(block.text, since: since)
+                } else {
+                    line(block.text, isOpen: block.opens ? isOpen : nil, took: it.tookMs)
+                }
+                if isOpen, !it.markdown.isEmpty {
+                    y += 6
+                    markdown(it.markdown)
+                }
+            case .hook(let it):
+                line(block.text, isOpen: isOpen, took: nil)
+                if isOpen {
+                    y += 6
+                    paper(Seen.output(it.message))
+                }
+            case .turnEnd(let it): end(it, cost: cost)
+            case .failure(let it):
+                note(block.text, "exclamationmark.octagon", Look.bad, color: Look.ink)
+                if let hint = it.hint { under(hint) }
+            case .warning(let it):
+                note(block.text, "exclamationmark.triangle", Look.need, color: Look.ink)
+                if let hint = it.hint { under(hint) }
+            case .note, .skill, .question, .permission, .sandbox, .unknown, .newer:
+                note(block.text, nil, Look.dim)
+            }
+        }
+
+        private mutating func message(_ text: String, files: [String?]) {
+            let most = (width * 0.82).rounded() - 32
+            let body = Look.attributes(Look.text(15), Look.ink, height: 24)
+            let names = files.map { $0 ?? "Image" }.joined(separator: ", ")
+            var boxes: [TextBox] = []
+            if !names.isEmpty {
+                let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
+                boxes.append(
+                    TextBox(NSAttributedString(string: names, attributes: dim), width: most))
+            }
+            if !text.isEmpty {
+                boxes.append(
+                    TextBox(NSAttributedString(string: text, attributes: body), width: most))
+            }
+            let wide = (boxes.map(\.size.width).max() ?? 0) + 32
+            let high = boxes.map(\.size.height).reduce(0, +) + 18
+            let bubble = CGRect(x: width - wide, y: y, width: wide, height: high)
+            layout.shapes.append(.ground(bubble, radius: 19, Look.message))
+            layout.buttons.append(
+                .init(
+                    rect: CGRect(x: bubble.minX - 28, y: y + 10, width: 22, height: 22),
+                    press: .copy(text), name: "Copy the message", isHidden: true))
+            var inside = y + 9
+            for box in boxes {
+                layout.add(.init(box: box, origin: CGPoint(x: bubble.minX + 16, y: inside)))
+                inside += box.size.height
+            }
+            y += high
+        }
+
+        private mutating func command(
+            _ it: Servo.CommandBlock, text: String, isLive: Bool, isOpen: Bool, since: Date?
+        ) {
+            let name = it.description ?? text
+            let command = Seen.spelled(it.command)
+            if isLive, it.ran != .job {
+                running(name, since: since)
+                if !command.isEmpty, !isOpen {
+                    y += 3
+                    let dim = Look.attributes(
+                        Look.mono(12), Look.dim, height: 18, breaking: .byTruncatingTail)
+                    let first = command.prefix { $0 != "\n" }
+                    let box = TextBox(
+                        NSAttributedString(string: String(first), attributes: dim), width: left - 24
+                    )
+                    layout.add(.init(box: box, origin: CGPoint(x: x + 24, y: y), gap: "\n"))
+                    y += box.size.height
+                }
+            } else {
+                line(
+                    name, isOpen: isOpen, took: it.tookMs,
+                    bad: it.ran == .failed || it.ran == .refused)
+            }
+            guard isOpen else { return }
+            y += 6
+            var said = ""
+            if let output = it.output {
+                if output.binary {
+                    said = "It printed data that is not text"
+                } else {
+                    if let start = output.start { said = Seen.output(start) + "\n\n…\n\n" }
+                    said += Seen.output(output.end)
+                }
+            }
+            if let problem = it.problem {
+                said += (said.isEmpty ? "" : "\n") + problem.message
+            }
+            if let code = it.exitCode, code != 0 {
+                said += (said.isEmpty || said.hasSuffix("\n") ? "" : "\n") + "Exit code \(code)"
+            }
+            paper(said.trimmingCharacters(in: .newlines), command: command)
+        }
+
+        /// Fixed-width text on a ground of its own.
+        private mutating func paper(_ said: String, command: String? = nil) {
+            let ground = layout.shapes.count
+            let top = y
+            let room = left - 28
+            y += 11
+            if let command {
+                let ink = Look.attributes(
+                    Look.mono(12.5), Look.ink, height: 20, breaking: .byCharWrapping)
+                let box = TextBox(
+                    NSAttributedString(string: command, attributes: ink), width: room - 16)
+                let mark = Look.attributes(Look.mono(12.5), Look.dim, height: 20)
+                layout.add(
+                    .init(
+                        box: TextBox(NSAttributedString(string: "$", attributes: mark), width: 14),
+                        origin: CGPoint(x: x + 14, y: y)))
+                layout.add(
+                    .init(box: box, origin: CGPoint(x: x + 30, y: y), gap: " ", isCode: true))
+                y += box.size.height
+            }
+            if !said.isEmpty {
+                if command != nil { y += 6 }
+                let dim = Look.attributes(
+                    Look.mono(12), Look.dim, height: 18, breaking: .byCharWrapping)
+                let box = TextBox(NSAttributedString(string: said, attributes: dim), width: room)
+                layout.add(
+                    .init(box: box, origin: CGPoint(x: x + 14, y: y), gap: "\n", isCode: true))
+                y += box.size.height
+            }
+            y += 11
+            layout.shapes.insert(
+                .ground(CGRect(x: x, y: top, width: left, height: y - top), radius: 12, Look.paper),
+                at: ground)
+        }
+
+        private mutating func end(_ it: Servo.TurnEndBlock, cost: String?) {
+            let (icon, color): (String, NSColor) =
+                switch it.reason {
+                case .completed: ("checkmark", Look.ok)
+                case .interrupted, .stopped: ("stop.circle", Look.dim)
+                case .error, .newer: ("xmark", Look.bad)
+                }
+            var words = Words.ended(it)
+            if let stopped = it.stoppedBy { words += ": \(stopped.reason)" }
+            if let cost { words += "   \(cost)" }
+            note(words, icon, color)
+            if let hint = it.stoppedBy?.hint { under(hint) }
+        }
+
+        // MARK: Lines
+
+        /// A line that a click opens, when `isOpen` says how it stands.
+        mutating func line(_ text: String, isOpen: Bool?, took: UInt64?, bad: Bool = false) {
+            let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
+            if let isOpen {
+                layout.shapes.append(
+                    .icon(
+                        isOpen ? "chevron.down" : "chevron.right",
+                        CGRect(x: x, y: y + 5, width: 10, height: 10), Look.dim))
+            }
+            if bad {
+                layout.shapes.append(
+                    .icon("xmark", CGRect(x: x + 18, y: y + 5, width: 10, height: 10), Look.bad))
+            }
+            let inset: CGFloat = bad ? 36 : isOpen == nil ? 0 : 18
+            let box = TextBox(
+                NSAttributedString(string: text, attributes: dim), width: left - inset - 60)
+            layout.add(.init(box: box, origin: CGPoint(x: x + inset, y: y)))
+            let rect = CGRect(x: x, y: y, width: left, height: box.size.height)
+            if let took {
+                layout.took = (
+                    Words.took(took), CGRect(x: width - 60, y: y, width: 60, height: 20)
+                )
+            }
+            if let isOpen {
+                layout.buttons.append(
+                    .init(rect: rect, press: .toggle, name: isOpen ? "Close" : "Open"))
+            }
+            y += box.size.height
+        }
+
+        /// What goes on now.
+        private mutating func running(_ text: String, since: Date?) {
+            layout.spinner = CGRect(x: x, y: y + 3, width: 14, height: 14)
+            let ink = Look.attributes(Look.text(14), Look.ink, height: 20)
+            let box = TextBox(NSAttributedString(string: text, attributes: ink), width: left - 94)
+            layout.add(.init(box: box, origin: CGPoint(x: x + 24, y: y)))
+            if let since {
+                layout.clock = (since, CGRect(x: width - 70, y: y, width: 70, height: 20))
+            }
+            y += box.size.height
+        }
+
+        private mutating func note(
+            _ text: String, _ icon: String?, _ tint: NSColor, color: NSColor = Look.dim
+        ) {
+            if let icon {
+                layout.shapes.append(
+                    .icon(icon, CGRect(x: x, y: y + 3.5, width: 13, height: 13), tint))
+            }
+            let inset: CGFloat = icon == nil ? 0 : 21
+            let box = TextBox(
+                NSAttributedString(
+                    string: text, attributes: Look.attributes(Look.text(13), color, height: 20)),
+                width: left - inset)
+            layout.add(.init(box: box, origin: CGPoint(x: x + inset, y: y)))
+            y += box.size.height
+        }
+
+        private mutating func under(_ text: String) {
+            let dim = Look.attributes(Look.text(13), Look.dim, height: 20)
+            let box = TextBox(NSAttributedString(string: text, attributes: dim), width: left - 21)
+            layout.add(.init(box: box, origin: CGPoint(x: x + 21, y: y), gap: "\n"))
+            y += box.size.height
+        }
+
+        // MARK: Markdown
+
+        mutating func markdown(_ text: String, dim: Bool = false) {
+            let slabs = Rich.slabs(text)
+            for (at, slab) in slabs.enumerated() {
+                if at > 0 { y += space(before: slab, after: slabs[at - 1]) }
+                let boxes = kept(slab, at: at)
+                let first = layout.pieces.count
+                draw(slab, boxes: boxes, dim: dim)
+                if at > 0, slab.isTight, first < layout.pieces.count {
+                    layout.pieces[first].gap = "\n"
+                }
+                if slab.quotes > 0, first < layout.pieces.count {
+                    let lead = String(repeating: "> ", count: slab.quotes)
+                    layout.pieces[first].lead = lead + layout.pieces[first].lead
+                }
+                layout.slabs.append((slab, layout.pieces[first...].map(\.box)))
+            }
+        }
+
+        /// The boxes that the same slab had.
+        private func kept(_ slab: Slab, at: Int) -> [TextBox]? {
+            guard let old, old.slabs.indices.contains(at), old.slabs[at].slab == slab else {
+                return nil
+            }
+            // Its colors may have come since.
+            if case .code = slab.content { return nil }
+            return old.slabs[at].boxes
+        }
+
+        private func space(before slab: Slab, after: Slab) -> CGFloat {
+            if slab.isTight { return 5 }
+            return switch slab.content {
+            case .heading(_, let level): level < 3 ? 22 : 18
+            default: 12
+            }
+        }
+
+        private mutating func draw(_ slab: Slab, boxes: [TextBox]?, dim: Bool) {
+            let start = x
+            defer { x = start }
+            for quote in 0..<slab.quotes {
+                // Its height is known once the slab is drawn.
+                layout.shapes.append(
+                    .ground(
+                        CGRect(x: x + CGFloat(quote) * 14, y: y, width: 2.5, height: 0),
+                        radius: 1.25, Look.hair))
+            }
+            let bars = layout.shapes.count - slab.quotes..<layout.shapes.count
+            let top = y
+            x += CGFloat(slab.quotes) * 14 + CGFloat(min(slab.indent, 8)) * 22
+            let color = dim || slab.quotes > 0 ? Look.dim : Look.ink
+            switch slab.content {
+            case .paragraph(let prose):
+                let (size, height): (CGFloat, CGFloat) = dim ? (13, 20) : (15, 24)
+                marker(slab, size: size, height: height, color: color)
+                write(
+                    prose, Look.text(size), color, height, box: boxes?.first,
+                    lead: slab.marker.map { indented(slab) + $0 + " " })
+            case .heading(let prose, let level):
+                let sizes: [CGFloat] = [22, 19, 17, 15]
+                let size = sizes[min(max(level, 1), 4) - 1]
+                marker(slab, size: size, height: size + 8, color: color)
+                write(
+                    prose, Look.text(size, weight: .semibold), color, size + 8, box: boxes?.first,
+                    lead: String(repeating: "#", count: level) + " ")
+            case .code(let text, let language): code(text, language)
+            case .table(let table): self.table(table, boxes, color)
+            case .rule:
+                y += 6
+                layout.shapes.append(
+                    .ground(CGRect(x: x, y: y, width: left, height: 1), radius: 0, Look.hair))
+                y += 7
+            }
+            for at in bars {
+                guard case .ground(var rect, let radius, let color) = layout.shapes[at] else {
+                    continue
+                }
+                rect.size.height = y - top
+                layout.shapes[at] = .ground(rect, radius: radius, color)
+            }
+        }
+
+        private func indented(_ slab: Slab) -> String {
+            String(repeating: "  ", count: max(slab.indent - 1, 0))
+        }
+
+        private func marker(_ slab: Slab, size: CGFloat, height: CGFloat, color: NSColor) {
+            guard let marker = slab.marker else { return }
+            let mark = NSAttributedString(
+                string: marker,
+                attributes: Look.attributes(Look.text(size), Look.dim, height: height))
+            let wide = mark.size().width.rounded(.up)
+            layout.marks.append((mark, CGPoint(x: x - max(wide + 6, 16), y: y)))
+        }
+
+        private mutating func write(
+            _ prose: Prose, _ font: NSFont, _ color: NSColor, _ height: CGFloat, box: TextBox?,
+            lead: String?
+        ) {
+            let box = box ?? Pen.box(prose, font, color, height, width: left)
+            layout.add(.init(box: box, origin: CGPoint(x: x, y: y), lead: lead ?? ""))
+            y += max(box.size.height, height)
+        }
+
+        static func box(
+            _ prose: Prose, _ font: NSFont, _ color: NSColor, _ height: CGFloat, width: CGFloat
+        ) -> TextBox {
+            let text = NSMutableAttributedString(
+                string: prose.text, attributes: Look.attributes(font, color, height: height))
+            var chips: [NSRange] = []
+            for span in prose.spans {
+                let range = NSRange(span.range)
+                let look = span.look
+                var own = font
+                if look.isCode {
+                    own = Look.mono(font.pointSize - 1.5, bold: look.isStrong)
+                    chips.append(range)
+                } else if look.isStrong || look.isEmphasized {
+                    var traits = font.fontDescriptor.symbolicTraits
+                    if look.isStrong { traits.insert(.bold) }
+                    if look.isEmphasized { traits.insert(.italic) }
+                    let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
+                    own = NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+                }
+                text.addAttribute(.font, value: own, range: range)
+                if look.isStruck {
+                    text.addAttribute(
+                        .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+                }
+                if let link = look.link {
+                    text.addAttribute(.servoLink, value: link, range: range)
+                    if Rich.destination(link) != nil {
+                        text.addAttribute(.foregroundColor, value: Look.blue, range: range)
+                    }
+                }
+            }
+            return TextBox(text, width: width, chips: chips)
+        }
+
+        private mutating func code(_ code: String, _ language: String?) {
+            let text = NSMutableAttributedString(
+                string: code,
+                attributes: Look.attributes(
+                    Look.mono(12.5), Look.ink, height: 20, breaking: .byCharWrapping))
+            if let language {
+                if let colors = Painter.shared.colors(of: code, language) {
+                    Pen.color(text, colors)
+                } else {
+                    layout.plain.append((code, language))
+                    // While it grows, what was there keeps its colors.
+                    if let before = earlier(of: code) { Pen.color(text, before) }
+                }
+            }
+            let top = y
+            let ground = layout.shapes.count
+            let name = NSAttributedString(
+                string: language ?? "",
+                attributes: Look.attributes(Look.text(12), Look.dim, height: 18))
+            layout.marks.append((name, CGPoint(x: x + 14, y: y + 7)))
+            layout.buttons.append(
+                .init(
+                    rect: CGRect(x: x + left - 30, y: y + 5, width: 22, height: 22),
+                    press: .copy(code), name: "Copy the code"))
+            y += 32
+            let box = TextBox(text, width: left - 28)
+            layout.add(
+                .init(box: box, origin: CGPoint(x: x + 14, y: y + 2), isCode: true))
+            y += box.size.height + 14
+            layout.shapes.insert(
+                .ground(CGRect(x: x, y: top, width: left, height: y - top), radius: 12, Look.paper),
+                at: ground)
+            layout.codes.append(text)
+        }
+
+        /// The colors that a shorter piece of `code` had in the layout before.
+        private func earlier(of code: String) -> NSAttributedString? {
+            guard let old, old.codes.indices.contains(layout.codes.count) else { return nil }
+            let before = old.codes[layout.codes.count]
+            return code.hasPrefix(before.string) ? before : nil
+        }
+
+        private static func color(_ text: NSMutableAttributedString, _ before: NSAttributedString) {
+            let all = NSRange(location: 0, length: min(before.length, text.length))
+            before.enumerateAttributes(in: all) { look, range, _ in
+                for key in [NSAttributedString.Key.foregroundColor, .font] {
+                    if let value = look[key] { text.addAttribute(key, value: value, range: range) }
+                }
+            }
+        }
+
+        private static func color(_ text: NSMutableAttributedString, _ colors: Colored) {
+            for span in colors.spans where span.range.upperBound <= text.length {
+                let range = NSRange(span.range)
+                text.addAttribute(.foregroundColor, value: Look.color(of: span.kind), range: range)
+                if span.kind == .keyword || span.kind == .comment {
+                    text.addAttribute(.font, value: Look.mono(12.5, italic: true), range: range)
+                }
+            }
+        }
+
+        private mutating func table(_ table: Slab.Table, _ boxes: [TextBox]?, _ color: NSColor) {
+            let count = table.rows.map(\.count).max() ?? 0
+            guard count > 0 else { return }
+            let gap: CGFloat = 20
+            let room = left - gap * CGFloat(count - 1)
+            var widths = [CGFloat](repeating: 24, count: count)
+            for (at, row) in table.rows.enumerated() {
+                for (column, cell) in row.enumerated() {
+                    let font = Look.text(14, weight: at == 0 ? .semibold : .regular)
+                    // Code in it is wider, and one long cell doesn't need all the room.
+                    let wide = NSAttributedString(string: cell.text, attributes: [.font: font])
+                        .size().width
+                    widths[column] = max(widths[column], min(wide * 1.08 + 2, 900))
+                }
+            }
+            let sum = widths.reduce(0, +)
+            if sum > room {
+                // Narrow columns stay as they are, and the others share what is left.
+                let fair = room / CGFloat(count)
+                let narrow = widths.filter { $0 <= fair }.reduce(0, +)
+                let wide = sum - narrow
+                widths = widths.map { $0 <= fair ? $0 : max($0 / wide * (room - narrow), 40) }
+            }
+            var kept = boxes?.makeIterator()
+            let begin = x
+            for (at, row) in table.rows.enumerated() {
+                if at > 0 {
+                    layout.shapes.append(
+                        .ground(
+                            CGRect(x: begin, y: y, width: left, height: 1), radius: 0, Look.hair))
+                }
+                y += 7
+                var high: CGFloat = 22
+                var across = begin
+                for (column, cell) in row.enumerated() {
+                    let font = Look.text(14, weight: at == 0 ? .semibold : .regular)
+                    let box =
+                        kept?.next() ?? Pen.box(cell, font, color, 22, width: widths[column])
+                    let side = table.sides.indices.contains(column) ? table.sides[column] : .left
+                    let free = max(widths[column] - box.size.width, 0)
+                    let shift = side == .right ? free : side == .center ? free / 2 : 0
+                    layout.add(
+                        .init(
+                            box: box, origin: CGPoint(x: across + shift, y: y),
+                            gap: column == 0 ? "\n" : "\t"))
+                    high = max(high, box.size.height)
+                    across += widths[column] + gap
+                }
+                y += high + 7
+            }
+        }
+    }
+}

@@ -1,0 +1,290 @@
+import AppKit
+import ServoKit
+
+/// Draws one row of the conversation.
+final class RowView: NSView {
+    static let name = NSUserInterfaceItemIdentifier("row")
+
+    private(set) var laid: RowLayout?
+    /// The part of its text that is selected.
+    var selected = NSRange(location: 0, length: 0) {
+        didSet { if selected != oldValue { needsDisplay = true } }
+    }
+    var isUnderPointer = false {
+        didSet { if isUnderPointer != oldValue { needsDisplay = true } }
+    }
+    /// The button whose text was just copied.
+    private var copied: String?
+    private var spinner: Spinner?
+    private var ticking: Timer?
+    var press: ((RowLayout.Press) -> Void)?
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    /// Where the column starts, which is in the middle when the window is wider.
+    var inset: CGFloat {
+        guard let laid else { return 0 }
+        return ((bounds.width - laid.width) / 2).rounded()
+    }
+
+    func show(_ layout: RowLayout) {
+        laid = layout
+        needsDisplay = true
+        if layout.spinner != nil {
+            let spinner = spinner ?? Spinner()
+            if spinner.superview == nil { addSubview(spinner) }
+            self.spinner = spinner
+        } else {
+            spinner?.removeFromSuperview()
+            spinner = nil
+        }
+        tick()
+        needsLayout = true
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func tick() {
+        guard laid?.clock != nil, window != nil else {
+            ticking?.invalidate()
+            ticking = nil
+            return
+        }
+        guard ticking == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let clock = self.laid?.clock else { return }
+                self.setNeedsDisplay(clock.rect.offsetBy(dx: self.inset, dy: 0))
+            }
+        }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        ticking = timer
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        tick()
+    }
+
+    override func layout() {
+        super.layout()
+        if let rect = laid?.spinner { spinner?.frame = rect.offsetBy(dx: inset, dy: 0) }
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let isWider = size.width != frame.width
+        super.setFrameSize(size)
+        if isWider {
+            needsDisplay = true
+            needsLayout = true
+        }
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirty: NSRect) {
+        guard let layout = laid, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: inset, y: 0)
+        let dirty = dirty.offsetBy(dx: -inset, dy: 0)
+        for shape in layout.shapes { draw(shape, dirty) }
+        for mark in layout.marks { mark.text.draw(at: mark.origin) }
+        for piece in layout.pieces { draw(piece, context, dirty) }
+        if let clock = layout.clock {
+            write(Words.clock(Int(Date.now.timeIntervalSince(clock.since))), clock.rect)
+        }
+        if isUnderPointer, let (time, rect) = layout.took { write(time, rect) }
+        for button in layout.buttons {
+            guard case .copy(let text) = button.press, isUnderPointer || !button.isHidden else {
+                continue
+            }
+            icon(
+                copied == text ? "checkmark" : "square.on.square",
+                button.rect.insetBy(dx: 5, dy: 5), Look.dim)
+        }
+    }
+
+    private func draw(_ shape: RowLayout.Shape, _ dirty: CGRect) {
+        switch shape {
+        case .ground(let rect, let radius, let color):
+            guard rect.intersects(dirty) else { return }
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        case .icon(let name, let rect, let color): icon(name, rect, color)
+        }
+    }
+
+    private func draw(_ piece: RowLayout.Piece, _ context: CGContext, _ dirty: CGRect) {
+        let box = piece.box
+        guard
+            CGRect(origin: piece.origin, size: box.size).insetBy(dx: -4, dy: -4)
+                .intersects(dirty)
+        else { return }
+        Look.chip.setFill()
+        for chip in box.chips {
+            for rect in box.rects(of: chip, selecting: false) {
+                let high: CGFloat = 19
+                let ground = CGRect(
+                    x: rect.minX + piece.origin.x - 3,
+                    y: rect.minY + piece.origin.y + (rect.height - high) / 2,
+                    width: rect.width + 6, height: high)
+                NSBezierPath(roundedRect: ground, xRadius: 5, yRadius: 5).fill()
+            }
+        }
+        let own = NSRange(location: piece.start, length: box.length)
+        let part = NSIntersectionRange(own, selected)
+        if part.length > 0 {
+            Look.selection.setFill()
+            let inside = NSRange(location: part.location - own.location, length: part.length)
+            for rect in box.rects(of: inside, selecting: true) {
+                rect.offsetBy(dx: piece.origin.x, dy: piece.origin.y).fill(using: .sourceOver)
+            }
+        }
+        box.draw(at: piece.origin, in: context, dirty: dirty)
+    }
+
+    /// A time, at the right of `rect`.
+    private func write(_ time: String, _ rect: CGRect) {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        let text = NSAttributedString(
+            string: time, attributes: [.font: font, .foregroundColor: Look.dim])
+        let size = text.size()
+        text.draw(at: CGPoint(x: rect.maxX - size.width, y: rect.midY - size.height / 2))
+    }
+
+    private func icon(_ name: String, _ rect: CGRect, _ color: NSColor) {
+        let look = NSImage.SymbolConfiguration(pointSize: rect.height * 0.95, weight: .medium)
+            .applying(.init(paletteColors: [color]))
+        guard
+            let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(look)
+        else { return }
+        let size = image.size
+        let scale = min(rect.width / size.width, rect.height / size.height, 1)
+        let drawn = CGSize(width: size.width * scale, height: size.height * scale)
+        image.draw(
+            in: CGRect(
+                x: rect.midX - drawn.width / 2, y: rect.midY - drawn.height / 2,
+                width: drawn.width, height: drawn.height),
+            from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    // MARK: Pointer
+
+    /// `point`, in this view, as a place in the layout.
+    func place(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - inset, y: point.y) }
+
+    func button(at point: CGPoint) -> RowLayout.Button? {
+        laid?.buttons.first { $0.rect.contains(place(point)) }
+    }
+
+    func link(at point: CGPoint) -> URL? {
+        laid?.link(at: place(point)).flatMap(Rich.destination)
+    }
+
+    func cursor(at point: CGPoint) -> NSCursor {
+        if button(at: point) != nil { return .arrow }
+        if link(at: point) != nil { return .pointingHand }
+        return laid?.isText(at: place(point)) == true ? .iBeam : .arrow
+    }
+
+    /// Show for a moment that `text` was copied.
+    func shows(copied text: String) {
+        copied = text
+        needsDisplay = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            self?.copied = nil
+            self?.needsDisplay = true
+        }
+    }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    private var opens: RowLayout.Button? { laid?.buttons.first { $0.press == .toggle } }
+
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        opens == nil ? .staticText : .button
+    }
+
+    override func accessibilityLabel() -> String? {
+        laid.map { $0.text(in: NSRange(location: 0, length: $0.length)) }
+    }
+
+    override func accessibilityValue() -> Any? { opens == nil ? accessibilityLabel() : nil }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let opens else { return false }
+        press?(opens.press)
+        return true
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        laid?.buttons.filter { $0.press != .toggle }.map { button in
+            NSAccessibilityCustomAction(name: button.name) { [weak self] in
+                self?.press?(button.press)
+                return true
+            }
+        }
+    }
+}
+
+/// Turns while something goes on.
+final class Spinner: NSView {
+    private let arc = CAShapeLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(arc)
+        arc.fillColor = nil
+        arc.lineWidth = 1.8
+        arc.lineCap = .round
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
+
+    override func layout() {
+        super.layout()
+        arc.frame = bounds
+        arc.path = CGPath(ellipseIn: bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
+        arc.strokeEnd = 0.7
+        turn()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        turn()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        turn()
+    }
+
+    private func turn() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            arc.strokeColor = Look.accent.cgColor
+        }
+        guard window != nil, arc.animation(forKey: "turn") == nil,
+            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else { return }
+        let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+        turn.fromValue = 0
+        turn.toValue = -2 * Double.pi
+        turn.duration = 0.9
+        turn.repeatCount = .infinity
+        arc.add(turn, forKey: "turn")
+    }
+}

@@ -46,6 +46,16 @@ import ServoProtocol
         server.start(launch)
     }
 
+    /// Say why nothing could be started.
+    public func fail(_ problem: Problem) { server.fail(problem) }
+
+    /// Find it and start it once more, which the app sets.
+    @ObservationIgnored public var again: (() -> Void)?
+
+    public func tryAgain() {
+        if let again { again() } else { server.tryAgain() }
+    }
+
     /// Leave on purpose. Sessions that work go on.
     public func leave() {
         drafts.save()

@@ -89,6 +89,8 @@ public struct Problem: Error, Hashable, Sendable {
         connect()
     }
 
+    func fail(_ problem: Problem) { state = .failed(problem) }
+
     /// Start it once more, after it was given up.
     public func tryAgain() {
         restarts = []

@@ -51,6 +51,44 @@ public enum Seen {
         )
     }
 
+    /// What a command printed, without what only steers a terminal.
+    public static func output(_ text: String) -> String {
+        guard text.utf8.contains(where: { $0 < 0x20 && $0 != 0x0a && $0 != 0x09 }) else {
+            return text
+        }
+        var out = String.UnicodeScalarView()
+        var line = out.startIndex
+        var left = text.unicodeScalars.makeIterator()
+        var next = left.next()
+        while let character = next {
+            next = left.next()
+            switch character {
+            case "\u{1b}":
+                guard let kind = next else { break }
+                next = left.next()
+                if kind == "[" {
+                    while let part = next, !("@"..."~").contains(part) { next = left.next() }
+                    next = left.next()
+                } else if kind == "]" {
+                    // A title or a link, up to a bell or `ESC \`.
+                    while let part = next, part != "\u{7}", part != "\u{1b}" { next = left.next() }
+                    if next == "\u{1b}" { next = left.next() }
+                    next = left.next()
+                }
+            // A progress bar writes over its own line.
+            case "\r":
+                if next != "\n" { out.removeSubrange(line...) }
+            case "\u{8}": if out.endIndex > line { out.removeLast() }
+            case "\n":
+                out.append(character)
+                line = out.endIndex
+            case _ where character.value < 0x20 && character != "\t": break
+            default: out.append(character)
+            }
+        }
+        return String(out)
+    }
+
     private static func name(_ character: Unicode.Scalar) -> String {
         switch character {
         case "\t": "\\t"

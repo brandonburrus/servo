@@ -80,6 +80,9 @@ public enum RowsChange: Equatable, Sendable {
 
     // MARK: Changing
 
+    /// Show `blocks` as all there is.
+    public func replay(_ blocks: [Servo.Block]) { show(blocks, older: false) }
+
     /// Show `page` in place of all there is. What was opened stays open.
     func show(_ page: [Servo.Block], older: Bool) {
         asking = []
@@ -175,7 +178,7 @@ public enum RowsChange: Equatable, Sendable {
     }
 
     /// What of `old` gave way to what of `new`, when anything did.
-    static func change(from old: [Row], to new: [Row]) -> RowsChange? {
+    public static func change(from old: [Row], to new: [Row]) -> RowsChange? {
         let least = min(old.count, new.count)
         var head = 0
         while head < least, old[head] == new[head] { head += 1 }

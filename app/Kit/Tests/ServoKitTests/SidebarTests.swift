@@ -95,6 +95,13 @@ final class WordTests: XCTestCase {
         XCTAssertEqual(String(decoding: Array(spelled.utf8)[marks[0]], as: UTF8.self), "rm")
     }
 
+    func testOutputLosesWhatSteersATerminal() {
+        XCTAssertEqual(Seen.output("a\u{1b}[31;1mred\u{1b}[0m\r\nb\tc"), "ared\nb\tc")
+        XCTAssertEqual(Seen.output("x\n10%\r50%\rdone"), "x\ndone")
+        XCTAssertEqual(
+            Seen.output("\u{1b}]8;;http://x\u{1b}\\link\u{1b}]8;;\u{7}!\u{1b}["), "link!")
+    }
+
     func testACardWaitsBeforeItTakesAnAnswer() {
         var gate = Gate()
         let start = ContinuousClock.now
