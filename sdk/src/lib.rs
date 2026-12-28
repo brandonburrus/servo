@@ -261,9 +261,11 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
+pub use mention::{
+    GithubState, MentionKind, MentionedFile, mention_block, reference_block, split_mentions,
+};
 #[cfg(feature = "plugin")]
-pub use name_source::{LineName, NameSource, NamedLine, Reference};
+pub use name_source::{LineName, NameSign, NameSource, NamedLine, Reference};
 #[cfg(feature = "protocol")]
 pub use names::ModelNames;
 #[cfg(feature = "plugin")]

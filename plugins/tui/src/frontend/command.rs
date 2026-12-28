@@ -448,9 +448,13 @@ impl Attended<'_> {
     /// Say what a wait is for once it has been long enough to notice: a command, or a
     /// session put away that is still being closed while the one on screen has nothing to
     /// say itself. Says whether that changed what is shown.
-    pub(super) fn say_what_is_going_on(&self) -> bool {
+    pub(super) fn say_what_is_going_on(&mut self) -> bool {
         let closing = self.monitor.calls.closing();
         let mut app = self.shared.app();
+        self.resolving = app.resolving().map(|said| match self.resolving.take() {
+            Some((before, since)) if before == said => (said, since),
+            _ => (said, Instant::now()),
+        });
         let label = match &self.running {
             Some(running) if running.since.elapsed() < NOTICE => None,
             // It waits for that before it begins.
@@ -463,7 +467,11 @@ impl Attended<'_> {
             Some(running) => Some(running.label()),
             None => closing
                 .is_some_and(|since| since.elapsed() >= NOTICE && !app.status.busy())
-                .then(|| CLOSING.to_owned()),
+                .then(|| CLOSING.to_owned())
+                .or_else(|| {
+                    let (said, since) = self.resolving.as_ref()?;
+                    (since.elapsed() >= NOTICE).then(|| said.clone())
+                }),
         };
         let changed = app.activity != label;
         app.activity = label;
