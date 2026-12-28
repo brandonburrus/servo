@@ -22,7 +22,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Accepted, amended by 0027, 0036 | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Accepted, amended by 0027 | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Accepted, amended by 0013, 0042, 0047 | 2026-12-13 |
-| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0043, 0054, 0061, 0063, 0117 | 2026-12-13 |
+| 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Accepted, amended by 0015, 0017, 0021, 0023, 0025, 0028, 0031, 0033, 0041, 0043, 0054, 0061, 0063, 0117, 0126 | 2026-12-13 |
 | 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Superseded by 0014 | 2026-12-14 |
 | 0013 | [Publish the secrets plugin](0013-publish-the-secrets-plugin.md) | Accepted, amended by 0014, 0016, 0020, 0022, 0024, 0026, 0028, 0029, 0032, 0034, 0038, 0040, 0042 | 2026-12-16 |
 | 0014 | [Release locally with the release skill](0014-local-releases-with-the-release-skill.md) | Accepted, amended by 0016, 0024, 0029, 0042, 0081, 0114, 0121 | 2026-12-17 |
@@ -36,7 +36,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0022 | [Publish the context files plugin](0022-publish-the-context-files-plugin.md) | Accepted, amends 0013, 0016, 0020, amended by 0026, 0029, 0042 | 2026-12-17 |
 | 0023 | [Config commands write the user file only, and -c is a per-invocation layer](0023-config-commands-and-overrides.md) | Accepted, amends 0011, amended by 0101 | 2026-12-18 |
 | 0024 | [Publish the skills plugin, and give plugins the workspace](0024-publish-the-skills-plugin.md) | Accepted, amends 0013, 0014, 0016, amended by 0026, 0029, 0034, 0042, 0046 | 2026-12-17 |
-| 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Accepted, amends 0011, 0015 | 2026-12-17 |
+| 0025 | [MCP through rmcp, with host-run servers and configuration as the trust boundary](0025-mcp-client.md) | Accepted, amends 0011, 0015, amended by 0127 | 2026-12-17 |
 | 0026 | [Publish the MCP plugin](0026-publish-the-mcp-plugin.md) | Accepted, amends 0013, 0016, 0020, 0022, 0024, amended by 0029, 0042 | 2026-12-17 |
 | 0027 | [Resuming a session settles the work its descendants left running](0027-settle-descendants-on-resume.md) | Accepted, amends 0008, 0009, amended by 0036, 0092 | 2026-12-18 |
 | 0028 | [Worktrees are a published plugin, placed by the session manager, inheriting the source's trust](0028-worktree-plugin.md) | Accepted, amends 0011, 0013, 0017, 0020, amended by 0029, 0042, 0043, 0059, 0072, 0073, 0079, 0094 | 2026-12-18 |
@@ -46,7 +46,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0032 | [Side questions are a published plugin over an ephemeral fork and an aside box](0032-btw-plugin-and-ephemeral-forks.md) | Accepted, amends 0013, 0029, amended by 0034, 0042, 0100, 0115 | 2026-12-19 |
 | 0033 | [Themes are built in or extend a built-in, selected by a user-only key, and may paint the page](0033-themes.md) | Accepted, amends 0011 | 2026-12-18 |
 | 0034 | [Checkpoints are a published plugin over a session-owned shadow repository, with a per-plugin session state directory](0034-checkpoints-plugin.md) | Accepted, amends 0013, 0015, 0024, 0029, 0032, amended by 0042, 0044, 0058, 0061, 0064 | 2026-12-19 |
-| 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted | 2026-12-19 |
+| 0035 | [Owner questions are a separate, owner-only plane; the answer is command output, never approval](0035-owner-questions.md) | Accepted, amended by 0129 | 2026-12-19 |
 | 0036 | [Session-owned background jobs](0036-session-owned-background-jobs.md) | Accepted, amends 0008, 0027, amended by 0056, 0057, 0062, 0111, 0119, 0120 | 2026-12-21 |
 | 0037 | [Modular prompt adornments, with the session clock always last](0037-modular-prompt-adornments.md) | Accepted, builds on 0036 | 2026-12-21 |
 | 0038 | [Publish the jobs plugin](0038-publish-the-jobs-plugin.md) | Accepted, amends 0013, amended by 0040 | 2026-12-21 |
@@ -132,3 +132,8 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
+| 0125 | [User-level context files come from the Servo home](0125-user-level-context-files.md) | Accepted | 2026-12-28 |
+| 0126 | [A shared user config file at ~/.agents/servo.json](0126-shared-user-config.md) | Accepted, amends 0011 | 2026-12-28 |
+| 0127 | [Read a project root .mcp.json for MCP interoperability](0127-project-mcp-json-interoperability.md) | Accepted, amends 0025 | 2026-12-28 |
+| 0128 | [Subagent answers arrive by message; agent run is removed](0128-no-agent-run.md) | Accepted | 2026-12-28 |
+| 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
