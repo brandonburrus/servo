@@ -544,7 +544,7 @@ fn said(errors: &[u8]) -> String {
     let lines = || text.lines().map(str::trim).filter(|line| !line.is_empty());
     let line = lines()
         .find(|line| line.starts_with("fatal:") || line.starts_with("error:"))
-        .or_else(|| lines().last());
+        .or_else(|| lines().next_back());
     let Some(line) = line else {
         return "git failed without a word".to_owned();
     };

@@ -80,7 +80,10 @@ fn a_package_is_installed_loaded_and_removed() {
     assert!(
         matches!(&done.origin, Origin::Repository { at: At::Default(branch), listed: None, .. } if branch == "main")
     );
-    assert_eq!(installed(&world.home()).unwrap(), [done.clone()]);
+    assert_eq!(
+        installed(&world.home()).unwrap(),
+        std::slice::from_ref(&done)
+    );
     assert!(world.left_over().is_empty());
 
     let config = PackagesConfig::default();

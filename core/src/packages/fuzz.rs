@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// Read whatever is at `root` as a package, and hash it.
-pub fn read(root: &Path) {
+pub(crate) fn read(root: &Path) {
     if let Ok(contents) = super::contents::read(root, "fuzzed", None) {
         assert!(super::is_valid_name(&contents.name));
         let _ = contents.approvable();
@@ -12,7 +12,7 @@ pub fn read(root: &Path) {
 }
 
 /// Take `source` as what the owner typed.
-pub fn source(source: &str) {
+pub(crate) fn source(source: &str) {
     if let Ok(super::Source::Repository { address, .. }) =
         super::Source::parse(source, Path::new("/work"), None)
     {

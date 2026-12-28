@@ -110,11 +110,14 @@ fn has_layout(root: &Path) -> bool {
             .any(|file| root.join(file).is_file())
 }
 
+/// The fields of a manifest or an entry.
+type Fields = Map<String, Value>;
+
 /// The manifest that counts, and the fields that the entry adds to it.
 fn joined(
     manifest: Option<Map<String, Value>>,
     entry: Option<&Map<String, Value>>,
-) -> Result<(Map<String, Value>, Map<String, Value>), PackageError> {
+) -> Result<(Fields, Fields), PackageError> {
     let entry = entry.cloned().unwrap_or_default();
     let Some(mut manifest) = manifest else {
         return Ok((entry, Map::new()));
@@ -492,9 +495,8 @@ fn is_bundle(path: &str) -> bool {
 fn transport(root: &Path, server: &Value) -> Result<(Transport, Vec<String>), String> {
     let server = server.as_object().ok_or("it is not an object")?;
     if server
-        .to_owned()
-        .into_iter()
-        .any(|(_, value)| value.to_string().contains("${user_config."))
+        .values()
+        .any(|value| value.to_string().contains("${user_config."))
     {
         return Err("it needs a setting that Servo does not ask for".to_owned());
     }
