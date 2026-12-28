@@ -19,6 +19,7 @@ use servo_agent_core::{
 };
 use servo_agent_sdk::BASE_ENV;
 use servo_agent_sdk::json::sorted;
+use servo_agent_sdk::packages::PackageProgram;
 
 use crate::args::{AddPackage, Fail};
 use crate::table::printable;
@@ -284,6 +285,7 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
         let _ = writeln!(text, "{label:<8} {}", printable(&value));
     }
     servers(&mut text, contents);
+    hooks(&mut text, contents);
     section(
         &mut text,
         "Programs that commands in a session can call by name:",
@@ -404,6 +406,31 @@ fn servers(text: &mut String, contents: &Contents) {
         }
     }
     section(text, "MCP servers, which are not in the sandbox:", &lines);
+}
+
+fn hooks(text: &mut String, contents: &Contents) {
+    let mut lines = Vec::new();
+    for hook in &contents.hooks {
+        let line = match &hook.program {
+            PackageProgram::Shell(line) => line.clone(),
+            PackageProgram::Direct { program, args } => {
+                let words = [program].into_iter().chain(args);
+                let words: Vec<String> = words.map(|part| word(part)).collect();
+                words.join(" ")
+            }
+        };
+        lines.push(format!("{} runs {line}", hook.event.as_str()));
+        if let Some(only) = &hook.only {
+            lines.push(format!("  only for the command {only}"));
+        }
+        if !hook.starts.is_empty() {
+            lines.push(format!("  only at {}", hook.starts.join(", ")));
+        }
+        if hook.in_background {
+            lines.push("  in the background, so it cannot refuse anything".to_owned());
+        }
+    }
+    section(text, "Hooks, which are not in the sandbox:", &lines);
 }
 
 /// `part` of a command line, quoted when it would not read as one word.

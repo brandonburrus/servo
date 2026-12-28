@@ -7,7 +7,9 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::Sha256Hex;
 use servo_agent_sdk::json::sorted;
+use servo_agent_sdk::packages::PackageDialect;
 
+use super::hooks::Hook;
 use super::{PackageError, claude, files, frontmatter, names, standard};
 
 /// The two formats that a package can be written in.
@@ -26,6 +28,14 @@ impl Format {
         match self {
             Self::Claude => "claude",
             Self::Standard => "agent-plugins",
+        }
+    }
+
+    /// Whose rules its hooks follow.
+    pub(crate) fn dialect(self) -> PackageDialect {
+        match self {
+            Self::Claude => PackageDialect::Claude,
+            Self::Standard => PackageDialect::Standard,
         }
     }
 
@@ -126,7 +136,7 @@ pub struct Skipped {
 /// installed package was never shown, and does not load.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Approvable {
-    /// `skill`, `command`, `agent`, `mcp`, or `program`.
+    /// `skill`, `command`, `agent`, `mcp`, `hook`, or `program`.
     pub kind: &'static str,
     pub name: String,
     /// Over everything that says what it runs.
@@ -144,6 +154,7 @@ pub struct Contents {
     pub commands: Vec<Command>,
     pub agents: Vec<Agent>,
     pub servers: Vec<Server>,
+    pub hooks: Vec<Hook>,
     /// The programs in `bin/`, which `bash` finds by name.
     pub programs: Vec<String>,
     pub dependencies: Option<Dependencies>,
@@ -164,6 +175,7 @@ impl Contents {
             commands: Vec::new(),
             agents: Vec::new(),
             servers: Vec::new(),
+            hooks: Vec::new(),
             programs: Vec::new(),
             dependencies: None,
             variables: BTreeMap::new(),
@@ -178,6 +190,16 @@ impl Contents {
         };
         if !self.skipped.contains(&skipped) {
             self.skipped.push(skipped);
+        }
+    }
+
+    /// [`skip`](Self::skip), before everything that is less to be missed.
+    pub(super) fn skip_first(&mut self, what: &str, why: &str) {
+        let count = self.skipped.len();
+        self.skip(what, why);
+        // One that was there already keeps its place.
+        if self.skipped.len() > count {
+            self.skipped.rotate_right(1);
         }
     }
 
@@ -347,6 +369,7 @@ impl Contents {
             && self.commands.is_empty()
             && self.agents.is_empty()
             && self.servers.is_empty()
+            && self.hooks.is_empty()
             && self.programs.is_empty()
     }
 
@@ -388,12 +411,30 @@ impl Contents {
             };
             part("mcp", &server.command, runs)
         }));
+        let dialect = self.format.dialect();
+        parts.extend(
+            (self.hook_names().into_iter().zip(&self.hooks))
+                .map(|(name, hook)| part("hook", &name, hook.definition(dialect))),
+        );
         parts.extend(
             self.programs
                 .iter()
                 .map(|name| part("program", name, json!(name))),
         );
         parts
+    }
+
+    /// A name for each hook, by its event and its place among those of that event.
+    fn hook_names(&self) -> Vec<String> {
+        let mut counts = BTreeMap::new();
+        let hooks = self.hooks.iter();
+        hooks
+            .map(|hook| {
+                let count = counts.entry(hook.event).or_insert(0);
+                *count += 1;
+                format!("{} {count}", hook.event.as_str())
+            })
+            .collect()
     }
 
     /// Leave out each part that `approved` says no to, and answer how many that were.
@@ -410,6 +451,9 @@ impl Contents {
         self.commands.retain(|it| keeps("command", &it.name));
         self.servers.retain(|it| keeps("mcp", &it.command));
         self.programs.retain(|name| keeps("program", name));
+        let mut names = self.hook_names().into_iter();
+        self.hooks
+            .retain(|_| names.next().is_some_and(|name| keeps("hook", &name)));
         missing.len()
     }
 }

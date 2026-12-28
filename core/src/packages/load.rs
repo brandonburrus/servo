@@ -4,15 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::packages::{
-    Package, PackageAgent, PackageCommand, PackagePiece, PackageServer, PackageSkill, PackageText,
-    PackageTransport, PackageValue, PackageWarning, Packages,
+    Package, PackageAgent, PackageCommand, PackageHook, PackagePiece, PackageProgram,
+    PackageServer, PackageSkill, PackageText, PackageTransport, PackageValue, PackageWarning,
+    Packages,
 };
 
 use super::claude::{Placeholder, placeholders};
 use super::contents::{self, BIN_DIR, CommandText, Contents, Format, Http, Stdio, Transport};
+use super::hooks::Hook;
 use super::record::{self, Installed, Places};
 use super::settings::{Grant, PackagesConfig};
 use super::{files, standard};
@@ -218,10 +221,76 @@ impl<'a> Filling<'a> {
                 .servers
                 .push(PackageServer::new(server.command, server.name, transport));
         }
+        for hook in contents.hooks {
+            package.hooks.push(self.hook(hook, contents.format));
+        }
         if !contents.programs.is_empty() {
             package.programs = Some(self.root.join(BIN_DIR));
         }
         package
+    }
+
+    fn hook(&self, hook: Hook, format: Format) -> PackageHook {
+        let program = match hook.program {
+            PackageProgram::Shell(line) => PackageProgram::Shell(self.fill_folders(&line, format)),
+            PackageProgram::Direct { program, args } => PackageProgram::Direct {
+                program: match program.strip_prefix("./") {
+                    Some(path) if format == Format::Standard => {
+                        self.root.join(path).display().to_string()
+                    }
+                    // The standard fills in nothing there.
+                    _ if format == Format::Standard => program,
+                    _ => self.fill_project(&self.fill_folders(&program, format)),
+                },
+                args: args
+                    .iter()
+                    .map(|arg| match format {
+                        Format::Standard => self.fill_folders(arg, format),
+                        Format::Claude => self.fill_project(&self.fill_folders(arg, format)),
+                    })
+                    .collect(),
+            },
+        };
+        let mut filled = PackageHook::new(hook.event, format.dialect(), program);
+        filled.env = self.environment(format).into_iter().collect();
+        filled.starts = hook.starts;
+        filled.only = hook.only;
+        filled.timeout = Duration::from_secs(hook.timeout_s);
+        filled.in_background = hook.in_background;
+        filled
+    }
+
+    /// `text` with the folders of the package filled in, and nothing else: a hook's program
+    /// reads its other variables itself.
+    fn fill_folders(&self, text: &str, format: Format) -> String {
+        let mut filled = String::new();
+        let mut at = 0;
+        for found in placeholders(text) {
+            let folder = match (found.name, format) {
+                ("PLUGIN_ROOT", _) | ("CLAUDE_PLUGIN_ROOT", Format::Claude) => &self.root,
+                ("PLUGIN_DATA", _) | ("CLAUDE_PLUGIN_DATA", Format::Claude) => &self.data,
+                _ => continue,
+            };
+            filled.push_str(&text[at..found.from]);
+            filled.push_str(&folder.display().to_string());
+            at = found.to;
+        }
+        filled.push_str(&text[at..]);
+        filled
+    }
+
+    /// `text` with the project filled in. Never for a line that a shell reads, because
+    /// anybody can choose the name of a folder: the shell takes it from the variable.
+    fn fill_project(&self, text: &str) -> String {
+        text.replace("${CLAUDE_PROJECT_DIR}", &self.project.display().to_string())
+    }
+
+    /// What every program of the package gets: its folders, and what the owner granted.
+    fn environment(&self, format: Format) -> BTreeMap<String, PackageValue> {
+        let granted = self.grants.iter();
+        let granted = granted.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)])));
+        // The last one of a name counts, and there is one of each.
+        self.folders(format).into_iter().chain(granted).collect()
     }
 
     fn stdio(&self, stdio: &Stdio, format: Format) -> Result<PackageTransport, PackageWarning> {
@@ -251,14 +320,10 @@ impl<'a> Filling<'a> {
             }
         };
         let args = stdio.args.iter().map(|arg| self.fill(arg, format));
-        let mut env = self.folders(format);
-        let granted = self.grants.iter();
-        env.extend(granted.map(|(name, grant)| (name.clone(), PackageValue(vec![piece(grant)]))));
+        let mut env = self.environment(format);
         for (name, value) in &stdio.env {
-            env.push((name.clone(), self.fill(value, format)?));
+            env.insert(name.clone(), self.fill(value, format)?);
         }
-        // The last one of a name counts, and there is one of each.
-        let env: BTreeMap<String, PackageValue> = env.into_iter().collect();
         Ok(PackageTransport::Stdio {
             program,
             args: args.collect::<Result<_, _>>()?,

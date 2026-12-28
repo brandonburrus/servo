@@ -1,47 +1,21 @@
 //! One configured handler as a plugin hook.
 
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    BASE_ENV, COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
+    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
     HookPayload, HookPoint, Result, SecretsHandle,
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 use crate::config::{HandlerEntry, HeaderSource, Transport};
+use crate::process::{self, OUTPUT_CAP};
 
-const OUTPUT_CAP: usize = 1024 * 1024;
 const REASON_CAP: usize = 1024;
-
-#[cfg(unix)]
-struct ProcessGroup {
-    pgid: nix::unistd::Pid,
-}
-
-#[cfg(unix)]
-impl Drop for ProcessGroup {
-    fn drop(&mut self) {
-        let _ = nix::sys::signal::killpg(self.pgid, nix::sys::signal::Signal::SIGKILL);
-    }
-}
-
-/// The only environment a command handler inherits: where the process lives
-/// and how to find tools. Provider keys, proxies, session variables, and
-/// anything else ambient stay out.
-pub(crate) fn forwarded_env(
-    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    vars.into_iter()
-        .filter(|(name, _)| name.to_str().is_some_and(|name| BASE_ENV.contains(&name)))
-        .collect()
-}
 
 pub(crate) struct ConfiguredHandler {
     index: usize,
@@ -63,56 +37,10 @@ impl ConfiguredHandler {
         match &self.entry.transport {
             Transport::Command { command, args } => {
                 let mut command = Command::new(command);
-                command
-                    .args(args)
-                    .env_clear()
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .kill_on_drop(true);
-                #[cfg(unix)]
-                command.process_group(0);
-                command.envs(forwarded_env(std::env::vars_os()));
-                let mut child = command
-                    .spawn()
-                    .map_err(|error| Error::Invalid(format!("spawn failed: {error}")))?;
-                #[cfg(unix)]
-                let _process_group = child.id().map(|pid| ProcessGroup {
-                    pgid: nix::unistd::Pid::from_raw(pid as i32),
-                });
-                let bytes = serde_json::to_vec(&body)
-                    .map_err(|error| Error::Invalid(format!("payload failed: {error}")))?;
-                let stdin = child.stdin.take();
-                let stdout = child.stdout.take();
-                let stderr = child.stderr.take();
-                let written = async {
-                    let Some(mut stdin) = stdin else {
-                        return Ok(());
-                    };
-                    let sent = match stdin.write_all(&bytes).await {
-                        Ok(()) => stdin.shutdown().await,
-                        failed => failed,
-                    };
-                    match sent {
-                        // The handler stopped reading, which it may: whether Servo sees
-                        // that depends on timing, so its answer cannot depend on it.
-                        Err(error) if error.kind() != ErrorKind::BrokenPipe => {
-                            Err(Error::Invalid(format!("stdin write failed: {error}")))
-                        }
-                        _ => Ok(()),
-                    }
-                };
-                let (written, stdout, stderr, status) = tokio::join!(
-                    written,
-                    read_capped(stdout),
-                    read_capped(stderr),
-                    child.wait()
-                );
-                let status =
-                    status.map_err(|error| Error::Invalid(format!("process failed: {error}")))?;
-                let code = status.code();
-                if code == Some(2) && block_capable(payload.point) {
-                    let stderr = stderr?;
+                command.args(args);
+                let ran = process::ask(command, &body).await?;
+                if ran.code == Some(2) && block_capable(payload.point) {
+                    let stderr = ran.stderr?;
                     let stderr = String::from_utf8_lossy(&stderr);
                     return Ok(Invocation::ExitBlock(bounded_reason(
                         &stderr,
@@ -120,16 +48,13 @@ impl ConfiguredHandler {
                         ctx,
                     )));
                 }
-                written?;
-                let stdout = stdout?;
-                stderr?;
-                if code == Some(0) {
+                ran.written?;
+                let stdout = ran.stdout?;
+                ran.stderr?;
+                if ran.code == Some(0) {
                     return Ok(Invocation::Response(stdout));
                 }
-                Err(Error::Invalid(format!(
-                    "handler exited with status {}",
-                    code.map_or_else(|| "signal".to_owned(), |code| code.to_string())
-                )))
+                Err(process::failed(ran.code))
             }
             Transport::Http { url, headers } => {
                 let client = reqwest::Client::builder()
@@ -195,40 +120,6 @@ impl ConfiguredHandler {
 enum Invocation {
     Response(Vec<u8>),
     ExitBlock(String),
-}
-
-/// Read a child pipe without keeping more than [`OUTPUT_CAP`] bytes, draining
-/// the rest so an oversized handler cannot block on a full pipe.
-async fn read_capped<R>(reader: Option<R>) -> Result<Vec<u8>>
-where
-    R: AsyncRead + Unpin,
-{
-    let Some(mut reader) = reader else {
-        return Ok(Vec::new());
-    };
-    let mut kept = Vec::new();
-    let mut overflow = false;
-    let mut chunk = [0u8; 8192];
-    loop {
-        let read = reader
-            .read(&mut chunk)
-            .await
-            .map_err(|error| Error::Invalid(format!("handler pipe failed: {error}")))?;
-        if read == 0 {
-            break;
-        }
-        if !overflow {
-            if kept.len().saturating_add(read) > OUTPUT_CAP {
-                overflow = true;
-            } else {
-                kept.extend_from_slice(&chunk[..read]);
-            }
-        }
-    }
-    if overflow {
-        return Err(Error::Invalid("handler output exceeded 1 MiB".to_owned()));
-    }
-    Ok(kept)
 }
 
 #[async_trait]
@@ -468,6 +359,20 @@ fn expect_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
         .ok_or_else(|| Error::Invalid(format!("{field} must be a string")))
 }
 
+/// The secret that is stored as `name`.
+pub(crate) async fn stored(name: &str, secrets: &SecretsHandle) -> Result<String> {
+    let store = secrets
+        .store()
+        .ok_or_else(|| Error::Invalid(format!("secret {name} needs a secret store")))?;
+    let lookup = name.to_owned();
+    let found = tokio::task::spawn_blocking(move || store.get(&lookup))
+        .await
+        .map_err(|error| Error::Invalid(error.to_string()))?
+        .map_err(|error| Error::Invalid(error.to_string()))?;
+    let found = found.ok_or_else(|| Error::Invalid(format!("secret {name} not found")))?;
+    Ok(found.expose_secret().to_owned())
+}
+
 async fn resolve_headers(
     headers: &BTreeMap<String, HeaderSource>,
     secrets: &SecretsHandle,
@@ -476,20 +381,7 @@ async fn resolve_headers(
     for (name, source) in headers {
         let value = match source {
             HeaderSource::Literal(value) => value.clone(),
-            HeaderSource::Secret(logical) => {
-                let store = secrets.store().ok_or_else(|| {
-                    Error::Invalid(format!("secret {logical} needs a secret store"))
-                })?;
-                let lookup = logical.clone();
-                let found = tokio::task::spawn_blocking(move || store.get(&lookup))
-                    .await
-                    .map_err(|error| Error::Invalid(error.to_string()))?
-                    .map_err(|error| Error::Invalid(error.to_string()))?;
-                found
-                    .ok_or_else(|| Error::Invalid(format!("secret {logical} not found")))?
-                    .expose_secret()
-                    .to_owned()
-            }
+            HeaderSource::Secret(logical) => stored(logical, secrets).await?,
         };
         resolved.push((name.clone(), value));
     }
@@ -537,7 +429,7 @@ fn wire_payload(payload: &HookPayload, ctx: &HandlerCtx) -> Value {
     Value::Object(redacted)
 }
 
-fn redact_value(value: &Value, ctx: &HandlerCtx) -> Value {
+pub(crate) fn redact_value(value: &Value, ctx: &HandlerCtx) -> Value {
     match value {
         Value::String(text) => Value::String(ctx.redact(text)),
         Value::Array(items) => {
@@ -552,7 +444,7 @@ fn redact_value(value: &Value, ctx: &HandlerCtx) -> Value {
     }
 }
 
-fn bounded_reason(stderr: &str, point: HookPoint, ctx: &HandlerCtx) -> String {
+pub(crate) fn bounded_reason(stderr: &str, point: HookPoint, ctx: &HandlerCtx) -> String {
     let redacted = ctx.redact(stderr.trim());
     // The model reads this one, and the session cuts it as it does any text of a hook.
     if point == HookPoint::PreTurnEnd {

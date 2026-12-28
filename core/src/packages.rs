@@ -1,4 +1,4 @@
-//! Agent Plugins: folders of skills, commands, agents, and MCP servers that somebody
+//! Agent Plugins: folders of skills, commands, agents, MCP servers, and hooks that somebody
 //! published for a coding agent. The code calls one a *package*, because a *plugin* extends
 //! Servo itself.
 //!
@@ -15,6 +15,7 @@ mod fetching;
 mod files;
 mod frontmatter;
 mod git;
+mod hooks;
 mod install;
 mod list;
 mod load;
@@ -38,6 +39,7 @@ pub use contents::{
 };
 pub use fetching::fetches_newest;
 pub use files::Findings;
+pub use hooks::Hook;
 pub use install::{Candidate, Found, data_folder, find, remove};
 pub use load::{State, Status, load, missing_variables, states};
 pub use names::is_valid_name;

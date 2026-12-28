@@ -112,7 +112,13 @@ fn everything_is_shown_before_the_question() {
         SERVERS,
         ("commands/go.md", "Go"),
         ("agents/x.md", "---\ndescription: d\n---\n"),
-        ("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#),
+        (
+            "hooks/hooks.json",
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say \u001b[2J done"}]}],
+              "PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"node","args":["a b"],"if":"Bash(git *)"}]},
+                {"matcher":"Write","hooks":[{"type":"command","command":"x"}]}],
+              "SessionEnd":[{}]}}"#,
+        ),
         (".gitmodules", "[submodule \"m\"]\n\tpath = vendor/m\n"),
     ]);
     world.env = vec![("TOKEN", "t")];
@@ -131,7 +137,11 @@ fn everything_is_shown_before_the_question() {
         "TOKEN: your environment has it",
         "MODE: it is not set, and there is a default",
         "GONE: it is not set; give it a value with experimental.packages.overrides.demo.env.GONE",
-        "the Stop hooks",
+        "Hooks, which are not in the sandbox:",
+        "Stop runs say \\u{1b}[2J done",
+        "PreToolUse runs node \"a b\"\n    only for the command git *",
+        "Not loaded:\n  the PreToolUse hook for Write: it is for tools that Servo does not have",
+        "the SessionEnd hooks: Servo does not have that event",
         "Nothing was installed",
     ] {
         assert!(said.contains(part), "{part:?} is not in:\n{said}");
@@ -323,7 +333,7 @@ fn a_name_that_is_part_of_servo_is_refused() {
 
 #[test]
 fn a_package_with_nothing_for_servo_is_not_installed() {
-    let world = World::new(&[("hooks/hooks.json", r#"{"hooks":{"Stop":[{}]}}"#)]);
+    let world = World::new(&[("hooks/hooks.json", r#"{"hooks":{"SessionEnd":[{}]}}"#)]);
     let yes = AddPackage {
         yes: true,
         ..request("./demo")

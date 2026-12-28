@@ -1,7 +1,7 @@
 use std::fs;
 
 use serde_json::json;
-use servo_agent_sdk::packages::PackageTransport;
+use servo_agent_sdk::packages::{PackageDialect, PackageEvent, PackageTransport};
 use tempfile::TempDir;
 
 use super::super::testing::write;
@@ -288,4 +288,87 @@ fn every_part_is_handed_on_with_its_place() {
     let contents = world.candidate();
     let missing = missing_variables(contents.contents(), &world.config);
     assert_eq!(missing, ["A".to_owned()].into());
+}
+
+#[test]
+fn a_hook_gets_its_folders_and_what_was_granted() {
+    let hooks = json!({ "Stop": [{ "hooks": [
+        { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/a \"${CLAUDE_PROJECT_DIR}\" ${KEY}" },
+        { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/b", "args": ["${CLAUDE_PROJECT_DIR}", "${KEY}"], "timeout": 5 },
+    ] }] });
+    let mut world = World::new(&[("hooks/hooks.json", &hooks.to_string())]);
+    world.grant(&[("KEY", Grant::Secret("pat".to_owned()))]);
+    let packages = world.load();
+    let hooks = &packages.list[0].hooks;
+    let root = world.copy().display().to_string();
+    assert_eq!(
+        hooks[0].program,
+        PackageProgram::Shell(format!("\"{root}\"/a \"${{CLAUDE_PROJECT_DIR}}\" ${{KEY}}")),
+        "the shell reads what anybody could have named"
+    );
+    assert_eq!(
+        hooks[1].program,
+        PackageProgram::Direct {
+            program: format!("{root}/b"),
+            args: vec!["/project".to_owned(), "${KEY}".to_owned()],
+        }
+    );
+    assert_eq!(hooks[1].timeout, Duration::from_secs(5));
+    assert_eq!(hooks[0].event, PackageEvent::Stop);
+    assert_eq!(hooks[0].dialect, PackageDialect::Claude);
+    let env: BTreeMap<&str, String> = (hooks[0].env.iter())
+        .map(|(name, value)| (name.as_str(), value.to_string()))
+        .collect();
+    assert_eq!(env["CLAUDE_PLUGIN_ROOT"], root);
+    assert_eq!(env["CLAUDE_PROJECT_DIR"], "/project");
+    assert_eq!(env["KEY"], "(secret pat)");
+}
+
+#[test]
+fn a_hook_that_was_never_shown_stays_off() {
+    let hook = |command: &str| {
+        json!({ "Stop": [{ "hooks": [{ "type": "command", "command": command }] }] }).to_string()
+    };
+    let world = World::new(&[("hooks/hooks.json", &hook("a"))]);
+    assert_eq!(world.load().list[0].hooks.len(), 1);
+    let before = world.candidate();
+    write(
+        &world.dir.path().join("demo"),
+        &[("hooks/hooks.json", &hook("b"))],
+    );
+    let after = world.candidate();
+    assert_ne!(
+        before.contents().approvable(),
+        after.contents().approvable(),
+        "another command is another hook to approve"
+    );
+}
+
+#[test]
+fn the_standard_runs_a_hook_from_the_package() {
+    let schema = |file: &str| format!("https://agent-plugins.org/schemas/1.1.0/{file}.schema.json");
+    let manifest = json!({ "$schema": schema("plugin"), "name": "demo" }).to_string();
+    let hooks = json!({ "$schema": schema("hooks"), "hooks": {
+        "SessionStart": [{ "command": "./run", "args": ["${PLUGIN_DATA}", "${CLAUDE_PLUGIN_ROOT}"] }],
+    } });
+    let world = World::new(&[
+        ("plugin.json", &manifest),
+        ("hooks.json", &hooks.to_string()),
+        ("run*", "#!/bin/sh"),
+    ]);
+    let packages = world.load();
+    let hook = &packages.list[0].hooks[0];
+    let data = world.home().join("packages-data/demo");
+    assert_eq!(
+        hook.program,
+        PackageProgram::Direct {
+            program: world.copy().join("run").display().to_string(),
+            args: vec![
+                data.display().to_string(),
+                "${CLAUDE_PLUGIN_ROOT}".to_owned()
+            ],
+        }
+    );
+    assert_eq!(hook.dialect, PackageDialect::Standard);
+    assert_eq!(hook.starts, ["startup"]);
 }
