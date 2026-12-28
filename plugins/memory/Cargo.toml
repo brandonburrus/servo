@@ -23,7 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 servo-agent-sdk.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 
 [dev-dependencies]
 # Tests construct registries and session state with the host-side SDK APIs.
