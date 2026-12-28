@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, CallId, CommittedPayload, Error,
-    GrantDecision, GrantId, OnAsk, OwnerNeed, PermissionAnswer, PermissionId, PermissionItem,
-    PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, Result, RunTerms, display_safe,
+    GrantDecision, GrantId, OnAsk, OwnerNeed, OwnerNews, PermissionAnswer, PermissionId,
+    PermissionItem, PermissionPattern, QuestionId, QuestionOutcome, QuestionReply, Result,
+    RunTerms, display_safe,
 };
 use tokio::sync::oneshot;
 
@@ -282,6 +283,13 @@ impl OwnerRequests {
         }
         if let Some(attention) = self.attention.get() {
             attention.needs_you(need);
+        }
+    }
+
+    /// Tell the owner something that waits for no answer.
+    pub(crate) fn news(&self, news: OwnerNews) {
+        if let Some(attention) = self.attention.get() {
+            attention.news(news);
         }
     }
 

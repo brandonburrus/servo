@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
+  `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
+  through the `github` plugin. What an app needs (`S915`) is still open.
 - [Automations](tech/automations.md#what-is-built) that start at a time are built (`S337` to `S340`, `S734`): one file each, shown whole before it is on,
   with limits for a run and a day, `servo automation`, `/automation`, and a service that is there only while one is on. It takes 15 MB on Linux.
   By owner decision the model can ask to turn one on, a run by hand can go past a limit of the day after a question, and the next start of

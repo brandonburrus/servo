@@ -5596,6 +5596,7 @@
           "type": "object"
         },
         {
+          "description": "What a surface shows of a question beside its words.",
           "properties": {
             "allow_blank": {
               "description": "Whether a free-form answer may be empty or whitespace-only.",
@@ -5612,6 +5613,10 @@
             },
             "multiple": {
               "default": false,
+              "type": "boolean"
+            },
+            "only_choices": {
+              "description": "Whether the choices are all there is to answer, so that no field offers more.",
               "type": "boolean"
             },
             "page": {
@@ -5639,6 +5644,13 @@
             "type": {
               "const": "question.requested",
               "type": "string"
+            },
+            "warning": {
+              "description": "One line on what is not as usual about it, which stands out.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -6654,6 +6666,87 @@
         "session_id",
         "turn",
         "seq"
+      ],
+      "type": "object"
+    },
+    "FormItem": {
+      "description": "One thing to pick.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/BrowserCell",
+          "description": "What it is called for short, such as `#312`."
+        },
+        "note": {
+          "description": "What else there is to know, at the end of its line where there is room.",
+          "type": "string"
+        },
+        "picked": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FormLevel": {
+      "description": "One value of a setting that has several.",
+      "properties": {
+        "also": {
+          "description": "What is said after that while the switches at `while_on` are on.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "description": "What it means.",
+          "type": "string"
+        },
+        "tone": {
+          "$ref": "#/$defs/Role"
+        },
+        "while_on": {
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "label",
+        "tone",
+        "note"
+      ],
+      "type": "object"
+    },
+    "FormSwitch": {
+      "description": "A setting that is on or off.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "under": {
+          "description": "The switch before it that it is part of, by its place. It does nothing while that\none is off.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
       ],
       "type": "object"
     },
@@ -8249,6 +8342,19 @@
             "typed"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the form was left with.",
+          "properties": {
+            "filled": {
+              "$ref": "#/$defs/PageFilled"
+            }
+          },
+          "required": [
+            "filled"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8299,6 +8405,77 @@
         "text": {
           "description": "What it holds to begin with.",
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PageFilled": {
+      "description": "What a [`PageForm`] was left with.",
+      "properties": {
+        "level": {
+          "default": 0,
+          "description": "The value that is chosen, by its place.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "default": [],
+          "description": "Whether each switch is on. One whose own switch is off is off.",
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array"
+        },
+        "picked": {
+          "default": [],
+          "description": "The items that are picked, by their places.",
+          "items": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PageForm": {
+      "description": "Things to pick, and settings: some to turn on or off, and one with several values.\n\nWith both, the settings stand beside what is picked, or behind it where there is no room.",
+      "properties": {
+        "items": {
+          "description": "What can be picked, any number of them but one at least. Empty for settings alone.",
+          "items": {
+            "$ref": "#/$defs/FormItem"
+          },
+          "type": "array"
+        },
+        "level": {
+          "default": 0,
+          "description": "The value it opens on, by its place in `levels`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "level_name": {
+          "description": "What the values of [`levels`](Self::levels) are of, such as `Merge`.",
+          "type": "string"
+        },
+        "levels": {
+          "items": {
+            "$ref": "#/$defs/FormLevel"
+          },
+          "type": "array"
+        },
+        "note": {
+          "description": "What there is to know of the settings, when they are beside something to pick.",
+          "type": "string"
+        },
+        "switches": {
+          "items": {
+            "$ref": "#/$defs/FormSwitch"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -8780,7 +8957,7 @@
       ]
     },
     "PageQuestion": {
-      "description": "Something to ask on a page.\n\nWith no title it is a small list beside the row the person is on, with one it is a box\nover the page, and with a [`path`](Self::path) it has the whole page, as one step of\nseveral. It has a field to type in, choices, or both, which answer it either way.",
+      "description": "Something to ask on a page.\n\nWith no title it is a small list beside the row the person is on, with one it is a box\nover the page, and with a [`path`](Self::path) it has the whole page, as one step of\nseveral. It has a field to type in, choices, or both, which answer it either way. With\na [`form`](Self::form) it has that instead.",
       "properties": {
         "choices": {
           "items": {
@@ -8804,6 +8981,17 @@
               "type": "null"
             }
           ]
+        },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Several things to set at once, which [`PageAnswer::Filled`] answers. It has the whole\npage, so the question has a [`path`](Self::path)."
         },
         "page": {
           "anyOf": [
@@ -9827,6 +10015,17 @@
     "PromptAdornmentSpan": {
       "description": "One styled span of a prompt adornment.\n\nText is a single line of printable characters. A surface may flatten control\ncharacters to spaces so an adornment cannot draw outside the row it was given.",
       "properties": {
+        "item": {
+          "description": "Whether it begins one of several things that the adornment lists. A surface that\nlacks the room for all of them can leave out the last ones and say how many.",
+          "type": "boolean"
+        },
+        "link": {
+          "description": "The `https` address it leads to, for a surface that can open one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "$ref": "#/$defs/Role",
           "description": "The semantic palette role it is drawn in."
@@ -9834,6 +10033,10 @@
         "text": {
           "description": "What the span says.",
           "type": "string"
+        },
+        "turning": {
+          "description": "Whether it is the sign of something that goes on. A surface that has one draws its\nown turning sign in place of the text.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -10063,6 +10266,10 @@
         "multiple": {
           "type": "boolean"
         },
+        "only_choices": {
+          "description": "Whether the choices are all there is to answer, so that no field offers more.",
+          "type": "boolean"
+        },
         "outcome": {
           "anyOf": [
             {
@@ -10092,6 +10299,13 @@
           "$ref": "#/$defs/QuestionId"
         },
         "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "description": "One line on what is not as usual about it, which stands out.",
           "type": [
             "string",
             "null"

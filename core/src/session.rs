@@ -54,6 +54,7 @@ use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 use model_round::Sent;
+pub(crate) use owner::asking::{Asked as OwnerAsked, ask as ask_owner};
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
 pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
@@ -3363,6 +3364,11 @@ impl Session {
         }
     }
 
+    /// Have the log begin before what a plugin says or records in it.
+    pub(crate) fn begin_plugins_log(&self) {
+        self.hooks.begin_log_with(self.begins_log());
+    }
+
     /// The record that names this session, for a handle that starts children from it.
     #[must_use]
     pub fn identity(&self) -> Identity {
@@ -3477,7 +3483,8 @@ impl Session {
     ) -> (Verdict, Vec<HookText>) {
         let from = from.map(str::to_owned);
         let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
-        let (edited, verdict) = self.hooks.run_user_message(read, Some(cancel)).await;
+        let asked = self.hooks.run_user_message_for_model(read, Some(cancel));
+        let (edited, verdict, mut said) = asked.await;
         *input = edited.input;
         if !matches!(verdict, Verdict::Continue) {
             return (verdict, Vec::new());
@@ -3486,7 +3493,9 @@ impl Session {
         payload.prompt = Some(input.clone());
         payload.source = Some(if from.is_some() { "outside" } else { source }.to_owned());
         payload.name = from;
-        self.hooks.observe_for_model(payload, Some(cancel)).await
+        let (verdict, more) = self.hooks.observe_for_model(payload, Some(cancel)).await;
+        said.extend(more);
+        (verdict, said)
     }
 
     /// A `user_message` hook that blocks the prompt keeps its own refusal out of

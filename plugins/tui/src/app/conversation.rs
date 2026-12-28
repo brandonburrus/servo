@@ -1305,6 +1305,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
                 page,
             } => self.question_requested(
                 &call_id,
@@ -1315,6 +1316,7 @@ impl Conversation {
                     choices,
                     multiple,
                     allow_blank,
+                    look,
                     page,
                 },
             ),

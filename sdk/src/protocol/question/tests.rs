@@ -11,6 +11,7 @@ fn a_question_records_the_redacted_text_and_its_call() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
         page: None,
     };
 
@@ -42,6 +43,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         choices: vec!["Lint".to_owned(), "Tests".to_owned()],
         multiple: true,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
         page: None,
     };
 
@@ -80,6 +82,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: crate::protocol::QuestionLook::default(),
             page: None
         }
     );
@@ -101,6 +104,7 @@ fn a_question_trims_metadata_and_keeps_the_question_exact() {
             choices: vec!["Lint".to_owned(), "Tests".to_owned()],
             multiple: true,
             allow_blank: false,
+            look: QuestionLook::default(),
             page: None,
         }
     );

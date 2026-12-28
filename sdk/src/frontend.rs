@@ -469,6 +469,17 @@ pub struct PromptAdornmentSpan {
     pub text: String,
     /// The semantic palette role it is drawn in.
     pub role: Role,
+    /// The `https` address it leads to, for a surface that can open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Whether it begins one of several things that the adornment lists. A surface that
+    /// lacks the room for all of them can leave out the last ones and say how many.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item: bool,
+    /// Whether it is the sign of something that goes on. A surface that has one draws its
+    /// own turning sign in place of the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turning: bool,
 }
 
 impl PromptAdornmentSpan {
@@ -478,8 +489,17 @@ impl PromptAdornmentSpan {
         Self {
             text: text.into(),
             role,
+            link: None,
+            item: false,
+            turning: false,
         }
     }
+
+    with_fields!(
+        with_link => link: Option<String>,
+        with_item => item: bool,
+        with_turning => turning: bool,
+    );
 }
 
 /// The live state a prompt adornment renders from.
@@ -554,6 +574,14 @@ pub trait PromptAdornment: Send + Sync {
     /// Defaults to `0`.
     fn order(&self) -> i32 {
         0
+    }
+
+    /// A surface shows `session`, which it says every now and then for as long as it does.
+    ///
+    /// For an adornment that has to look something up, which it does apart from this: a
+    /// surface waits for the answer. Does nothing by default.
+    fn shown(&self, session: &dyn crate::SessionOps) {
+        let _ = session;
     }
 
     /// The spans to draw, or `None` to draw nothing in this state.

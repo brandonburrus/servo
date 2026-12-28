@@ -4198,6 +4198,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     };
     let settled = CommittedPayload::QuestionResolved {
@@ -4212,6 +4213,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     };
     let extra = [

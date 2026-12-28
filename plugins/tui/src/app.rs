@@ -16,8 +16,9 @@ use servo_agent_sdk::protocol::{MsgId, QuestionPage, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, BrowserCell, CallId, ContentPart, Escalation,
     Event, EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind,
-    PermissionAnswer, PermissionId, QuestionId, QuestionReply, ReapOutcome, StartupQuestion,
-    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    PermissionAnswer, PermissionId, QuestionId, QuestionLook, QuestionReply, ReapOutcome,
+    StartupQuestion, ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger,
+    Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
@@ -1394,6 +1395,8 @@ pub(crate) struct Question {
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
     pub(crate) allow_blank: bool,
+    /// What stands beside its words.
+    pub(crate) look: QuestionLook,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -1424,6 +1427,7 @@ impl Question {
             choices,
             multiple,
             allow_blank,
+            look: QuestionLook::default(),
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
@@ -1433,6 +1437,12 @@ impl Question {
             reading: None,
             standing: Standing::default(),
         }
+    }
+
+    /// Show `look` beside its words.
+    pub(crate) fn with_look(mut self, look: QuestionLook) -> Self {
+        self.look = look;
+        self
     }
 
     /// Ask with `page` over the conversation. What is selected first changes nothing.
@@ -1481,6 +1491,7 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+    look: QuestionLook,
     page: Option<Box<QuestionPage>>,
 }
 
@@ -1494,6 +1505,7 @@ impl From<WaitingQuestion> for Question {
             asked.multiple,
             asked.allow_blank,
         )
+        .with_look(asked.look)
         .on_page(asked.page)
     }
 }
@@ -3849,7 +3861,9 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            if let Some(question) = &mut self.question {
+            if let Some(question) = &mut self.question
+                && !question.look.only_choices
+            {
                 question.context_focused = !question.context_focused;
             }
             return Action::None;

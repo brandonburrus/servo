@@ -676,6 +676,14 @@ pub enum WakeTrigger {
         /// The job's id.
         job: String,
     },
+    /// A plugin had the session do something for the owner.
+    Plugin {
+        /// The plugin's id.
+        plugin: String,
+        /// What it was about, such as `a failed check on #312: macOS`. It follows
+        /// `activated from`.
+        cause: String,
+    },
     /// A trigger kind this build does not know, kept so a newer build's log
     /// stays readable and rewrites without dropping its metadata.
     Unknown {
@@ -714,6 +722,13 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "job_output")?;
                 map.serialize_entry("job", job)?;
+                map.end()
+            }
+            Self::Plugin { plugin, cause } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("kind", "plugin")?;
+                map.serialize_entry("plugin", plugin)?;
+                map.serialize_entry("cause", cause)?;
                 map.end()
             }
             Self::Unknown { kind, fields } => {
@@ -760,6 +775,18 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 .ok_or_else(|| D::Error::missing_field("job"))?;
             let job = serde_json::from_value::<String>(job).map_err(D::Error::custom)?;
             return Ok(Self::JobOutput { job });
+        }
+        if kind == "plugin" {
+            let mut text = |name: &'static str| {
+                let value = map
+                    .remove(name)
+                    .ok_or_else(|| D::Error::missing_field(name))?;
+                serde_json::from_value::<String>(value).map_err(D::Error::custom)
+            };
+            return Ok(Self::Plugin {
+                plugin: text("plugin")?,
+                cause: text("cause")?,
+            });
         }
         Ok(Self::Unknown {
             kind,
@@ -2076,6 +2103,8 @@ event_payload! {
         /// Whether a free-form answer may be empty or whitespace-only.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         allow_blank: bool,
+        @serde(flatten)
+        look: crate::protocol::QuestionLook,
         @serde(default, skip_serializing_if = "Option::is_none")
         page: Option<Box<QuestionPage>>,
     },

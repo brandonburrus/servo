@@ -3688,6 +3688,7 @@ dependencies = [
  "serde_json",
  "servo-agent-core",
  "servo-agent-plugin-agents",
+ "servo-agent-plugin-auto-merge",
  "servo-agent-plugin-automations",
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
@@ -3807,6 +3808,16 @@ dependencies = [
 [[package]]
 name = "servo-agent-plugin-auto-merge"
 version = "0.22.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "schemars",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "servo-agent-plugin-automations"

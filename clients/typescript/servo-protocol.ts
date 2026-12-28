@@ -2647,6 +2647,7 @@ export interface EventGrantForgotten {
   port?: number | null;
 }
 
+/** What a surface shows of a question beside its words. */
 export interface EventQuestionRequested {
   type: "question.requested";
   /** Whether a free-form answer may be empty or whitespace-only. */
@@ -2654,10 +2655,14 @@ export interface EventQuestionRequested {
   call_id: CallId;
   choices?: string[];
   multiple?: boolean;
+  /** Whether the choices are all there is to answer, so that no field offers more. */
+  only_choices?: boolean;
   page?: QuestionPage | null;
   question: string;
   question_id: QuestionId;
   title?: string | null;
+  /** One line on what is not as usual about it, which stands out. */
+  warning?: string | null;
 }
 
 export interface EventQuestionResolved {
@@ -3104,6 +3109,38 @@ export interface ForkedFrom {
    * before Servo recorded it, and for an agent that began as a copy of its parent.
    */
   workspace?: ForkWorkspace | null;
+}
+
+/** One thing to pick. */
+export interface FormItem {
+  /** What it is called for short, such as `#312`. */
+  name: BrowserCell;
+  /** What else there is to know, at the end of its line where there is room. */
+  note?: string;
+  picked?: boolean;
+  text: string;
+}
+
+/** One value of a setting that has several. */
+export interface FormLevel {
+  /** What is said after that while the switches at `while_on` are on. */
+  also?: string;
+  label: string;
+  /** What it means. */
+  note: string;
+  tone: Role;
+  while_on?: number[];
+}
+
+/** A setting that is on or off. */
+export interface FormSwitch {
+  label: string;
+  on?: boolean;
+  /**
+   * The switch before it that it is part of, by its place. It does nothing while that
+   * one is off.
+   */
+  under?: number | null;
 }
 
 /** Paths, from the root of the project on, the best match first. */
@@ -4009,10 +4046,16 @@ export interface PageAnswerTyped {
   typed: string;
 }
 
+/** What the form was left with. */
+export interface PageAnswerFilled {
+  filled: PageFilled;
+}
+
 /** The answer to a `PageQuestion`. */
 export type PageAnswer =
   | PageAnswerChosen
-  | PageAnswerTyped;
+  | PageAnswerTyped
+  | PageAnswerFilled;
 
 /** The answer to an `AskOnPage`. */
 export interface PageAnswered {
@@ -4035,6 +4078,34 @@ export interface PageField {
   secret?: boolean;
   /** What it holds to begin with. */
   text?: string;
+}
+
+/** What a `PageForm` was left with. */
+export interface PageFilled {
+  /** The value that is chosen, by its place. */
+  level?: number;
+  /** Whether each switch is on. One whose own switch is off is off. */
+  on?: boolean[];
+  /** The items that are picked, by their places. */
+  picked?: number[];
+}
+
+/**
+ * Things to pick, and settings: some to turn on or off, and one with several values.
+ *
+ * With both, the settings stand beside what is picked, or behind it where there is no room.
+ */
+export interface PageForm {
+  /** What can be picked, any number of them but one at least. Empty for settings alone. */
+  items?: FormItem[];
+  /** The value it opens on, by its place in `levels`. */
+  level?: number;
+  /** What the values of `levels` are of, such as `Merge`. */
+  level_name?: string;
+  levels?: FormLevel[];
+  /** What there is to know of the settings, when they are beside something to pick. */
+  note?: string;
+  switches?: FormSwitch[];
 }
 
 /** The letter itself, without `Ctrl`. */
@@ -4234,13 +4305,19 @@ export type PagePart =
  *
  * With no title it is a small list beside the row the person is on, with one it is a box
  * over the page, and with a `path` it has the whole page, as one step of
- * several. It has a field to type in, choices, or both, which answer it either way.
+ * several. It has a field to type in, choices, or both, which answer it either way. With
+ * a `form` it has that instead.
  */
 export interface PageQuestion {
   choices?: PageChoice[];
   /** Why the last answer was not taken. To refuse one is to ask again with this. */
   error?: string | null;
   field?: PageField | null;
+  /**
+   * Several things to set at once, which `PageAnswer::Filled` answers. It has the whole
+   * page, so the question has a `path`.
+   */
+  form?: PageForm | null;
   /**
    * What has to be read first. The question is then this with its choices, the last of
    * which changes nothing, and it uses none of the other fields.
@@ -4723,10 +4800,22 @@ export type PromptAdornmentSlot =
  * characters to spaces so an adornment cannot draw outside the row it was given.
  */
 export interface PromptAdornmentSpan {
+  /**
+   * Whether it begins one of several things that the adornment lists. A surface that
+   * lacks the room for all of them can leave out the last ones and say how many.
+   */
+  item?: boolean;
+  /** The `https` address it leads to, for a surface that can open one. */
+  link?: string | null;
   /** The semantic palette role it is drawn in. */
   role: Role;
   /** What the span says. */
   text: string;
+  /**
+   * Whether it is the sign of something that goes on. A surface that has one draws its
+   * own turning sign in place of the text.
+   */
+  turning?: boolean;
 }
 
 /**
@@ -4934,6 +5023,8 @@ export interface QuestionBlock {
   call_id: CallId;
   choices?: string[];
   multiple?: boolean;
+  /** Whether the choices are all there is to answer, so that no field offers more. */
+  only_choices?: boolean;
   /** Absent while it waits. */
   outcome?: QuestionOutcome | null;
   /**
@@ -4944,6 +5035,8 @@ export interface QuestionBlock {
   question: string;
   question_id: QuestionId;
   title?: string | null;
+  /** One line on what is not as usual about it, which stands out. */
+  warning?: string | null;
 }
 
 /** Identifies one question from the model, separate from an approval. */

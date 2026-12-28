@@ -839,6 +839,15 @@ fn the_build_links_the_copilot_provider() {
     );
 }
 
+/// The `auto_merge` plugin is linked in every build, and loads after the one that reads GitHub.
+#[test]
+fn the_build_links_the_auto_merge_plugin() {
+    let ids = ids();
+    let at = |id: &str| ids.iter().position(|known| *known == id);
+    let (reader, own) = (at("github"), at(servo_agent_plugin_auto_merge::ID));
+    assert!(own.is_some() && reader < own, "{ids:?}");
+}
+
 /// The `github` plugin is linked in every build, so its settings are checked and `#123` is known
 /// wherever it is not turned off.
 #[test]

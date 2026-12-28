@@ -23,6 +23,7 @@ use crate::keymap::{By, Context, Keymap};
 use crate::pager::{Control, one_line};
 
 mod draw;
+mod form;
 mod lay;
 mod question;
 pub(crate) mod reading;
