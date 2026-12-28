@@ -1,0 +1,29 @@
+---
+title: /sandbox
+description: "Look through what this session's commands can change, read, and reach once they run."
+order: 41
+---
+
+`/sandbox` opens the [`/permissions`](/reference/slash-commands/permissions/) page
+on its Sandbox part, which says what limits a command once it runs: the folders
+it can change, what it cannot read, and the addresses it can reach.
+
+It takes no arguments and does not interrupt a running turn. It describes the
+sandbox of this session, so it matches what its commands run under. In a session
+without a sandbox it says that there are no limits.
+
+[The Sandbox part](/reference/slash-commands/permissions/#sandbox) lists each row.
+To change the limits, edit [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox)
+in your config.
+
+For a check that does not need an open session, use
+[`servo sandbox status`](/reference/commands/sandbox/). That command resolves
+configuration alone and can be run in a shell.
+
+## See also
+
+- [Sandbox](/docs/use/sandbox/)
+- [`/permissions`](/reference/slash-commands/permissions/)
+- [Slash commands](/reference/slash-commands/)
+- [servo sandbox](/reference/commands/sandbox/)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)

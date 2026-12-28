@@ -977,7 +977,7 @@ impl servo_agent_sdk::ThemeAdmin for Settle {
     }
 }
 
-/// The owner's config, which has the settings under `experimental`.
+/// The owner's config, as the settings that were written to it.
 #[derive(Default)]
 pub(crate) struct Settle(pub(crate) Mutex<BTreeMap<String, String>>);
 
@@ -992,9 +992,6 @@ impl ConfigAdmin for Settle {
     }
 
     async fn config_set(&self, key: &str, value: &str) -> Result<ConfigChange> {
-        if !key.starts_with("experimental.") {
-            return Err(Error::Invalid(format!("{key} is experimental")));
-        }
         self.0
             .lock()
             .unwrap()
