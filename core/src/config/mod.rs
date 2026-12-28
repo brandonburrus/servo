@@ -96,7 +96,8 @@ pub use models_dev::{
     ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
 pub use packages::{
-    forget_package, grant_to_package, load_packages_config, packages_key, set_package_disabled,
+    change_package, forget_package, grant_to_package, load_packages_config, packages_key,
+    set_package_disabled,
 };
 pub(crate) use presets::by_glob;
 pub use presets::{PRESETS, Preset};

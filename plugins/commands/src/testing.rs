@@ -773,7 +773,7 @@ pub(crate) fn shown(page: &Page) -> (String, Vec<String>, Vec<Vec<String>>) {
 }
 
 /// `part` as a line of text.
-fn line(part: &PagePart) -> String {
+pub(crate) fn line(part: &PagePart) -> String {
     match part {
         PagePart::Text { text, .. }
         | PagePart::Note { text }

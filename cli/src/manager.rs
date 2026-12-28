@@ -39,6 +39,7 @@ use crate::config;
 use crate::forks;
 use crate::forks::take::{self, Fork, Log};
 use crate::logging::LoggingCell;
+use crate::packages::admin::Owned;
 use crate::plugins;
 use crate::projects::Projects;
 use crate::run;
@@ -2140,6 +2141,11 @@ impl PluginAdmin for Manager {
                 .map_err(|error| failed(app::fail_from(error)))
         })
         .await
+    }
+
+    fn packages(&self) -> Option<Arc<dyn servo_agent_sdk::packages::PackageAdmin>> {
+        for_a_person("no Agent Plugin is changed").ok()?;
+        Some(Arc::new(Owned::new(self.user_sources())))
     }
 }
 

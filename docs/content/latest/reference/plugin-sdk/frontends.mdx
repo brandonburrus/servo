@@ -664,6 +664,13 @@ applicability), and `edit_plugin_setting`. `plugins_for_session` lists them for
 one session: each `PluginListing` then has `needed`, a sentence that says why the
 session can't do without the plugin.
 
+`PluginAdmin::packages` answers a `PackageAdmin` for the person's
+[Agent Plugins](/docs/customize/agent-plugins/), or `None` where they can't be changed.
+`find_package` and `find_update` fetch and describe one without installing it. What they
+answer holds a `PackageOffer`, and only its `install` changes anything, with the variables
+and the npm answer that the person gave. `change_package` writes one setting, and
+`remove_package` takes the plugin away.
+
 `ConfigAdmin` reads and writes the user config file with `config_list`, `config_get`,
 `config_set`, `config_unset`, and the `_for_session` forms of the last two.
 `config_settings` lists every setting the build reads as a `ConfigSetting`: its `key`,

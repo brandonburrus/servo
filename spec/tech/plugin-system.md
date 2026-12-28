@@ -887,6 +887,20 @@ pub trait PluginAdmin: Send + Sync + 'static {
     /// Change one plugin setting in the user's config or the trusted project's.
     /// The change reaches a session on its next reload.
     async fn edit_plugin_setting(&self, edit: &SettingEdit) -> Result<SettingEditReport>;
+    /// The owner's Agent Plugins, or `None` where nobody may change them.
+    fn packages(&self) -> Option<Arc<dyn PackageAdmin>>;
+}
+
+/// The owner's Agent Plugins. What is found is only shown until its `PackageOffer`
+/// is installed, with the variables and the npm answer that the owner gave.
+#[async_trait]
+pub trait PackageAdmin: Send + Sync + 'static {
+    async fn packages(&self) -> Result<Vec<PackageListing>>;
+    async fn find_package(&self, source: &str, name: Option<&str>, cwd: &Path)
+        -> Result<PackageFound>;
+    async fn find_update(&self, name: &str, latest: bool) -> Result<PackageUpdate>;
+    async fn change_package(&self, name: &str, setting: PackageSetting) -> Result<()>;
+    async fn remove_package(&self, name: &str, saved: bool) -> Result<()>;
 }
 
 #[async_trait]

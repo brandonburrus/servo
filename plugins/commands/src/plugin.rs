@@ -7,10 +7,14 @@ use servo_agent_sdk::{
     PluginListing, Result, SessionHandle, SlashCommand,
 };
 
+use packages::Flow;
+use screen::First;
+
+mod packages;
 mod page;
 mod screen;
 
-/// `/plugin`: list installed plugins and enable or disable one.
+/// `/plugin`: look through the plugins and the Agent Plugins, and change what is there.
 pub(super) struct Plugin;
 
 #[async_trait]
@@ -28,8 +32,12 @@ impl SlashCommand for Plugin {
     }
 
     fn details(&self) -> &str {
-        "Opens a page of the plugins, with what each one adds and the settings it reads.\n\n\
+        "Opens a page of the plugins and your Agent Plugins, with what each one adds and the \
+         settings it reads.\n\n\
          - `Enter` turns the selected one on, or off after asking, and `s` opens its settings\n\
+         - `a` adds an Agent Plugin, `u` updates the selected one, and `x` removes it\n\
+         - An Agent Plugin is shown before it is installed or updated, with what it runs \
+         outside the sandbox first\n\
          - `/` finds one by its name or by a command it adds\n\
          - `enable` and `disable` do the same without the page, and `ls` or `list` prints the plugins\n\
          - The session uses a change at once, or in the next session for the interface itself\n\
@@ -41,6 +49,21 @@ impl SlashCommand for Plugin {
             CommandDoc::new("ls", "List installed plugins")
                 .with_aliases(vec!["list".to_owned()])
                 .with_details("Prints them as a table, with their state and what they add."),
+            CommandDoc::new("add", "Install an Agent Plugin after showing it")
+                .with_usage("<source> [name]")
+                .with_details(
+                    "The source is owner/repository, an https address, or a folder. A name \
+                     picks one plugin of a repository that has several.",
+                ),
+            CommandDoc::new(
+                "update",
+                "Update an Agent Plugin after showing what differs",
+            )
+            .with_usage("[name]")
+            .with_details("Without a name it looks for an update of each one."),
+            CommandDoc::new("rm", "Remove an Agent Plugin after asking")
+                .with_usage("<name>")
+                .with_details("Its settings go too, and the files it saved when you say so."),
             CommandDoc::new("enable", "Enable an installed plugin")
                 .with_usage("<name>")
                 .with_details(
@@ -68,13 +91,53 @@ impl SlashCommand for Plugin {
                 "This surface cannot manage plugins".to_owned(),
             ));
         };
+        let show = |first| screen::screen(services, plugins.as_ref(), &session, first);
+        let packages = plugins.packages();
+        if let (Some(admin), ["enable" | "disable", name]) = (&packages, words.as_slice()) {
+            let installed = admin.packages().await?;
+            if installed.iter().any(|package| package.about.name == *name) {
+                let flow = Flow {
+                    services,
+                    admin: Arc::clone(admin),
+                    session: &session,
+                };
+                let said = flow.enable(name, words[0] == "enable").await?;
+                services.done();
+                services.notice(NoticeKind::Feedback, &said);
+                return Ok(());
+            }
+        }
         match words.as_slice() {
-            [] => screen::screen(services, plugins.as_ref(), &session).await,
+            [] => show(First::Nothing).await,
             ["ls" | "list"] => {
                 let rows = plugins.plugins().await?;
-                services.print(&plugins_markdown(&rows));
+                let mut text = plugins_markdown(&rows);
+                if let Some(packages) = &packages {
+                    let packages = packages.packages().await?;
+                    text = format!("{}{text}", packages::markdown(&packages));
+                }
+                services.print(&text);
                 Ok(())
             }
+            ["add", source] if packages.is_some() => {
+                show(First::Add {
+                    source: (*source).to_owned(),
+                    name: None,
+                })
+                .await
+            }
+            ["add", source, name] if packages.is_some() => {
+                show(First::Add {
+                    source: (*source).to_owned(),
+                    name: Some((*name).to_owned()),
+                })
+                .await
+            }
+            ["update"] if packages.is_some() => show(First::Update(None)).await,
+            ["update", name] if packages.is_some() => {
+                show(First::Update(Some((*name).to_owned()))).await
+            }
+            ["rm", name] if packages.is_some() => show(First::Remove((*name).to_owned())).await,
             ["enable", name] => {
                 let toggle = plugins
                     .set_plugin_enabled_for_session(&session, name, true)
@@ -98,7 +161,8 @@ impl SlashCommand for Plugin {
                 Ok(())
             }
             _ => Err(Error::Invalid(
-                "usage: /plugin, /plugin ls (or list), /plugin enable <name>, or \
+                "usage: /plugin, /plugin ls (or list), /plugin add <source> [name], \
+                 /plugin update [name], /plugin rm <name>, /plugin enable <name>, or \
                  /plugin disable <name>"
                     .to_owned(),
             )),

@@ -42,6 +42,8 @@ mod goals;
 mod mcp;
 #[path = "tui/mentions.rs"]
 mod mentions;
+#[path = "tui/packages.rs"]
+mod packages;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]

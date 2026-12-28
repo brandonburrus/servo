@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent Plugins
-description: "Support for Agent Plugins, built but for `/plugin`: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
+description: "Support for Agent Plugins, built: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
 tags: [spec, tech, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent Plugins
 
-**Status**: Approved by the owner on 2026-12-26. The command line and every part are built (`S842` to `S845`, `S847`); `/plugin` (`S846`) is planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-26. Built (`S842` to `S847`) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
 
 An **Agent Plugin** is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent, in one of the
@@ -41,7 +41,7 @@ its own.
 | `servo plugin rm <name> [--yes]` | Remove a package and its settings. Its data folder goes too, after a question when it holds something |
 | `servo plugin ls\|enable\|disable` | As for built-in plugins. A package's row has its version, source, and state |
 
-`/plugin add|update|rm` will do the same in a session, for the owner only.
+`/plugin add|update|rm` do the same in a session, for the owner only ([the page](surfaces.md#agent-plugins-on-the-page)).
 
 | `<source>` | Installs | Follows updates |
 |---|---|---|
@@ -72,7 +72,7 @@ its own.
   One that is taken by a package or a built-in plugin is refused.
 - Without a terminal, and without `--yes`, `add` and `update` change nothing and exit `2`. All three are refused under `SERVO_BASH`.
 
-**In a session it is there at once** (planned). `/plugin add` ends with the reload that every change made in a session gets. While a turn runs
+**In a session it is there at once.** `/plugin add` ends with the reload that every change made in a session gets. While a turn runs
 the reload waits for its end, and the answer says so. The changed system prompt starts a new cached prefix.
 
 **npm and Bun packages are fetched only after a question of their own.** A package whose `package.json` has `dependencies`, and that came
@@ -252,9 +252,10 @@ of the approved ones to the plugins through an extension of `HostContext`, as co
 `hooks` plugins each load their kind as they load the owner's, and `skills` has the commands too. A disabled plugin loads none.
 So no plugin depends on another, and none runs a package by itself.
 
-`servo plugin` and `/plugin` will share one implementation for packages too, which today are the command line's alone. `PluginAdmin` will get two
+`servo plugin` and `/plugin` share the functions of core. `/plugin` reaches them through `PluginAdmin::packages()`, whose `PackageAdmin` has two
 steps for `add` and `update`: one that fetches and answers what there is to approve, and one that installs exactly that. `disable` writes the
 package's override. In a session whose terminal is a client, the session's process fetches, and the terminal shows and answers.
+Only the owner has a `PackageAdmin`: a command that the model runs gets none.
 
 ## What this does not protect from
 
