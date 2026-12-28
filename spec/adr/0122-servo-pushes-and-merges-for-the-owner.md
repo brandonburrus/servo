@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # ADR-0122: In auto-merge the model fixes, and Servo pushes and merges
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0099](0099-github-references-resolve-through-gh.md)

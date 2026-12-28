@@ -1,4 +1,5 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use servo_agent_sdk::protocol::{QuestionLook, QuestionPage};
 use servo_agent_sdk::{
     AskingAgent, CommittedPayload, GrantId, GrantRequest, PermissionAnswer, QuestionId, StreamItem,
 };
@@ -42,6 +43,15 @@ fn clicks(app: &mut App, words: &str) -> Option<Action> {
 }
 
 fn asks(choices: &[&str], multiple: bool) -> App {
+    asks_with(choices, multiple, QuestionLook::default(), None)
+}
+
+fn asks_with(
+    choices: &[&str],
+    multiple: bool,
+    look: QuestionLook,
+    page: Option<Box<QuestionPage>>,
+) -> App {
     let mut app = app();
     app.apply(event(CommittedPayload::QuestionRequested {
         question_id: QuestionId::from("q1".to_owned()),
@@ -51,6 +61,8 @@ fn asks(choices: &[&str], multiple: bool) -> App {
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         allow_blank: false,
+        look,
+        page,
     }));
     drawn(&mut app, 80, 24);
     app
@@ -158,6 +170,37 @@ fn a_double_click_on_a_question_that_just_came_up_answers_nothing() {
     clicks(&mut app, "alpha");
     assert_eq!(clicks(&mut app, "alpha"), Some(Action::None));
     assert!(app.question.is_some());
+}
+
+/// What Servo asks before it goes on, such as whether to push, is answered by a key alone.
+#[test]
+fn a_click_only_marks_the_answer_to_what_lets_something_through() {
+    let mut look = QuestionLook::default();
+    look.only_choices = true;
+    let page = QuestionPage::new(vec!["Proposed".to_owned()], "What it does", Vec::new());
+    let plain = asks_with(&["Go on", "Not now"], false, look, None);
+    let paged = asks_with(
+        &["Go on", "Not now"],
+        false,
+        QuestionLook::default(),
+        Some(Box::new(page)),
+    );
+    for mut app in [plain, paged] {
+        app.read_the_box();
+        for words in ["Go on", "Go on", "Enter", "Go on"] {
+            let said = clicks(&mut app, words);
+            assert!(
+                matches!(said, None | Some(Action::None)),
+                "{words}: {said:?}"
+            );
+        }
+        match press(&mut app, KeyCode::Enter) {
+            Action::ResolveQuestion(_, QuestionReply::AnsweredChoices { choices, .. }) => {
+                assert_eq!(choices, ["Go on"]);
+            }
+            other => panic!("the key answers with what is marked: {other:?}"),
+        }
+    }
 }
 
 #[test]

@@ -83,6 +83,14 @@ impl App {
                 Some(Shown::List { .. } | Shown::Ask { .. }) => None,
                 _ => Some(self.click_modal(event)),
             },
+            Front::Question if !self.browses() => self.question.as_ref().and_then(|question| {
+                let reading = question.reading.as_ref()?;
+                if question.standing.seen() {
+                    // It is selected. Enter has to say so.
+                    let _ = reading.click(x, y);
+                }
+                Some(Clicked::Moved)
+            }),
             _ => None,
         };
         if let Some(clicked) = screen {
@@ -172,7 +180,7 @@ impl App {
                 let marked = std::mem::replace(&mut question.pick, choice) == choice;
                 if question.multiple {
                     self.toggle_question_choice();
-                } else if marked {
+                } else if marked && !question.consents() {
                     return Clicked::key(self.keymap.first(KeyAction::QuestionSubmit));
                 }
             }

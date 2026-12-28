@@ -1,7 +1,10 @@
-//! User-configured command and HTTP hooks at session lifecycle points.
+//! User-configured command and HTTP hooks at session lifecycle points, and those of Agent
+//! Plugins.
 
 mod config;
 mod hook;
+mod packaged;
+mod process;
 
 use std::sync::Arc;
 
@@ -35,9 +38,6 @@ impl Plugin for Hooks {
 
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
-        if settings.handlers.is_empty() {
-            return Ok(());
-        }
         let secrets = config.host().secrets();
         for (index, entry) in settings.handlers.into_iter().enumerate() {
             registry.hook_configured(Arc::new(ConfiguredHandler::new(
@@ -45,6 +45,10 @@ impl Plugin for Hooks {
                 entry,
                 secrets.clone(),
             )));
+        }
+        // After the owner's own, whose refusal then comes first.
+        for handler in packaged::handlers(config.host()) {
+            registry.hook_configured(handler);
         }
         Ok(())
     }

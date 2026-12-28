@@ -13,6 +13,18 @@ pub(in crate::app) fn spell(text: &mut String) {
     }
 }
 
+/// Spell out text of more than one line, and leave its line breaks alone.
+pub(crate) fn spell_lines(text: &mut String) {
+    let hidden = |character| character != '\n' && is_hidden(character);
+    if text.contains(hidden) {
+        let written = |character| match character {
+            '\n' => "\n".to_owned(),
+            _ => spelled(character),
+        };
+        *text = text.chars().map(written).collect();
+    }
+}
+
 fn spelled(character: char) -> String {
     if is_hidden(character) {
         character.escape_default().to_string()

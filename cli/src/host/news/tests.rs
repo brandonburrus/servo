@@ -58,6 +58,17 @@ fn a_session_that_a_surface_shows_or_that_has_no_news_has_no_line() {
 }
 
 #[test]
+fn a_run_of_an_automation_has_no_line_in_every_terminal() {
+    let mut told = Told::default();
+    told.look(vec![], None);
+    let run = HostRecord {
+        automation: true,
+        ..with_news("a", "1")
+    };
+    assert_eq!(told.look(vec![run], None), [""; 0]);
+}
+
+#[test]
 fn news_of_the_session_that_is_looked_at_is_seen_and_not_told() {
     let mut told = Told::default();
     told.look(vec![], None);

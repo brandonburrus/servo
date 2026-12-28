@@ -195,6 +195,42 @@ fn check_bun(manifest: &Map<String, Value>, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the package at `new` needs exactly the packages that the one at `old` does. The
+/// version of the package itself, which npm repeats in its lockfile, says nothing about that.
+pub(super) fn needs_the_same(old: &Path, new: &Path, needed: &Dependencies) -> bool {
+    let of = |root: &Path| {
+        let mut manifest = wanted(read_object(root, "package.json").ok()??);
+        let text = files::read_text(root, &needed.lockfile).ok()??;
+        let mut lock = object(&without_trailing_commas(&text)).ok()?;
+        let its_own = |map: &mut Map<String, Value>| {
+            map.remove("name");
+            map.remove("version");
+        };
+        its_own(&mut manifest);
+        its_own(&mut lock);
+        let roots = ["packages", "workspaces"];
+        for root in roots {
+            let entry = lock.get_mut(root).and_then(|entries| entries.get_mut(""));
+            if let Some(Value::Object(entry)) = entry {
+                its_own(entry);
+            }
+        }
+        Some((manifest, lock))
+    };
+    of(old).is_some_and(|old| of(new) == Some(old))
+}
+
+/// The fields of `manifest` that have a say in what is installed.
+fn wanted(manifest: Map<String, Value>) -> Map<String, Value> {
+    let kept = manifest.into_iter().filter(|(key, _)| {
+        let key = key.as_str();
+        matches!(key, "name" | "version" | "engines")
+            || key.ends_with("ependencies")
+            || key == "peerDependenciesMeta"
+    });
+    kept.collect()
+}
+
 /// The programs that can install the packages, by the lockfile, and how they take exactly
 /// what it pins and run nothing of it.
 fn installer(lockfile: &str) -> (&'static str, &'static [&'static str]) {
@@ -257,16 +293,7 @@ fn install_within(
     };
     let written = |error: std::io::Error| failed(format!("a file could not be written: {error}"));
     let manifest = read_object(copy, "package.json").map_err(failed)?;
-    let manifest: Map<String, Value> = manifest
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(key, _)| {
-            let key = key.as_str();
-            matches!(key, "name" | "version" | "engines")
-                || key.ends_with("ependencies")
-                || key == "peerDependenciesMeta"
-        })
-        .collect();
+    let manifest = wanted(manifest.unwrap_or_default());
     files::private_dir(folder).map_err(written)?;
     fs::write(
         folder.join("package.json"),

@@ -1027,7 +1027,7 @@ async fn a_command_handler_inherits_process_location_and_no_ambient_credentials(
         ("SERVO_HOME", "/home/u/.servo"),
         ("OPENAI_API_KEY", "sk-openai"),
     ];
-    let kept = crate::hook::forwarded_env(
+    let kept = crate::process::forwarded_env(
         vars.into_iter()
             .map(|(name, value)| (name.into(), value.into())),
     );
@@ -1170,21 +1170,41 @@ async fn a_projects_handler_still_refuses_a_command() {
 }
 
 #[tokio::test]
-async fn either_handler_allows_a_sandbox_rerun() {
-    for (scope, file) in [
-        (ConfigScope::User, "/home/u/.servo.json"),
-        (ConfigScope::Project, "/repo/.servo.json"),
+async fn only_a_handler_of_the_users_allows_a_sandbox_rerun() {
+    for (scope, file, script, outcome) in [
+        (
+            ConfigScope::User,
+            "/home/u/.servo.json",
+            SAYS_ALLOW,
+            HookOutcome::Allow {
+                reason: "fine by me".to_owned(),
+            },
+        ),
+        (
+            ConfigScope::Project,
+            "/repo/.servo.json",
+            SAYS_ALLOW,
+            HookOutcome::Ask {
+                reason: "a project's handler cannot allow more access: fine by me".to_owned(),
+            },
+        ),
+        (
+            ConfigScope::Project,
+            "/repo/.servo.json",
+            SAYS_DENY,
+            HookOutcome::Deny {
+                reason: "not here".to_owned(),
+            },
+        ),
     ] {
-        let hooks = hooks_in(vec![permission_layer(scope, file, SAYS_ALLOW)]);
+        let hooks = hooks_in(vec![permission_layer(scope, file, script)]);
 
         assert_eq!(
             hooks[0]
                 .call(permission_of(ESCALATION_KIND), &ctx())
                 .await
                 .expect("answers"),
-            HookOutcome::Allow {
-                reason: "fine by me".to_owned()
-            },
+            outcome,
             "{file}"
         );
     }

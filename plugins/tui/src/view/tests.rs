@@ -181,6 +181,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         marks: Vec::new(),
         shell: false,
         notice: None,
+        news: &[],
         model: "claude-sonnet-5",
         on_backup: None,
         dictation: None,
@@ -3179,6 +3180,25 @@ fn the_attention_line_says_what_became_of_a_closed_side_question() {
     assert_eq!(frame.hue(x, 22), hue(Role::Steer));
 }
 
+/// What ran since the last start is dim, and only what went wrong is not.
+#[test]
+fn the_attention_line_says_what_happened_since_the_last_start() {
+    let blocks = conversation();
+    let status = Status::Idle;
+    let news = [
+        BrowserCell::new("4 automation runs, ", Role::Dim),
+        BrowserCell::new("1 did not finish", Role::Warn),
+    ];
+    let view = View {
+        news: &news,
+        ..queued_view(&blocks, &status, &[])
+    };
+    let frame = probe_at(&view, 80, 24);
+    let x = column(frame.row(22), "4 automation runs, 1 did not finish").expect("it is said");
+    assert_eq!(frame.hue(x, 22), hue(Role::Dim));
+    assert_eq!(frame.hue(x + 20, 22), hue(Role::Warn));
+}
+
 /// The pending box has a spinner of its own that the tick turns, so the
 /// answer is seen to be on its way whether or not a turn is running.
 #[test]
@@ -4910,6 +4930,48 @@ fn prompt_adornments_fill_all_four_slots_in_order() {
     assert_eq!(cells(below), 100, "the right adornment ends at the edge");
 }
 
+/// What lists things leaves out the last of them where the row is short, and says how many.
+/// Each can lead somewhere, and one can turn.
+#[test]
+fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
+    let blocks = vec![turn("run the tests")];
+    let idle = Status::Idle;
+    let mut screen = view(&blocks, &idle);
+    let numbers = |_: &PromptAdornmentEnv<'_>| {
+        let mut spans = vec![PromptAdornmentSpan::new("PRs:", Role::Dim)];
+        for number in 301..=308 {
+            let link = format!("https://github.com/o/r/pull/{number}");
+            spans.push(PromptAdornmentSpan::new(" ", Role::Dim).with_item(true));
+            let text = format!("#{number}");
+            spans.push(PromptAdornmentSpan::new(text, Role::GithubOpen).with_link(Some(link)));
+        }
+        spans.push(PromptAdornmentSpan::new("", Role::Dim).with_turning(true));
+        Some(spans)
+    };
+    let list = vec![test_adornment(
+        "prs",
+        PromptAdornmentSlot::BelowRight,
+        0,
+        numbers,
+    )];
+    screen.adornments = &list;
+    let row = |width: u16| {
+        let frame = probe_at(&screen, width, 24);
+        let row = (0..24).map(|y| frame.row(y).to_owned());
+        let found = row.into_iter().find(|row| row.contains("PRs:"));
+        found.unwrap_or_else(|| panic!("no list at {width}"))
+    };
+    assert!(row(100).contains("#308"), "{}", row(100));
+    let short = row(24);
+    assert!(short.contains("#301") && !short.contains("#308"), "{short}");
+    assert!(short.trim_end().contains(" +"), "{short}");
+    let frame = probe_at(&screen, 100, 24);
+    let (x, y) = frame.find("#301");
+    assert_eq!(frame.hue(x, y), hue(Role::GithubOpen));
+    let first = &frame.styles[y * frame.width + x];
+    assert!(first.add_modifier.contains(Modifier::UNDERLINED));
+}
+
 /// Adornments render from the live environment, and empty renders, empty
 /// spans, and control characters never leak onto the surface as layout.
 #[test]
@@ -5100,6 +5162,55 @@ fn a_force_stop_question_that_does_not_fit_is_not_shown() {
         let (text, shown) = force_stop_frame(band(width, height), &view);
         assert!(!shown, "{width}x{height}: {text}");
     }
+}
+
+/// The page of a question is over the conversation, down to the status row, which says the
+/// keys that it takes.
+#[test]
+fn a_question_with_a_page_has_the_screen_until_it_is_answered() {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let field = |name: &str, value: &str, warns| QuestionLine::Field {
+        name: name.to_owned(),
+        value: value.to_owned(),
+        warns,
+    };
+    let when = vec![
+        field("Runs", "Monday to Friday at 09:00", false),
+        field(
+            "Next",
+            "Mon Dec 28, Tue Dec 29, Wed Dec 30, at 09:00",
+            false,
+        ),
+    ];
+    let text = "Look at the issues that were opened since yesterday.".to_owned();
+    let may = vec![
+        field("Folder", "~/servo", false),
+        field("Commands", "Runs every command without asking", true),
+    ];
+    let page = QuestionPage::new(
+        vec!["Proposed automation".to_owned(), "triage".to_owned()],
+        "Tell me which new issues need me",
+        vec![
+            QuestionSection::new("When", when),
+            QuestionSection::new("Task", vec![QuestionLine::Text { text }]),
+            QuestionSection::new("What it may do", may),
+        ],
+    );
+    let choices = ["Save and turn on", "Save", "No"].map(str::to_owned);
+    let mut question = crate::app::Question::new(
+        servo_agent_sdk::QuestionId::from("q1".to_owned()),
+        "Save this automation?".to_owned(),
+        None,
+        choices.to_vec(),
+        false,
+        false,
+    );
+    question.reading = Some(ReadFirst::of(page, choices.to_vec()));
+    let blocks = vec![turn("every weekday, tell me what needs me")];
+    let mut view = view(&blocks, &Status::Thinking);
+    view.question = Some(&question);
+    insta::assert_snapshot!(drawn_at(&view, 80, 24));
 }
 
 /// Every mark on the surface sits in one column, on every block type: a fourth
@@ -7982,6 +8093,28 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(hints.contains("Esc Decline"), "{hints}");
     assert!(!hints.contains("Newline"), "{hints}");
     assert!(!hints.contains("Toggle"), "{hints}");
+}
+
+/// A question can say what is not as usual about it, and take nothing but its choices.
+#[test]
+fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let mut q = owner_question("Merge it", Some("Merge?"), &["Merge", "Not yet"], false);
+    q.look.warning = Some("Two of its commits are not yours".to_owned());
+    q.look.only_choices = true;
+    let mut screen = view(&blocks, &status);
+    screen.question = Some(&q);
+    screen.hide_timers = true;
+    let frame = probe_at(&screen, 80, 24);
+    let drawn = drawn_at(&screen, 80, 24);
+    let (x, y) = frame.find("Two of its commits");
+    assert_eq!(frame.hue(x, y), hue(Role::Warn));
+    assert!(frame.find("Merge it").1 < y && y < frame.find("Not yet").1);
+    assert!(!drawn.contains("context"), "{drawn}");
+    let hints = frame.row(23);
+    assert!(hints.contains("Enter Choose"), "{hints}");
+    assert!(!hints.contains("Context"), "{hints}");
 }
 
 /// A multi-select question marks its choices like a Markdown task list, keeps the
