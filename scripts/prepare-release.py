@@ -7,7 +7,8 @@ Run it once CHANGELOG.md and docs/content/changelog/<slug>.md hold the notes of
 VERSION. It archives the outgoing docs, makes VERSION current in docs/versions.json,
 sets it in the manifests and the lockfile, records the session log this version
 writes, and stages the files of the release commit. The release skill then checks,
-commits, and opens the pull request.
+commits, and opens the pull request. A release candidate is only listed in
+docs/versions.json, and the docs stay on the latest stable release.
 
 It can be run again, after an error or a change to the notes: what is done is skipped.
 """
@@ -70,19 +71,19 @@ def outgoing(versions: dict[str, object], version: str) -> str | None:
     current = versions["current"]
     releases = versions["releases"]
     assert isinstance(current, str) and isinstance(releases, list)
-    if current == version:
+    if current == version or "-rc." in version:
         return None
     archived = any(entry["version"] == current and entry["archived"] for entry in releases)
     return None if archived else current
 
 
 def previous(versions: dict[str, object], version: str) -> str | None:
-    """The release before VERSION, whose archive belongs to the same commit."""
+    """The stable release before VERSION, whose archive belongs to the same commit."""
     releases = versions["releases"]
     assert isinstance(releases, list)
     names = [entry["version"] for entry in releases]
-    place = names.index(version)
-    return names[place - 1] if place else None
+    stable = [name for name in names[: names.index(version)] if "-rc." not in name]
+    return stable[-1] if stable else None
 
 
 def main(arguments: list[str]) -> int:

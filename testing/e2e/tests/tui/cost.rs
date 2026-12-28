@@ -110,7 +110,7 @@ fn it_follows_a_turn_and_gives_no_total_once_a_model_has_no_price() {
     workspace.write("go", "");
     surface.wait_for("Cost \u{b7} Unknown");
     surface.wait_for("mock/other has no known price, so there is no total.");
-    surface.wait_for("https://getservo.dev/reference/configuration/config-json/#pricing");
+    surface.wait_for("https://getservo.dev/reference/configuration/models/#pricing");
     surface.wait_for_row("\u{25cf} This session only", &["$1.20"]);
     surface.wait_until_gone("still running");
 }

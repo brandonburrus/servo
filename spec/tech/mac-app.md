@@ -701,7 +701,7 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
 | The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
-| Servo can only read on GitHub | The owner's choice. A login that shows an icon should not be able to write |
+| The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |

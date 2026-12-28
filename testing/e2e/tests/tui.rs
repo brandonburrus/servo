@@ -9124,17 +9124,17 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Checks");
     surface.wait_for("Which checks should run?");
-    surface.wait_for("› [ ] Lint");
+    surface.wait_for("› ○ Lint");
     surface.wait_for("Space Toggle");
     surface.wait_for("Tab Context");
     surface.type_at("j");
-    surface.wait_for("› [ ] Docs");
+    surface.wait_for("› ○ Docs");
     surface.type_at(" ");
-    surface.wait_for("› [x] Docs");
+    surface.wait_for("› ✓ Docs");
     surface.type_at("k");
-    surface.wait_for("› [ ] Lint");
+    surface.wait_for("› ○ Lint");
     surface.type_at(" ");
-    surface.wait_for("› [x] Lint");
+    surface.wait_for("› ✓ Lint");
     surface.press_until_gone("\r", "╭─ Checks");
 
     surface.wait_for("╭─ Banner text");

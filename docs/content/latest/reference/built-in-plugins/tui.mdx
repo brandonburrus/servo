@@ -11,17 +11,19 @@ can be turned off with `tui.disabled`.
 
 ## Contributions
 
-- The interactive terminal frontend with a transcript, streaming replies, tool
-  output, and a prompt. Fenced code is highlighted, and a `diff` or `patch`
-  fence shows added lines in green and removed lines in red. A `mermaid` fence
-  is drawn as a diagram, and shown as its source when the terminal is too narrow
-  for every label or the diagram is of a kind that is not drawn. A web or mail link,
-  and a web address written out, is
-  [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that
-  supports OSC 8 links. A link's address is shown beside its words. A turn that carried files shows one dim row per file
-  under its words, naming the kind and the file name (`Image · shot.png`,
-  `PDF · spec.pdf`); a name too long for the terminal is cut with `…`. Ghostty and
-  kitty also [show the image](#images-in-the-conversation).
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and
+  a prompt:
+  - Fenced code is highlighted, and a `diff` or `patch` fence shows added lines in green and
+    removed lines in red.
+  - A `mermaid` fence is drawn as a diagram, and shown as its source when the terminal is
+    too narrow for every label or the diagram is of a kind that is not drawn.
+  - A web or mail link, and a web address written out, is
+    [clickable](/reference/configuration/keybinds/#open-a-link) in a terminal that supports
+    OSC 8 links. A link's address is shown beside its words.
+  - A turn that carried files shows one dim row per file under its words, naming the kind
+    and the file name (`Image · shot.png`, `PDF · spec.pdf`). A name too long for the
+    terminal is cut with `…`. Ghostty and kitty also
+    [show the image](#images-in-the-conversation).
 - Paste handling: a large paste is held behind one `[Pasted N lines]`
   placeholder and sent whole, and pasted text is never a command, a shell line,
   or a mention.
@@ -41,14 +43,14 @@ can be turned off with `tui.disabled`.
   model reads it with your next message. Its line is shown like a message of
   yours, with a green `$`.
 - `Ctrl+E`: write the prompt in `$VISUAL` or `$EDITOR`.
-- Prompt colours: a typed leading `/` command turns cyan, a typed `@` mention
+- Prompt colors: a typed leading `/` command turns cyan, a typed `@` mention
   of a file turns blue and one of an agent purple, and a line starting with `!`
   turns the prompt outline and send arrow orange. A large paste placeholder is pale purple.
 - The slash commands that act on the terminal: `/help`, `/new` (also `/clear`),
   `/sessions` (also `/resume`), `/detach`, `/copy`, `/keybinds`, `/theme`, `/changelog`, and `/quit`. The ones
   that act on the session, such as `/model`, come from the
   [commands plugin](/reference/built-in-plugins/commands/).
-- The [permission question](/docs/use/sandbox-and-permissions/#answer-a-permission-question)
+- The [permission question](/docs/use/permissions/#answer-a-permission-question)
   for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
   raises. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
@@ -60,7 +62,7 @@ can be turned off with `tui.disabled`.
 - `Ctrl+P` moves the session to its next permission mode, and a note in the
   conversation says which. Pressed while Servo opens another session, it sets that
   session's mode too. With `{permission_mode}` on
-  [one of the two lines](/reference/configuration/config-json/#title-line-and-status-line),
+  [one of the two lines](/reference/configuration/terminal/#title-line-and-status-line),
   the mode is always in view and there is no note.
 - One line above the status line for what needs you: agents and sessions that wait for
   an answer, a permission reviewer that has failed three times in a row, and notices
@@ -81,7 +83,7 @@ can be turned off with `tui.disabled`.
   `Waiting for user input...` and the turn and total duration timers are hidden.
   An approval, permission, or startup question takes precedence and hides the box while
   keeping the draft, chosen options, and context; replay never reopens a
-  resolved or cancelled question.
+  resolved or canceled question.
 
 - A plugin's live status takes the activity line above the prompt: the first
   non-empty status in plugin-priority then registration order is drawn as an
@@ -94,12 +96,14 @@ can be turned off with `tui.disabled`.
   operation waits for the OS keychain to be unlocked or approved.
 
 - A title line and a status line that
-  [you arrange](/reference/configuration/config-json/#title-line-and-status-line).
+  [you arrange](/reference/configuration/terminal/#title-line-and-status-line).
 - A closing row for each turn: `✓ Completed in 2m 14s`, `■ Stopped after 21s`, or
   `✗ Failed after 8s`, then what the turn cost and the lines it changed, such as
-  `$0.42   +18 −4`. The cost keeps growing while an agent works for that turn. A cost
-  or a count that Servo does not know is left out. On a model that chooses others, such as
-  Copilot Fusion, the row ends with the ones it used: `Fusion used Opus 5.6 and GPT-5.5`.
+  `$0.42 +18 −4`. The cost keeps growing while an agent works for that turn. A cost or a
+  count that Servo does not know is left out.
+
+  On a model that chooses others, such as Copilot Fusion, the row ends with the ones it
+  used: `Fusion used Opus 5.6 and GPT-5.5`.
 - Your question stays on the first row of the conversation, with how many rows up it
   is, while you read an answer longer than the terminal.
 - Scrolling down goes past the end until one row of the conversation is left.
@@ -163,14 +167,14 @@ prompt. One command runs at a time, and a line you send meanwhile
 
 | Key | While a command runs |
 |---|---|
-| `Esc` / `Ctrl+C` | Cancel a command that can be cancelled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
+| `Esc` / `Ctrl+C` | Cancel a command that can be canceled, such as `/compact`. Any other command finishes, and the key does what it does without one. The lines waiting behind the command come back unsent either way. |
 | `Esc` / `Ctrl+C`, while your first prompt waits for its worktree | Put the prompt back in the field, unsent. The worktree is still made, and your next prompt goes there. |
 
 A list, a question, or a page that the command opens takes the keys until it closes.
 `Enter` in one is ignored for the first half second, so a key meant for the prompt
 cannot answer it, and what you were writing is back afterwards.
 
-If you quit while a command that cannot be cancelled is at work, Servo asks first,
+If you quit while a command that cannot be canceled is at work, Servo asks first,
 gives the terminal back, and waits for the command. After a second it says what it is
 waiting for, and `Ctrl+C` then stops the wait and exits with status 3.
 
@@ -235,7 +239,7 @@ file can be at most 32 MiB, and the files of one message at most 128 MiB togethe
 file twice in a message is sent once.
 
 A pasted path and an `@path` never attach a file from a protected path, such as `~/.ssh`, or
-from one in [`sandbox.read_deny`](/reference/configuration/config-json/), whether or not the
+from one in [`sandbox.read_deny`](/reference/configuration/sandbox-and-permissions/#sandbox), whether or not the
 sandbox is on.
 
 - The cursor crosses a placeholder as one character, and `Backspace` or `Delete` removes it
@@ -262,12 +266,14 @@ In Ghostty and kitty the spinner is a turning arc, drawn as an image. Any other 
 
 ## Lines that wait
 
-A line you send before the session is open, or while a slash command runs, is held
-under `Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands are looked up, when
-it goes out. Held lines go out in the order you sent them, and a line you send
-while others are still held joins the end. `/quit` is not held.
-A line held behind `/new`, or behind `/sessions` with the title or ID of a session, goes to
-the session it opens. With neither, the line comes back to the prompt.
+A line you send before the session is open, or while a slash command runs, is held under
+`Queued Messages`, as you typed it. Its `@` files are read, and its skills and commands
+are looked up, when it goes out. Held lines go out in the order you sent them, and a
+line you send while others are still held joins the end.
+
+`/quit` is not held. A line held behind `/new`, or behind `/sessions` with the title or
+ID of a session, goes to the session it opens. With neither, the line comes back to the
+prompt.
 
 Each held line waits for the work ahead of it:
 
@@ -275,7 +281,7 @@ Each held line waits for the work ahead of it:
 |---|---|
 | The turn completes, the `!` command exits 0, or the `/` command does what it was asked | The next one goes out. |
 | The `!` command exits with an error, or a signal you did not send ends it | `!` and `/` lines go to the input history and are not run. Text still goes out. |
-| Anything else, such as a failed turn, a cancelled command, a timeout, or a refusal | All of them come back unsent. |
+| Anything else, such as a failed turn, a canceled command, a timeout, or a refusal | All of them come back unsent. |
 
 Held lines also come back when you decline to trust the project and
 `trust.deny_behavior` is `no_config`.
@@ -292,41 +298,64 @@ quit they are dropped.
 ## Settings
 
 The `tui` config block is shared with the `servo run` stream. See
-[config.json](/reference/configuration/config-json/#tui) for full types and
+[config.json](/reference/configuration/terminal/#tui) for full types and
 validation rules.
 
 | Key | Default | Behavior |
 |---|---|---|
 | `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
-| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. Condensed folds contiguous pure thoughts, working or succeeded commands, the background jobs those calls started, the questions those calls asked, loaded skills, MCP tool calls, and the agents that were started or completed into one summary row (`Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`), keeping the current action visible until the next arrives; prose, notes, failures, and user turns stay visible. A successful `job start` counts as a started background job instead of a command; failed or unclosed starts do not count. A successful MCP tool call likewise counts as a called MCP tool instead of a command; listing, `--grep`, and `--help` are not calls. A successful `agent start` counts as a started agent, and a successful `agent run` and the answer of an agent that finished count as a completed one; an agent that ended any other way stays visible. `Ctrl+O` expands one group and `Esc` closes it. |
+| `transcript_verbosity` | `"condensed"` | How interactive turns group work: `full` or `condensed`. See [Condensed turns](#condensed-turns). |
 | `thinking_verbosity` | `"line"` | How a thought is shown while the model writes it: `line` shows the start of its newest line, `block` shows its last rows. |
 | `max_width` | `120` | The most columns of the conversation, 60 or more, or `"full"`. In a wider terminal it is in the middle. Pages and other full screens use the whole terminal. User-only. |
 | `max_completions` | `8` | The most rows of the completion list, 1 to 32. `0` turns the list off. User-only. |
 | `tips` | `true` | Whether an empty conversation shows a tip. User-only. |
-| `components` | | What the [title line and the status line](/reference/configuration/config-json/#title-line-and-status-line) show. |
+| `components` | | What the [title line and the status line](/reference/configuration/terminal/#title-line-and-status-line) show. |
 | `submit_while_running` | `"steer"` | What `Enter` does with a line typed while a turn runs: `steer` delivers it to the running turn, `queue` holds it for the next one. `Ctrl+Enter` (or `Alt+Enter`) does the other. User-only. |
 | `editing_mode` | `"default"` | How the prompt is edited: `default`, or `vim` for INSERT and NORMAL modes. See [Vim editing](/reference/configuration/keybinds/#vim-editing). User-only. |
 | `diff_tint` | `true` | Whether [`/diff`](/reference/slash-commands/diff/) fills added lines with green and removed lines with red. It does only where the terminal has full color. User-only. |
 | `start` | `"new"` | What `servo` with nothing after it opens: `new` starts a session, and `sessions` shows the [list of sessions](/reference/slash-commands/sessions/). With an option such as `-m` or `-p`, Servo still starts a session. User-only. |
-| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/config-json/#notifications). User-only. |
+| `notifications.method` | `"auto"` | How the terminal tells you while it is not in front: `auto` shows a notification in Ghostty, kitty, WezTerm, and iTerm2 and rings the bell in any other, `bell` always rings the bell, `off` does nothing. See [Notifications](/reference/configuration/terminal/#notifications). User-only. |
 | `notifications.on` | `["needs_you", "error", "finished"]` | What you are told of. User-only. |
 | `notifications.min_work_s` | `30` | Seconds the work has to take for `finished` to tell you, unless an agent ran. User-only. |
 | `notifications.detached` | `"system"` | What tells you that a session that no terminal shows needs you, stopped with an error, or finished: `system` shows a notification of the system, `off` shows none. User-only. |
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 
+### Condensed turns
+
+With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such
+as `Thought for 10.0s, ran 4 commands, started 2 background jobs, asked 2 questions, loaded 2 skills, called 2 MCP tools, started 1 agent, 2 agents completed`.
+The current action stays visible until the next arrives. `Ctrl+O` expands one group and
+`Esc` closes it.
+
+These fold into the row:
+
+| Work | What counts |
+|---|---|
+| Thoughts | Pure thoughts. |
+| Commands | Working or succeeded ones. |
+| Background jobs | Those the calls started. A successful `job start` counts as a started background job instead of a command. Failed or unclosed starts do not count. |
+| Questions | Those the calls asked. |
+| Skills | Loaded skills. |
+| MCP tool calls | A successful one counts as a called MCP tool instead of a command. Listing, `--grep`, and `--help` are not calls. |
+| Agents | A successful `agent start` counts as a started agent. A successful `agent run` and the answer of an agent that finished count as a completed one. |
+
+Prose, notes, failures, user turns, and an agent that ended any other way stay visible.
+
+### Keys and colors
+
 Keys are not a `tui` setting. They live in their own file,
 `~/.servo/keybinds.json`, which the `/keybinds` screen edits; see
 [Keybinds](/reference/configuration/keybinds/#customize-keybinds).
 
-The colours are not a `tui` setting. The top-level `theme` key chooses them, for
+The colors are not a `tui` setting. The top-level `theme` key chooses them, for
 the terminal interface and the `servo run` stream alike; see
 [Themes](/reference/configuration/themes/).
 
 ## Related
 
 - [Customize the TUI](/docs/customize/tui/)
-- [Built-in Plugins](/reference/built-in-plugins/)
+- [Harness Built-ins](/reference/built-in-plugins/)
 - [Slash commands](/reference/slash-commands/)
 - [Keybinds](/reference/configuration/keybinds/)
 - [Interactive Sessions](/docs/use/steering-and-questions/)
