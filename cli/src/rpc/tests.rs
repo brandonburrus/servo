@@ -2,7 +2,9 @@ use std::io::{BufRead as _, BufReader as Lines, Write as _};
 
 use serde_json::{Value, json};
 use servo_agent_core::host::{HostFile, HostState};
-use servo_agent_core::{ProjectWalk, project_walks};
+use servo_agent_core::{
+    PendingSearch, ProjectContent, ProjectWalk, TRUST_FILE, TrustStore, project_walks,
+};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::protocol::rpc::TrustAnswer;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
@@ -220,7 +222,7 @@ fn the_host_of_a_session_is_told_where_the_files_are() {
                     let need = settled.expect_err("it is not trusted yet");
                     settled = settle(Some(TrustAnswer::new(accept, need.digest))).expect("settled");
                 }
-                let (walk, _) = settled.expect("it can be opened");
+                let walk = settled.expect("it can be opened").walk;
 
                 let before = project_walks(&project);
                 let policy = projects.policy_in(&project);
@@ -236,8 +238,50 @@ fn the_host_of_a_session_is_told_where_the_files_are() {
             std::fs::write(&config, text.to_string()).expect("written");
             let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given.clone());
             let settled = opening::trusted(&projects, &project, None).expect("settled");
-            let (walk, _) = settled.expect("it is trusted");
+            let walk = settled.expect("it is trusted").walk;
             assert_eq!(walk, ProjectWalk::default());
+        },
+    );
+}
+
+/// A project that is known opens before the search of all of it, which ends with a list that
+/// no longer trusts what was added meanwhile.
+#[test]
+fn a_known_project_is_searched_once_its_session_is_open() {
+    at_home(
+        "rpc::tests::a_known_project_is_searched_once_its_session_is_open",
+        |root| async move {
+            let project = root.join("project");
+            std::fs::write(project.join(".servo.json"), "{}").expect("written");
+            let store = TrustStore::at(root.join("home/.servo").join(TRUST_FILE));
+            let content = ProjectContent::resolve(&project).expect("content");
+            store.grant(&content).expect("granted");
+            let slow = PendingSearch::after_a_slow_start(store, &project);
+            slow.expect("a search").finish();
+            let before = project_walks(&project);
+            // Where a start opens nothing, so only a search of everything finds it.
+            std::fs::create_dir(project.join("elsewhere")).expect("made");
+            std::fs::write(project.join("elsewhere/.servo.json"), "{}").expect("written");
+
+            let mut other = Other::greeting(&app(&root)).await;
+            let new = json!({"new": {"cwd": project}});
+            let answer = other.call("sessions.open", new.clone()).await;
+            let opened = &answer["result"]["opened"];
+            assert_eq!(opened["handle"], "s1", "{answer}");
+            let list = root.join("home/.servo/trust-files.json");
+            let patience = std::time::Instant::now() + SOON;
+            let listed = || std::fs::read_to_string(&list).expect("the lists");
+            while listed().contains(".servo.json") {
+                assert!(std::time::Instant::now() < patience, "it never ended");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(project_walks(&project) - before, 1);
+            other
+                .call("sessions.stop", json!({"id": opened["id"]}))
+                .await;
+
+            let asked = other.call("sessions.open", new).await;
+            assert_eq!(asked["result"]["needs"]["kind"], "trust", "{asked}");
         },
     );
 }

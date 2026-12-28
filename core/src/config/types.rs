@@ -2361,8 +2361,8 @@ impl Sources {
         }
     }
 
-    /// Read these for the first session of a terminal, which may look for the project's trust
-    /// files where an earlier start found them ([ADR-0134]). The review a read leaves held can
+    /// Read these for the first session of a terminal or for one that an app opens, which may
+    /// look for the project's trust files where an earlier start found them ([ADR-0134]). The review a read leaves held can
     /// then have a [`PendingSearch`], which is to be finished once the session is ready.
     ///
     /// It counts for one review, and not when a config has a plugin look in other directories
