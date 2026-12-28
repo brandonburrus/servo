@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::{Approvals, listen_hint};
 use crate::attention::tests::Heard;
 use crate::config::OnAskDetached;
+use crate::dispatch::Dispatcher;
 use crate::plugins::RedactionBoundary;
 use crate::session::nobody_at;
 use crate::{
@@ -32,6 +33,8 @@ struct Confined {
     grants: Arc<Mutex<Vec<Option<Grant>>>>,
     offer: Option<Capabilities>,
     denial: Denial,
+    /// Called at each spawn, as a command on the line would be.
+    spawned: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Confined {
@@ -40,6 +43,7 @@ impl Confined {
             grants: Arc::default(),
             offer,
             denial: Denial::new("file-write-create", "/opt/out/a"),
+            spawned: None,
         }
     }
 
@@ -66,6 +70,9 @@ impl Executor for Confined {
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+        if let Some(spawned) = &self.spawned {
+            spawned();
+        }
         let grant = spec.grant.take();
         self.grants.lock().expect("grants").push(grant.clone());
         if grant.is_some() {
@@ -253,6 +260,18 @@ fn session_hooked(
     headless: ApprovalPolicy,
     hooks: Vec<servo_agent_sdk::RegisteredHook>,
 ) -> Session {
+    session_hosting(executor, keeps, command, asks, headless, hooks, None)
+}
+
+fn session_hosting(
+    executor: &Confined,
+    keeps: &Keeps,
+    command: &'static str,
+    asks: bool,
+    headless: ApprovalPolicy,
+    hooks: Vec<servo_agent_sdk::RegisteredHook>,
+    dispatcher: Option<Arc<Dispatcher>>,
+) -> Session {
     let cwd = std::env::temp_dir();
     let settings = SessionSettings {
         session_id: "sess_1".into(),
@@ -269,7 +288,7 @@ fn session_hooked(
         retry: RetryPolicy::immediate(),
         blobs: None,
         providers: None,
-        dispatcher: None,
+        dispatcher,
         hooks,
         hook_timeouts: std::collections::BTreeMap::new(),
         session_dir: None,
@@ -1607,4 +1626,87 @@ fn the_hint_names_a_port_a_job_can_have_and_a_line_no_shell_changes() {
     );
     let file = [Denial::new("file-write-create", "/opt/a:3000")];
     assert_eq!(listen_hint(&file, "npm run dev"), None);
+}
+
+/// A command that only the model's own line may use.
+struct Serves;
+
+#[async_trait]
+impl servo_agent_sdk::Command for Serves {
+    fn spec(&self) -> servo_agent_sdk::CommandSpec {
+        servo_agent_sdk::CommandSpec::new("serve", "a server", "serve")
+    }
+
+    fn model_only(&self, _: &[Option<String>]) -> bool {
+        true
+    }
+
+    fn has_model_only(&self) -> bool {
+        true
+    }
+
+    async fn invoke(
+        &self,
+        _: servo_agent_sdk::Invocation,
+        _: servo_agent_sdk::CommandIo,
+    ) -> servo_agent_sdk::Result<i32> {
+        Ok(0)
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_runs_again_may_use_its_own_commands_again() {
+    // `serve` is on the line and never reached: the executor uses its place instead.
+    const LINE: &str =
+        "true || serve 3000; if [ -n \"$GRANTED\" ]; then echo through; else exit 1; fi";
+    let home = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let mut plugins = servo_agent_sdk::Registry::new("test_plugin");
+    plugins.command(Arc::new(Serves));
+    let dispatcher = Arc::new(
+        Dispatcher::start(
+            Some("sess_1".into()),
+            Some(home.path().join("bin")),
+            plugins.into_contributions().commands(),
+            Emitter::new(Arc::new(keeps.clone())),
+            None,
+        )
+        .expect("a dispatcher starts"),
+    );
+    let used = Arc::new(Mutex::new(Vec::new()));
+    let mut executor = Confined::offering(None);
+    let (at, claims) = (Arc::downgrade(&dispatcher), Arc::clone(&used));
+    executor.spawned = Some(Arc::new(move || {
+        let caller = at
+            .upgrade()
+            .and_then(|dispatcher| dispatcher.running_call(&"call_1".into()))
+            .expect("the call is running");
+        let args = ["3000".to_owned()];
+        let twice = [(); 2].map(|()| caller.take_model_only("serve", &args).is_ok());
+        claims.lock().expect("claims").push(twice);
+    }));
+    let mut session = session_hosting(
+        &executor,
+        &keeps,
+        LINE,
+        true,
+        ApprovalPolicy::Never,
+        Vec::new(),
+        Some(dispatcher),
+    );
+    let approvals = session.approvals();
+    let answer = async {
+        let asked = tokio::time::timeout(Duration::from_secs(10), keeps.requested());
+        let id = asked.await.expect("the owner is asked");
+        approvals
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    };
+    tokio::join!(run(&mut session), answer);
+
+    assert_eq!(
+        *used.lock().expect("claims"),
+        [[true, false], [true, false]],
+        "once in each run"
+    );
 }

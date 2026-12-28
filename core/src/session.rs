@@ -5133,6 +5133,7 @@ impl Session {
                     live: &tap,
                     clock: Some(clock.clock()),
                     named: args.shell.as_deref(),
+                    scope: scope.as_ref(),
                 },
             )
             .await;

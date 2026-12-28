@@ -121,6 +121,8 @@ pub(crate) struct CallScope {
     active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
     pass: Pass,
+    /// The places on the line for a command that only the model's own line may use.
+    model_only: Arc<Mutex<Vec<crate::permissions::ModelOnlyPlace>>>,
 }
 
 /// A call's clock as a command may use it.
@@ -173,8 +175,20 @@ impl CallScope {
         *active.lock().unwrap_or_else(PoisonError::into_inner) = Some(caller.clone());
         Self {
             active,
+            model_only: Arc::clone(&caller.model_only),
             callers: Arc::clone(&dispatcher.callers),
             pass: dispatcher.issue(caller),
+        }
+    }
+
+    /// The whole line is about to run once more, so each command on it can be used again.
+    pub(crate) fn runs_again(&self) {
+        let mut places = self
+            .model_only
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for place in places.iter_mut() {
+            place.used = false;
         }
     }
 

@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::Session;
 use super::owner::{Nobody, Waiting};
 use super::permission::{Asked, Settled, Subject, file_access};
+use crate::dispatch::CallScope;
 use crate::permissions::{Examined, Refused, sort_refused};
 use crate::shell::{CallClock, Outcome, OutputTap, Shell, ShellCall, ShellError};
 
@@ -149,6 +150,16 @@ pub(super) struct Watch<'a> {
     pub(super) clock: Option<&'a CallClock>,
     /// The name of the shell it runs in, when it has one.
     pub(super) named: Option<&'a str>,
+    /// What the commands on its line are known by.
+    pub(super) scope: Option<&'a CallScope>,
+}
+
+impl Watch<'_> {
+    fn runs_again(&self) {
+        if let Some(scope) = self.scope {
+            scope.runs_again();
+        }
+    }
 }
 
 /// What became of a refused command.
@@ -249,6 +260,7 @@ impl Session {
                  running the whole command again.]"
             ));
             reran = true;
+            watch.runs_again();
             let files = file_access(&self.permissions.policy(), &approved);
             let call = ShellCall {
                 files: Some(&files),
@@ -346,6 +358,7 @@ impl Session {
             ..call
         };
         let redaction = self.redaction.pass();
+        watch.runs_again();
         Escalated {
             outcome: watch
                 .shell
