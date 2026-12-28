@@ -4676,13 +4676,8 @@ fn cwd() -> String {
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
 pub(crate) fn shorten(path: &Path) -> String {
-    let rest = std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok());
-    let shown = match rest {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    };
-    display_safe(&shown).into_owned()
+    let home = servo_agent_sdk::home_dir();
+    display_safe(&servo_agent_sdk::shown_path(path, home.as_deref())).into_owned()
 }
 
 /// The branch the working tree the surface was started in is on.

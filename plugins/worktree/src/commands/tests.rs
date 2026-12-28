@@ -1736,18 +1736,13 @@ fn the_command_documents_each_form_as_a_subcommand() {
 }
 
 #[test]
-fn long_lists_say_how_many_more_and_paths_under_home_fold() {
+fn long_lists_say_how_many_more() {
     let lines: Vec<String> = (0..25).map(|n| format!("line {n}")).collect();
     let text = listed(&lines);
     assert_eq!(text.lines().count(), 21);
     assert!(text.ends_with("- and 5 more"));
     assert_eq!(capitalised("git said"), "Git said");
     assert_eq!(capitalised(""), "");
-    let home = Path::new("/host-home");
-    assert_eq!(shown(home, Some(home)), "~");
-    assert_eq!(shown(&home.join("a/b"), Some(home)), "~/a/b");
-    assert_eq!(shown(Path::new("/elsewhere"), Some(home)), "/elsewhere");
-    assert_eq!(shown(&home.join("a/b"), None), "/host-home/a/b");
 }
 
 #[test]

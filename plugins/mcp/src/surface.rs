@@ -392,7 +392,7 @@ pub fn status_text(status: &RowStatus) -> String {
             format!("failed: {}", escape(&fit(&flat)))
         }
         RowStatus::Shadowed { by } => {
-            format!("shadowed by {}", escape_line(&by.display().to_string()))
+            format!("shadowed by {}", crate::screen::place(by))
         }
     }
 }

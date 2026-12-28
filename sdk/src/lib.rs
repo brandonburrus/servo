@@ -70,6 +70,8 @@ mod extensions;
 mod frontend;
 mod grouping;
 #[cfg(feature = "plugin")]
+mod home;
+#[cfg(feature = "plugin")]
 mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
@@ -237,6 +239,8 @@ pub use frontend::{
     SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
     TranscriptVerbosity,
 };
+#[cfg(feature = "plugin")]
+pub use home::{home_dir, shown_path, tilde, tilde_said};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]

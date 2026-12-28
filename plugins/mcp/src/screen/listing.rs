@@ -648,14 +648,9 @@ fn quoted(word: &str) -> String {
 }
 
 /// `file` as a person writes it.
-pub(super) fn place(file: &Path) -> String {
-    let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    let within = home.as_ref().and_then(|home| file.strip_prefix(home).ok());
-    let text = match within {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => file.display().to_string(),
-    };
-    escape_line(&text)
+pub(crate) fn place(file: &Path) -> String {
+    let home = servo_agent_sdk::home_dir();
+    escape_line(&servo_agent_sdk::shown_path(file, home.as_deref()))
 }
 
 /// All that is known of why a server did not start, with what it wrote.

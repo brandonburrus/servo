@@ -375,23 +375,6 @@ fn a_session_that_is_not_there_and_a_reader_that_fails_are_told_apart() {
 }
 
 #[test]
-fn only_the_home_folder_becomes_a_tilde() {
-    for (text, short) in [
-        ("cd /home/me", "cd ~"),
-        ("/home/me/a and \"/home/me/b\".", "~/a and \"~/b\"."),
-        ("It is in /home/me.", "It is in ~."),
-        (
-            "/home/me.old /home/meg /home/me-2",
-            "/home/me.old /home/meg /home/me-2",
-        ),
-        ("/mnt/home/me x/home/me", "/mnt/home/me x/home/me"),
-    ] {
-        assert_eq!(tilde(text, "/home/me/"), short);
-    }
-    assert_eq!(tilde("/a", "/"), "/a");
-}
-
-#[test]
 fn what_a_hook_told_the_model_is_under_its_name() {
     let page = Stored::new(&[
         prompt("Go"),

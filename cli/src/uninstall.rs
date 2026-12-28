@@ -163,12 +163,7 @@ impl Plan {
     }
 
     fn shown(&self, path: &Path) -> String {
-        let user = self.user.as_deref();
-        match user.and_then(|user| path.strip_prefix(user).ok()) {
-            Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-            Some(rest) => printable(&format!("~/{}", rest.display())),
-            None => printable(&path.display().to_string()),
-        }
+        printable(&servo_agent_sdk::shown_path(path, self.user.as_deref()))
     }
 
     /// What goes, a line each. A folder's are one line.

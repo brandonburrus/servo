@@ -341,7 +341,10 @@ fn describe(context: &Context, candidate: &Candidate) -> String {
 
 fn origin_lines(candidate: &Candidate) -> Vec<(&'static str, String)> {
     let (address, at, commit, listed) = match candidate.origin() {
-        Origin::Folder(folder) => return vec![("From", folder.display().to_string())],
+        Origin::Folder(folder) => {
+            let folder = folder.display().to_string();
+            return vec![("From", style::paths(&folder).into_owned())];
+        }
         Origin::Repository {
             address,
             at,

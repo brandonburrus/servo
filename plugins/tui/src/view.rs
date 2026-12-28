@@ -5604,8 +5604,8 @@ fn output_lines(
 /// Feedback prose drawn as plain text: terminal controls never reach the screen
 /// and Markdown code marks are not shown as punctuation.
 pub(crate) fn plain_feedback(text: &str) -> String {
-    let safe = servo_agent_sdk::display_safe(text);
-    safe.replace('`', "")
+    let said = servo_agent_sdk::tilde_said(text);
+    servo_agent_sdk::display_safe(&said).replace('`', "")
 }
 
 /// A marked note: the machine's own working, a question, a compaction outcome,
