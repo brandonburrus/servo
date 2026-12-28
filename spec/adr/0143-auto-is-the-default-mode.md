@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0141: auto is the default permission mode, and a small model reviews when nobody chose one"
+title: "ADR-0143: auto is the default permission mode, and a small model reviews when nobody chose one"
 description: A model checks commands unless the owner says otherwise. Setup asks which one, and Servo asks the owner itself when none can.
 tags: [spec, adr, permissions, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0141: `auto` is the default permission mode, and a small model reviews when nobody chose one
+# ADR-0143: `auto` is the default permission mode, and a small model reviews when nobody chose one
 
 **Status**: Accepted
 **Date**: 2026-12-28

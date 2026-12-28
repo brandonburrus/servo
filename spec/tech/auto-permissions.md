@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Auto permissions
 
 **Status**: Built, apart from what names a later feature (`F133`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`, `F209`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md), [ADR-0141](../adr/0141-auto-is-the-default-mode.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`, `F209`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md), [ADR-0143](../adr/0143-auto-is-the-default-mode.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
 the risky ones. This spec adds to [Permissions](permissions.md), whose rules, answers, and
@@ -471,7 +471,7 @@ line after 200 commands took 0.68 ms.
 ## Measuring it
 
 Owner decision, 2026-12-28: `auto` is the default before it is measured, which reverses the earlier one to wait
-([ADR-0141](../adr/0141-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
+([ADR-0143](../adr/0143-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
 each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. The cutoffs above are
 then replaced with measured ones.
 

@@ -2,7 +2,7 @@
 
 ## 2026-12-28
 
-- `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0141](adr/0141-auto-is-the-default-mode.md)), by owner
+- `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0143](adr/0143-auto-is-the-default-mode.md)), by owner
   decision and before the reviewers are measured. The small model of the owner's provider reviews unless they name another, the first setup
   [asks who checks commands](tech/provider-setup.md#who-checks-commands), and a session with no model to review asks the owner instead. `F133` still measures the reviewers.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
