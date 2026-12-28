@@ -13,12 +13,47 @@ struct BarButton: View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Color.ink)
                 .frame(width: 32, height: 32)
-                .background(isOver ? Color.chip : .clear, in: .circle)
+                .background(isOver ? Color.over : .clear, in: .circle)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .onHover { isOver = $0 }
         .help(help).accessibilityLabel(name)
+    }
+}
+
+/// The ground of the button to press next: a soft gradient, a lit top edge, and it sinks in.
+struct MainGround<Around: InsettableShape>: View {
+    let shape: Around
+    var isOver = false
+    var isPressed = false
+
+    var body: some View {
+        let edge = Color(nsColor: Look.buttonEdge)
+        let shade = Color(nsColor: Look.buttonShade)
+        shape.fill(Color(nsColor: isOver && !isPressed ? Look.buttonOver : Look.button))
+            .overlay {
+                shape.fill(
+                    LinearGradient(
+                        stops: isPressed
+                            ? [
+                                .init(color: .black.opacity(0.09), location: 0),
+                                .init(color: .clear, location: 0.6),
+                            ]
+                            : [
+                                .init(color: .white.opacity(0.13), location: 0),
+                                .init(color: .white.opacity(0.015), location: 0.55),
+                                .init(color: .black.opacity(0.09), location: 1),
+                            ], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay { shape.strokeBorder(edge, lineWidth: 0.75) }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [isPressed ? shade : Color(nsColor: Look.buttonTop), .clear],
+                        startPoint: .top, endPoint: .init(x: 0.5, y: 0.35)), lineWidth: 1)
+            }
+            .shadow(color: isPressed ? .clear : shade, radius: 1, y: 1)
     }
 }
 

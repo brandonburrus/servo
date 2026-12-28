@@ -33,6 +33,9 @@ import XCTest
         > A quote that says something longer than one line would, so that it wraps around and the
         > bar beside it is as high as it is.
 
+        > [!WARNING]
+        > Two servers with their own clocks refill at their own pace.
+
         ```rust
         /// Takes one token.
         pub fn take(&self, key: &str) -> Result<(), Limited> {

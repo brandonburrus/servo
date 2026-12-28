@@ -25,6 +25,16 @@ public struct Prose: Equatable, Sendable {
 
     public init(_ text: String = "") { self.text = text }
 
+    /// It without its first `count` UTF-16 units, which have no look of their own.
+    func dropFirst(_ count: Int) -> Prose {
+        var rest = Prose(String(decoding: text.utf16.dropFirst(count), as: UTF16.self))
+        rest.spans = spans.filter { $0.range.lowerBound >= count }.map {
+            Span(
+                range: ($0.range.lowerBound - count)..<($0.range.upperBound - count), look: $0.look)
+        }
+        return rest
+    }
+
     mutating func add(_ more: String, _ look: Look) {
         guard !more.isEmpty else { return }
         let start = text.utf16.count
@@ -57,6 +67,11 @@ public struct Slab: Equatable, Sendable {
         public var rows: [[Prose]]
     }
 
+    /// GitHub's `> [!NOTE]`, and the others like it.
+    public enum Alert: String, Sendable, CaseIterable {
+        case note, tip, important, warning, caution
+    }
+
     public var content: Content
     /// How many lists it is in.
     public var indent = 0
@@ -64,6 +79,10 @@ public struct Slab: Equatable, Sendable {
     public var marker: String?
     /// How many quotes it is in.
     public var quotes = 0
+    /// What the quote around it is for.
+    public var alert: Alert?
+    /// Whether it is the name of that alert, above what it says.
+    public var isAlertName = false
     /// Whether it stands close to the one before, as the items of a list do.
     public var isTight = false
 
@@ -147,6 +166,7 @@ public enum Rich {
         var indent = 0
         var marker: String?
         var quotes = 0
+        var alert: Slab.Alert?
         var isTight = false
     }
 
@@ -157,7 +177,7 @@ public enum Rich {
             slabs.append(
                 Slab(
                     content: content, indent: place.indent, marker: place.marker,
-                    quotes: place.quotes, isTight: place.isTight))
+                    quotes: place.quotes, alert: place.alert, isTight: place.isTight))
         }
 
         mutating func read(_ markup: any Markup, _ place: Place) {
@@ -171,7 +191,20 @@ public enum Rich {
             case let it as BlockQuote:
                 var place = place
                 place.quotes += 1
-                readAll(it.children, place)
+                guard let (alert, rest) = alert(it) else { return readAll(it.children, place) }
+                place.alert = alert
+                add(.paragraph(Prose(alert.rawValue.capitalized)), place)
+                slabs[slabs.count - 1].isAlertName = true
+                place.isTight = true
+                place.marker = nil
+                if !rest.text.isEmpty {
+                    add(.paragraph(rest), place)
+                    place.isTight = false
+                }
+                for child in it.children.dropFirst() {
+                    read(child, place)
+                    place.isTight = false
+                }
             case let it as UnorderedList:
                 items(it.listItems, place) { _ in "•" }
             case let it as OrderedList:
@@ -182,6 +215,21 @@ public enum Rich {
                 add(.paragraph(Prose(it.rawHTML.trimmingCharacters(in: .newlines))), place)
             default: readAll(markup.children, place)
             }
+        }
+
+        /// What the quote is for, and what its first paragraph says after that.
+        private func alert(_ quote: BlockQuote) -> (Slab.Alert, Prose)? {
+            guard let first = quote.child(at: 0) as? Paragraph else { return nil }
+            let prose = prose(first)
+            for alert in Slab.Alert.allCases {
+                let mark = "[!\(alert.rawValue.uppercased())]"
+                guard prose.text.uppercased().hasPrefix(mark) else { continue }
+                let rest = prose.text.dropFirst(mark.count)
+                // It stands alone on its line.
+                guard rest.isEmpty || rest.first == " " else { return nil }
+                return (alert, prose.dropFirst(mark.utf16.count + (rest.isEmpty ? 0 : 1)))
+            }
+            return nil
         }
 
         /// Only the first has the marker.

@@ -33,9 +33,13 @@ public struct Ask: Identifiable, Hashable, Sendable {
         /// What it covers, in words.
         public var covers: String { covers(glob) }
         public func covers(_ glob: String) -> String {
-            if glob.contains(where: "*?[{".contains) { return "All that it matches" }
+            if glob.contains(where: "*?[{".contains) {
+                return "This covers everything that it matches."
+            }
             // Anything may follow the glob of a command.
-            return pattern.kind == .file ? "Only this file" : "Whatever follows it"
+            return pattern.kind == .file
+                ? "This covers only this file."
+                : "This covers every command that starts with it."
         }
     }
 

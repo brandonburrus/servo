@@ -25,7 +25,8 @@ let package = Package(
     package.products.append(.library(name: "ServoUI", targets: ["ServoUI"]))
     package.targets += [
         .target(
-            name: "ServoUI", dependencies: ["ServoKit"], resources: [.copy("Highlight"), .copy("Logos")],
+            name: "ServoUI", dependencies: ["ServoKit"],
+            resources: [.copy("Highlight"), .copy("Logos")],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(name: "ServoUITests", dependencies: ["ServoUI"]),
     ]

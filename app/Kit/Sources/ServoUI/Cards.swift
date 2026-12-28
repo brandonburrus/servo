@@ -141,7 +141,7 @@ struct AskCard: View {
             Text("Read it to its end to choose")
                 .font(.system(size: 12)).foregroundStyle(Color.dim)
         }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
                 Button {
                     guard gate.takes(index, of: question) else { return }
@@ -168,8 +168,8 @@ struct AskCard: View {
                         }
                     }
                     .font(.system(size: 14))
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .contentShape(.rect)
+                    .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 8)
+                    .frame(minHeight: 38).contentShape(.rect)
                 }
                 .buttonStyle(RowButton())
                 .disabled(gate.isUnread && index != question.choices.count - 1)
@@ -212,28 +212,28 @@ private struct RuleRow: View {
     @Binding var edit: RuleEdit
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Text(rule.lead).fixedSize()
+        Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 5) {
+            GridRow(alignment: .firstTextBaseline) {
+                Text(rule.lead).fixedSize().foregroundStyle(Color.ink)
                 // All of a rule is in view, on as many lines as it takes.
                 TextField("What to allow", text: text, axis: .vertical)
                     .textFieldStyle(.plain).labelsHidden().lineLimit(1...)
                     .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.ink)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 10).padding(.vertical, 6)
-                    .frame(minWidth: 120, maxWidth: isLong ? .infinity : 260, minHeight: 28)
+                    .frame(minWidth: 120, maxWidth: .infinity, minHeight: 30)
                     .background(Color.paper, in: .rect(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.hair) }
                     .accessibilityLabel("What This session and Always allow")
-                if !isLong { verdict }
             }
-            if isLong { verdict }
+            GridRow {
+                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                verdict.font(.system(size: 12.5))
+            }
         }
-        .font(.system(size: 13)).foregroundStyle(Color.dim)
+        .font(.system(size: 13)).foregroundStyle(Color.dim).padding(.horizontal, 4)
         .task(id: edit.glob) { await check() }
     }
-
-    /// Whether it needs the whole width, so that what it covers stands below it.
-    private var isLong: Bool { edit.glob.count > 28 }
 
     private var verdict: some View {
         Text(edit.objection ?? rule.covers(edit.glob))
@@ -279,7 +279,7 @@ private struct CommandPaper: View {
         ScrollView {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let sign {
-                    Text(sign).foregroundStyle(Color.dim).accessibilityHidden(true)
+                    Text(sign).foregroundStyle(Color.accent).accessibilityHidden(true)
                 }
                 Text(marked).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,16 +327,26 @@ private struct CommandPaper: View {
 struct CardButton: ButtonStyle {
     var isProminent: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @State private var isOver = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: isProminent ? .semibold : .medium))
-            .foregroundStyle(isProminent ? Color.onAccent : .ink)
+            .foregroundStyle(isProminent ? Color.onButton : .ink)
             .padding(.horizontal, isProminent ? 18 : 14)
             .frame(height: 32)
-            .background(isProminent ? Color.accent : Color(nsColor: Look.chip), in: .capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .background {
+                if isProminent {
+                    MainGround(shape: .capsule, isOver: isOver, isPressed: configuration.isPressed)
+                } else {
+                    Capsule().fill(Color.chip)
+                        .overlay { if isOver { Capsule().fill(Color.over) } }
+                }
+            }
+            .opacity(isEnabled ? 1 : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .contentShape(.capsule)
+            .onHover { isOver = $0 && isEnabled }
     }
 }
 
@@ -346,9 +356,8 @@ struct RowButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                Color(nsColor: Look.chip).opacity(
-                    configuration.isPressed ? 1.6 : isOver ? 1.2 : 0.7),
-                in: .rect(cornerRadius: 10)
+                Color(nsColor: configuration.isPressed || isOver ? Look.chip : Look.over),
+                in: .rect(cornerRadius: 12)
             )
             .onHover { isOver = $0 }
     }

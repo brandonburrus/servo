@@ -42,6 +42,60 @@ final class FieldText: NSTextView {
         return view
     }
 
+    /// Show the Markdown in it as what it will be, with its marks.
+    func style() {
+        // What an input method composes has a look of its own.
+        guard let storage = textStorage, !hasMarkedText() else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        let plain: [NSAttributedString.Key: Any] = [
+            .font: FieldText.font, .foregroundColor: Look.ink,
+        ]
+        let parts = Typed.parts(of: storage.string)
+        guard !parts.isEmpty || isStyled else { return }
+        isStyled = !parts.isEmpty
+        storage.beginEditing()
+        storage.setAttributes(plain, range: all)
+        for part in parts {
+            switch part.kind {
+            case .strong, .heading: add(.bold, to: part.range, of: storage)
+            case .emphasized: add(.italic, to: part.range, of: storage)
+            case .struck:
+                storage.addAttribute(
+                    .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: part.range)
+            case .code:
+                storage.addAttributes(
+                    [
+                        .font: Look.mono(13.5), .foregroundColor: Look.blue,
+                        .backgroundColor: Look.paper,
+                    ], range: part.range)
+            case .quote:
+                storage.addAttribute(.foregroundColor, value: Look.dim, range: part.range)
+            case .item:
+                storage.addAttribute(.foregroundColor, value: Look.accent, range: part.range)
+            case .mark: break
+            }
+        }
+        for part in parts where part.kind == .mark {
+            storage.addAttribute(.foregroundColor, value: Look.dim, range: part.range)
+        }
+        storage.endEditing()
+        typingAttributes = plain
+    }
+
+    private var isStyled = false
+
+    private func add(
+        _ trait: NSFontDescriptor.SymbolicTraits, to range: NSRange, of storage: NSTextStorage
+    ) {
+        storage.enumerateAttribute(.font, in: range) { font, part, _ in
+            guard let font = font as? NSFont else { return }
+            let traits = font.fontDescriptor.symbolicTraits.union(trait)
+            let new = NSFont(
+                descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize)
+            if let new { storage.addAttribute(.font, value: new, range: part) }
+        }
+    }
+
     override func insertNewline(_ sender: Any?) {
         // While an input method composes, `Return` never gets here.
         let flags = NSApp.currentEvent?.modifierFlags ?? []
@@ -120,6 +174,7 @@ struct FieldView: NSViewRepresentable {
             guard let view = note.object as? FieldText else { return }
             field.text = view.string
             view.needsDisplay = true
+            view.style()
             measure(view)
         }
 
@@ -143,6 +198,7 @@ struct FieldView: NSViewRepresentable {
         let view = FieldText.make()
         view.delegate = context.coordinator
         view.string = text
+        view.style()
         let scroll = FieldScroll()
         scroll.documentView = view
         scroll.drawsBackground = false
@@ -163,6 +219,7 @@ struct FieldView: NSViewRepresentable {
         view.pressed = pressed
         if view.string != text, !view.hasMarkedText() {
             view.string = text
+            view.style()
             view.undoManager?.removeAllActions(withTarget: view)
             view.moveToEndOfDocument(nil)
             view.needsDisplay = true

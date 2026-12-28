@@ -246,7 +246,7 @@ nonisolated struct Composer {
 
         private mutating func message(_ text: String, files: [String?]) {
             let most = (width * 0.82).rounded() - 32
-            let body = Look.attributes(Look.text(15), Look.ink, height: 24)
+            let body = Look.attributes(Look.text(15), Look.ink, height: 22)
             let names = files.map { $0 ?? "Image" }.joined(separator: ", ")
             var boxes: [TextBox] = []
             if !names.isEmpty {
@@ -259,14 +259,14 @@ nonisolated struct Composer {
                     TextBox(NSAttributedString(string: text, attributes: body), width: most))
             }
             let wide = (boxes.map(\.size.width).max() ?? 0) + 32
-            let high = boxes.map(\.size.height).reduce(0, +) + 18
+            let high = boxes.map(\.size.height).reduce(0, +) + 20
             let bubble = CGRect(x: width - wide, y: y, width: wide, height: high)
             layout.shapes.append(.ground(bubble, radius: 19, Look.message))
             layout.buttons.append(
                 .init(
                     rect: CGRect(x: bubble.minX - 28, y: y + 10, width: 22, height: 22),
                     press: .copy(text), name: "Copy the message", isHidden: true))
-            var inside = y + 9
+            var inside = y + 10
             for box in boxes {
                 layout.add(.init(box: box, origin: CGPoint(x: bubble.minX + 16, y: inside)))
                 inside += box.size.height
@@ -509,6 +509,7 @@ nonisolated struct Composer {
         }
 
         private func space(before slab: Slab, after: Slab) -> CGFloat {
+            if after.isAlertName { return 0 }
             if slab.isTight { return 5 }
             return switch slab.content {
             case .heading(_, let level): level < 3 ? 22 : 18
@@ -523,26 +524,32 @@ nonisolated struct Composer {
                 // Its height is known once the slab is drawn.
                 layout.shapes.append(
                     .ground(
-                        CGRect(x: x + CGFloat(quote) * 14, y: y, width: 2.5, height: 0),
-                        radius: 1.25, Look.hair))
+                        CGRect(x: x + CGFloat(quote) * 14, y: y, width: 3, height: 0),
+                        radius: 1.5, slab.alert.map { Look.color(of: $0) } ?? Look.bar))
             }
             let bars = layout.shapes.count - slab.quotes..<layout.shapes.count
             let top = y
             x += CGFloat(slab.quotes) * 14 + CGFloat(min(slab.indent, 8)) * 22
-            let color = dim || slab.quotes > 0 ? Look.dim : Look.ink
+            let color = dim || slab.quotes > 0 && slab.alert == nil ? Look.dim : Look.ink
             switch slab.content {
             case .paragraph(let prose):
+                if let alert = slab.alert, slab.isAlertName {
+                    write(
+                        prose, Look.text(13, weight: .semibold), Look.color(of: alert), 22,
+                        box: boxes?.first, lead: nil)
+                    break
+                }
                 let (size, height): (CGFloat, CGFloat) = dim ? (13, 20) : (15, 24)
                 marker(slab, size: size, height: height, color: color)
                 write(
                     prose, Look.text(size), color, height, box: boxes?.first,
                     lead: slab.marker.map { indented(slab) + $0 + " " })
             case .heading(let prose, let level):
-                let sizes: [CGFloat] = [22, 19, 17, 15]
-                let size = sizes[min(max(level, 1), 4) - 1]
-                marker(slab, size: size, height: size + 8, color: color)
+                let sizes: [(CGFloat, CGFloat)] = [(19, 28), (17, 26), (15, 24)]
+                let (size, height) = sizes[min(max(level, 1), 3) - 1]
+                marker(slab, size: size, height: height, color: color)
                 write(
-                    prose, Look.text(size, weight: .semibold), color, size + 8, box: boxes?.first,
+                    prose, Look.text(size, weight: .semibold), color, height, box: boxes?.first,
                     lead: String(repeating: "#", count: level) + " ")
             case .code(let text, let language): code(text, language)
             case .table(let table): self.table(table, boxes, color)
@@ -571,7 +578,7 @@ nonisolated struct Composer {
                 let box = CGRect(x: x - 21, y: y + (height - 14) / 2, width: 14, height: 14)
                 layout.shapes.append(
                     marker == "☑"
-                        ? .icon("checkmark.square.fill", box, Look.accent)
+                        ? .icon("checkmark.square.fill", box, Look.button)
                         : .icon("square", box, Look.dim))
                 return
             }

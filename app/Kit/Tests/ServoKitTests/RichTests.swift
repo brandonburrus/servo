@@ -23,6 +23,14 @@ final class RichTests: XCTestCase {
         }
     }
 
+    func testAlertsHaveTheirNames() {
+        let slabs = Rich.slabs("> [!WARNING]\n> A **clock** is off.\n>\n> - one\n\n> [!no] it")
+        XCTAssertEqual(
+            slabs.map { $0.prose?.text }, ["Warning", "A clock is off.", "one", "[!no] it"])
+        XCTAssertEqual(slabs.map(\.alert), [.warning, .warning, .warning, nil])
+        XCTAssertEqual(slabs[1].prose?.spans.map(\.range), [2..<7])
+    }
+
     func testEveryKindOfBlock() {
         XCTAssertEqual(
             lines(

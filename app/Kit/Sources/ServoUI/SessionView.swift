@@ -198,14 +198,9 @@ struct SessionView: View {
         } label: {
             Image(systemName: stops ? "stop.fill" : "arrow.up")
                 .font(.system(size: stops ? 12 : 15, weight: .bold))
-                .foregroundStyle(stops ? Color.white : isEmpty ? Color.dim : .onAccent)
-                .frame(width: 34, height: 34)
-                .background(
-                    stops ? Color.bad : isEmpty ? Color(nsColor: Look.chip) : .accent, in: .circle
-                )
                 .contentTransition(isStill ? .identity : .symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SendButton(stops: stops, isQuiet: isEmpty))
         .disabled(isEmpty && !stops)
         .help(stops ? "Stop (⌘.)" : sendHelp)
         .accessibilityLabel(stops ? "Stop" : "Send")
@@ -240,6 +235,31 @@ struct SessionView: View {
         }
         place.reading.goToEnd()
         conversation.send(way)
+    }
+}
+
+/// Quiet while there is nothing to send, and red while it stops a turn.
+private struct SendButton: ButtonStyle {
+    let stops: Bool
+    let isQuiet: Bool
+    @State private var isOver = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(stops ? Color.bad : isQuiet ? .dim : .onButton)
+            .frame(width: 34, height: 34)
+            .background {
+                if stops {
+                    Circle().fill(Color.bad.opacity(0.22))
+                } else if isQuiet {
+                    Circle().fill(Color.chip)
+                } else {
+                    MainGround(shape: .circle, isOver: isOver, isPressed: configuration.isPressed)
+                }
+            }
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .contentShape(.circle)
+            .onHover { isOver = $0 }
     }
 }
 

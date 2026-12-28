@@ -239,7 +239,10 @@ opens the session there. The arrows and
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
-- **The colors are the terminal's**, in dark and in light ([DESIGN](../DESIGN.md)). The theme is
+- **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
+  a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
+  button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. The button and the switch have a soft gradient,
+  and the button a lit top edge, like the docs' `Get Started` but quieter. Over the button it gets a little lighter, and pressed it sinks in. The theme is
   light, dark, or the system's. How solid the window is can be set, and `Reduce transparency` makes
   it solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
@@ -288,6 +291,9 @@ How these pages work:
 - **The empty field asks something**, in the words that the terminal uses: by time of day and on weekends in a new
   session, `Where to from here?` and its like between turns, and `Anything to add?` while one runs. A chat has its own.
   The words change with a turn and never while the owner looks at them.
+- **The button that sends is quiet while the field is empty**, and has its color once there is something to send. While a turn runs
+  and the field is empty, it stops the turn.
+- **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
   inserts mentions, skills, and commands. `Return` sends, `⇧Return` starts a new line, and
   `⌘Return` does the other of steering and queueing while a turn runs. Undo, spelling, and

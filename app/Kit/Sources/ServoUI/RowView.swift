@@ -175,7 +175,7 @@ final class RowView: NSView {
         let look = NSImage.SymbolConfiguration(pointSize: rect.height * 0.95, weight: .medium)
             // The mark in a filled square has a color of its own.
             .applying(
-                .init(paletteColors: name.hasSuffix(".fill") ? [Look.onAccent, color] : [color]))
+                .init(paletteColors: name.hasSuffix(".fill") ? [Look.onButton, color] : [color]))
         guard
             let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(look)
