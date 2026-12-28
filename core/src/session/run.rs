@@ -6,6 +6,7 @@
 use servo_agent_sdk::{ApprovalPolicy, Event, OnAsk, RunTerms, SpendCap};
 use tokio::time::Instant;
 
+use super::owner::Waited;
 use super::*;
 use crate::attention::duration;
 use crate::clock::{millis_of, now_ms};
@@ -158,11 +159,42 @@ struct Went {
     stopped_by: Option<StoppedBy>,
 }
 
+/// How long a run may take.
+#[derive(Clone, Debug)]
+pub(crate) struct RunTime {
+    deadline: Option<Instant>,
+    /// When its time to work is up if no question waits from now on, and how long questions
+    /// had waited when that was set.
+    active: Option<(Instant, Duration)>,
+    waited: Arc<Waited>,
+}
+
+impl RunTime {
+    /// Wait until it is up, which it never is for a run that has all the time it wants.
+    pub(crate) async fn up(&self) {
+        let deadline = async {
+            match self.deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending().await,
+            }
+        };
+        let active = async {
+            match self.active {
+                Some((at, before)) => self.waited.passed(at, before).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = deadline => {}
+            () = active => {}
+        }
+    }
+}
+
 /// The run a session is held to.
 pub(super) struct Run {
     held: HeldRun,
-    /// When its time is up.
-    deadline: Option<Instant>,
+    time: RunTime,
     /// Its last turn, and how that went once it is over.
     turn: Option<TurnId>,
     went: Option<Went>,
@@ -187,10 +219,21 @@ impl Session {
         let gone = run
             .began_ms
             .map_or(0, |began| now_ms().saturating_sub(began));
-        let deadline = run
-            .terms
-            .max_time_ms
-            .map(|most| Instant::now() + Duration::from_millis(most.saturating_sub(gone)));
+        let waited = self.approvals.waited();
+        let time = RunTime {
+            deadline: run
+                .terms
+                .max_time_ms
+                .map(|most| Instant::now() + Duration::from_millis(most.saturating_sub(gone))),
+            // The log does not say how much of the time before a crash was work.
+            active: run.terms.max_active_ms.map(|most| {
+                (
+                    Instant::now() + Duration::from_millis(most),
+                    waited.so_far(),
+                )
+            }),
+            waited,
+        };
         self.approvals.hold_to(&run.terms);
         if run.terms.on_ask == Some(OnAsk::Fail) {
             self.permissions.end_run_on_ask();
@@ -198,7 +241,7 @@ impl Session {
         self.run_at_work.set(begins);
         self.run = Some(Run {
             held: run,
-            deadline,
+            time,
             turn: None,
             went: None,
         });
@@ -210,9 +253,9 @@ impl Session {
         self.run_at_work.clone()
     }
 
-    /// When the time of the run is up.
-    pub(crate) fn run_deadline(&self) -> Option<Instant> {
-        self.run.as_ref()?.deadline
+    /// The time that the run has.
+    pub(crate) fn run_time(&self) -> Option<RunTime> {
+        self.run.as_ref().map(|run| run.time.clone())
     }
 
     /// `turn` starts, which is the run's while there is one. A `person` who says something
@@ -266,7 +309,13 @@ impl Session {
         let Some(run) = &mut self.run else {
             return;
         };
-        let most = run.held.terms.max_time_ms.unwrap_or_default();
+        let terms = &run.held.terms;
+        let most = terms
+            .max_time_ms
+            .into_iter()
+            .chain(terms.max_active_ms)
+            .min()
+            .unwrap_or_default();
         run.went = Some(Went {
             reason: TurnReason::Stopped,
             stopped_by: Some(out_of_time(most)),

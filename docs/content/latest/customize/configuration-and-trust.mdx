@@ -187,7 +187,8 @@ does not match, Servo names it. See
 
 ### What trust unlocks
 
-- **MCP servers**: a project's `mcp.servers` load only after the grant, and each
+- **MCP servers**: a project's `mcp.servers`, and those of its `.mcp.json`, load only after
+  the grant, and each
   one also needs your approval for its exact definition, in `/mcp` or with
   `servo mcp approve <name>`. Changing
   the definition cancels the approval, and revoking trust removes approvals. An

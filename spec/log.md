@@ -7,15 +7,30 @@
   a branch that stays current, Mac key symbols, and [Markdown in the prompt field](DESIGN.md), whose mock the owner approved. They also asked for a way
   to turn the symbols off, which is `tui.key_names`.
 - A detached run lets go of its command rules [before its end is in the log](tech/detached-sessions.md), and `/reload` before the first message takes the terminal's settings too.
+- [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
+  `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
+  through the `github` plugin. What an app needs (`S915`) is still open.
+- [Automations](tech/automations.md#what-is-built) that start at a time are built (`S337` to `S340`, `S734`): one file each, shown whole before it is on,
+  with limits for a run and a day, `servo automation`, `/automation`, and a service that is there only while one is on. It takes 15 MB on Linux.
+  By owner decision the model can ask to turn one on, a run by hand can go past a limit of the day after a question, and the next start of
+  `servo` says what ran, in place of a note in every open terminal.
+  Checks, `continue`, `dispatch`, and `auto` follow in two more parts.
+- [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
+  [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
+  turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
+  the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
+  agent is given. Only `/plugin` (`S846`) is left.
+- The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
-  `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
+  `sandbox.network.connect`.
 
 - `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
 - [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
   [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),
-  both by owner decision. The setting is off by default and under `experimental` until it is released.
+  both by owner decision. The setting is off by default.
 - [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
   Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
   quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
@@ -46,6 +61,8 @@
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.
+- Only a `permission_request` hook in the user's config can [allow a sandbox rerun](tech/executors.md#escalation-on-denial), as for a command. A
+  project's hook can still refuse one. By owner decision.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
   counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
   owner is to be trusted by its name, so that an edit does not ask again.

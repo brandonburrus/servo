@@ -269,6 +269,8 @@ fn question() -> CommittedPayload {
         choices: vec!["This".to_owned(), "That".to_owned()],
         multiple: false,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     }
 }
 

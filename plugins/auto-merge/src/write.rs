@@ -1,0 +1,358 @@
+//! What Servo changes on GitHub, with the owner's `gh`.
+//!
+//! Each request is fixed here: the repository and the number are those that the owner turned
+//! auto-merge on for, and nothing in one is an address or a path from GitHub or the model.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use servo_agent_sdk::GitHubRepository;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::process::Command;
+
+use crate::pull::line;
+
+/// How long one request may take.
+const ASKING: Duration = Duration::from_secs(30);
+/// The most that is read of an answer, in bytes.
+const ANSWER: u64 = 1024 * 1024;
+
+/// Why GitHub did not do it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    /// What it answered with, if it answered.
+    pub(crate) status: Option<u16>,
+    /// Its reason, or ours, on one line.
+    pub(crate) says: String,
+}
+
+impl Refusal {
+    pub(crate) fn new(says: impl Into<String>) -> Self {
+        Self {
+            status: None,
+            says: says.into(),
+        }
+    }
+}
+
+/// What became of a merge that was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Merging {
+    /// GitHub works on it, under this name.
+    Pending(String),
+    Merged(String),
+    /// It waits in the merge queue.
+    Queued,
+    Refused(String),
+}
+
+/// The owner's `gh`, for one repository.
+#[derive(Clone, Debug)]
+pub(crate) struct Writer {
+    pub(crate) gh: PathBuf,
+    /// Where it runs, which is no folder of the project.
+    pub(crate) folder: PathBuf,
+    pub(crate) repository: GitHubRepository,
+}
+
+impl Writer {
+    /// Resolve the thread `id` of a review.
+    pub(crate) async fn resolve(&self, id: &str) -> Result<(), Refusal> {
+        let query = "mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) \
+                     { thread { isResolved } } }";
+        self.mutate(query, json!({ "id": id })).await.map(drop)
+    }
+
+    /// Answer in the thread `id` of a review.
+    pub(crate) async fn reply(&self, id: &str, text: &str) -> Result<(), Refusal> {
+        let query = "mutation($id: ID!, $body: String!) { addPullRequestReviewThreadReply(\
+                     input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } } }";
+        let with = json!({ "id": id, "body": text });
+        self.mutate(query, with).await.map(drop)
+    }
+
+    /// Say `text` in the conversation of a pull request.
+    pub(crate) async fn comment(&self, number: u64, text: &str) -> Result<(), Refusal> {
+        let path = format!("issues/{number}/comments");
+        self.request("POST", &path, json!({ "body": text }))
+            .await
+            .map(drop)
+    }
+
+    /// Have GitHub merge the base branch into the pull request, if its last commit is `head`.
+    pub(crate) async fn update(&self, number: u64, head: &str) -> Result<(), Refusal> {
+        let path = format!("pulls/{number}/update-branch");
+        self.request("PUT", &path, json!({ "expected_head_sha": head }))
+            .await
+            .map(drop)
+    }
+
+    /// Open a pull request for `branch`, and say its number.
+    pub(crate) async fn open(
+        &self,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<u64, Refusal> {
+        let with = json!({ "head": branch, "base": base, "title": title, "body": body });
+        let answer = self.request("POST", "pulls", with).await?;
+        let number = answer.get("number").and_then(Value::as_u64);
+        number.ok_or_else(unreadable)
+    }
+
+    /// Turn off GitHub's own auto-merge for the pull request with this `id`.
+    pub(crate) async fn leave_merging_to_us(&self, id: &str) -> Result<(), Refusal> {
+        let query = "mutation($id: ID!) { disablePullRequestAutoMerge(input: \
+                     { pullRequestId: $id }) { pullRequest { id } } }";
+        self.mutate(query, json!({ "id": id })).await.map(drop)
+    }
+
+    /// Take the pull request with this `id` out of the merge queue.
+    pub(crate) async fn leave_queue(&self, id: &str) -> Result<(), Refusal> {
+        let query = "mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) \
+                     { mergeQueueEntry { id } } }";
+        self.mutate(query, json!({ "id": id })).await.map(drop)
+    }
+
+    /// Merge the pull request if its last commit is still `head`, under every rule of the
+    /// repository.
+    pub(crate) async fn merge(
+        &self,
+        number: u64,
+        head: &str,
+        method: &str,
+    ) -> Result<Merging, Refusal> {
+        let with = json!({ "sha": head, "merge_method": method, "bypass_rules": false });
+        let path = format!("pulls/{number}/merge-async");
+        match self.request("PUT", &path, with).await {
+            Ok(answer) => merging(&answer),
+            // An enterprise server that is too old merges while it is asked.
+            Err(refusal) if refusal.status == Some(404) => {
+                let path = format!("pulls/{number}/merge");
+                let with = json!({ "sha": head, "merge_method": method });
+                let answer = self.request("PUT", &path, with).await?;
+                let commit = answer.get("sha").and_then(Value::as_str);
+                Ok(Merging::Merged(commit.ok_or_else(unreadable)?.to_owned()))
+            }
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// What became of the merge that GitHub calls `name`.
+    pub(crate) async fn merged(&self, number: u64, name: &str) -> Result<Merging, Refusal> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        if name.is_empty() || !name.bytes().all(plain) {
+            return Err(unreadable());
+        }
+        let path = format!("pulls/{number}/merge-async/{name}");
+        merging(&self.request("GET", &path, Value::Null).await?)
+    }
+
+    async fn mutate(&self, query: &str, variables: Value) -> Result<Value, Refusal> {
+        let body = json!({ "query": query, "variables": variables });
+        self.run(&["graphql"], body).await
+    }
+
+    async fn request(&self, method: &str, path: &str, body: Value) -> Result<Value, Refusal> {
+        let path = format!("repos/{}/{path}", self.repository);
+        self.run(&["--method", method, &path], body).await
+    }
+
+    async fn run(&self, args: &[&str], body: Value) -> Result<Value, Refusal> {
+        let mut command = Command::new(&self.gh);
+        command
+            .args(["api", "--hostname", &self.repository.host])
+            .args(args)
+            .current_dir(&self.folder)
+            // Nothing sends the request somewhere else, and nothing asks or adds to what is
+            // printed.
+            .env_remove("GH_HOST")
+            .env_remove("GH_REPO")
+            .env_remove("GH_DEBUG")
+            .env_remove("GH_FORCE_TTY")
+            .env_remove("DEBUG")
+            .env_remove("CLICOLOR_FORCE")
+            .env("NO_COLOR", "1")
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let sent = match body {
+            Value::Null => None,
+            body => Some(body.to_string()),
+        };
+        match sent {
+            Some(_) => command.args(["--input", "-"]).stdin(Stdio::piped()),
+            None => command.stdin(Stdio::null()),
+        };
+        let asked = async {
+            let mut child = command.spawn().map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Refusal::new("gh is not installed"),
+                _ => Refusal::new("gh could not be started"),
+            })?;
+            let (input, out, errors) =
+                (child.stdin.take(), child.stdout.take(), child.stderr.take());
+            let send = async {
+                if let (Some(mut input), Some(sent)) = (input, sent) {
+                    // One that stops reading says why.
+                    let _ = input.write_all(sent.as_bytes()).await;
+                }
+            };
+            let ((), out, errors) = tokio::join!(send, bounded(out), bounded(errors));
+            let ended = child.wait().await;
+            let ended = ended.map_err(|_| Refusal::new("gh could not be started"))?;
+            let answer = serde_json::from_slice::<Value>(&out);
+            if ended.success() {
+                // Some of what is done has no answer.
+                return Ok(answer.unwrap_or(Value::Null));
+            }
+            Err(refusal(
+                answer.ok().as_ref(),
+                &String::from_utf8_lossy(&errors),
+                ended.code() == Some(4),
+            ))
+        };
+        match tokio::time::timeout(ASKING, asked).await {
+            Ok(answer) => answer,
+            Err(_) => Err(Refusal::new("GitHub didn't answer in time")),
+        }
+    }
+}
+
+fn unreadable() -> Refusal {
+    Refusal::new("GitHub's answer couldn't be read")
+}
+
+/// The start of what `from` holds. The rest is read, so that whoever writes it can end.
+async fn bounded(from: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
+    let mut read = Vec::new();
+    if let Some(mut from) = from {
+        let _ = (&mut from).take(ANSWER).read_to_end(&mut read).await;
+        let _ = tokio::io::copy(&mut from, &mut tokio::io::sink()).await;
+    }
+    read
+}
+
+fn refusal(answer: Option<&Value>, errors: &str, no_login: bool) -> Refusal {
+    let status = errors
+        .split("HTTP ")
+        .skip(1)
+        .find_map(|rest| rest.get(..3)?.parse().ok());
+    if no_login || status == Some(401) {
+        return Refusal {
+            status,
+            says: "gh is not signed in".to_owned(),
+        };
+    }
+    let of = |at: &str| answer?.pointer(at)?.as_str().map(str::to_owned);
+    let mut says = of("/message")
+        .or_else(|| of("/errors/0/message"))
+        .or_else(|| of("/details/message"))
+        .or_else(|| {
+            let first = errors.lines().next()?.trim();
+            Some(first.strip_prefix("gh: ").unwrap_or(first).to_owned())
+        })
+        .filter(|says| !says.is_empty())
+        .unwrap_or_else(|| "GitHub refused it".to_owned());
+    if let Some(more) = of("/errors/0/message").filter(|more| !says.contains(more.as_str())) {
+        says = format!("{says}: {more}");
+    }
+    Refusal {
+        status,
+        says: line(&says, 200),
+    }
+}
+
+fn merging(answer: &Value) -> Result<Merging, Refusal> {
+    let text = |at: &str| answer.pointer(at).and_then(Value::as_str);
+    let says = || line(text("/details/message").unwrap_or("GitHub refused it"), 200);
+    match text("/status") {
+        Some("merged") => Ok(Merging::Merged(
+            text("/details/sha").unwrap_or_default().to_owned(),
+        )),
+        Some("enqueued") => Ok(Merging::Queued),
+        Some("failed") => Ok(Merging::Refused(says())),
+        Some("pending") => {
+            let name = text("/details/uuid").ok_or_else(unreadable)?;
+            Ok(Merging::Pending(name.to_owned()))
+        }
+        _ => Err(unreadable()),
+    }
+}
+
+/// `text` with everything taken apart that a bot, or GitHub, would act on: a name after an
+/// `@`, and a command at the start of a line. A reader sees no difference.
+pub(crate) fn harmless(text: &str) -> String {
+    /// Drawn as nothing.
+    const APART: char = '\u{200b}';
+    let mut out = String::with_capacity(text.len() + 16);
+    for (at, line) in text.split('\n').enumerate() {
+        if at > 0 {
+            out.push('\n');
+        }
+        let body = line.trim_start_matches(|c: char| c.is_whitespace() || "><*-+".contains(c));
+        let (lead, body) = line.split_at(line.len() - body.len());
+        out.push_str(lead);
+        if body.starts_with('/') {
+            out.push(APART);
+        }
+        let mut rest = body;
+        while let Some(found) = next_at(rest) {
+            let (before, after) = rest.split_at(found);
+            out.push_str(before);
+            out.push(APART);
+            rest = after;
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+/// Where the first `@` in `text` ends, also one that is written as an entity of HTML.
+fn next_at(text: &str) -> Option<usize> {
+    text.char_indices().find_map(|(at, c)| match c {
+        '@' => Some(at + 1),
+        '&' => {
+            let end = at + 1 + text[at + 1..].find(';')?;
+            let entity = text[at + 1..end].to_ascii_lowercase();
+            let number = match entity.strip_prefix('#') {
+                Some(digits) => match digits.strip_prefix('x') {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => digits.parse().ok(),
+                },
+                None => (entity == "commat").then_some(64),
+            };
+            (number == Some(64)).then_some(end + 1)
+        }
+        _ => None,
+    })
+}
+
+/// The program `name` as it is found now, by its whole path.
+pub(crate) fn program(name: &str) -> Option<PathBuf> {
+    let folders = std::env::var_os("PATH")?;
+    std::env::split_paths(&folders)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name))
+        .find(|path| is_program(path))
+}
+
+fn is_program(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(path)
+            .is_ok_and(|held| held.is_file() && held.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+#[cfg(test)]
+mod tests;

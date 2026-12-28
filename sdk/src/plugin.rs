@@ -16,6 +16,7 @@ use crate::frontend::{
     Frontend, PromptAdornment, SlashCommand, SlashCommandEntry, SlashCommandOptions,
     SlashCommandSource,
 };
+use crate::github::{GitHubHandle, GitHubReader};
 use crate::hooks::{
     ConfiguredHook, ModelRequestHook, ModelResponseHook, RegisteredHook, SessionEndHook,
     SessionStartHook, ToolAfterHook, ToolBeforeHook, TurnStartHook, UserMessageHook,
@@ -144,6 +145,7 @@ pub struct HostContext {
     approvals: Vec<ProjectApproval>,
     build_info: Option<BuildInfo>,
     secrets: Option<SecretsHandle>,
+    github: Option<GitHubHandle>,
     extensions: Extensions,
 }
 
@@ -282,6 +284,14 @@ impl HostContext {
         self
     }
 
+    /// Hand plugins the way to ask GitHub about the project's repository.
+    #[cfg(any(feature = "host", test))]
+    #[must_use]
+    pub fn with_github(mut self, github: GitHubHandle) -> Self {
+        self.github = Some(github);
+        self
+    }
+
     /// The host build description.
     #[cfg(any(feature = "host", test))]
     #[must_use]
@@ -332,6 +342,14 @@ impl HostContext {
     #[must_use]
     pub fn secrets(&self) -> SecretsHandle {
         self.secrets.clone().unwrap_or_default()
+    }
+
+    /// What asks GitHub about the project's repository, reachable once registration is over.
+    ///
+    /// Empty when no enabled plugin does or the set is still registering.
+    #[must_use]
+    pub fn github(&self) -> GitHubHandle {
+        self.github.clone().unwrap_or_default()
     }
 
     /// Approvals recorded for the current project content.
@@ -907,6 +925,18 @@ impl Registry {
         ));
     }
 
+    /// Answer other plugins' questions about the project's repository on GitHub.
+    ///
+    /// They reach it through [`HostContext::github`]. The first one that a plugin
+    /// registered is asked.
+    pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>) {
+        self.contributions.github_readers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            reader,
+        ));
+    }
+
     /// Install a source of what changed in the session's files.
     ///
     /// Each [`ChangeView`](crate::ChangeView) is given by the first source that has it.
@@ -977,6 +1007,7 @@ pub struct Contributions {
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
+    github_readers: Vec<Registered<dyn GitHubReader>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
     external_commands: Vec<RegisteredExternalCommand>,
@@ -1007,6 +1038,7 @@ impl Contributions {
             context_policies,
             statuses,
             dictations,
+            github_readers,
             change_sources,
             spending_sources,
             external_commands,
@@ -1032,6 +1064,7 @@ impl Contributions {
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
+        self.github_readers.extend(github_readers);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
         self.external_commands.extend(external_commands);
@@ -1126,6 +1159,13 @@ impl Contributions {
     #[must_use]
     pub fn dictations(&self) -> &[RegisteredDictation] {
         &self.dictations
+    }
+
+    /// What answers for the project's repository on GitHub: the first that a plugin
+    /// registered.
+    #[must_use]
+    pub fn github_reader(&self) -> Option<Arc<dyn GitHubReader>> {
+        self.github_readers.first().map(Registered::item_arc)
     }
 
     /// Every source of what changed in the files, in the order the plugins registered

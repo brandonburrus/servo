@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Value};
+use servo_agent_sdk::Sha256Hex;
 
 use super::contents::{self, Contents};
 use super::files::{self, Findings, Fingerprint};
 use super::git::{self, Fetched, Reached};
 use super::list::{self, List, Place};
 use super::record::{self, At, Elsewhere, Installed, Listed, Origin, Places};
-use super::{PackageError, Ref, Source, node};
+use super::{Address, PackageError, Ref, Source, node};
 
 /// What a source led to.
 #[derive(Debug)]
@@ -67,37 +68,51 @@ impl Drop for Scratch {
 ///
 /// It cannot be fetched, is no package, or holds something that no package may.
 pub fn find(home: &Path, source: &Source, name: Option<&str>) -> Result<Found, PackageError> {
-    let places = Places::new(home);
-    let scratch = Scratch(places.scratch());
-    git::scratch(&scratch.0)?;
-    let finding = Finding {
-        places,
-        scratch,
-        name,
-    };
+    let finding = Finding::new(&Places::new(home), name)?;
     match source {
         Source::Folder(folder) => finding.in_folder(folder),
         Source::Repository { address, at } => {
-            if !git::is_installed() {
-                return Err(PackageError::new(
-                    "git was not found, and it fetches Agent Plugins",
-                    "install git, or name a folder",
-                ));
-            }
+            git::check_installed()?;
             let fetched = git::fetch(&finding.scratch.0, address, at)?;
-            let origin = |listed| Origin::Repository {
-                address: address.as_str().to_owned(),
-                at: match (at, &fetched.reached) {
-                    (Ref::Default, Reached::Branch(branch)) => At::Default(branch.clone()),
-                    (_, Reached::Branch(branch)) => At::Branch(branch.clone()),
-                    (_, Reached::Tag(tag)) => At::Tag(tag.clone()),
-                    (_, Reached::Commit) => At::Commit,
-                },
-                commit: fetched.commit.clone(),
-                listed,
-            };
-            finding.in_repository(&fetched, address.last(), origin)
+            finding.in_repository(&fetched, address, at)
         }
+    }
+}
+
+/// Which commit an update takes in the repository that a list leads to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Held<'a> {
+    pub(super) elsewhere: Option<&'a str>,
+    /// Whether the owner approved it, so that it need not be on what the list follows.
+    pub(super) by_owner: bool,
+}
+
+/// Fetch a package that is installed once more: what `at` has now, or an earlier commit of
+/// it.
+pub(super) fn find_again(
+    places: &Places,
+    address: &Address,
+    at: &Ref,
+    name: Option<&str>,
+    held: Option<(&str, Held<'_>)>,
+) -> Result<Candidate, PackageError> {
+    let mut finding = Finding::new(places, name)?;
+    let fetched = match held {
+        None => git::fetch(&finding.scratch.0, address, at)?,
+        Some((commit, held)) => {
+            finding.held = Some(held);
+            match held.by_owner {
+                true => git::fetch(&finding.scratch.0, address, &Ref::Commit(commit.to_owned()))?,
+                false => git::fetch_within(&finding.scratch.0, address, at, commit)?,
+            }
+        }
+    };
+    match finding.in_repository(&fetched, address, at)? {
+        Found::Package(candidate) => Ok(*candidate),
+        Found::List(_) => Err(PackageError::new(
+            format!("{address} is a list of several plugins now"),
+            "remove the plugin, and add the one that you want",
+        )),
     }
 }
 
@@ -105,6 +120,7 @@ struct Finding<'a> {
     places: Places,
     scratch: Scratch,
     name: Option<&'a str>,
+    held: Option<Held<'a>>,
 }
 
 /// What a list says of the package that was asked for, or its names when none was.
@@ -115,7 +131,18 @@ enum Chosen {
     Entry(Map<String, Value>, Place),
 }
 
-impl Finding<'_> {
+impl<'a> Finding<'a> {
+    fn new(places: &Places, name: Option<&'a str>) -> Result<Self, PackageError> {
+        let scratch = Scratch(places.scratch());
+        git::scratch(&scratch.0)?;
+        Ok(Self {
+            places: places.clone(),
+            scratch,
+            name,
+            held: None,
+        })
+    }
+
     /// Which package of the list that `read` finds is asked for.
     fn choose(
         &self,
@@ -186,9 +213,21 @@ impl Finding<'_> {
     fn in_repository(
         self,
         fetched: &Fetched,
-        last: &str,
-        origin: impl FnOnce(Option<Listed>) -> Origin,
+        address: &Address,
+        at: &Ref,
     ) -> Result<Found, PackageError> {
+        let last = address.last();
+        let origin = |listed| Origin::Repository {
+            address: address.as_str().to_owned(),
+            at: match (at, &fetched.reached) {
+                (Ref::Default, Reached::Branch(branch)) => At::Default(branch.clone()),
+                (_, Reached::Branch(branch)) => At::Branch(branch.clone()),
+                (_, Reached::Tag(tag)) => At::Tag(tag.clone()),
+                (_, Reached::Commit) => At::Commit,
+            },
+            commit: fetched.commit.clone(),
+            listed,
+        };
         let read = |path: &str| fetched.read_text(path);
         let copy = self.scratch.copy();
         match self.choose(&read)? {
@@ -224,7 +263,16 @@ impl Finding<'_> {
             Some(commit) => Ref::Commit(commit),
             None => place.at,
         };
-        let other = git::fetch(&scratch, &place.address, &at)?;
+        let other = match self.held {
+            Some(Held {
+                elsewhere: Some(commit),
+                by_owner,
+            }) => match by_owner {
+                true => git::fetch(&scratch, &place.address, &Ref::Commit(commit.to_owned()))?,
+                false => git::fetch_within(&scratch, &place.address, &at, commit)?,
+            },
+            _ => git::fetch(&scratch, &place.address, &at)?,
+        };
         let findings = other.write(&place.folder, &self.scratch.copy())?;
         let listed = Listed {
             name: self.name.unwrap_or_default().to_owned(),
@@ -252,10 +300,22 @@ impl Finding<'_> {
         origin: Origin,
         date: Option<Timestamp>,
     ) -> Result<Found, PackageError> {
+        let candidate = self.candidate(last, entry, findings, origin, date)?;
+        Ok(Found::Package(Box::new(candidate)))
+    }
+
+    fn candidate(
+        self,
+        last: &str,
+        entry: Option<&Map<String, Value>>,
+        findings: Findings,
+        origin: Origin,
+        date: Option<Timestamp>,
+    ) -> Result<Candidate, PackageError> {
         let copy = self.scratch.copy();
         let contents = contents::read(&copy, last, entry)?;
         let fingerprint = files::fingerprint(&copy, None).map_err(|error| unread(&copy, &error))?;
-        Ok(Found::Package(Box::new(Candidate {
+        Ok(Candidate {
             places: self.places,
             scratch: self.scratch,
             fingerprint,
@@ -264,7 +324,7 @@ impl Finding<'_> {
             findings,
             origin,
             date,
-        })))
+        })
     }
 }
 
@@ -282,6 +342,34 @@ fn unread(path: &Path, error: &io::Error) -> PackageError {
 }
 
 impl Candidate {
+    /// The package in `folder`, of which a list said `entry` when it was installed.
+    pub(super) fn of_folder(
+        places: &Places,
+        folder: &Path,
+        entry: Option<&Map<String, Value>>,
+    ) -> Result<Self, PackageError> {
+        let finding = Finding::new(places, None)?;
+        let findings = files::copy_folder(folder, &finding.scratch.copy())?;
+        let origin = Origin::Folder(folder.to_path_buf());
+        finding.candidate(&folder_name(folder), entry, findings, origin, None)
+    }
+
+    pub(super) fn digest(&self) -> &Sha256Hex {
+        &self.fingerprint.sha256
+    }
+
+    pub(super) fn entry(&self) -> Option<&Map<String, Value>> {
+        self.entry.as_ref()
+    }
+
+    pub(super) fn places(&self) -> &Places {
+        &self.places
+    }
+
+    pub(super) fn set_origin(&mut self, origin: Origin) {
+        self.origin = origin;
+    }
+
     /// What is in it.
     #[must_use]
     pub fn contents(&self) -> &Contents {
@@ -344,13 +432,28 @@ impl Candidate {
     /// Its files are not those that were read, its name was taken meanwhile, or the servo
     /// home cannot be written.
     pub fn install(self) -> Result<Installed, PackageError> {
+        let (candidate, installed) = self.approved()?;
+        let name = &installed.name;
+        record::change(&candidate.places, |packages| {
+            free(name, packages)?;
+            sweep(&candidate.places, name, packages);
+            candidate.put_in_place(&installed)?;
+            packages.push(installed.clone());
+            Ok(())
+        })?;
+        Ok(installed)
+    }
+
+    /// What the record gets for it, with every part approved, when its files are still those
+    /// that were read.
+    pub(super) fn approved(self) -> Result<(Self, Installed), PackageError> {
         let copy = self.scratch.copy();
         let now = files::fingerprint(&copy, Some(&self.fingerprint.brought))
             .map_err(|error| unread(&copy, &error))?;
         if now != self.fingerprint {
             return Err(PackageError::new(
                 "the files of the plugin changed after they were read, so nothing was installed",
-                "add it again",
+                "try again",
             ));
         }
         let Contents {
@@ -378,30 +481,51 @@ impl Candidate {
                 .as_ref()
                 .map(|_| copy.join("node_modules").is_dir()),
             installed_at: Timestamp::now().to_string(),
+            updated_at: None,
+            checked_at: None,
+            seen: Vec::new(),
+            waits: false,
         };
-        record::change(&self.places, |packages| {
-            free(name, packages)?;
-            sweep(&self.places, name, packages);
-            let place = self.places.copy(name, &installed.digest);
-            let failed = |error: io::Error| {
-                PackageError::new(
-                    format!("{} could not be written: {error}", place.display()),
-                    "check the permissions of the servo home",
-                )
-            };
-            if place.exists() {
-                return Err(PackageError::new(
-                    format!("a session still uses the copy of {name} that was removed"),
-                    "end the sessions that use it, and add it again",
-                ));
+        Ok((self, installed))
+    }
+
+    /// Move its files to where `installed` says that they are. Call it under the lock of the
+    /// record.
+    pub(super) fn put_in_place(&self, installed: &Installed) -> Result<(), PackageError> {
+        let (places, name) = (&self.places, &installed.name);
+        let (copy, place) = (self.scratch.copy(), places.copy(name, &installed.digest));
+        let failed = |error: io::Error| {
+            PackageError::new(
+                format!("{} could not be written: {error}", place.display()),
+                "check the permissions of the servo home",
+            )
+        };
+        files::private_dir_all(&places.versions(name)).map_err(failed)?;
+        files::private_dir_all(&places.data(name)).map_err(failed)?;
+        let mut lock = None;
+        if place.exists() {
+            let there = files::fingerprint(&place, Some(&installed.brought));
+            if there.is_ok_and(|there| there.sha256 == installed.digest) {
+                // A session still has this version from before, or only the list changed.
+                let packages = |root: &Path| root.join("node_modules");
+                if packages(&copy).is_dir() && !packages(&place).exists() {
+                    fs::rename(packages(&copy), packages(&place)).map_err(failed)?;
+                }
+                return Ok(());
             }
-            files::private_dir_all(&self.places.versions(name)).map_err(failed)?;
-            files::private_dir_all(&self.places.data(name)).map_err(failed)?;
-            fs::rename(&copy, &place).map_err(failed)?;
-            packages.push(installed.clone());
-            Ok(())
-        })?;
-        Ok(installed)
+            let file = places.use_lock(name, &installed.digest).map_err(failed)?;
+            let unused = Flock::lock(file, FlockArg::LockExclusiveNonblock);
+            lock = Some(unused.map_err(|_| {
+                PackageError::new(
+                    format!("a session still uses the changed files of {name}"),
+                    "end the sessions that use it, and try again",
+                )
+            })?);
+            fs::remove_dir_all(&place).map_err(failed)?;
+        }
+        let moved = fs::rename(&copy, &place).map_err(failed);
+        drop(lock);
+        moved
     }
 }
 
@@ -421,7 +545,7 @@ fn sweep(places: &Places, name: &str, packages: &[Installed]) {
         return;
     };
     for copy in copies.filter_map(Result::ok) {
-        let digest = servo_agent_sdk::Sha256Hex::new(copy.file_name().to_string_lossy());
+        let digest = Sha256Hex::new(copy.file_name().to_string_lossy());
         let recorded = packages
             .iter()
             .any(|package| package.name == name && package.digest == digest);
@@ -438,6 +562,15 @@ fn sweep(places: &Places, name: &str, packages: &[Installed]) {
     }
     // Only an empty one goes.
     let _ = fs::remove_dir(places.versions(name));
+}
+
+/// [`sweep`] on its own, for after a change of the record.
+pub(super) fn sweep_old(places: &Places, name: &str) {
+    // What stays now goes the next time.
+    let _ = record::change(places, |packages| {
+        sweep(places, name, packages);
+        Ok(())
+    });
 }
 
 /// What the programs of the package `name` have written, when that is anything.

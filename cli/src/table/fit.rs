@@ -24,6 +24,17 @@ pub(super) fn table<C: Into<Column>, T: Into<Cell>>(
     width: Option<usize>,
     ink: &Ink,
 ) -> String {
+    laid_out(columns, rows, width, true, ink)
+}
+
+/// The same table, whose headers are only there when each row is a block, unless `headed`.
+pub(super) fn laid_out<C: Into<Column>, T: Into<Cell>>(
+    columns: Vec<C>,
+    rows: Vec<Vec<T>>,
+    width: Option<usize>,
+    headed: bool,
+    ink: &Ink,
+) -> String {
     // Escaped first, so that widths are measured in what reaches the terminal.
     let mut columns: Vec<Column> = columns.into_iter().map(Into::into).collect();
     for column in &mut columns {
@@ -77,7 +88,7 @@ pub(super) fn table<C: Into<Column>, T: Into<Cell>>(
         .iter()
         .map(|column| (Role::Dim, column.header.clone()).into())
         .collect();
-    for row in std::iter::once(&headers).chain(&rows) {
+    for row in headed.then_some(&headers).into_iter().chain(&rows) {
         out.push_str(&lines(&columns, row, &widths, ink));
     }
     with_note(out, &left_out, width.unwrap_or(usize::MAX), ink)

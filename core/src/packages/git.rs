@@ -67,6 +67,20 @@ impl Remote {
 
 /// Fetch the commit that `at` names from `address`, into folders below `scratch`.
 pub(super) fn fetch(scratch: &Path, address: &Address, at: &Ref) -> Result<Fetched, PackageError> {
+    fetching(scratch, address).run(at)
+}
+
+/// Fetch `commit` from `address`, when what `at` names is that commit or comes after it.
+pub(super) fn fetch_within(
+    scratch: &Path,
+    address: &Address,
+    at: &Ref,
+    commit: &str,
+) -> Result<Fetched, PackageError> {
+    fetching(scratch, address).within(at, commit)
+}
+
+fn fetching<'a>(scratch: &'a Path, address: &'a Address) -> Fetching<'a> {
     let protocol = match cfg!(any(test, feature = "testing")) {
         true if address.as_str().starts_with("file://") => "file",
         _ => PROTOCOL,
@@ -76,7 +90,6 @@ pub(super) fn fetch(scratch: &Path, address: &Address, at: &Ref) -> Result<Fetch
         address,
         protocol,
     }
-    .run(at)
 }
 
 struct Fetching<'a> {
@@ -88,7 +101,23 @@ struct Fetching<'a> {
 impl Fetching<'_> {
     fn run(&self, at: &Ref) -> Result<Fetched, PackageError> {
         let remote = self.remote()?;
-        let (reached, name) = match at {
+        if let Ref::Commit(commit) = at {
+            return self.commit(&remote, commit);
+        }
+        let (reached, name) = self.named(&remote, at)?;
+        let sha = remote.of(&name).unwrap_or_default();
+        let dir = self.init("repository", sha.len())?;
+        self.fetch_into(
+            &dir,
+            &["--depth=1"],
+            &[&format!("+{name}:refs/servo/fetched")],
+        )?;
+        self.fetched(dir, "refs/servo/fetched", reached)
+    }
+
+    /// What `at` stands for, and the whole name of the branch or tag.
+    fn named(&self, remote: &Remote, at: &Ref) -> Result<(Reached, String), PackageError> {
+        Ok(match at {
             Ref::Default => {
                 let branch = remote.default.clone().ok_or_else(|| {
                     self.failed("it has no default branch", "name a branch after an @")
@@ -110,16 +139,41 @@ impl Fetching<'_> {
                     ));
                 }
             }
-            Ref::Commit(commit) => return self.commit(&remote, commit),
-        };
-        let sha = remote.of(&name).unwrap_or_default();
-        let dir = self.init("repository", sha.len())?;
-        self.fetch_into(
-            &dir,
-            &["--depth=1"],
-            &[&format!("+{name}:refs/servo/fetched")],
-        )?;
-        self.fetched(dir, "refs/servo/fetched", reached)
+            Ref::Branch(branch) => {
+                let name = format!("refs/heads/{branch}");
+                if remote.of(&name).is_none() {
+                    return Err(self.failed(
+                        &format!("it has no branch called {branch} any more"),
+                        "remove the plugin, and add it again",
+                    ));
+                }
+                (Reached::Branch(branch.clone()), name)
+            }
+            Ref::Commit(commit) => (Reached::Commit, commit.clone()),
+        })
+    }
+
+    fn within(&self, at: &Ref, commit: &str) -> Result<Fetched, PackageError> {
+        let remote = self.remote()?;
+        let (reached, name) = self.named(&remote, at)?;
+        // A tag can have an object of its own, and then the commit is under the other name.
+        let is_it = |name: &str| remote.of(name) == Some(commit);
+        if name != commit && !is_it(&name) && !is_it(&format!("{name}^{{}}")) {
+            let history = self.init("history", commit.len())?;
+            let followed = "refs/servo/followed";
+            let what = format!("+{name}:{followed}");
+            self.fetch_into(&history, &["--filter=blob:none"], &[&what])?;
+            let mut contained = self.git(&history);
+            contained.args(["merge-base", "--is-ancestor", commit, followed]);
+            self.text(contained)?;
+        }
+        let dir = self.init("repository", commit.len())?;
+        if self.fetch_into(&dir, &["--depth=1"], &[commit]).is_err() {
+            // Not every server gives out a commit that no branch or tag names.
+            let what = format!("+{name}:refs/servo/followed");
+            self.fetch_into(&dir, &[], &[&what])?;
+        }
+        self.fetched(dir, commit, reached)
     }
 
     /// Fetch `commit` alone, once it is known to be on a branch or a tag. GitHub answers for
@@ -564,11 +618,22 @@ fn said(errors: &[u8]) -> String {
 }
 
 /// Whether git is there to run at all.
-pub(super) fn is_installed() -> bool {
+fn is_installed() -> bool {
     let mut version = Command::new(OsStr::new("git"));
     version.arg("--version").stdin(Stdio::null());
     version.stdout(Stdio::null()).stderr(Stdio::null());
     version.status().is_ok_and(|status| status.success())
+}
+
+/// Fail when it is not.
+pub(super) fn check_installed() -> Result<(), PackageError> {
+    match is_installed() {
+        true => Ok(()),
+        false => Err(PackageError::new(
+            "git was not found, and it fetches Agent Plugins",
+            "install git, or name a folder",
+        )),
+    }
 }
 
 /// A folder of this name for one install, that only the owner can open.

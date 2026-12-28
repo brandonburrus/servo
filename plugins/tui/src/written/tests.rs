@@ -152,8 +152,8 @@ fn code_in_a_fence_has_its_syntax_and_an_open_fence_goes_on() {
 #[test]
 fn a_mark_in_a_mention_or_a_paste_is_a_part_of_it() {
     let text = "@__init__.py and **b**";
-    let own = [0..12];
-    let words: Vec<_> = seen_with(text, &own).into_iter().map(|it| it.0).collect();
+    let own = std::slice::from_ref(&(0..12));
+    let words: Vec<_> = seen_with(text, own).into_iter().map(|it| it.0).collect();
     assert_eq!(words, ["**", "b", "**"]);
 }
 
@@ -165,7 +165,7 @@ fn a_mark_gives_the_color_and_the_markdown_the_weight() {
     };
     let text = "**a @b c**";
     let mention = Style::new().fg(ratatui::style::Color::Blue);
-    let written = looks(text, &[4..6]);
+    let written = looks(text, std::slice::from_ref(&(4..6)));
     let drawn = beneath(&[(4..6, mention)], &written, &chrome);
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let mark = bold.add_modifier(Modifier::DIM);

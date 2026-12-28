@@ -1,9 +1,13 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
 use servo_agent_sdk::{PageField, PagePreview};
 
-use servo_agent_sdk::PagePart;
+use servo_agent_sdk::palette::Role;
+use servo_agent_sdk::{
+    BrowserCell, FormItem, FormLevel, FormSwitch, PageFilled, PageForm, PagePart,
+};
 
 use super::*;
 
@@ -94,6 +98,128 @@ fn choices() -> Vec<PageChoice> {
         PageChoice::new("Ask me first"),
         PageChoice::new("Run it"),
     ]
+}
+
+/// Settings with one that is part of another, and values that say what they mean.
+fn settings() -> PageForm {
+    let level = |label: &str, note: &str| FormLevel::new(label, Role::User, note);
+    let levels = vec![
+        level("none", "You merge"),
+        level("ask", "It asks").with_also("Comments ask too", vec![0]),
+    ];
+    let switches = vec![
+        FormSwitch::new("Fix comments", true),
+        FormSwitch::new("Resolve them", true).with_under(Some(0)),
+    ];
+    PageForm::new(switches).with_levels("Merge", levels, 0)
+}
+
+fn form(form: PageForm, width: u16) -> Desk {
+    let question = PageQuestion::new("Settings?")
+        .with_path(vec!["Follow".to_owned()])
+        .with_form(Some(form));
+    let mut desk = Desk::of(question);
+    desk.width = width;
+    desk.screen();
+    desk
+}
+
+fn with_items() -> PageForm {
+    let item = |name: &str, text: &str| {
+        FormItem::new(BrowserCell::new(name, Role::Accent), text).with_note("2 min ago".to_owned())
+    };
+    settings()
+        .with_items(vec![item("#1", "the first"), item("#22", "the second")])
+        .with_note("For these only".to_owned())
+}
+
+#[test]
+fn settings_are_changed_and_left_together() {
+    let mut desk = form(settings(), 80);
+    desk.place("✓ Fix comments");
+    desk.place("  ✓ Resolve them");
+    desk.place("You merge");
+    desk.types(" ");
+    desk.place("○ Fix comments");
+    desk.place("  ○ Resolve them");
+    desk.press(KeyCode::Down);
+    desk.types(" ");
+    desk.place("Fix comments has to be on for this");
+    desk.types("j");
+    desk.press(KeyCode::Right);
+    desk.place("It asks");
+    assert!(!desk.screen().join("\n").contains("Comments ask too"));
+    desk.types("j ");
+    desk.place("It asks. Comments ask too");
+    desk.types("k");
+    desk.press(KeyCode::Left);
+    desk.place("You merge");
+    desk.types(" ");
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    let filled = PageFilled::new(Vec::new(), vec![true, true], 1);
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Filled(filled)));
+}
+
+#[test]
+fn a_click_changes_a_setting() {
+    let mut desk = form(settings(), 80);
+    let (x, y) = desk.place("Resolve them");
+    desk.question.click(x, y);
+    desk.place("  ○ Resolve them");
+    let (x, y) = desk.place("ask");
+    desk.question.click(x, y);
+    desk.place("It asks");
+    let (_, y) = desk.place("Merge");
+    desk.question.click(60, y);
+    desk.place("It asks");
+    assert_eq!(desk.question.hints()[0].0, "←→");
+    let (x, y) = desk.place("Settings?");
+    assert!(matches!(desk.question.click(x, y), Said::Stay));
+}
+
+/// With room the settings stand beside what is picked, and without they take its place.
+#[test]
+fn something_is_picked_with_its_settings() {
+    for width in [120, 80] {
+        let mut desk = form(with_items(), width);
+        let beside = width == 120;
+        let shows = |desk: &Desk, text: &str| desk.screen().join("\n").contains(text);
+        desk.place("○ #1   the first");
+        assert_eq!(shows(&desk, "Fix comments"), beside);
+        assert!(matches!(desk.press(KeyCode::Enter), Said::Stay));
+        desk.place("Pick at least one");
+        desk.press(KeyCode::Up);
+        desk.types(" ");
+        desk.place("✓ #22  the second");
+        desk.place("1 picked");
+        desk.press(KeyCode::Tab);
+        desk.place("For these only");
+        assert_eq!(shows(&desk, "the second"), beside);
+        desk.types(" ");
+        desk.place("○ Fix comments");
+        assert!(
+            matches!(desk.press(KeyCode::Esc), Said::Stay),
+            "to the list"
+        );
+        desk.place("the second");
+        desk.press(KeyCode::Right);
+        desk.press(KeyCode::BackTab);
+        assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+        let filled = PageFilled::new(vec![1], vec![false, false], 0);
+        assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Filled(filled)));
+    }
+}
+
+#[test]
+fn a_form_draws_at_every_size() {
+    for width in [1, 5, 12, 20, 40, 95, 96, 200] {
+        for of in [settings(), with_items(), PageForm::default()] {
+            let mut desk = form(of, width);
+            desk.press(KeyCode::Tab);
+            desk.press(KeyCode::Down);
+            desk.press(KeyCode::Right);
+        }
+    }
 }
 
 /// A list without a title is as small as its words, and stands under its row, or over it
@@ -308,4 +434,43 @@ fn every_size_draws() {
             }
         }
     }
+}
+
+/// A question with a page to read is that page, which is answered once it was read.
+#[test]
+fn a_page_is_read_before_it_is_answered() {
+    let lines = (0..40).map(|n| QuestionLine::Text {
+        text: format!("line {n}"),
+    });
+    let sections = vec![QuestionSection::new("Task", lines.collect())];
+    let path = vec!["Proposed change".to_owned(), "news".to_owned()];
+    let page = QuestionPage::new(path, "Say what needs me", sections);
+    let choices = ["Save and turn on", "No"].map(PageChoice::new);
+    let question = PageQuestion::new("Turn it on?")
+        .with_choices(choices.to_vec())
+        .with_page(Some(Box::new(page)));
+
+    let mut desk = Desk::of(question.clone());
+    desk.place("Read to the end first");
+    let hints = desk.question.hints();
+    assert!(
+        hints.contains(&("Esc".to_owned(), "No".to_owned())),
+        "{hints:?}"
+    );
+    let (x, y) = desk.place("Save and turn on");
+    assert!(matches!(desk.question.click(x, y), Said::Stay));
+    desk.press(KeyCode::Left);
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(1)));
+
+    let mut desk = Desk::of(question.clone());
+    desk.press(KeyCode::End);
+    desk.place("line 39");
+    desk.press(KeyCode::Left);
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(0)));
+
+    let desk = Desk::of(question);
+    desk.question.scroll_by(true, 100);
+    desk.place("line 39");
 }

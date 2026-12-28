@@ -56,8 +56,8 @@ fn what_stops_or_waits_is_always_worth_one_and_the_end_of_work_when_it_was_long(
             "{work_ms} ms, {agents} agents"
         );
     }
-    // An older host may say neither.
-    assert_eq!(worth(attention(AttentionKind::Finished, None, None)), None);
+    // What says neither is news and not the end of work.
+    assert!(worth(attention(AttentionKind::Finished, None, None)).is_some());
 }
 
 #[test]

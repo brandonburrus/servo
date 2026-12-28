@@ -193,8 +193,10 @@ and never quotes the conversation:
 | `Needs you: permission` | `needs_you` | A command of the session or of an agent waits for your permission. |
 | `Needs you: question` | `needs_you` | The model asks you something. |
 | `Needs you: keychain` | `needs_you` | The OS keychain waits to be unlocked. |
+| `Needs you: Auto-Merge is paused` | `needs_you` | [Auto-Merge](/docs/use/auto-merge/) does nothing more until you have looked. |
 | `Stopped: error` | `error` | A turn failed, or a limit or a failed hook stopped it. |
 | `Finished in 4m 12s` | `finished` | The work is done, when it took at least `min_work_s` seconds or an agent worked. |
+| `Auto-Merge merged a pull request` | `finished` | It is merged, after your yes or by itself. |
 
 A session is finished once no turn, agent, or `wake` is left, so agents that work side by
 side give one notification at the end. An empty `on` turns every notification off, including the

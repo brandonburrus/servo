@@ -226,3 +226,76 @@ fn a_session_has_nothing_of_a_plugin_whose_files_changed_or_that_is_off_or_remov
     world.turn("once it is gone");
     assert!(!world.at("home/.servo/packages/demo").exists());
 }
+
+/// Write a hook of `event` that runs `script`, and what makes a program of it.
+fn write_hook(world: &World, event: &str, script: &str) {
+    world.write(
+        "demo/hooks/hooks.json",
+        &serde_json::json!({ "hooks": { event: [{ "matcher": "", "hooks": [{
+            "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh",
+        }] }] } })
+        .to_string(),
+    );
+    world.write("demo/hooks/run.sh", &format!("#!/bin/sh\n{script}\n"));
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(world.at("demo/hooks/run.sh"), mode).expect("an executable");
+}
+
+#[test]
+fn a_hook_of_a_plugin_can_stop_a_command() {
+    let world = World::new(vec![
+        calls(None, "touch stopped"),
+        calls(Some("no touching"), "echo it ran"),
+        says(Assert {
+            last_tool_result: Some("^exit=0 [0-9.]+s\nit ran\n$".to_owned()),
+            ..Assert::default()
+        }),
+    ]);
+    write_hook(
+        &world,
+        "PreToolUse",
+        "case \"$(cat)\" in *'\"command\":\"touch'*) echo 'no touching' >&2; exit 2;; esac",
+    );
+    let shown = world.servo(&["plugin", "add", "../demo"]);
+    assert!(
+        shown
+            .stdout
+            .contains("PreToolUse runs \"${CLAUDE_PLUGIN_ROOT}\"/hooks/run.sh"),
+        "{shown:?}"
+    );
+    world.install();
+
+    world.turn("try both");
+
+    assert!(!world.at("project/stopped").exists());
+}
+
+#[test]
+fn an_update_is_shown_first_and_a_session_then_has_it() {
+    let world = World::new(vec![
+        calls(None, "demo-tool"),
+        says(Assert {
+            last_tool_result: Some("^exit=0 [0-9.]+s\nthe new program ran\n$".to_owned()),
+            ..Assert::default()
+        }),
+    ]);
+    world.install();
+    let before = world.copy();
+    world.write(
+        "demo/bin/demo-tool",
+        "#!/bin/sh\necho the new program ran\n",
+    );
+    write_hook(&world, "SessionStart", "true");
+
+    let shown = world.servo(&["plugin", "update"]);
+    assert_eq!(shown.code, Some(2), "{shown:?}");
+    for part in ["+ SessionStart runs", "bin/demo-tool", "hooks/run.sh"] {
+        assert!(shown.stdout.contains(part), "{part}: {shown:?}");
+    }
+    assert_eq!(world.copy(), before, "nobody said yes");
+
+    let updated = world.servo(&["plugin", "update", "demo", "--yes"]);
+    assert_eq!(updated.code, Some(0), "{updated:?}");
+    assert_ne!(world.copy(), before);
+    world.turn("use the new program");
+}

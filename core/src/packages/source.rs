@@ -25,6 +25,8 @@ pub enum Ref {
     Default,
     /// What a tag or a branch of this name has.
     Named(String),
+    /// The newest one of this branch, whether or not a tag has the same name.
+    Branch(String),
     /// This one, by its whole SHA.
     Commit(String),
 }
@@ -119,6 +121,20 @@ impl Address {
             return Err("the address has no repository in it".to_owned());
         }
         Ok(Self(url.as_str().trim_end_matches('/').to_owned()))
+    }
+
+    /// An address that the record of installed packages has.
+    pub(super) fn stored(written: &str) -> Result<Self, PackageError> {
+        #[cfg(any(test, feature = "testing"))]
+        if written.starts_with("file://") {
+            return Ok(Self(written.to_owned()));
+        }
+        Self::parse(written).map_err(|problem| {
+            PackageError::new(
+                format!("{written} cannot be fetched from: {problem}"),
+                "remove the plugin, and add it again",
+            )
+        })
     }
 
     /// An address that a test serves from its own files, which no input can make.

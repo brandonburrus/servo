@@ -143,6 +143,7 @@ fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
         system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }
 }
 

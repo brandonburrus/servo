@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
 use record::{Owed, Recorded};
 
-use crate::actor::{Settled, Started};
+use crate::actor::{OwnWork, Settled, Started};
 use crate::attention::Moment;
 use crate::background::Background;
 use crate::child::{
@@ -1026,6 +1026,7 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
+        own: OwnWork::default(),
     };
     let spec = spec_from(&recorded, task);
     let lent = lineage.lend();

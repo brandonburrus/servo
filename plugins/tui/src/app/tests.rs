@@ -5644,6 +5644,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         system_prompt_blob: BlobRef::new("sha256:abc"),
         reasoning_effort: None,
         forked_from: None,
+        automation: None,
     }));
     assert!(
         app.committed(),
@@ -7547,6 +7548,8 @@ fn owner_question_full(
         choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         allow_blank,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     })
 }
 
@@ -7836,6 +7839,94 @@ fn a_single_choice_question_submits_the_picked_offered_choice() {
                 && context.is_none()
     ));
     assert!(app.question.is_none());
+}
+
+/// A question whose page is one line long.
+fn paged_question(id: &str) -> StreamItem {
+    use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
+
+    let text = "Look at the issues".to_owned();
+    let task = QuestionSection::new("Task", vec![QuestionLine::Text { text }]);
+    let page = QuestionPage::new(vec!["Proposed".to_owned()], "about", vec![task]);
+    event(CommittedPayload::QuestionRequested {
+        question_id: QuestionId::from(id.to_owned()),
+        call_id: "call_q".into(),
+        question: "Save it?".to_owned(),
+        title: None,
+        choices: vec!["Save".to_owned(), "No".to_owned()],
+        multiple: false,
+        allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
+        page: Some(Box::new(page)),
+    })
+}
+
+/// Draw the whole screen, as the terminal does.
+fn drawn_question(app: &App) -> String {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("a terminal");
+    let drawn = terminal
+        .draw(|frame| {
+            crate::view::draw(frame, &crate::view::View::from(app));
+        })
+        .expect("drawn");
+    let rows = drawn.buffer.content().chunks(80);
+    let rows = rows.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>());
+    rows.collect::<Vec<_>>().join("\n")
+}
+
+fn chosen(action: Action) -> Option<String> {
+    match action {
+        Action::ResolveQuestion(_, QuestionReply::AnsweredChoices { mut choices, .. }) => {
+            choices.pop()
+        }
+        _ => None,
+    }
+}
+
+/// What is asked for is on the page, so `Enter` alone changes nothing, and the other choice
+/// has to be gone to.
+#[test]
+fn a_question_with_a_page_is_answered_with_what_is_selected_under_it() {
+    let mut app = app();
+    ask(&mut app, paged_question("q1"));
+    app.apply(paged_question("q2"));
+    let screen = drawn_question(&app);
+    assert!(screen.contains("Look at the issues"), "{screen}");
+    let answer = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(chosen(answer).as_deref(), Some("No"));
+
+    app.read_the_box();
+    drawn_question(&app);
+    pressed(&mut app, KeyCode::Left);
+    let answer = pressed(&mut app, KeyCode::Enter);
+    assert_eq!(chosen(answer).as_deref(), Some("Save"));
+}
+
+#[test]
+fn a_question_with_a_page_is_declined_with_escape_and_answered_with_two_clicks() {
+    let mut app = app();
+    ask(&mut app, paged_question("q1"));
+    assert!(matches!(
+        pressed(&mut app, KeyCode::Esc),
+        Action::ResolveQuestion(_, QuestionReply::Declined)
+    ));
+
+    ask(&mut app, paged_question("q2"));
+    let screen = drawn_question(&app);
+    let place = screen.lines().enumerate().find_map(|(y, row)| {
+        let at = row.find(" Save  ")?;
+        Some((row[..at].chars().count() as u16 + 1, y as u16))
+    });
+    let (column, row) = place.unwrap_or_else(|| panic!("no choice in\n{screen}"));
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.click(&click).and_then(chosen), None);
+    assert_eq!(app.click(&click).and_then(chosen).as_deref(), Some("Save"));
 }
 
 /// A multi-select question needs at least one checked choice and answers
@@ -10502,6 +10593,41 @@ fn a_wedge_turns_while_github_is_asked() {
         assert!(!drawn(&mut app, 80, 14).contains("Fetching"));
         assert!((0..WEDGE).all(|_| !app.spin()));
     }
+}
+
+/// A page can open on a question, which is then all of it that is ever on screen, and it
+/// hears the keys that answer it.
+#[test]
+fn a_page_that_opens_on_a_question_is_answered() {
+    use servo_agent_sdk::{FormSwitch, Page, PageAnswer, PageForm, PageQuestion};
+
+    use crate::app::modal::{PageId, Shown};
+    use crate::pager::Pager;
+
+    let page = Page::parts("Follow", Vec::new());
+    let mut pager = Box::new(Pager::new(page, 24));
+    let (to, mut answer) = tokio::sync::oneshot::channel();
+    let form = PageForm::new(vec![FormSwitch::new("Fix checks", false)]);
+    pager.ask(PageQuestion::new("What?").with_form(Some(form)), to);
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app();
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    assert_eq!(app.modal_seen(), Some(false), "nothing is drawn yet");
+    let screen = drawn(&mut app, 80, 24);
+    assert!(screen.contains("○ Fix checks"), "{screen}");
+    let up = app.modal.as_mut().map(|modal| &mut modal.shown);
+    let Some(Shown::Page { pager, .. }) = up else {
+        panic!("it is up");
+    };
+    pager.question_mut().expect("the form").standing.stand();
+    assert_eq!(app.modal_seen(), Some(true));
+    pressed(&mut app, KeyCode::Char(' '));
+    pressed(&mut app, KeyCode::Enter);
+    let Ok(PageAnswer::Filled(filled)) = answer.try_recv() else {
+        panic!("it was not answered");
+    };
+    assert_eq!(filled.on, [true]);
 }
 
 /// The arc that kitty and Ghostty show needs a blank after its cell, and an exact colour.

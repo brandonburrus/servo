@@ -146,12 +146,12 @@ fn what_servo_does_not_have_is_named() {
             PLUGIN,
             &json!({
                 "name": "p", "userConfig": { "k": {} }, "dependencies": ["other", { "name": "third" }],
-                "lspServers": {}, "hooks": { "Stop": [{}], "Empty": [] }, "channels": [{}],
+                "lspServers": {}, "hooks": { "Notification": [{}], "Empty": [] }, "channels": [{}],
             })
             .to_string(),
         ),
         ("skills/a/SKILL.md", "Uses ${CLAUDE_PLUGIN_DATA}/x"),
-        ("hooks/hooks.json", r#"{"modules":{},"hooks":{"PreToolUse":[{}]}}"#),
+        ("hooks/hooks.json", r#"{"modules":{},"hooks":{"PreToolUse":[{"hooks":[{"type":"prompt"}]}]}}"#),
         ("output-styles/x.md", ""),
         (".mcp.json", r#"{"a":{"command":"x","args":["${user_config.k}"]},"b":{"type":"ws","url":"wss://x"},
           "c":{"type":"http","url":"http://x.org"},"d":{"command":"y","oauth":{}},"e":3,
@@ -159,8 +159,8 @@ fn what_servo_does_not_have_is_named() {
     ])
     .unwrap();
     for (what, reason) in [
-        ("the Stop hooks", "does not run the hooks"),
-        ("the PreToolUse hooks", "does not run the hooks"),
+        ("the Notification hooks", "does not have that event"),
+        ("a PreToolUse hook", "of the type prompt"),
         ("the mods", "does not have them"),
         ("the language servers", "does not have them"),
         ("the output styles", "does not have them"),
@@ -294,7 +294,7 @@ fn a_package_of_the_standard_is_read_by_its_rules() {
     assert!(why(&contents, "mystery").contains("no such field"));
     assert!(why(&contents, "skills/other").contains("folder is other"));
     assert!(why(&contents, "skills/text").contains("no name"));
-    assert!(why(&contents, "the Stop hooks").contains("does not run"));
+    assert!(why(&contents, "a Stop hook").contains("no command"));
     for name in [
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
     ] {
