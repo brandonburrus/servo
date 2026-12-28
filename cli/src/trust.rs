@@ -7,11 +7,12 @@ use servo_agent_sdk::json::sorted;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;
+use std::thread;
 
 use servo_agent_core::{
-    LoadedConfig, ProjectConfigPolicy, ProjectContent, ProjectRoot, ProjectTrustGate, ProjectWalk,
-    Sources, Standing, TrustDenyBehavior, TrustError, TrustStore, in_repository,
-    load_prompt_config_report, project_config_files,
+    LoadedConfig, PendingSearch, ProjectConfigPolicy, ProjectContent, ProjectRoot,
+    ProjectTrustGate, ProjectWalk, Sources, Standing, TrustDenyBehavior, TrustError, TrustStore,
+    in_repository, load_prompt_config_report, project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
 use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
@@ -214,6 +215,15 @@ pub(crate) fn walk_of(config: &LoadedConfig) -> ProjectWalk {
         return ProjectWalk::default();
     }
     config.sources().walk()
+}
+
+/// Make the search that a start left, now that its session is ready.
+///
+/// On a thread of its own, because leaving servo waits for the ones of the runtime. A search
+/// that is cut short has the next start make it.
+pub(crate) fn finish_apart(search: PendingSearch) {
+    let thread = thread::Builder::new().name("servo-trust-search".to_owned());
+    let _ = thread.spawn(move || search.finish());
 }
 
 /// The question's choices. Declining does as the user has set it, so its choice says what.

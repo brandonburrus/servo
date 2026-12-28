@@ -30,6 +30,8 @@
 - A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
   still has something going is named with it, as before.
 - A session that an app opens [searches its project once](tech/config.md), not twice: `servo rpc` tells the host where the files are, as the terminal does.
+- A session that an app opens in a trusted project no longer waits for [the search of the whole project](tech/config.md), which follows once it is open, as for the
+  first session of a terminal ([ADR-0144](adr/0144-sessions-of-apps-check-the-files-they-know-first.md)), by owner decision. Before, the search was made twice.
 - The [Mac app](tech/mac-app.md#what-comes-first) (`F66`) is being built in `app/`, and its first release is smaller, by owner decision: setup, the
   sidebar, and working sessions (`S967`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
