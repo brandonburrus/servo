@@ -171,7 +171,7 @@ impl Service {
                     .lines()
                     .find_map(|line| line.strip_prefix("ExecStart="))?;
                 let quoted = line.strip_prefix('"')?;
-                let (program, _) = quoted.split_once("\" ")?;
+                let (program, _) = quoted.rsplit_once("\" automation serve")?;
                 from_unit(program)
             }
         };

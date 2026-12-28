@@ -159,15 +159,15 @@ pub(crate) fn program() -> io::Result<PathBuf> {
         .and_then(|path| path.strip_suffix(" (deleted)"));
     let program = replaced.map_or(program.clone(), PathBuf::from);
     // A link to it on `PATH` stays where it is when a package manager moves the program.
-    Ok(linked(&program).unwrap_or(program))
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    Ok(linked(&program, &path).unwrap_or(program))
 }
 
-/// The path on `PATH` that leads to `program` by a link.
-fn linked(program: &Path) -> Option<PathBuf> {
+/// The first in the folders of `path` that is `program`, itself or by a link.
+fn linked(program: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
     let name = program.file_name()?;
     let file = std::fs::canonicalize(program).ok()?;
-    let path = std::env::var_os("PATH")?;
-    let mut found = std::env::split_paths(&path)
+    let mut found = std::env::split_paths(path)
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(name));
     found.find(|path| std::fs::canonicalize(path).is_ok_and(|there| there == file))

@@ -3984,6 +3984,7 @@ Commands:
   plugin <cmd>           List, enable, or disable plugins
   sandbox <cmd>          Show how commands would be confined
   trust <cmd>            Show, grant, or revoke trust for this project root
+  automation <cmd>       List, write, or change the tasks that start by themselves
   worktree <cmd>         List or remove git worktrees
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file

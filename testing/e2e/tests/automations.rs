@@ -1,0 +1,278 @@
+//! Automations: tasks that start by themselves, from the proposal or the command that turns
+//! one on, over the background service, to what its owner is told.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::{
+    Terminal, Workspace, kinds, listed, messages, runs, says, text, to, wait_until,
+};
+use servo_agent_e2e::common::harness::{notified, services};
+use servo_agent_e2e::common::mock::Mock;
+
+/// A workspace whose model has a price, so that a limit in dollars works.
+struct Place {
+    work: Workspace,
+    mock: Mock,
+}
+
+impl Place {
+    fn new(mock: Mock) -> Self {
+        Self::with(mock, json!({}))
+    }
+
+    fn with(mock: Mock, more: Value) -> Self {
+        let work = Workspace::new();
+        let mut config = json!({"providers": {"mock": {
+            "api": "chat_completions",
+            "base_url": mock.base_url(),
+            "pricing": {"input_per_mtok": 1000, "output_per_mtok": 1000}
+        }}});
+        let more = more.as_object().expect("an object").clone();
+        config.as_object_mut().expect("an object").extend(more);
+        work.configure(&config);
+        // One without a profile, which could put the programs of the system back in front of
+        // their stand-ins.
+        let shell = work.home.join("shell");
+        fs::write(&shell, "#!/bin/sh\neval \"$4\"\n").expect("a shell");
+        fs::set_permissions(shell, fs::Permissions::from_mode(0o755)).expect("a mode");
+        Self { work, mock }
+    }
+
+    /// The build that finds the programs of the system on `PATH`, where there are stand-ins.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.work.command_for("servo-fixture", &self.mock);
+        command
+            .env("FIXTURE_PLAIN", "1")
+            .env("SHELL", self.work.home.join("shell"))
+            .args(args);
+        command
+    }
+
+    /// What `servo <args>` prints, which has to go well.
+    fn servo(&self, args: &[&str]) -> String {
+        let output = self.command(args).output().expect("servo runs");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("text")
+    }
+
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.work.home.join("automations").join(name)
+    }
+
+    /// An automation file with `on` as what starts it.
+    fn text(&self, on: &str, task: &str) -> String {
+        format!(
+            "---\ndescription: Greets\ncwd: {}\non: [{{ {on} }}]\ntell: always\n---\n{task}\n",
+            self.work.project.display()
+        )
+    }
+
+    /// Save an automation called `hello` that never comes up by itself during a test, and
+    /// turn it on as its owner does.
+    fn hello(&self) {
+        fs::create_dir_all(self.file("")).expect("a folder");
+        fs::write(
+            self.file("hello.md"),
+            self.text("every: 2h", "Greet the owner."),
+        )
+        .expect("a file");
+        let mut terminal = Terminal::start(&self.command(&["automation", "enable", "hello"]));
+        terminal.wait_for("Turn hello on? [y/N]");
+        assert!(terminal.text().contains("Greet the owner."));
+        terminal.press("y\r");
+        terminal.wait_for("hello is on.");
+        terminal.wait_to_end();
+    }
+
+    /// Have `hello` be on for long already, so that a run is due.
+    fn much_later(&self) {
+        let path = self.file("state.json");
+        let state = fs::read(&path).expect("a state");
+        let mut state: Value = serde_json::from_slice(&state).expect("JSON");
+        let hello = &mut state["automations"]["hello"];
+        for time in ["since", "seen"] {
+            hello[time] = json!("2026-12-01T09:00:00Z");
+        }
+        fs::write(path, state.to_string()).expect("written");
+    }
+
+    /// The service, as launchd and systemd start it: with little of the owner's environment.
+    fn serve(&self) -> Service {
+        let mut command = self.command(&["automation", "serve"]);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        Service(command.spawn().expect("it starts"))
+    }
+
+    /// The last thing that was asked is to stop the service.
+    fn is_not_installed(&self) {
+        let asked = services(&self.work.home);
+        let last = asked.last().expect("it was installed");
+        assert!(
+            last.contains("stop") || last.contains("bootout"),
+            "{asked:?}"
+        );
+    }
+
+    fn log(&self) -> Vec<Value> {
+        listed(&self.servo(&["automation", "log", "hello", "--json"]))
+    }
+}
+
+struct Service(Child);
+
+impl Service {
+    fn wait_to_end(mut self) {
+        wait_until("the service ends", || {
+            self.0.try_wait().expect("it is ours").is_some()
+        });
+        assert!(self.0.wait().expect("it is ours").success());
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn what_is_due_runs_by_itself_and_its_owner_is_told() {
+    let place = Place::new(Mock::start(vec![says("Good morning.")]));
+    place.hello();
+    let asked = services(&place.work.home);
+    assert!(!asked.is_empty(), "the service is installed");
+    let service = place.serve();
+    place.much_later();
+
+    wait_until("its owner is told", || {
+        !notified(&place.work.home).is_empty()
+    });
+    let told = notified(&place.work.home);
+    assert!(told[0].starts_with("hello: Greets: Finished"), "{told:?}");
+    let log = place.work.log_of("Greet the owner.");
+    assert!(kinds(&log).contains(&"run.ended"), "{:?}", kinds(&log));
+    let shown = place.servo(&["automation", "show", "hello"]);
+    assert!(shown.contains("$0.0"), "it cost something: {shown}");
+    assert_eq!(place.log().len(), 1);
+    // The times it missed are made up for once.
+    assert_eq!(place.mock.received(), 1);
+
+    let doctor = place.command(&["doctor"]).output().expect("it runs");
+    let doctor = String::from_utf8_lossy(&doctor.stdout).into_owned();
+    assert!(doctor.contains("automations  PASS"), "{doctor}");
+
+    // With the last one off there is nothing left to serve.
+    let off = place.servo(&["automation", "disable", "hello"]);
+    assert!(off.contains("hello is off."), "{off}");
+    place.is_not_installed();
+    service.wait_to_end();
+}
+
+#[test]
+fn its_owner_starts_one_when_they_like() {
+    let place = Place::new(Mock::start(vec![says("First."), says("Second.")]));
+    place.hello();
+    for (count, answer) in ["First.", "Second."].into_iter().enumerate() {
+        let id = place.servo(&["automation", "run", "hello"]);
+        let waited = place.servo(&["session", "wait", id.trim()]);
+        assert!(waited.contains(answer), "{waited}");
+        // The service takes in how a run went, and is not there now.
+        let once = place
+            .command(&["automation", "serve"])
+            .env("SERVO_AUTOMATIONS_PART", "once")
+            .output()
+            .expect("it runs");
+        assert!(once.status.success(), "{once:?}");
+        assert_eq!(place.log().len(), count + 1);
+    }
+    let requests = place.mock.requests();
+    let last = messages(&requests[1]).last().expect("a message");
+    assert!(text(last).contains("First."), "it has the answer before it");
+}
+
+#[test]
+fn an_uninstall_takes_the_service_and_the_automations_with_it() {
+    let place = Place::new(Mock::start(Vec::new()));
+    place.hello();
+    let dry = place.servo(&["uninstall", "--data", "--dry-run"]);
+    assert!(
+        dry.contains("the background service of your automations"),
+        "{dry}"
+    );
+    place.servo(&["uninstall", "--data", "--yes"]);
+    place.is_not_installed();
+    assert!(!place.file("").exists());
+}
+
+#[test]
+fn a_proposal_shows_all_of_it_and_its_owner_turns_it_on() {
+    const TASK: &str = "remind me to stretch";
+    let place = Place::new(Mock::start(Vec::new()));
+    let file = place.text("every: 2h", "Tell me to stretch.");
+    let command = format!(
+        "cat > \"$TMPDIR/stretch.md\" <<'EOF'\n{file}EOF\nautomation propose \"$TMPDIR/stretch.md\""
+    );
+    let mock = Mock::start(vec![to(TASK, runs(&command)), to(TASK, says("It is on."))]);
+    let place = Place {
+        mock,
+        work: place.work,
+    };
+    let mut config: Value =
+        serde_json::from_slice(&fs::read(place.work.home.join("config.json")).expect("a config"))
+            .expect("JSON");
+    config["providers"]["mock"]["base_url"] = json!(place.mock.base_url());
+    place.work.configure(&config);
+
+    let mut terminal = Terminal::start(&place.command(&[]));
+    terminal.wait_for("mock/scenario");
+    terminal.enter(TASK);
+    terminal.wait_for("Save and turn on");
+    assert!(
+        terminal.text().contains("Tell me to stretch."),
+        "{}",
+        terminal.text()
+    );
+    assert!(!place.file("stretch.md").exists(), "nobody said yes");
+    // It takes a yes only once its end was on screen, and No is selected until then.
+    wait_until("the end of the page", || {
+        terminal.press(" ");
+        std::thread::sleep(Duration::from_millis(50));
+        !terminal.text().contains("Read to the end first")
+    });
+    terminal.press("\x1b[D\x1b[D");
+    // What is pressed in its first moment is not taken as an answer.
+    wait_until("it is taken", || {
+        terminal.press("\r");
+        std::thread::sleep(Duration::from_millis(100));
+        place.file("stretch.md").exists()
+    });
+    terminal.wait_for("It is on.");
+    assert_eq!(
+        fs::read_to_string(place.file("stretch.md")).expect("saved"),
+        file
+    );
+    assert!(!services(&place.work.home).is_empty());
+    let all = place.servo(&["automation", "ls"]);
+    assert!(all.contains("stretch"), "{all}");
+}
+
+#[test]
+fn without_the_plugin_the_model_has_no_such_command() {
+    let mock = Mock::start(vec![runs("automation ls"), says("There is none.")]);
+    let place = Place::with(mock, json!({"automations": {"disabled": true}}));
+    place.servo(&["run", "look at my automations"]);
+    let requests = place.mock.requests();
+    assert!(!requests[0].to_string().contains("automation propose"));
+    let answer = messages(&requests[1]).last().expect("a message");
+    assert!(text(answer).contains("not found"), "{}", text(answer));
+    let output = place.command(&["automation", "ls"]).output();
+    let output = output.expect("it runs");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}

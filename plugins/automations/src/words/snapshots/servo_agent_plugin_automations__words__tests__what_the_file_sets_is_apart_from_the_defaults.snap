@@ -14,7 +14,7 @@ Task
 
 What it may do
   Folder    ~/news
-  Commands  Runs every command without asking, except where a rule says to ask. Refuses every other, because nobody is there to ask
+  Commands  Runs every command without asking, except where a rule says to ask. Refuses what would be asked, because nobody is there
   Sandbox   None here, so its commands can reach everything that you can
   Project   Its AGENTS.md, skills, config, and hooks apply, as they are at the time
 

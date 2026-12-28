@@ -163,6 +163,7 @@
     }
   },
   "copilot": { "disabled": false },
+  "automations": { "disabled": false },
   "budgeting": {
     "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
     "predictive_stopping": true

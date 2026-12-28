@@ -49,6 +49,8 @@ impl StartedBy {
         let mut told = all;
         told.error &= error;
         told.finished &= finished;
+        // The owner waits for a turn of their own, and here they asked to be told of each.
+        told.min_work_s = 0;
         told
     }
 }

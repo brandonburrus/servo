@@ -1,6 +1,8 @@
 //! What the service does each time it looks: which times have come, which runs have ended,
 //! and which may start.
 
+use std::fs;
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -337,9 +339,14 @@ impl Desk {
 
     /// What a run of `automation` would be, or why there cannot be one.
     pub(crate) async fn outlook(&self, automation: &Automation) -> Result<RunOutlook, String> {
-        if !automation.cwd.is_dir() {
+        if let Err(error) = fs::read_dir(&automation.cwd) {
             let cwd = automation.cwd.display();
-            return Err(format!("its folder {cwd} is not there"));
+            return Err(match error.kind() {
+                ErrorKind::NotFound | ErrorKind::NotADirectory => {
+                    format!("its folder {cwd} is not there")
+                }
+                _ => format!("its folder {cwd} cannot be read: {error}"),
+            });
         }
         let outlook = self.host.outlook(&request(automation)).await;
         let outlook = outlook.map_err(|error| error.to_string())?;

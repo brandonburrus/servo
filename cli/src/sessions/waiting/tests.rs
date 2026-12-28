@@ -114,3 +114,25 @@ fn only_what_waits_for_the_owner_is_told_as_that() {
     let unknown = transient(AttentionKind::NeedsYou, "Needs you: coffee");
     assert_eq!(announced(&unknown), None);
 }
+
+#[test]
+fn what_a_session_came_to_is_told_without_an_exit_code() {
+    let came = |payload: &[&str], waited| {
+        let line = |(seq, rest): (usize, &&str)| {
+            let ts = "2026-12-25T10:00:00.000Z";
+            let json = format!(r#"{{"seq":{},"ts":"{ts}",{rest}}}"#, seq + 1);
+            serde_json::from_str(&json).expect("an event")
+        };
+        let log: Vec<Event> = payload.iter().enumerate().map(line).collect();
+        came_to(&SessionId::new(STORED), &log, &waited)
+    };
+    let ended =
+        |reason: &str| format!(r#""type":"run.ended","turn_id":"turn_1","reason":"{reason}""#);
+    let starts = r#""type":"run.started","limits":{}"#;
+    let done = came(&[starts, &ended("completed")], Waited::Finished(None));
+    assert_eq!(done, Came::Completed(None));
+    let stopped = came(&[starts, &ended("stopped")], Waited::Finished(None));
+    assert_eq!(stopped, Came::Stopped);
+    let failed = came(&[starts, &ended("error")], Waited::Finished(None));
+    assert!(matches!(failed, Came::Failed(_)), "{failed:?}");
+}

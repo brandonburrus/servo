@@ -39,7 +39,7 @@ struct Hosting {
 
 impl SessionRef for Hosting {
     fn id(&self) -> SessionId {
-        self.inner.id()
+        SessionId::new("mine")
     }
     fn depth(&self) -> u8 {
         self.inner.depth()
@@ -208,6 +208,33 @@ async fn a_file_that_cannot_be_proposed_is_refused_without_asking() {
         assert!(!said.contains("secret"), "{said}");
     }
     assert_eq!(desk.asked(), 0);
+}
+
+/// The folders of the sessions are closed, and among them is where a model is told to write.
+#[tokio::test]
+async fn a_file_in_the_sessions_own_temporary_folder_can_be_proposed() {
+    let mut desk = Desk::new(Some(ON));
+    let automations = Automations {
+        desk: desk.office.desk.clone(),
+    };
+    let own = automations.scratch(&SessionId::new("mine"));
+    let other = automations.scratch(&SessionId::new("other"));
+    for folder in [&own, &other] {
+        std::fs::create_dir_all(folder).expect("a folder");
+        std::fs::write(folder.join("news.md"), FILE).expect("written");
+    }
+    let sessions = other.ancestors().nth(2).expect("the sessions");
+    desk.denied = vec![std::fs::canonicalize(sessions).expect("a path")];
+    let propose = |folder: &std::path::Path| format!("propose {}/news.md", folder.display());
+    let (code, said) = desk.run(&propose(&other)).await;
+    assert_eq!((code, desk.asked()), (2, 0), "{said}");
+    let (code, said) = desk.run(&propose(&own)).await;
+    assert_eq!((code, desk.asked()), (0, 1), "{said}");
+    // What is closed in it stays so.
+    desk.denied
+        .push(std::fs::canonicalize(&own).expect("a path").join("news.md"));
+    let (code, said) = desk.run(&propose(&own)).await;
+    assert_eq!((code, desk.asked()), (2, 1), "{said}");
 }
 
 #[tokio::test]

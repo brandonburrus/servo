@@ -277,6 +277,11 @@ impl Store {
         Self { home: home.into() }
     }
 
+    /// Servo's own folder.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub(crate) fn dir(&self) -> PathBuf {
         self.home.join(AUTOMATIONS_DIR)
     }

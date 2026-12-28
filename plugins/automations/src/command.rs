@@ -147,7 +147,8 @@ impl AutomationCommand {
         }
         // Read once. The page, what is saved, and what is approved are all this text.
         let path = invocation.cwd.join(file);
-        let (name, text) = read(&path, session).map_err(refused)?;
+        let own = self.automations.scratch(&session.id());
+        let (name, text) = read(&path, &own, session).map_err(refused)?;
         let proposal = self.automations.propose(&name, text, now).await;
         let proposal = proposal.map_err(refused)?;
         let choices = [ON, SAVE, NO].map(str::to_owned);
@@ -234,8 +235,13 @@ async fn say(out: &mut (dyn AsyncWrite + Send + Unpin), text: &str) {
 }
 
 /// The name and the text of the automation in the file at `path`. What the model's own
-/// commands may not read is refused, because this reads it for them.
-fn read(path: &Path, session: &dyn SessionOps) -> std::result::Result<(String, String), String> {
+/// commands may not read is refused, because this reads it for them. `own` is the folder for
+/// temporary files that they have among those of the sessions, which are closed.
+fn read(
+    path: &Path,
+    own: &Path,
+    session: &dyn SessionOps,
+) -> std::result::Result<(String, String), String> {
     let shown = path.display();
     let named = path.file_name().and_then(|name| name.to_str());
     let name = named.and_then(|name| name.strip_suffix(".md"));
@@ -249,8 +255,13 @@ fn read(path: &Path, session: &dyn SessionOps) -> std::result::Result<(String, S
         return Err(format!("{shown} is not a file, or is a link to one"));
     }
     let real = fs::canonicalize(path).map_err(cannot)?;
+    let own = fs::canonicalize(own).ok();
+    let own = own.filter(|own| real.starts_with(own));
+    let opened = |denied: &Path| own.as_ref().is_some_and(|own| own.starts_with(denied));
     let allowed = |real: &Path| match session.read_denied() {
-        Some(denied) => !denied.iter().any(|denied| real.starts_with(denied)),
+        Some(denied) => !denied
+            .iter()
+            .any(|denied| real.starts_with(denied) && !opened(denied)),
         None => session.cwd().is_some_and(|cwd| real.starts_with(cwd)),
     };
     if !allowed(&real) {

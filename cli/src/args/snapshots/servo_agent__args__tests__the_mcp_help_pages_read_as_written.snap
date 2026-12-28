@@ -15,6 +15,7 @@ Commands:
   provider <cmd>         Add, list, check, and remove model providers
   plugin <cmd>           List plugins
   sandbox <cmd>          Show how commands would be confined
+  automation <cmd>       List, write, or change the tasks that start by themselves
   worktree <cmd>         List git worktrees
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo

@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    QuestionLine, QuestionPage, QuestionSection, RunHost, RunOutlook, SessionId,
+    QuestionLine, QuestionPage, QuestionSection, RunHost, RunOutlook, SESSION_TMP_DIR,
+    SESSIONS_DIR, SessionId,
 };
 
 use crate::desk::{Desk, Standing, upcoming};
@@ -147,6 +148,12 @@ impl Automations {
     #[must_use]
     pub fn template(cwd: &str) -> String {
         TEMPLATE.replace("{cwd}", &serde_json::Value::from(cwd).to_string())
+    }
+
+    /// The folder that the commands of `session` have for temporary files.
+    pub(crate) fn scratch(&self, session: &SessionId) -> PathBuf {
+        let sessions = self.store().home().join(SESSIONS_DIR);
+        sessions.join(session.as_str()).join(SESSION_TMP_DIR)
     }
 
     /// What is kept, or nothing when it cannot be read. Every automation is off then.
