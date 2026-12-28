@@ -47,6 +47,7 @@ mod metering;
 mod names;
 mod observation;
 mod outside;
+pub mod packages;
 mod permissions;
 mod plugins;
 mod prompt;
@@ -108,10 +109,11 @@ pub use config::{
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
     TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, default_sandbox_mode,
-    diagnose as diagnose_config, edit_plugin_setting, in_repository, list_themes, load,
-    load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,
-    load_theme, load_tui_config, load_with, load_with_report, project_config_files,
-    refresh_models_dev, set_plugin_disabled,
+    diagnose as diagnose_config, edit_plugin_setting, forget_package, grant_to_package,
+    in_repository, list_themes, load, load_packages_config, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, packages_key, project_config_files,
+    refresh_models_dev, set_package_disabled, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -122,6 +124,7 @@ pub use config::{
     parse_value as parse_config_value, read_user_config, remove_provider, replace_user_config_if,
     resolved_value as resolved_config_value, set_user_key_if as set_user_config_key_if,
     settings as config_settings, unset_user_key_if as unset_user_config_key_if,
+    written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};

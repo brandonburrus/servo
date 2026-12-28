@@ -959,10 +959,10 @@ Future domains, owned by existing roadmap slices, are:
   neither replaced by `context_files.files`, and no context file read outside the
   workspace but these two. External plugins declared directly with `command` and
   `args` (`F53`, deferred; both are rejected).
-- **Agent Plugins** (`F183`, planned): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7),
-  and `packages.overrides.<package>` ([Agent Plugins](agent-plugins.md#updates)).
-- **Updates**: the user-only `update.check`, on by default
-  ([distribution and updates](distribution.md#the-daily-check)).
+- **Agent Plugins** (`F183`): the user-only `packages.overrides.<package>`, with `disabled` and `env`, under `experimental` until the first release that has it.
+  `packages.auto_update` (default `false`) and `packages.min_age_days` (default 7) are planned ([Agent Plugins](agent-plugins.md#updates)).
+- **Updates**: the user-only `update.check`, on by default, and `update.auto`, off by default and unreleased
+  ([distribution and updates](distribution.md#automatic-updates)).
 - **Automations** (`F100`): the user-only `automations.day_cost`, 25 USD by default
   ([automations](automations.md#limits)).
 - **Web interface** (`F71`): the user-only `web.port`, 5470 by default ([web interface](web.md#commands)).

@@ -180,11 +180,16 @@ each day, and when one reaches 25 MiB. It keeps up to six earlier days as
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
 | `check` | Yes | boolean | `true` | Look for a newer Servo when a terminal starts, at most once a day, and say so in one line. It is one request to GitHub, which sends nothing about you or your version. A Servo built from source never looks. | restart |
+| `auto` | Yes | boolean | `false` | Install the newer Servo that the daily look finds, also when `check` is off. Only a Servo that came from a release can replace itself. | restart |
 
 {/* /config */}
 
 A newer version is said once a day at most, in the terminal and not in the
-conversation. [`servo update`](/reference/commands/update/) installs it.
+conversation. [`servo update`](/reference/commands/update/) installs it, and so does
+[`/update`](/reference/slash-commands/update/).
+
+`auto` works only as `experimental.update.auto` in this version, and is refused
+outside [`experimental`](#experimental). `/update auto on` writes it there for you.
 
 ## `session`
 
@@ -295,6 +300,36 @@ Here `checkpoints.max_history` is `50`, and `jobs.max_log_bytes` is `1048576`, b
 [`servo doctor`](/reference/commands/doctor/) lists every ignored setting, so a typo shows up there and
 `servo config ls --resolved` shows what is in force. Nothing is said when Servo starts, so keep settings that you rely
 on for safety, such as `sandbox` and `permissions`, at the root.
+
+### `packages`
+
+`experimental.packages` holds the settings of the [Agent Plugins](/docs/customize/agent-plugins/) you installed. This
+version takes them only there, and refuses `packages` at the root.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "packages": {
+      "overrides": {
+        "team-tools": {
+          "env": {
+            "TRACKER_TOKEN": { "secret": "tracker" },
+            "TRACKER_USER": { "env": "USER" },
+            "TRACKER_PORT": "8080"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+| Key under `overrides.<name>` | Type | Default | Meaning |
+|---|---|---|---|
+| `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
+
+A change applies after `/reload`.
 
 ## Pricing
 

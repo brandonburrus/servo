@@ -57,8 +57,8 @@ wrote in a newer format, and does not start with a config key it does not know.
 
 `--check` works for all of them.
 
-It does not work inside a session, from the model or from a `!` command. Run it in
-another terminal.
+It does not work inside a session, from the model or from a `!` command. There, type
+[`/update`](/reference/slash-commands/update/), or run it in another terminal.
 
 ## The daily check
 
@@ -78,6 +78,12 @@ turn it off, set
 ```sh
 servo config set update.check false
 ```
+
+## Automatic updates
+
+Servo can install the new version it finds instead of telling you about it. This
+is off by default. Turn it on in the terminal interface with
+[`/update auto on`](/reference/slash-commands/update/#automatic-updates).
 
 ## JSON
 
@@ -108,4 +114,5 @@ Nobody is asked with `--json`, so an older version needs `--yes`.
 ## Related
 
 - [Installing Servo](/docs/install/)
+- [`/update`](/reference/slash-commands/update/)
 - [`servo uninstall`](/reference/commands/uninstall/)

@@ -6,9 +6,11 @@
 //! Skills come from the user's own directories and from the project's, and the
 //! project's are read only when the project is trusted.
 
+mod arguments;
 mod catalog;
 mod command;
 mod load;
+mod packaged;
 mod preload;
 mod prompt;
 mod settings;
@@ -91,7 +93,7 @@ impl Plugin for Skills {
         // either, or neither.
         let mut untypeable = Vec::new();
         for skill in catalog.skills.iter().filter(|skill| skill.user_invocable) {
-            if CommandSpec::is_valid_spelling(&skill.name) {
+            if CommandSpec::is_valid_spelling(&skill.name) || skill.package.is_some() {
                 registry.slash_command_with(
                     Arc::new(SkillSlash::new(skill.clone())),
                     SlashCommandOptions::default().yielding().with_kind("Skill"),
@@ -101,6 +103,7 @@ impl Plugin for Skills {
             }
         }
         warn_untypeable(registry, &untypeable);
+        packaged::register(registry, &dirs.packages, &catalog);
 
         // Nothing for the model to load means nothing to tell it and no command to
         // spend an index line on.

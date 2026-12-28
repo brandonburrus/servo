@@ -22,7 +22,9 @@
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
 
-use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
+use servo_agent_sdk::{
+    CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
+};
 use std::future::{Future, poll_fn};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1445,6 +1447,10 @@ impl FrontendServices for Shared {
 
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.host.storage()
+    }
+
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.host.updates()
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {

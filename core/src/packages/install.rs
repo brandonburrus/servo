@@ -1,0 +1,492 @@
+//! Installing a package in two steps: fetch it and say what is in it, then put exactly that
+//! in place.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use nix::fcntl::{Flock, FlockArg};
+use serde_json::{Map, Value};
+
+use super::contents::{self, Contents};
+use super::files::{self, Findings, Fingerprint};
+use super::git::{self, Fetched, Reached};
+use super::list::{self, List, Place};
+use super::record::{self, At, Elsewhere, Installed, Listed, Origin, Places};
+use super::{PackageError, Ref, Source, node};
+
+/// What a source led to.
+#[derive(Debug)]
+pub enum Found {
+    /// One package, which nothing of is installed yet.
+    Package(Box<Candidate>),
+    /// A list of several, and none was named.
+    List(Vec<String>),
+}
+
+/// A package that was fetched and read, and waits for the owner's answer. Dropping it
+/// removes what was fetched.
+#[derive(Debug)]
+pub struct Candidate {
+    places: Places,
+    /// Goes with everything in it when this does.
+    scratch: Scratch,
+    fingerprint: Fingerprint,
+    contents: Contents,
+    /// What the list that led to it says of it, which can be all there is.
+    entry: Option<Map<String, Value>>,
+    findings: Findings,
+    origin: Origin,
+    date: Option<Timestamp>,
+}
+
+#[derive(Debug)]
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn copy(&self) -> PathBuf {
+        self.0.join("copy")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Fetch the package at `source` into the servo home `home`, or the one called `name` of the
+/// list that is there.
+///
+/// Nothing of it runs, and nothing is installed. It waits for git, so call it where blocking
+/// is allowed.
+///
+/// # Errors
+///
+/// It cannot be fetched, is no package, or holds something that no package may.
+pub fn find(home: &Path, source: &Source, name: Option<&str>) -> Result<Found, PackageError> {
+    let places = Places::new(home);
+    let scratch = Scratch(places.scratch());
+    git::scratch(&scratch.0)?;
+    let finding = Finding {
+        places,
+        scratch,
+        name,
+    };
+    match source {
+        Source::Folder(folder) => finding.in_folder(folder),
+        Source::Repository { address, at } => {
+            if !git::is_installed() {
+                return Err(PackageError::new(
+                    "git was not found, and it fetches Agent Plugins",
+                    "install git, or name a folder",
+                ));
+            }
+            let fetched = git::fetch(&finding.scratch.0, address, at)?;
+            let origin = |listed| Origin::Repository {
+                address: address.as_str().to_owned(),
+                at: match (at, &fetched.reached) {
+                    (Ref::Default, Reached::Branch(branch)) => At::Default(branch.clone()),
+                    (_, Reached::Branch(branch)) => At::Branch(branch.clone()),
+                    (_, Reached::Tag(tag)) => At::Tag(tag.clone()),
+                    (_, Reached::Commit) => At::Commit,
+                },
+                commit: fetched.commit.clone(),
+                listed,
+            };
+            finding.in_repository(&fetched, address.last(), origin)
+        }
+    }
+}
+
+struct Finding<'a> {
+    places: Places,
+    scratch: Scratch,
+    name: Option<&'a str>,
+}
+
+/// What a list says of the package that was asked for, or its names when none was.
+enum Chosen {
+    /// There is no list, or the root is a package itself.
+    Root,
+    Names(Vec<String>),
+    Entry(Map<String, Value>, Place),
+}
+
+impl Finding<'_> {
+    /// Which package of the list that `read` finds is asked for.
+    fn choose(
+        &self,
+        read: &dyn Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Chosen, PackageError> {
+        if self.name.is_none() {
+            for manifest in [super::standard::MANIFEST, super::claude::MANIFEST] {
+                if read(manifest).is_ok_and(|text| text.is_some()) {
+                    return Ok(Chosen::Root);
+                }
+            }
+        }
+        let list = List::read(read)?;
+        let (list, name) = match (list, self.name) {
+            (None, None) => return Ok(Chosen::Root),
+            (None, Some(name)) => {
+                return Err(PackageError::new(
+                    format!("there is no list of plugins there to take {name} from"),
+                    "leave the name out to install the plugin itself",
+                ));
+            }
+            (Some(list), None) => return Ok(Chosen::Names(list.names())),
+            (Some(list), Some(name)) => (list, name),
+        };
+        let entry = list.find(name).ok_or_else(|| {
+            PackageError::new(
+                format!("the list has no plugin called {name}"),
+                format!("it has {}", list.names().join(", ")),
+            )
+        })?;
+        Ok(Chosen::Entry(entry.clone(), list.place(entry)?))
+    }
+
+    fn in_folder(self, folder: &Path) -> Result<Found, PackageError> {
+        let read = |path: &str| files::read_text(folder, path);
+        let last = folder_name(folder);
+        let origin = |folder: &Path| {
+            let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+            Origin::Folder(folder)
+        };
+        let copy = self.scratch.copy();
+        match self.choose(&read)? {
+            Chosen::Names(names) => Ok(Found::List(names)),
+            Chosen::Root => {
+                let findings = files::copy_folder(folder, &copy)?;
+                self.found(&last, None, findings, origin(folder), None)
+            }
+            Chosen::Entry(entry, Place::Here(below)) => {
+                let root = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+                let below = folder.join(below);
+                // The list is the folder's, so a link in it may not lead to anything else.
+                if !fs::canonicalize(&below).is_ok_and(|below| below.starts_with(&root)) {
+                    return Err(PackageError::new(
+                        format!("the list leads to {}, which is not in it", below.display()),
+                        "check the source of the plugin in the list",
+                    ));
+                }
+                let findings = files::copy_folder(&below, &copy)?;
+                self.found(&last, Some(&entry), findings, origin(&below), None)
+            }
+            Chosen::Entry(..) => Err(PackageError::new(
+                "the list of a folder can only lead to plugins in that folder",
+                "add the repository that the plugin is in",
+            )),
+        }
+    }
+
+    fn in_repository(
+        self,
+        fetched: &Fetched,
+        last: &str,
+        origin: impl FnOnce(Option<Listed>) -> Origin,
+    ) -> Result<Found, PackageError> {
+        let read = |path: &str| fetched.read_text(path);
+        let copy = self.scratch.copy();
+        match self.choose(&read)? {
+            Chosen::Names(names) => Ok(Found::List(names)),
+            Chosen::Root => {
+                let findings = fetched.write("", &copy)?;
+                self.found(last, None, findings, origin(None), fetched.date)
+            }
+            Chosen::Entry(entry, Place::Here(folder)) => {
+                let findings = fetched.write(&folder, &copy)?;
+                let listed = Listed {
+                    name: self.name.unwrap_or_default().to_owned(),
+                    folder,
+                    elsewhere: None,
+                };
+                let origin = origin(Some(listed));
+                self.found(last, Some(&entry), findings, origin, fetched.date)
+            }
+            Chosen::Entry(entry, Place::Elsewhere(place)) => self.elsewhere(&entry, place, origin),
+        }
+    }
+
+    /// The package of a list's `entry` that is in the repository `place`.
+    fn elsewhere(
+        self,
+        entry: &Map<String, Value>,
+        place: list::Elsewhere,
+        origin: impl FnOnce(Option<Listed>) -> Origin,
+    ) -> Result<Found, PackageError> {
+        let scratch = self.scratch.0.join("elsewhere");
+        git::scratch(&scratch)?;
+        let at = match place.commit {
+            Some(commit) => Ref::Commit(commit),
+            None => place.at,
+        };
+        let other = git::fetch(&scratch, &place.address, &at)?;
+        let findings = other.write(&place.folder, &self.scratch.copy())?;
+        let listed = Listed {
+            name: self.name.unwrap_or_default().to_owned(),
+            folder: place.folder,
+            elsewhere: Some(Elsewhere {
+                address: place.address.as_str().to_owned(),
+                commit: other.commit.clone(),
+            }),
+        };
+        let last = place.address.last().to_owned();
+        self.found(
+            &last,
+            Some(entry),
+            findings,
+            origin(Some(listed)),
+            other.date,
+        )
+    }
+
+    fn found(
+        self,
+        last: &str,
+        entry: Option<&Map<String, Value>>,
+        findings: Findings,
+        origin: Origin,
+        date: Option<Timestamp>,
+    ) -> Result<Found, PackageError> {
+        let copy = self.scratch.copy();
+        let contents = contents::read(&copy, last, entry)?;
+        let fingerprint = files::fingerprint(&copy, None).map_err(|error| unread(&copy, &error))?;
+        Ok(Found::Package(Box::new(Candidate {
+            places: self.places,
+            scratch: self.scratch,
+            fingerprint,
+            contents,
+            entry: entry.cloned(),
+            findings,
+            origin,
+            date,
+        })))
+    }
+}
+
+fn folder_name(folder: &Path) -> String {
+    let full = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let name = full.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+fn unread(path: &Path, error: &io::Error) -> PackageError {
+    PackageError::new(
+        format!("{} could not be read: {error}", path.display()),
+        "try again",
+    )
+}
+
+impl Candidate {
+    /// What is in it.
+    #[must_use]
+    pub fn contents(&self) -> &Contents {
+        &self.contents
+    }
+
+    /// What its files say about it that was not fetched.
+    #[must_use]
+    pub fn findings(&self) -> &Findings {
+        &self.findings
+    }
+
+    #[must_use]
+    pub fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    /// When its commit says it was made. Whoever made it chose that date.
+    #[must_use]
+    pub fn date(&self) -> Option<Timestamp> {
+        self.date
+    }
+
+    /// The folder it was read from, which is there until this is dropped.
+    #[must_use]
+    pub fn folder(&self) -> PathBuf {
+        self.scratch.copy()
+    }
+
+    /// Fail when a package of its name is installed.
+    ///
+    /// # Errors
+    ///
+    /// One is, or the record cannot be read.
+    pub fn check_name(&self) -> Result<(), PackageError> {
+        free(&self.contents.name, &record::read(&self.places)?)
+    }
+
+    /// Install the npm or Bun packages that it needs, which the owner has to have allowed.
+    ///
+    /// # Errors
+    ///
+    /// The program that installs them is missing, failed, or took too long. Nothing of them
+    /// is left then, and the package can still be installed without them.
+    pub fn install_dependencies(
+        &mut self,
+        env: &BTreeMap<String, String>,
+    ) -> Result<(), PackageError> {
+        let Some(needed) = &self.contents.dependencies else {
+            return Ok(());
+        };
+        let folder = self.scratch.0.join("dependencies");
+        node::install(&self.scratch.copy(), &folder, needed, env)
+    }
+
+    /// Put it in place, with the parts that were shown.
+    ///
+    /// # Errors
+    ///
+    /// Its files are not those that were read, its name was taken meanwhile, or the servo
+    /// home cannot be written.
+    pub fn install(self) -> Result<Installed, PackageError> {
+        let copy = self.scratch.copy();
+        let now = files::fingerprint(&copy, Some(&self.fingerprint.brought))
+            .map_err(|error| unread(&copy, &error))?;
+        if now != self.fingerprint {
+            return Err(PackageError::new(
+                "the files of the plugin changed after they were read, so nothing was installed",
+                "add it again",
+            ));
+        }
+        let Contents {
+            name,
+            format,
+            version,
+            dependencies,
+            ..
+        } = &self.contents;
+        let installed = Installed {
+            name: name.clone(),
+            format: format.as_str().to_owned(),
+            version: version.clone(),
+            origin: self.origin.clone(),
+            digest: self.fingerprint.sha256.clone(),
+            brought: self.fingerprint.brought.clone(),
+            approved: self
+                .contents
+                .approvable()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            entry: self.entry.clone(),
+            dependencies_installed: dependencies
+                .as_ref()
+                .map(|_| copy.join("node_modules").is_dir()),
+            installed_at: Timestamp::now().to_string(),
+        };
+        record::change(&self.places, |packages| {
+            free(name, packages)?;
+            sweep(&self.places, name, packages);
+            let place = self.places.copy(name, &installed.digest);
+            let failed = |error: io::Error| {
+                PackageError::new(
+                    format!("{} could not be written: {error}", place.display()),
+                    "check the permissions of the servo home",
+                )
+            };
+            if place.exists() {
+                return Err(PackageError::new(
+                    format!("a session still uses the copy of {name} that was removed"),
+                    "end the sessions that use it, and add it again",
+                ));
+            }
+            files::private_dir_all(&self.places.versions(name)).map_err(failed)?;
+            files::private_dir_all(&self.places.data(name)).map_err(failed)?;
+            fs::rename(&copy, &place).map_err(failed)?;
+            packages.push(installed.clone());
+            Ok(())
+        })?;
+        Ok(installed)
+    }
+}
+
+fn free(name: &str, packages: &[Installed]) -> Result<(), PackageError> {
+    match packages.iter().any(|package| package.name == name) {
+        true => Err(PackageError::new(
+            format!("an Agent Plugin called {name} is already installed"),
+            format!("remove it first with servo plugin rm {name}"),
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Remove the copies of the package `name` that the record does not have and no process uses.
+fn sweep(places: &Places, name: &str, packages: &[Installed]) {
+    let Ok(copies) = fs::read_dir(places.versions(name)) else {
+        return;
+    };
+    for copy in copies.filter_map(Result::ok) {
+        let digest = servo_agent_sdk::Sha256Hex::new(copy.file_name().to_string_lossy());
+        let recorded = packages
+            .iter()
+            .any(|package| package.name == name && package.digest == digest);
+        if recorded {
+            continue;
+        }
+        let Ok(file) = places.use_lock(name, &digest) else {
+            continue;
+        };
+        // Held shared by every process whose sessions run from the copy.
+        if let Ok(_unused) = Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            let _ = fs::remove_dir_all(copy.path());
+        }
+    }
+    // Only an empty one goes.
+    let _ = fs::remove_dir(places.versions(name));
+}
+
+/// What the programs of the package `name` have written, when that is anything.
+#[must_use]
+pub fn data_folder(home: &Path, name: &str) -> Option<PathBuf> {
+    let folder = Places::new(home).data(name);
+    let mut entries = fs::read_dir(&folder).ok()?;
+    entries.next().is_some().then_some(folder)
+}
+
+/// Take the package `name` out of the servo home `home`, with what its programs have written
+/// when `data` says so.
+///
+/// A copy that a session still runs from stays until something else is installed or removed
+/// under that name.
+///
+/// # Errors
+///
+/// There is no such package, or the servo home cannot be written.
+pub fn remove(home: &Path, name: &str, data: bool) -> Result<Installed, PackageError> {
+    let places = Places::new(home);
+    record::change(&places, |packages| {
+        let at = packages.iter().position(|package| package.name == name);
+        let at = at.ok_or_else(|| {
+            PackageError::new(
+                format!("no Agent Plugin called {name} is installed"),
+                "list them with servo plugin ls",
+            )
+        })?;
+        let removed = packages.remove(at);
+        let folder = places.data(name);
+        // An empty one says nothing, so it goes in any case.
+        let gone = match data {
+            true => fs::remove_dir_all(&folder),
+            false => fs::remove_dir(&folder),
+        };
+        match gone {
+            Err(error) if data && error.kind() != io::ErrorKind::NotFound => {
+                return Err(PackageError::new(
+                    format!("{} could not be removed: {error}", folder.display()),
+                    "check its permissions",
+                ));
+            }
+            _ => {}
+        }
+        sweep(&places, name, packages);
+        Ok(removed)
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -2,7 +2,13 @@
 
 ## 2026-12-28
 
-- `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S958`), as the owner asked. Tables fit the width of the terminal (`S959`).
+- `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S960`), as the owner asked. Tables fit the width of the terminal (`S961`).
+- [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
+  [install it](tech/distribution.md#automatic-updates) without being asked (`F204`, [ADR-0131](adr/0131-the-owner-can-have-updates-installed.md)),
+  both by owner decision. The setting is off by default and under `experimental` until it is released.
+- [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
+  `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
+  record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what

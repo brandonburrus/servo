@@ -29,6 +29,7 @@ mod manager;
 mod mcp;
 mod memory;
 mod out;
+mod packages;
 mod permissions_cmd;
 mod plan;
 mod plugins;
@@ -393,6 +394,14 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Plugin(PluginArgs::Add(asked)) => match packages::add(&asked) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Plugin(PluginArgs::Rm { name, yes }) => match packages::rm(&name, yes) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -919,8 +928,10 @@ fn opened_by(
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => {
-            let library = hosted.library();
-            frontend_host(manager, hosted.clone(), hosted.clone(), hosted).with_library(library)
+            let (library, updates) = (hosted.library(), hosted.updates());
+            frontend_host(manager, hosted.clone(), hosted.clone(), hosted)
+                .with_library(library)
+                .with_updates(updates)
         }
         None => served_by(manager),
     })
