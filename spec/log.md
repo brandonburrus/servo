@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
+  Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
+  quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
 - Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
   owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
 - A trusted project's skills are [trusted by name](tech/config.md) (`F204`, [ADR-0131](adr/0131-skills-are-trusted-by-name.md)), by owner decision: changing one does not ask

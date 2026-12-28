@@ -34,4 +34,4 @@ The test of the seams is that a planned capability lands as a contribution rathe
 | Inspector | Desktop view over events and request recipes, using the session connection's inspection operations |
 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
 | Web interface | A plugin that serves a page on loopback and carries the messages of [`servo rpc`](rpc.md) to it ([web interface](web.md)) |
-| ACP | A frontend plugin over `Sessions` |
+| ACP | `servo acp`, which translates between an editor and the messages of [`servo rpc`](rpc.md) ([editors](editors.md)) |

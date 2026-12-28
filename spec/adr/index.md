@@ -139,3 +139,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
 | 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Accepted, amends 0092 | 2026-12-27 |
 | 0131 | [A trusted project's skills are trusted by name](0131-skills-are-trusted-by-name.md) | Accepted, amends 0043, 0072, 0105 | 2026-12-28 |
+| 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |

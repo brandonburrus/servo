@@ -139,7 +139,7 @@ Every open feature, by priority, with deferred ones last:
 | [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
 | [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
-| [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
+| [F73](roadmap/open/e09-editor.md) | Editor support through the Agent Client Protocol | P3 | M19 | `F157` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
@@ -230,6 +230,8 @@ decision before it becomes a feature.
   own for GitHub's Marketplace. The owner wants the last one later.
 - **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
+- **ACP version 2.** Parked while it is a preview. `servo acp` (`F73`) speaks version 1. Revisit when Zed offers version 2 to everyone.
+- **The public ACP registry.** Servo is listed there from 1.0 on, not while breaking changes are common ([editors](tech/editors.md)).
 - **Webhooks for automations.** Parked. Schedules and checks (`F100`) cover most of it without anything that listens for a
   call from outside. A tunnel of the owner's own is the likely form.
 - **Sibling-agent messaging.** Agents talking to each other outside a
