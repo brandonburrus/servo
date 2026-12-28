@@ -7,11 +7,12 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState,
-    RunStatus, RunTells, SeenSession, SessionId, Sha256Hex, StartRun,
+    CheckScript, Checked, Error, OnAsk, PermissionMode, Result, RunGlance, RunHost, RunOutlook,
+    RunRequest, RunState, RunStatus, RunTells, Runner, SeenSession, SessionId, Sha256Hex, StartRun,
 };
 
 use super::{Desk, Kept, Standing, start_of};
+use crate::check::script::Scripts;
 use crate::log::{By, Outcome};
 use crate::state::{Approved, Entry, State, Store};
 
@@ -31,6 +32,11 @@ pub(crate) struct FakeHost {
     pub(crate) agent: Mutex<Option<Sha256Hex>>,
     /// The sessions of every folder.
     pub(crate) sessions: Mutex<Vec<SeenSession>>,
+    /// What runs a script, how each run of one goes, the last one again and again, and those
+    /// that there were.
+    pub(crate) runner: Mutex<Option<Runner>>,
+    pub(crate) checked: Mutex<Vec<Checked>>,
+    pub(crate) checks: Mutex<Vec<CheckScript>>,
     /// The service, and why it cannot be had.
     pub(crate) service: Mutex<bool>,
     pub(crate) no_service: Mutex<Option<String>>,
@@ -112,6 +118,24 @@ impl RunHost for FakeHost {
             .collect())
     }
 
+    async fn runner(&self, line: &str, _: &Path) -> Result<Runner> {
+        let runner = self.runner.lock().expect("runner").clone();
+        match line {
+            "/usr/bin/env python3" => Ok(runner.unwrap_or_else(python)),
+            _ => Err(Error::Invalid(format!("{line} is not Python or Node"))),
+        }
+    }
+
+    async fn check(&self, script: CheckScript) -> Result<Checked> {
+        self.checks.lock().expect("checks").push(script);
+        let mut checked = self.checked.lock().expect("checked");
+        Ok(match checked.len() {
+            0 => Checked::Printed(String::new()),
+            1 => checked[0].clone(),
+            _ => checked.remove(0),
+        })
+    }
+
     async fn stop(&self, session: &SessionId) -> Result<()> {
         let mut stopped = self.stopped.lock().expect("stopped");
         stopped.push(session.to_string());
@@ -135,6 +159,13 @@ impl RunHost for FakeHost {
         *self.service.lock().expect("service") = false;
         Ok(())
     }
+}
+
+/// A Python from Homebrew, held by a sandbox.
+pub(crate) fn python() -> Runner {
+    Runner::new("/opt/homebrew/Cellar/python@3.14/3.14.1/bin/python3.14")
+        .with_package(Some("python@3.14".to_owned()))
+        .with_confined(true)
 }
 
 /// A desk with a home of its own.
@@ -177,9 +208,19 @@ impl Office {
     }
 
     pub(crate) fn turn_on(&self, on: &str, more: &str, at: &str) {
+        self.approve(self.write(on, more), Scripts::new(), at);
+    }
+
+    /// Turn `news` on with the `scripts` of its checks.
+    pub(crate) fn turn_on_with(&self, on: &str, scripts: Scripts, at: &str) {
+        self.approve(self.write(on, ""), scripts, at);
+    }
+
+    fn approve(&self, text: String, scripts: Scripts, at: &str) {
         let approved = Approved {
-            text: self.write(on, more),
+            text,
             agent_sha256: None,
+            scripts,
         };
         let on = self.desk.turn_on("news", approved, &clock(at));
         on.expect("turned on");
@@ -351,7 +392,7 @@ async fn a_file_that_changed_turns_the_automation_off() {
     office.write(DAILY, "tell: never\n");
     let entry = office.entry();
     let standing = office.desk.standing("news", Some(&entry));
-    assert!(matches!(standing, Some(Standing::Changed(_))));
+    assert!(matches!(standing, Some(Standing::Changed(..))));
     office.tick("28 09:00").await;
     assert_eq!(office.host.count(), 0);
     assert!(!office.entry().on);

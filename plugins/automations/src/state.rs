@@ -12,6 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunItem, SessionId, Sha256Hex};
 
+use crate::check::script::Scripts;
 use crate::limits::Limits;
 
 const STATE_FILE: &str = "state.json";
@@ -130,6 +131,9 @@ pub(crate) struct Approved {
     /// The digest of the agent definition that it names.
     #[serde(default)]
     pub(crate) agent_sha256: Option<Sha256Hex>,
+    /// The scripts of its checks.
+    #[serde(default)]
+    pub(crate) scripts: Scripts,
 }
 
 /// A run that has yet to start.
@@ -397,6 +401,21 @@ impl Store {
     /// A change to it that was saved and not turned on.
     pub(crate) fn draft(&self, name: &str) -> PathBuf {
         self.dir().join(format!("{name}.new.md"))
+    }
+
+    /// The script `file` of the automations that name it.
+    pub(crate) fn script(&self, file: &str) -> PathBuf {
+        self.dir().join(file)
+    }
+
+    /// A change to it that was saved with an automation and not turned on.
+    pub(crate) fn script_draft(&self, file: &str) -> PathBuf {
+        self.dir().join(format!("{file}.new"))
+    }
+
+    /// Where the checks of `name` have what is their own.
+    pub(crate) fn checks_dir(&self, name: &str) -> PathBuf {
+        self.dir().join("checks").join(name)
     }
 
     pub(crate) fn state_file(&self) -> PathBuf {

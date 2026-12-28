@@ -168,8 +168,10 @@ impl AutomationCommand {
         let path = invocation.cwd.join(file);
         let own = self.automations.scratch(&session.id());
         let (name, text) = read(&path, &own, session).map_err(refused)?;
-        let proposal = self.automations.propose(&name, text, now).await;
+        let beside = |file: &str| read_text(&path.with_file_name(file), &own, session);
+        let proposal = self.automations.propose(&name, text, beside, now).await;
         let proposal = proposal.map_err(refused)?;
+        confined(&proposal).map_err(refused)?;
         let question = format!("Save the automation {name}?");
         let chosen = ask(question, &[ON, SAVE, NO], &proposal, invocation, io).await?;
         match chosen.as_deref() {
@@ -200,6 +202,7 @@ impl AutomationCommand {
         attended(invocation).map_err(Error::Invalid)?;
         let proposal = self.automations.saved(name, now).await;
         let proposal = proposal.map_err(Error::Invalid)?;
+        confined(&proposal).map_err(Error::Invalid)?;
         let question = format!("Turn on the automation {name}?");
         let chosen = ask(question, &[TURN_ON, NO], &proposal, invocation, io).await?;
         if chosen.as_deref() != Some(TURN_ON) {
@@ -237,6 +240,19 @@ fn attended(invocation: &Invocation) -> std::result::Result<&dyn SessionOps, Str
         return Err("a run of an automation cannot propose another one or turn one on".to_owned());
     }
     Ok(session)
+}
+
+/// Refuse a `proposal` with a script that nothing would hold, because the model can have
+/// written it.
+fn confined(proposal: &Proposal) -> std::result::Result<(), String> {
+    match proposal.unconfined() {
+        None => Ok(()),
+        Some(file) => Err(format!(
+            "no sandbox would hold {file} here, so you cannot propose it; the owner can put both \
+             files in ~/.servo/automations and run servo automation enable {}",
+            proposal.name()
+        )),
+    }
 }
 
 /// Show the owner all of `proposal`, and wait for which of `choices` they take. The last one
@@ -333,6 +349,16 @@ fn read(
         format!("{shown} must end in .md; the rest of its name is the automation's name")
     })?;
     crate::file::check_name(name)?;
+    Ok((name.to_owned(), read_text(path, own, session)?))
+}
+
+/// The text of the file at `path`, in the same way.
+fn read_text(
+    path: &Path,
+    own: &Path,
+    session: &dyn SessionOps,
+) -> std::result::Result<String, String> {
+    let shown = path.display();
     let cannot = |error: std::io::Error| format!("{shown} could not be read: {error}");
     let meta = fs::symlink_metadata(path).map_err(cannot)?;
     if !meta.is_file() {
@@ -359,8 +385,10 @@ fn read(
     if fs::canonicalize(&real).map_err(cannot)? != real {
         return Err(format!("{shown} changed while it was read"));
     }
-    let text = String::from_utf8(text).map_err(|_| format!("{shown} is not text"))?;
-    Ok((name.to_owned(), text))
+    if text.len() > FILE_MAX {
+        return Err(format!("{shown} is larger than {} KiB", FILE_MAX / 1024));
+    }
+    String::from_utf8(text).map_err(|_| format!("{shown} is not text"))
 }
 
 #[derive(Debug, PartialEq, Eq)]

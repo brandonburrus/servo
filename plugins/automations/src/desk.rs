@@ -12,7 +12,8 @@ use servo_agent_sdk::{
     RunTerms, SessionId, StartRun,
 };
 
-use crate::check;
+use crate::check::script::Scripts;
+use crate::check::{self, Around};
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
@@ -59,8 +60,8 @@ pub(crate) enum Standing {
     On(Box<Automation>),
     /// Off, and why when Servo turned it off.
     Off(Box<Automation>, Option<String>),
-    /// Its file is not the one that was approved.
-    Changed(Box<Automation>),
+    /// Its file is not the one that was approved, or the script with this name is not.
+    Changed(Box<Automation>, Option<String>),
     /// Its file cannot be read, for this reason.
     Broken(String),
 }
@@ -68,7 +69,7 @@ pub(crate) enum Standing {
 impl Standing {
     pub(crate) fn automation(&self) -> Option<&Automation> {
         match self {
-            Self::On(automation) | Self::Off(automation, _) | Self::Changed(automation) => {
+            Self::On(automation) | Self::Off(automation, _) | Self::Changed(automation, _) => {
                 Some(automation)
             }
             Self::Broken(_) => None,
@@ -90,13 +91,26 @@ impl Desk {
         };
         let approved = entry.and_then(|entry| entry.approved.as_ref());
         Some(match (entry, approved) {
-            (Some(entry), Some(approved)) if approved.text == text => match entry.on {
-                true => Standing::On(read),
-                false => Standing::Off(read, entry.off_why.clone()),
-            },
-            (_, Some(_)) => Standing::Changed(read),
+            (Some(entry), Some(approved)) if approved.text == text => {
+                match self.changed_script(approved) {
+                    Some(file) => Standing::Changed(read, Some(file)),
+                    None if entry.on => Standing::On(read),
+                    None => Standing::Off(read, entry.off_why.clone()),
+                }
+            }
+            (_, Some(_)) => Standing::Changed(read, None),
             _ => Standing::Off(read, None),
         })
+    }
+
+    /// A script that is not what was `approved`.
+    fn changed_script(&self, approved: &Approved) -> Option<String> {
+        let mut scripts = approved.scripts.iter();
+        let changed = scripts.find(|(file, script)| {
+            let text = self.store.text(&self.store.script(file));
+            text.ok().flatten().as_ref() != Some(&script.text)
+        });
+        changed.map(|(file, _)| file.clone())
     }
 
     /// Do all that there is to do `now`, and say when the next time comes, if one is known.
@@ -104,12 +118,14 @@ impl Desk {
         self.settle(now).await?;
         let mut next: Option<Timestamp> = None;
         let state = self.store.read()?;
+        let mut on = Vec::new();
         for (name, entry) in state.automations.iter().filter(|(_, entry)| entry.on) {
             let automation = match self.standing(name, Some(entry)) {
                 Some(Standing::On(automation)) => automation,
-                Some(Standing::Changed(_)) => {
-                    let why = "its file has changed since you turned it on";
-                    self.turn_off(name, why, true).await?;
+                Some(Standing::Changed(_, script)) => {
+                    let what = script.unwrap_or_else(|| "its file".to_owned());
+                    let why = format!("{what} has changed since you turned it on");
+                    self.turn_off(name, &why, true).await?;
                     continue;
                 }
                 Some(Standing::Broken(why)) => {
@@ -123,13 +139,18 @@ impl Desk {
                 }
             };
             self.look(&automation, now)?;
+            self.start_next(&automation, now).await?;
+            on.push((entry, automation));
+        }
+        // After every time that has come, because a script can take a minute.
+        for (entry, automation) in on {
             let checks = self.look_at_checks(&automation, entry, now).await?;
             self.start_next(&automation, now).await?;
             let coming = upcoming(&automation, entry.since, now, 1);
             let coming = coming.first().map(ZonedDateTime::timestamp);
             match coming.into_iter().chain(checks).min() {
                 Some(at) => next = Some(next.map_or(at, |next| next.min(at))),
-                None => self.retire(name).await?,
+                None => self.retire(&automation.name).await?,
             }
         }
         Ok(next)
@@ -231,17 +252,18 @@ impl Desk {
             return Ok(entry.check_at);
         }
         let worked = self.store.read()?.worked;
+        let none = Scripts::new();
+        let approved = entry.approved.as_ref();
+        let around = Around {
+            name,
+            cwd: &automation.cwd,
+            host: self.host.as_ref(),
+            scripts: approved.map_or(&none, |approved| &approved.scripts),
+            worked: &worked,
+            now: at,
+        };
         let known = self.store.memories(name);
-        let host = self.host.as_ref();
-        let look = check::look(
-            &automation.checks,
-            &automation.cwd,
-            host,
-            &worked,
-            known,
-            at,
-        )
-        .await;
+        let look = check::look(&automation.checks, around, known).await;
         let mut lines: Vec<_> = look
             .passed
             .into_iter()
@@ -275,6 +297,10 @@ impl Desk {
         self.store.remember(name, &look.memories)?;
         lines.extend(dropped);
         self.log_all(name, lines)?;
+        if let Some(why) = look.stop {
+            self.turn_off(name, &why, true).await?;
+            return Ok(None);
+        }
         if let Some(why) = problem.filter(|_| automation.tell != Tell::Never) {
             let line = format!("Could not look for something new: {why}");
             self.host.tell(&title(name), &line).await;
@@ -621,6 +647,7 @@ impl Desk {
     async fn retire(&self, name: &str) -> Result<(), StateError> {
         self.store.change(|state| {
             if let Some(entry) = state.automations.get_mut(name)
+                && entry.on
                 && entry.line.is_empty()
                 && entry.runs.is_empty()
             {

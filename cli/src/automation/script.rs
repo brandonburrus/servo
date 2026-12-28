@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use servo_agent_core::{LocalExecutor, PluginSet, ProjectConfigPolicy, SandboxConfig};
 use servo_agent_sdk::{
     AUTOMATIONS_DIR, CheckScript, Checked, Executor, ExecutorFactory, HostPort, NetworkMode,
-    NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec,
+    NetworkPolicy, ReadScope, Runner, SESSION_TMP_DIR, Signal, SpawnSpec, secret_variable,
 };
 use tokio::io::AsyncReadExt as _;
 
@@ -101,7 +101,12 @@ pub(super) async fn check(check: CheckScript) -> Result<Checked, Fail> {
         Ok(ready) => ready,
         Err(outcome) => return Ok(outcome),
     };
-    let checked = ready.run().await.map_err(failed)?;
+    let trial = ready.trial.clone();
+    let checked = ready.run().await;
+    if let Some(folder) = trial {
+        let _ = fs::remove_dir_all(folder);
+    }
+    let checked = checked.map_err(failed)?;
     if hosts.is_empty() || !matches!(checked, Checked::Failed { .. }) {
         return Ok(checked);
     }
@@ -130,6 +135,8 @@ struct Ready {
     guard: PathBuf,
     said: PathBuf,
     hidden: Vec<String>,
+    /// Its folder, when that is to go again.
+    trial: Option<PathBuf>,
 }
 
 impl Ready {
@@ -164,7 +171,7 @@ impl Ready {
                 }));
             };
             let value = value.expose_secret().to_owned();
-            env.push((variable(name), value.clone()));
+            env.push((secret_variable(name), value.clone()));
             hidden.push(value);
         }
         let mut give = |name: &str, value: &Path| {
@@ -214,6 +221,7 @@ impl Ready {
             guard,
             said,
             hidden,
+            trial: check.trial.then_some(folder.whole),
         }))
     }
 
@@ -273,11 +281,6 @@ impl Ready {
     }
 }
 
-/// The variable that the secret `name` comes in.
-pub(super) fn variable(name: &str) -> String {
-    name.to_ascii_uppercase().replace('-', "_")
-}
-
 /// Where a check has what is its own. No command of a session can reach it.
 struct Folder {
     whole: PathBuf,
@@ -291,7 +294,13 @@ impl Folder {
     /// The folder of `check`, with the approved text of its script in it.
     fn of(servo_home: &Path, check: &CheckScript) -> Result<Self, Fail> {
         let whole = servo_home.join(AUTOMATIONS_DIR).join(CHECKS_DIR);
-        let whole = whole.join(&check.automation);
+        let kept = whole.join(&check.automation);
+        // No automation can have such a name. It is apart, because the service can run the same
+        // check meanwhile, and what a trial notes is not to count.
+        let whole = match check.trial {
+            true => whole.join(format!("{}.test", check.automation)),
+            false => kept.clone(),
+        };
         let notes = whole.join(SESSION_TMP_DIR);
         let folder = Self {
             script: whole.join(&check.file),
@@ -303,6 +312,10 @@ impl Folder {
             .recursive(true)
             .mode(0o700)
             .create(&folder.temporary);
+        let made = made.and_then(|()| match check.trial {
+            true => copy(&kept.join(SESSION_TMP_DIR), &folder.notes),
+            false => Ok(()),
+        });
         made.and_then(|()| write(&folder.script, check.text.as_bytes()))
             .map_err(|error| no_folder(&folder.whole, &error))?;
         Ok(folder)
@@ -328,6 +341,29 @@ impl Folder {
         write(&file, &asked.stdout).map_err(|error| no_folder(&file, &error))?;
         Ok(file)
     }
+}
+
+/// Copy the files and folders of `from` into `to`, without links.
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&to)?;
+            copy(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Put `bytes` at `path` in one step.

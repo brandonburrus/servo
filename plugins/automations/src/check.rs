@@ -14,11 +14,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{RunHost, RunItem, SessionId};
 
+use self::script::{Script, Scripts};
 use crate::schedule::{duration, spelled};
 use crate::state::{StateError, Store, Worked};
 
 mod files;
 mod git;
+pub(crate) mod script;
 mod sessions;
 
 /// How often a check is asked unless the file says otherwise, and at most.
@@ -36,6 +38,9 @@ const SOON: SignedDuration = SignedDuration::from_secs(10);
 
 /// The most new items that one check takes. The rest are new again at the next one.
 const TAKEN: usize = 20;
+
+/// How many times in a row a script may fail.
+const FAILURES: u32 = 5;
 
 /// How long an automation may have been off for what it knew to count when it is on again.
 const REMEMBERED: SignedDuration = SignedDuration::from_hours(24);
@@ -56,22 +61,33 @@ pub(crate) enum Source {
     Files { paths: Vec<String> },
     /// Whether a session of the owner's has ended.
     Session,
+    /// What a script prints.
+    Script(Script),
 }
 
 impl Check {
     /// Read the check that the key `kind` with `value` asks for, or `None` when that is no
-    /// check. `every` is what stands beside it.
+    /// check. `rest` is what stands beside it, for an owner whose home folder is `home`.
     pub(crate) fn read(
         kind: &str,
         value: Value,
-        every: Option<Value>,
+        mut rest: Map<String, Value>,
+        home: Option<&Path>,
     ) -> Option<Result<Self, String>> {
+        let every = rest.remove("every");
         let source = match kind {
+            "check" => script::read(&value, &mut rest, home),
             "git" => git::read(value),
             "files" => files::read(value),
             "session" => sessions::read(&value),
             _ => return None,
         };
+        if let Some(key) = rest.keys().next().filter(|_| source.is_ok()) {
+            return Some(Err(match script::BESIDE.contains(&key.as_str()) {
+                true => format!("on: {key} is for check, and not for {kind}"),
+                false => format!("on: {key} is not a setting of {kind}"),
+            }));
+        }
         let every = match every {
             None => Ok(EVERY),
             Some(Value::String(text)) => match duration(&text) {
@@ -94,12 +110,16 @@ impl Check {
             Source::Git { branch } => format!("New commits on {branch}"),
             Source::Files { paths } => format!("When {} changes", paths.join(", ")),
             Source::Session => "When a session ends".to_owned(),
+            Source::Script(script) => format!("When {} finds something", script.file),
         }
     }
 
     /// The same as a sentence, with how often it is asked.
     pub(crate) fn words(&self) -> String {
         let every = spelled(self.every);
+        if let Source::Script(script) = &self.source {
+            return format!("Runs {} every {every}", script.file);
+        }
         format!("W{}. Looks every {every}", &self.when()[1..])
     }
 
@@ -109,6 +129,7 @@ impl Check {
             Source::Git { branch } => format!("when {branch} has new commits"),
             Source::Files { paths } => format!("when files change that match {}", paths.join(", ")),
             Source::Session => "when a session of yours in the folder ends".to_owned(),
+            Source::Script(script) => format!("when {} finds something new", script.file),
         }
     }
 
@@ -119,22 +140,51 @@ impl Check {
             Source::Git { branch } => format!("git {branch}"),
             Source::Files { paths } => format!("files {}", paths.join("\n")),
             Source::Session => "session".to_owned(),
+            // A change to the script does not make what it found new.
+            Source::Script(script) => format!("check {}", script.file),
         }
     }
 
-    async fn ask(&self, place: &Place<'_>, before: Option<&Known>) -> Result<Found, String> {
+    pub(crate) fn script(&self) -> Option<&Script> {
         match &self.source {
+            Source::Script(script) => Some(script),
+            _ => None,
+        }
+    }
+
+    async fn ask(&self, place: &Place<'_>, before: Option<&Known>) -> Result<Found, Missed> {
+        let found = match &self.source {
             Source::Git { branch } => git::ask(place, branch, before),
             Source::Files { paths } => files::ask(place, paths, before),
             Source::Session => sessions::ask(place, before).await,
-        }
+            Source::Script(script) => return script::ask(place, script, before).await,
+        };
+        found.map_err(Missed::Problem)
     }
 }
 
-/// Where and when a check is asked.
+/// Where a check is asked, and what is known for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Around<'a> {
+    /// The automation that it is a check of.
+    pub(crate) name: &'a str,
+    pub(crate) cwd: &'a Path,
+    pub(crate) host: &'a dyn RunHost,
+    pub(crate) scripts: &'a Scripts,
+    /// When runs of any automation worked, and where.
+    pub(crate) worked: &'a [Worked],
+    pub(crate) now: Timestamp,
+}
+
+/// The same for one check, and when it is asked.
 struct Place<'a> {
+    name: &'a str,
     cwd: &'a Path,
     host: &'a dyn RunHost,
+    /// The scripts of the automation, as they were approved.
+    scripts: &'a Scripts,
+    /// Whether the owner only tries it.
+    trial: bool,
     /// When runs of any automation worked, and where.
     worked: &'a [Worked],
     now: Timestamp,
@@ -142,7 +192,28 @@ struct Place<'a> {
     before: Option<Timestamp>,
 }
 
-impl Place<'_> {
+impl<'a> Place<'a> {
+    fn new(around: Around<'a>, before: Option<Timestamp>, trial: bool) -> Self {
+        let Around {
+            name,
+            cwd,
+            host,
+            scripts,
+            worked,
+            now,
+        } = around;
+        Self {
+            name,
+            cwd,
+            host,
+            scripts,
+            trial,
+            worked,
+            now,
+            before,
+        }
+    }
+
     /// The folders of runs that worked at `at`, or up to a minute before.
     fn worked_at(&self, at: Timestamp) -> impl Iterator<Item = &Worked> {
         self.worked.iter().filter(move |worked| worked.covers(at))
@@ -164,6 +235,8 @@ impl Place<'_> {
 /// What a check came to.
 struct Found {
     items: Vec<RunItem>,
+    /// What it found that is not new.
+    seen: Vec<RunItem>,
     /// What it left out because an automation did it, in words.
     passed: Vec<String>,
     /// What it knows now.
@@ -176,11 +249,25 @@ impl Found {
     fn nothing(known: Known) -> Self {
         Self {
             items: Vec::new(),
+            seen: Vec::new(),
             passed: Vec::new(),
             known,
             unsettled: false,
         }
     }
+}
+
+/// Why a check came to nothing.
+#[derive(Debug)]
+enum Missed {
+    /// It could not be asked.
+    Problem(String),
+    /// Its script failed, and the end of what that said.
+    Failed { why: String, said: String },
+    /// There is no network for its script.
+    Offline,
+    /// Its script or what runs it is not what was approved.
+    Changed(String),
 }
 
 /// What a check knows from the time before.
@@ -193,6 +280,8 @@ enum Known {
     Files(BTreeMap<PathBuf, files::Stamp>),
     /// The sessions that were open.
     Sessions(Vec<SessionId>),
+    /// The items that the script printed, the oldest first.
+    Script(Vec<String>),
 }
 
 /// What is kept of one check.
@@ -202,6 +291,41 @@ struct Memory {
     at: Timestamp,
     next: Timestamp,
     known: Option<Known>,
+    /// How the last one went.
+    #[serde(default)]
+    last: Last,
+    /// How often it failed in a row.
+    #[serde(default)]
+    failures: u32,
+}
+
+/// How a check went, for the owner.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Last {
+    pub(crate) found: usize,
+    pub(crate) new: usize,
+    /// Whether it was the first, which starts nothing.
+    pub(crate) first: bool,
+    /// Why it came to nothing.
+    pub(crate) problem: Option<String>,
+}
+
+impl Last {
+    pub(crate) fn words(&self) -> String {
+        if let Some(why) = &self.problem {
+            return why.clone();
+        }
+        match (self.found, self.new) {
+            (found, _) if self.first => {
+                format!("found {found}. The first check starts nothing")
+            }
+            (0, _) => "found nothing".to_owned(),
+            (1, 0) => "found 1, seen before".to_owned(),
+            (2, 0) => "found 2, both seen before".to_owned(),
+            (found, 0) => format!("found {found}, all seen before"),
+            (found, new) => format!("found {found}, {new} new"),
+        }
+    }
 }
 
 /// What is kept of the checks of one automation.
@@ -210,34 +334,39 @@ pub(crate) struct Memories {
     checks: BTreeMap<String, Memory>,
 }
 
+impl Memories {
+    /// When the last check was, and how it went.
+    pub(crate) fn last(&self) -> Option<(Timestamp, &Last)> {
+        let last = self.checks.values().max_by_key(|memory| memory.at);
+        last.map(|memory| (memory.at, &memory.last))
+    }
+}
+
 /// What all checks of an automation that were due came to.
 pub(crate) struct Look {
     pub(crate) items: Vec<RunItem>,
     pub(crate) passed: Vec<String>,
     /// Why one could not be asked.
     pub(crate) problem: Option<String>,
+    /// Why the automation cannot go on.
+    pub(crate) stop: Option<String>,
     /// When the next of them is due.
     pub(crate) next: Option<Timestamp>,
     /// To be kept once the items are in line.
     pub(crate) memories: Memories,
 }
 
-/// Ask those of `checks` that are due `now`.
-pub(crate) async fn look(
-    checks: &[Check],
-    cwd: &Path,
-    host: &dyn RunHost,
-    worked: &[Worked],
-    before: Memories,
-    now: Timestamp,
-) -> Look {
+/// Ask those of `checks` that are due now.
+pub(crate) async fn look(checks: &[Check], around: Around<'_>, before: Memories) -> Look {
     let mut look = Look {
         items: Vec::new(),
         passed: Vec::new(),
         problem: None,
+        stop: None,
         next: None,
         memories: Memories::default(),
     };
+    let now = around.now;
     for check in checks {
         let every = SignedDuration::try_from(check.every).unwrap_or(SignedDuration::MAX);
         let after = |time: SignedDuration| now.checked_add(time).unwrap_or(Timestamp::MAX);
@@ -248,43 +377,114 @@ pub(crate) async fn look(
         let memory = match waits {
             Some(memory) => memory.clone(),
             None => {
-                let place = Place {
-                    cwd,
-                    host,
-                    worked,
-                    now,
-                    before: memory.map(|memory| memory.at),
-                };
+                let place = Place::new(around, memory.map(|memory| memory.at), false);
                 let known = memory.and_then(|memory| memory.known.as_ref());
+                let mut kept = Memory {
+                    at: now,
+                    next: after(every),
+                    known: known.cloned(),
+                    last: Last::default(),
+                    failures: 0,
+                };
                 match check.ask(&place, known).await {
                     Ok(found) => {
+                        kept.last.new = found.items.len();
+                        kept.last.found = kept.last.new + found.seen.len();
+                        kept.last.first = known.is_none();
+                        kept.known = Some(found.known);
+                        // One that is unsettled has not taken anything in yet.
+                        if found.unsettled {
+                            kept.at = memory.map_or(now, |memory| memory.at);
+                            kept.next = after(SOON);
+                        }
                         look.items.extend(found.items);
                         look.passed.extend(found.passed);
-                        // One that is unsettled has not taken anything in yet.
-                        Memory {
-                            at: match (found.unsettled, memory) {
-                                (true, Some(memory)) => memory.at,
-                                _ => now,
-                            },
-                            next: after(if found.unsettled { SOON } else { every }),
-                            known: Some(found.known),
-                        }
                     }
-                    Err(why) => {
-                        look.problem.get_or_insert(why);
-                        Memory {
-                            at: memory.map_or(now, |memory| memory.at),
-                            next: after(every),
-                            known: known.cloned(),
+                    Err(missed) => {
+                        kept.failures = memory.map_or(0, |memory| memory.failures);
+                        // What happens until it works again is new to it then.
+                        if check.script().is_none() {
+                            kept.at = memory.map_or(now, |memory| memory.at);
                         }
+                        kept.last.problem = Some(match missed {
+                            Missed::Problem(why) => why,
+                            Missed::Offline => "there was no network".to_owned(),
+                            Missed::Changed(why) => {
+                                look.stop.get_or_insert(why.clone());
+                                why
+                            }
+                            Missed::Failed { why, said } => {
+                                kept.failures += 1;
+                                let why = match said.lines().last() {
+                                    Some(line) => format!("{why}: {}", line.trim()),
+                                    None => why,
+                                };
+                                if kept.failures >= FAILURES {
+                                    let why = format!("{why}. It failed {FAILURES} times in a row");
+                                    look.stop.get_or_insert(why);
+                                    // It gets as many again once it is turned on again.
+                                    kept.failures = 0;
+                                }
+                                why
+                            }
+                        });
                     }
                 }
+                kept
             }
         };
+        // A script may fail a few times before the owner hears of it.
+        if check.script().is_none() && look.problem.is_none() {
+            look.problem.clone_from(&memory.last.problem);
+        }
         look.next = Some(look.next.map_or(memory.next, |next| next.min(memory.next)));
         look.memories.checks.insert(key, memory);
     }
     look
+}
+
+/// What one check found that the owner tries.
+#[derive(Debug)]
+pub(crate) struct Tried {
+    pub(crate) new: Vec<RunItem>,
+    pub(crate) seen: Vec<RunItem>,
+    /// What it left out because an automation did it.
+    pub(crate) passed: Vec<String>,
+    /// Whether nothing is known from a check before.
+    pub(crate) first: bool,
+    /// Whether files change right now.
+    pub(crate) unsettled: bool,
+}
+
+/// Why a check that the owner tries came to nothing, and the end of what its script said.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Untried {
+    pub(crate) why: String,
+    pub(crate) said: String,
+}
+
+/// Ask `check` once, with what is known from `before`, and keep nothing of it.
+pub(crate) async fn try_out(
+    check: &Check,
+    around: Around<'_>,
+    before: &Memories,
+) -> Result<Tried, Untried> {
+    let memory = before.checks.get(&check.key());
+    let known = memory.and_then(|memory| memory.known.as_ref());
+    let place = Place::new(around, memory.map(|memory| memory.at), true);
+    let untried = |why: String, said: String| Err(Untried { why, said });
+    match check.ask(&place, known).await {
+        Ok(found) => Ok(Tried {
+            new: found.items,
+            seen: found.seen,
+            passed: found.passed,
+            first: known.is_none(),
+            unsettled: found.unsettled,
+        }),
+        Err(Missed::Problem(why) | Missed::Changed(why)) => untried(why, String::new()),
+        Err(Missed::Failed { why, said }) => untried(why, said),
+        Err(Missed::Offline) => untried("there is no network".to_owned(), String::new()),
+    }
 }
 
 impl Store {

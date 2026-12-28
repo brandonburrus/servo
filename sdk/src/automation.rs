@@ -123,6 +123,8 @@ pub struct CheckScript {
     pub hosts: Vec<String>,
     /// The names of the stored secrets that it is given.
     pub secrets: Vec<String>,
+    /// Whether the owner only tries it, so that nothing it does may be left.
+    pub trial: bool,
 }
 
 impl CheckScript {
@@ -141,6 +143,7 @@ impl CheckScript {
             reads: Vec::new(),
             hosts: Vec::new(),
             secrets: Vec::new(),
+            trial: false,
         }
     }
 
@@ -148,7 +151,14 @@ impl CheckScript {
         with_reads => reads: Vec<PathBuf>,
         with_hosts => hosts: Vec<String>,
         with_secrets => secrets: Vec<String>,
+        with_trial => trial: bool,
     );
+}
+
+/// The variable in which a check script gets the stored secret `name`.
+#[must_use]
+pub fn secret_variable(name: &str) -> String {
+    name.to_ascii_uppercase().replace('-', "_")
 }
 
 /// How the run of a check script went.

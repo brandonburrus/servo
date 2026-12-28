@@ -6,12 +6,16 @@
 use std::path::Path;
 
 use jiff::{Timestamp, ZonedDateTime};
-use servo_agent_sdk::{PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook};
+use servo_agent_sdk::{
+    PermissionMode, QuestionLine, QuestionSection, Role, RunOutlook, Runner, secret_variable,
+};
 
 use crate::check::Check;
+use crate::check::script::Script;
 use crate::desk::upcoming;
 use crate::file::{Asking, Automation, Missed, Tell};
 use crate::limits::dollars;
+use crate::manage::Shown;
 use crate::schedule::{Schedule, spelled};
 
 /// Gives a text the color of a role. Nothing that is written to be read by a program or by the
@@ -73,6 +77,15 @@ pub(crate) fn past(at: Timestamp, now: &ZonedDateTime) -> String {
     }
 }
 
+/// The time of day of something today, and with its day when it is not.
+pub(crate) fn clock(at: Timestamp, now: &ZonedDateTime) -> String {
+    let at = at.to_zoned_datetime(now.time_zone().clone());
+    match at.date() == now.date() {
+        true => at.strftime("%H:%M").to_string(),
+        false => at.strftime("%H:%M on %b %-d").to_string(),
+    }
+}
+
 /// `times` in one line, with the time of day once when it is the same for all.
 pub(crate) fn times(times: &[ZonedDateTime], now: &ZonedDateTime) -> String {
     let same = times
@@ -105,6 +118,73 @@ pub(crate) fn when(automation: &Automation) -> String {
         .chain(automation.checks.iter().map(Check::words))
         .collect();
     on.join("; ")
+}
+
+/// What runs a script, and what an upgrade of that does.
+fn runs_with(runner: &Runner) -> String {
+    let program = program(runner);
+    let Some(package) = &runner.package else {
+        return format!("{program}, as it is now. An update of it asks again");
+    };
+    match package.split_once('@') {
+        Some((_, version)) => {
+            format!(
+                "{program}. An upgrade within {version} is fine, and another version asks again"
+            )
+        }
+        None => format!("{program}. An upgrade of it is fine"),
+    }
+}
+
+/// The program that `runner` is, in words.
+pub(crate) fn program(runner: &Runner) -> String {
+    match &runner.package {
+        Some(package) => format!("Homebrew {package}"),
+        None => runner.program.display().to_string(),
+    }
+}
+
+/// What the script of a check can reach. `runner` is absent while it is not known.
+fn reach(script: &Script, runner: Option<&Runner>, home: Option<&Path>) -> Vec<QuestionLine> {
+    let mut lines = Vec::new();
+    let secrets = script.secrets.iter();
+    let secrets: Vec<_> = secrets
+        .map(|name| format!("{name}, as {}", secret_variable(name)))
+        .collect();
+    let secrets = match secrets.is_empty() {
+        true => field("Secrets", "None"),
+        false => warning("Secrets", secrets.join("; ")),
+    };
+    if runner.is_some_and(|runner| !runner.confined) {
+        lines.push(warning(
+            "Sandbox",
+            "None here, so it can read, change, and send everything that you can",
+        ));
+        lines.push(secrets);
+    } else {
+        lines.push(match script.hosts.is_empty() {
+            true => field("Internet", "None"),
+            false => {
+                let (hosts, which) = (script.hosts.join(", "), "it can send anything it can read");
+                warning("Internet", format!("{hosts}, to which {which}"))
+            }
+        });
+        lines.push(secrets);
+        let reads: Vec<_> = script.reads.iter().map(|path| folder(path, home)).collect();
+        lines.push(match reads.is_empty() {
+            true => field("Reads", "Its own notes, and nothing else of yours"),
+            false => field("Reads", format!("Its own notes, and {}", reads.join(", "))),
+        });
+        lines.push(field("Writes", "Its own notes only"));
+    }
+    if let Some(runner) = runner {
+        lines.push(field("Runs with", runs_with(runner)));
+    }
+    lines.push(field(
+        "Time",
+        "At most 60 seconds. After 5 failures in a row the automation turns off",
+    ));
+    lines
 }
 
 /// `path` as a person writes it.
@@ -214,6 +294,7 @@ pub(crate) fn own(automation: &Automation, outlook: Option<&RunOutlook>) -> Vec<
 /// known.
 pub(crate) fn sections(
     automation: &Automation,
+    scripts: &[Shown],
     outlook: Option<&RunOutlook>,
     home: Option<&Path>,
     since: Timestamp,
@@ -254,21 +335,27 @@ pub(crate) fn sections(
         "Project",
         "Its AGENTS.md, skills, config, and hooks apply, as they are at the time",
     ));
+    if !automation.checks.is_empty() {
+        may.push(field(
+            "What it gets",
+            "The title, text, and link of what was found, marked as not from you",
+        ));
+    }
 
-    let mut starts = vec![field("Runs", when(automation))];
+    let mut starts = Vec::new();
     if !automation.on.is_empty() {
+        let on: Vec<_> = automation.on.iter().map(Schedule::words).collect();
+        starts.push(field("Runs", on.join("; ")));
         starts.push(field("Next", times(&coming, now)));
         starts.push(field("If missed", missed));
     }
     if !automation.checks.is_empty() {
+        let checks: Vec<_> = automation.checks.iter().map(Check::words).collect();
+        starts.push(field("Checks", checks.join("; ")));
         starts.push(field(
-            "At first",
-            "What is there when you turn it on starts nothing, and neither does what an \
-             automation did",
-        ));
-        starts.push(field(
-            "What it gets",
-            "What was found, marked as not from you",
+            "Starts",
+            "One run for each new thing it finds. What is there at first starts nothing, and \
+             neither does what an automation did",
         ));
     }
 
@@ -280,7 +367,25 @@ pub(crate) fn sections(
                 text: automation.task.clone(),
             }],
         ),
-        QuestionSection::new("What it may do", may),
+    ];
+    for script in automation.checks.iter().filter_map(Check::script) {
+        let shown = scripts.iter().find(|shown| shown.file == script.file);
+        let text = shown.map(|shown| shown.text.clone()).unwrap_or_default();
+        let runner = shown.and_then(|shown| shown.runner.as_ref());
+        let title = format!("Script: {}", script.file);
+        sections.push(QuestionSection::new(
+            title,
+            vec![QuestionLine::Text { text }],
+        ));
+        let reach = reach(script, runner, home);
+        sections.push(QuestionSection::new("What the script may do", reach));
+    }
+    let what = match scripts.is_empty() {
+        true => "What it may do",
+        false => "What a run may do",
+    };
+    sections.extend([
+        QuestionSection::new(what, may),
         QuestionSection::new(
             "What it can cost",
             vec![
@@ -301,7 +406,7 @@ pub(crate) fn sections(
                 ),
             ],
         ),
-    ];
+    ]);
     if !own.is_empty() {
         sections.push(QuestionSection::new("Settings", own));
     }

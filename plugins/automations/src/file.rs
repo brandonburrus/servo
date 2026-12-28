@@ -90,7 +90,7 @@ impl Automation {
         }
         let cwd = text_of(&mut front, "cwd")?.ok_or("cwd is missing")?;
         let cwd = folder(&cwd, home)?;
-        let (on, checks) = triggers(front.remove("on"))?;
+        let (on, checks) = triggers(front.remove("on"), home)?;
         match text_of(&mut front, "goes_to")?.as_deref() {
             None | Some("new") => {}
             Some(other @ ("continue" | "dispatch")) => return Err(unavailable("goes_to", other)),
@@ -187,7 +187,7 @@ fn unavailable(key: &str, value: &str) -> String {
 }
 
 /// What starts it.
-fn triggers(on: Option<Value>) -> Result<(Vec<Schedule>, Vec<Check>), String> {
+fn triggers(on: Option<Value>, home: Option<&Path>) -> Result<(Vec<Schedule>, Vec<Check>), String> {
     const EXAMPLE: &str = "such as `- cron: \"0 9 * * 1-5\"`, `- every: 2h`, \
                            `- once: 2027-01-04T09:00`, or `- git: { branch: main }`";
     let Some(Value::Array(entries)) = on.filter(|on| *on != Value::Array(Vec::new())) else {
@@ -195,28 +195,27 @@ fn triggers(on: Option<Value>) -> Result<(Vec<Schedule>, Vec<Check>), String> {
     };
     let (mut times, mut checks) = (Vec::new(), Vec::new());
     for entry in entries {
-        let Value::Object(mut entry) = entry else {
+        let Value::Object(entry) = entry else {
             return Err(format!("each entry of on has one key, {EXAMPLE}"));
         };
-        // Beside what is asked, `every` is how often. By itself it is a time.
-        let every = match entry.len() {
-            2 => entry.remove("every"),
-            _ => None,
-        };
-        let often = every.is_some();
-        let mut entry = entry.into_iter();
-        let (Some((key, value)), None) = (entry.next(), entry.next()) else {
-            return Err(format!("each entry of on has one key, {EXAMPLE}"));
-        };
-        if let Some(check) = Check::read(&key, value.clone(), every) {
-            checks.push(check?);
+        let (key, value, rest) = first(entry).ok_or_else(|| {
+            format!("each entry of on has one key that says what starts it, {EXAMPLE}")
+        })?;
+        if let Some(check) = Check::read(&key, value.clone(), rest.clone(), home) {
+            let check = check?;
+            let file = check.script().map(|script| &script.file);
+            let mut others = checks.iter().filter_map(Check::script);
+            if let Some(file) = file.filter(|file| others.any(|other| other.file == **file)) {
+                return Err(format!("on: check: {file} is there twice"));
+            }
+            checks.push(check);
             continue;
         }
+        if let Some(beside) = rest.keys().next() {
+            return Err(format!("on: {key} stands alone, without {beside}"));
+        }
         times.push(match (key.as_str(), &value) {
-            ("check" | "github", _) => return Err(unavailable("on", &key)),
-            ("cron" | "every" | "once", _) if often => {
-                return Err(format!("on: {key} stands alone, without every"));
-            }
+            ("github", _) => return Err(unavailable("on", &key)),
             ("cron", Value::String(line)) => Schedule::cron(line)?,
             ("every", Value::String(every)) => Schedule::every(every)?,
             ("once", Value::String(at)) => Schedule::once(at)?,
@@ -229,8 +228,22 @@ fn triggers(on: Option<Value>) -> Result<(Vec<Schedule>, Vec<Check>), String> {
     Ok((times, checks))
 }
 
+/// The key of an entry that says what starts it, with its value, and what stands beside it.
+fn first(mut entry: Map<String, Value>) -> Option<(String, Value, Map<String, Value>)> {
+    const KINDS: [&str; 7] = ["cron", "once", "check", "github", "git", "files", "session"];
+    let known = KINDS.iter().find(|kind| entry.contains_key(**kind));
+    // Beside what is asked, `every` is how often. By itself it is a time.
+    let key = match known {
+        Some(kind) => (*kind).to_owned(),
+        None if entry.contains_key("every") => "every".to_owned(),
+        None => entry.keys().next()?.clone(),
+    };
+    let value = entry.remove(&key)?;
+    Some((key, value, entry))
+}
+
 /// The folder that `written` names.
-fn folder(written: &str, home: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn folder(written: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let path = match written.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             let home = home.ok_or("cwd starts with ~, and the home folder is not known")?;

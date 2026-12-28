@@ -18,6 +18,7 @@ mod schedule;
 mod settings;
 mod slash;
 mod state;
+mod trial;
 mod words;
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use servo_agent_sdk::{
 
 pub use listing::{DrawTable, Form, LOGGED, Table, plain_table};
 pub use manage::{Automations, NotStarted, Proposal};
+pub use trial::Trial;
 pub use words::{Paint, uncolored};
 
 /// The manifest id, which is also the top-level config key.

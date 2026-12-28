@@ -11,6 +11,11 @@ fn file(cron: &str, task: &str) -> String {
     )
 }
 
+/// For one without scripts.
+fn no(file: &str) -> Result<String, String> {
+    unreachable!("{file} is not asked for")
+}
+
 struct Owner {
     office: Office,
     automations: Automations,
@@ -29,7 +34,10 @@ impl Owner {
     }
 
     async fn propose(&self, text: String) -> Proposal {
-        let proposal = self.automations.propose("news", text, &clock(NOW)).await;
+        let proposal = self
+            .automations
+            .propose("news", text, no, &clock(NOW))
+            .await;
         proposal.expect("a proposal")
     }
 
@@ -104,7 +112,10 @@ async fn a_change_waits_beside_the_version_that_is_on() {
     let owner = Owner::new();
     let same = owner.propose(file("0 9 * * *", "Read it.")).await.text;
     owner.turn_on(same.clone()).await;
-    let again = owner.automations.propose("news", same, &clock(NOW)).await;
+    let again = owner
+        .automations
+        .propose("news", same, no, &clock(NOW))
+        .await;
     assert!(again.unwrap_err().contains("is on already"));
 
     let change = owner.propose(file("30 7 * * *", "Read it.")).await;
@@ -218,10 +229,16 @@ async fn removing_one_leaves_nothing_of_it() {
 async fn what_could_never_run_is_refused() {
     let owner = Owner::new();
     let text = file("0 9 * * *", "x").replace("cron: \"0 9 * * *\"", "once: 2020-01-01T09:00");
-    let refused = owner.automations.propose("news", text, &clock(NOW)).await;
+    let refused = owner
+        .automations
+        .propose("news", text, no, &clock(NOW))
+        .await;
     assert!(refused.unwrap_err().contains("its time has passed"));
     let gone = file("0 9 * * *", "x").replace("~/news", "~/gone");
-    let refused = owner.automations.propose("news", gone, &clock(NOW)).await;
+    let refused = owner
+        .automations
+        .propose("news", gone, no, &clock(NOW))
+        .await;
     assert!(refused.unwrap_err().contains("is not there"));
 }
 
@@ -333,4 +350,120 @@ async fn whoever_starts_servo_is_told_once_what_ran_since_the_last_start() {
         told("2026-12-27T15:00"),
         "2 automation runs since last time, 1 did not finish · /automation"
     );
+}
+
+const SCRIPT: &str = "#!/usr/bin/env python3\nfor price in prices:\n    if price < 40:\n        \
+                      print(price)\n";
+
+fn checks(hosts: &str) -> String {
+    format!(
+        "---\ndescription: Tell me when a price falls below 40\ncwd: ~/news\non:\n  - check: \
+         prices.py\n    every: 15m\n    hosts: [{hosts}]\n    secrets: [shop-token]\n    reads: \
+         [~/data/old.csv]\n---\nTell me whether to buy.\n"
+    )
+}
+
+impl Owner {
+    async fn with_script(&self, text: &str, script: &str) -> Result<Proposal, String> {
+        let read = |file: &str| {
+            assert_eq!(file, "prices.py");
+            Ok(script.to_owned())
+        };
+        let text = text.to_owned();
+        self.automations
+            .propose("news", text, read, &clock(NOW))
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_script_is_on_the_page_with_what_it_may_do() {
+    let owner = Owner::new();
+    let proposal = owner.with_script(&checks("api.shop.example"), SCRIPT).await;
+    let page = proposal.expect("a proposal").text(&uncolored);
+    insta::assert_snapshot!("a_script", page);
+
+    *owner.office.host.runner.lock().expect("runner") =
+        Some(servo_agent_sdk::Runner::new("/usr/bin/python3"));
+    let proposal = owner.with_script(&checks("api.shop.example"), SCRIPT).await;
+    let page = proposal.expect("a proposal").text(&uncolored);
+    let expected = "Sandbox    None here, so it can read, change, and send everything";
+    assert!(page.contains(expected), "{page}");
+    assert!(!page.contains("Its own notes only"), "{page}");
+    assert!(page.contains("/usr/bin/python3, as it is now."), "{page}");
+}
+
+#[tokio::test]
+async fn a_change_to_a_script_is_said_and_waits_like_one_to_the_file() {
+    let owner = Owner::new();
+    let (now, store) = (clock(NOW), &owner.office.desk.store);
+    let first = owner.with_script(&checks("a.example"), SCRIPT).await;
+    let first = first.expect("a proposal");
+    owner.automations.turn_on(&first, &now).await.expect("on");
+    let again = owner.with_script(&checks("a.example"), SCRIPT).await;
+    assert!(again.unwrap_err().contains("is on already"));
+
+    // An upgrade of the package is no change.
+    let upgraded = |package: &str| {
+        let program = format!("/opt/homebrew/Cellar/{package}/9.9/bin/python3");
+        let runner = crate::desk::tests::python().with_package(Some(package.to_owned()));
+        servo_agent_sdk::Runner::new(program)
+            .with_package(runner.package)
+            .with_confined(true)
+    };
+    let set = |runner| *owner.office.host.runner.lock().expect("runner") = Some(runner);
+    set(upgraded("python@3.14"));
+    let again = owner.with_script(&checks("a.example"), SCRIPT).await;
+    assert!(again.unwrap_err().contains("is on already"));
+
+    set(upgraded("python@3.15"));
+    let cheaper = SCRIPT.replace("40", "35");
+    let change = owner
+        .with_script(&checks("a.example, b.example"), &cheaper)
+        .await;
+    let change = change.expect("a change");
+    let page = change.text(&uncolored);
+    let (different, _) = page.split_once("\nWhen\n").expect("the first part");
+    insta::assert_snapshot!("a_changed_script", different);
+    owner.automations.save(&change).expect("saved");
+    assert!(matches!(owner.stands().await, Standing::On(_)));
+    let saved = owner.automations.saved("news", &now).await;
+    let saved = saved.expect("the change");
+    assert_eq!(saved.scripts["prices.py"].text, cheaper);
+    owner.automations.turn_on(&saved, &now).await.expect("on");
+    assert!(!store.script_draft("prices.py").exists());
+    assert!(matches!(owner.stands().await, Standing::On(_)));
+
+    // Whoever changes it, it runs nothing until the owner has seen that.
+    fs::write(store.script("prices.py"), SCRIPT).expect("written");
+    let run = owner.automations.run("news", false, &now).await;
+    assert!(why(run).contains("prices.py is not the one you approved"));
+    let listed = owner.automations.one("news", &now).await.expect("listed");
+    assert_eq!(next(&listed, &now), "Off: the script changed");
+    let page = owner.automations.saved("news", &now).await;
+    let page = page.expect("a page").text(&uncolored);
+    assert!(page.contains("+     if price < 40:"), "{page}");
+}
+
+#[tokio::test]
+async fn a_script_goes_with_the_last_automation_that_has_it() {
+    let owner = Owner::new();
+    let store = &owner.office.desk.store;
+    let proposal = owner.with_script(&checks("a.example"), SCRIPT).await;
+    let proposal = proposal.expect("a proposal");
+    owner
+        .automations
+        .turn_on(&proposal, &clock(NOW))
+        .await
+        .expect("on");
+    let other = store.file("other");
+    fs::write(&other, checks("b.example")).expect("written");
+    let notes = store.checks_dir("news").join("tmp");
+    fs::create_dir_all(&notes).expect("made");
+
+    owner.automations.remove("news").await.expect("removed");
+    assert!(store.script("prices.py").exists());
+    assert!(!store.checks_dir("news").exists());
+    owner.automations.remove("other").await.expect("removed");
+    assert!(!store.script("prices.py").exists());
 }

@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use serde_json::json;
+use serde_json::{Map, json};
 use servo_agent_sdk::{RunState, RunStatus, SeenSession, SessionId};
 
 use super::{Check, Source};
@@ -63,7 +63,8 @@ fn item(office: &Office) -> (String, String) {
 #[test]
 fn a_check_is_read_from_its_key() {
     let read = |kind: &str, value, every: Option<&str>| {
-        Check::read(kind, value, every.map(Into::into)).expect("a check")
+        let every = every.map(|every| ("every".to_owned(), every.into()));
+        Check::read(kind, value, every.into_iter().collect(), None).expect("a check")
     };
     let check = read("git", json!({ "branch": "feat/x" }), Some("15m")).expect("a check");
     assert_eq!(check.every, Duration::from_secs(900));
@@ -114,7 +115,7 @@ fn a_check_is_read_from_its_key() {
         let said = read(kind, value.clone(), every).expect_err("refused");
         assert!(said.contains(why), "{kind} {value}: {said}");
     }
-    assert!(Check::read("cron", json!("x"), None).is_none());
+    assert!(Check::read("cron", json!("x"), Map::new(), None).is_none());
 }
 
 #[tokio::test]
