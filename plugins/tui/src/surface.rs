@@ -67,6 +67,7 @@ use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
+use crate::whole::{DRAWING, Whole};
 
 mod page;
 
@@ -81,7 +82,7 @@ pub(crate) type Tty = Terminal<CrosstermBackend<Box<dyn io::Write + Send>>>;
 /// A frame is one write, so what another thread asks the terminal while it is drawn
 /// ([`Shared::ask_terminal`]) cannot land in the middle of an escape.
 pub(crate) fn tty() -> io::Result<Tty> {
-    let stdout = io::BufWriter::with_capacity(FRAME, io::stdout());
+    let stdout = Whole::new(io::stdout(), DRAWING.clone());
     Terminal::new(CrosstermBackend::new(Box::new(stdout)))
 }
 
@@ -104,9 +105,6 @@ pub(crate) fn nowhere() -> Tty {
 /// Why the list of sessions is still there after a person said no to a project.
 pub(crate) const NOT_TRUSTED: &str =
     "The session was not opened, because its project is not trusted";
-
-/// More bytes than a full frame of a large terminal comes to.
-const FRAME: usize = 256 * 1024;
 
 /// How long leaving waits for the terminal to answer what it was asked: far longer than
 /// one takes, and short enough that one which never will does not hold the person up.
@@ -672,6 +670,7 @@ impl Shared {
             .terminal
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        let drawing = DRAWING.begin();
         if screen.reclaim() {
             // Not `clear`, which asks the terminal where the cursor is: the keyboard's
             // reader can take the answer, and two seconds without one end the surface.
@@ -713,6 +712,8 @@ impl Shared {
                 }
             })
             .map_err(terminal_error)?;
+        drop(drawing);
+        io::Write::flush(terminal.backend_mut()).map_err(terminal_error)?;
         if more {
             self.ask_for_frame();
         }

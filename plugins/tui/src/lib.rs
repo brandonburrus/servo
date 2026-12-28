@@ -72,6 +72,7 @@ mod trace;
 mod upkeep;
 mod usage;
 mod view;
+mod whole;
 mod words;
 mod written;
 
