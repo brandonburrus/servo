@@ -23,6 +23,7 @@ use crate::args::{Access, Fail};
 use crate::forks;
 use crate::out::Out;
 use crate::table::printable_json;
+use crate::table::{Gives, column};
 use crate::update::version::Version;
 use running::{Now, Running};
 
@@ -266,9 +267,12 @@ pub(crate) fn find(words: &str) -> Result<SessionId, Fail> {
 /// The refusal for words that several titles answer, which lists them so the next
 /// command can name one.
 fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
-    let headers = ["LAST-ACTIVITY", "DIR", "TITLE", "ID"]
-        .map(str::to_owned)
-        .to_vec();
+    let headers = vec![
+        column("LAST-ACTIVITY", Gives::Nothing),
+        column("DIR", Gives::Start),
+        column("TITLE", Gives::Title),
+        column("ID", Gives::Id),
+    ];
     let rows = matched
         .iter()
         .take(CANDIDATES)
@@ -279,7 +283,7 @@ fn several(words: &str, matched: &[&SessionMeta]) -> Fail {
         })
         .collect();
     let mut problem = format!("{words:?} matches the titles of {} sessions", matched.len());
-    for line in crate::table::render(headers, rows).lines() {
+    for line in crate::table::render_message(headers, rows, 2).lines() {
         problem.push_str("\n  ");
         problem.push_str(line);
     }
@@ -429,7 +433,7 @@ pub(crate) fn ls_unreadable(json: bool, limit: Option<usize>) -> Result<u8, Fail
             out.line(printable_json(row.to_string()))?;
         }
     } else {
-        let headers = ["ID", "REASON"].map(str::to_owned).to_vec();
+        let headers = vec![column("ID", Gives::Id), column("REASON", Gives::Wraps)];
         let rows = skipped
             .iter()
             .map(|skipped| vec![skipped.id.to_string(), skipped.error.to_string()])
@@ -638,13 +642,18 @@ pub(crate) fn lineage(meta: &SessionMeta) -> Option<String> {
 /// stays on the row because the id is what `resume` takes, and the end of a line
 /// is where a handle nobody reads unprompted belongs.
 fn table(rows: &[Row<'_>], all: bool) -> String {
-    let mut headers = vec!["LAST-ACTIVITY".to_owned(), "STATUS".to_owned()];
+    let mut headers = vec![
+        column("LAST-ACTIVITY", Gives::Nothing),
+        column("STATUS", Gives::Nothing),
+    ];
     if all {
-        headers.push("DIR".to_owned());
+        headers.push(column("DIR", Gives::Start));
     }
-    headers.push("BRANCH".to_owned());
-    headers.push("TITLE".to_owned());
-    headers.push("ID".to_owned());
+    let branch = column("BRANCH", Gives::End);
+    // With the folder beside it there is less room, and the folder says more.
+    headers.push(if all { branch.extra() } else { branch });
+    headers.push(column("TITLE", Gives::Title));
+    headers.push(column("ID", Gives::Id));
 
     let rows: Vec<Vec<String>> = rows
         .iter()

@@ -146,6 +146,8 @@ pub mod testing;
 mod theme;
 #[cfg(feature = "plugin")]
 mod tokens;
+#[cfg(feature = "plugin")]
+mod update;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -223,7 +225,8 @@ pub use error::{
 pub use events::{DiscardEvents, EventSink};
 #[cfg(feature = "plugin")]
 pub use executor::{
-    ExecChild, Executor, ExecutorInfo, ExitStatus, ProcessSignal, Reaped, Signal, SpawnSpec, Stdin,
+    ExecChild, Executor, ExecutorInfo, ExitStatus, Listener, ProcessSignal, Reaped, Signal,
+    SpawnSpec, Stdin,
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
@@ -293,11 +296,11 @@ pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
-    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR, KEPT_FILE,
-    KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
-    OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
-    PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
-    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR,
+    KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE,
+    NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR,
+    PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE,
+    SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
     TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR,
     attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
@@ -305,9 +308,10 @@ pub use paths::{
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
-    CommandGlob, FileAccess, FileRule, NAMES_IGNORE_CASE, PathGlob, PathMatcher, PathPlaces,
-    PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry, PermissionModeSource,
-    PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport, folded_name,
+    CommandGlob, FileAccess, FileRule, LocalPortGrants, NAMES_IGNORE_CASE, PathGlob, PathMatcher,
+    PathPlaces, PermissionAnswer, PermissionCheck, PermissionCheckPart, PermissionEntry,
+    PermissionModeSource, PermissionReport, PolicyEntry, ProjectMode, ReviewedLine, ReviewerReport,
+    folded_name,
 };
 #[cfg(feature = "plugin")]
 pub use plugin::{
@@ -354,8 +358,9 @@ pub use rows::{
 };
 #[cfg(feature = "plugin")]
 pub use sandbox::{
-    AuditSink, DEFAULT_ENV_ALLOW, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial,
-    NetworkMode, NetworkPolicy, SandboxPosture, TextRedactor, default_env_allow, env_allowed,
+    AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
+    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
 #[cfg(feature = "schema")]
 pub use schema::settings_schema;
@@ -403,3 +408,5 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
+#[cfg(feature = "plugin")]
+pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};

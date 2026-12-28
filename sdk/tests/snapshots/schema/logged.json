@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 11,
+          "default": 12,
           "minimum": 0
         },
         "servo_version": {
@@ -2358,6 +2358,94 @@
     {
       "type": "object",
       "properties": {
+        "agent": {
+          "description": "The agent that asks, when it comes from one below the session that\nrecords it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "description": "The call that asked, when a live model call did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "request": {
+          "$ref": "#/$defs/GrantRequest"
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.requested"
+        }
+      },
+      "required": [
+        "type",
+        "grant_id",
+        "request"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/ApprovalBy"
+        },
+        "decision": {
+          "$ref": "#/$defs/GrantDecision"
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "grant_id",
+        "decision",
+        "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "port": {
+          "description": "Absent when every session grant was taken back.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.forgotten"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
         "allow_blank": {
           "description": "Whether a free-form answer may be empty or whitespace-only.",
           "type": "boolean"
@@ -3752,6 +3840,69 @@
         "session_id",
         "turn",
         "seq"
+      ]
+    },
+    "GrantDecision": {
+      "description": "What the owner answered about a grant request.",
+      "oneOf": [
+        {
+          "description": "No.",
+          "type": "string",
+          "const": "deny"
+        },
+        {
+          "description": "Yes, for this one use.",
+          "type": "string",
+          "const": "once"
+        },
+        {
+          "description": "Yes, for this session.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "Yes, and kept for this project.",
+          "type": "string",
+          "const": "project"
+        }
+      ]
+    },
+    "GrantId": {
+      "description": "Identifies one grant request, so an answer applies to that request and no\nother.",
+      "type": "string"
+    },
+    "GrantRequest": {
+      "description": "What the owner is asked to grant.",
+      "oneOf": [
+        {
+          "description": "This job may listen on these ports of this computer.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "description": "The job's command, as it is shown to the owner, already redacted.",
+              "type": "string"
+            },
+            "ports": {
+              "description": "The ports the job named, in order.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "listen"
+            }
+          },
+          "required": [
+            "type",
+            "ports",
+            "command"
+          ]
+        }
       ]
     },
     "HookPoint": {

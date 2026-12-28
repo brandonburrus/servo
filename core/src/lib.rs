@@ -38,6 +38,7 @@ pub mod export;
 mod external_command;
 mod fold;
 mod fork;
+mod grants;
 mod hash;
 mod hooks;
 pub mod host;
@@ -127,6 +128,7 @@ pub use config::{
     resolved_value as resolved_config_value, set_default_model,
     set_user_key_if as set_user_config_key_if, settings as config_settings,
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
+    written_key as written_config_key,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};

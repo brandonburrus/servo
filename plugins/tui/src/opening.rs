@@ -589,6 +589,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Resolve(..)
         | Action::ResolveQuestion(..)
         | Action::ResolvePermission(..)
+        | Action::ResolveGrant(..)
         | Action::ForceStop
         | Action::Agents(_)
         | Action::ShowSessions

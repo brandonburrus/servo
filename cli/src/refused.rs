@@ -2,14 +2,15 @@
 //! there to give it.
 
 use servo_agent_sdk::{
-    ApprovalBy, EventPayload, PermissionAccess, PermissionCause, PermissionDecision, PermissionId,
-    PermissionItem, display_safe,
+    ApprovalBy, EventPayload, GrantDecision, GrantId, GrantRequest, PermissionAccess,
+    PermissionCause, PermissionDecision, PermissionId, PermissionItem, display_safe,
 };
 
 /// Collects them from the session's events, for a run to list at its end.
 #[derive(Debug, Default)]
 pub(crate) struct Refused {
     open: Vec<(PermissionId, Vec<String>)>,
+    grants: Vec<(GrantId, String)>,
     lines: Vec<String>,
 }
 
@@ -41,14 +42,34 @@ impl Refused {
                 let (_, lines) = self.open.remove(at);
                 if *answer == PermissionDecision::Deny && *by == ApprovalBy::Policy {
                     for line in lines {
-                        let line = display_safe(&line).into_owned();
-                        if !self.lines.contains(&line) {
-                            self.lines.push(line);
-                        }
+                        self.list(&line);
                     }
                 }
             }
+            EventPayload::GrantRequested {
+                grant_id, request, ..
+            } => self.grants.push((grant_id.clone(), wanted(request))),
+            EventPayload::GrantResolved {
+                grant_id,
+                decision,
+                by,
+            } => {
+                let Some(at) = self.grants.iter().position(|(id, _)| id == grant_id) else {
+                    return;
+                };
+                let (_, line) = self.grants.remove(at);
+                if *decision == GrantDecision::Deny && *by == ApprovalBy::Policy {
+                    self.list(&line);
+                }
+            }
             _ => {}
+        }
+    }
+
+    fn list(&mut self, line: &str) {
+        let line = display_safe(line).into_owned();
+        if !self.lines.contains(&line) {
+            self.lines.push(line);
         }
     }
 
@@ -56,6 +77,16 @@ impl Refused {
     /// is listed once.
     pub(crate) fn lines(&self) -> &[String] {
         &self.lines
+    }
+}
+
+fn wanted(request: &GrantRequest) -> String {
+    let ports: Vec<String> = request.ports().iter().map(u16::to_string).collect();
+    let noun = if ports.len() == 1 { "port" } else { "ports" };
+    let what = format!("listening on {noun} {}", ports.join(", "));
+    match request.detail() {
+        Some(command) => format!("{what}: {command}"),
+        None => what,
     }
 }
 
@@ -220,5 +251,33 @@ mod tests {
             ApprovalBy::Policy,
         ));
         assert!(refused.lines().is_empty());
+    }
+
+    #[test]
+    fn a_port_nobody_could_allow_is_on_the_list() {
+        let mut refused = Refused::default();
+        let mut ask = |id: &str, ports: Vec<u16>, by| {
+            refused.note(&EventPayload::GrantRequested {
+                grant_id: GrantId::from(id),
+                call_id: None,
+                request: GrantRequest::listen(ports, "npm run dev"),
+                agent: None,
+            });
+            refused.note(&EventPayload::GrantResolved {
+                grant_id: GrantId::from(id),
+                decision: GrantDecision::Deny,
+                by,
+            });
+        };
+        ask("grant_1", vec![5173], ApprovalBy::Policy);
+        ask("grant_2", vec![5173, 5174], ApprovalBy::Policy);
+        ask("grant_3", vec![8080], ApprovalBy::User);
+        assert_eq!(
+            refused.lines(),
+            [
+                "listening on port 5173: npm run dev",
+                "listening on ports 5173, 5174: npm run dev"
+            ]
+        );
     }
 }

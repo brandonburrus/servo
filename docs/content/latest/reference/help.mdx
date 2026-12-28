@@ -17,6 +17,9 @@ servo help [command] [subcommand ...]
 `servo help` with no arguments prints the root help. `servo help help` prints
 the root help as well.
 
+In a terminal, commands and flags are cyan. Help is plain text when it is piped, when
+`NO_COLOR` is set, or when `TERM` is `dumb`.
+
 ## Help topics
 
 `servo help` accepts the top-level commands and the subcommands that take their

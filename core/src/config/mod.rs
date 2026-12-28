@@ -82,7 +82,7 @@ pub use diagnose::{
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
-pub use experimental::PluginsCheck;
+pub use experimental::{PluginsCheck, written_key};
 pub use facts::KnownFacts;
 pub(crate) use facts::published;
 pub(crate) use files::servo_home;

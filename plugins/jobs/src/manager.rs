@@ -71,6 +71,12 @@ pub(crate) struct Record {
     pub signal: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unverified: Option<String>,
+    /// Local ports this job was allowed to listen on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listen: Vec<u16>,
+    /// Why Servo ended the job itself, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// How a job ended, as stored in the plugin's record.
@@ -112,6 +118,8 @@ pub(crate) struct Asked {
     /// The `bash` call that asked for it.
     pub(crate) origin: Option<CallId>,
     pub(crate) waits: Waits,
+    /// Local ports approved for this job.
+    pub(crate) listen: Vec<u16>,
 }
 
 /// Which part of a log to read.
@@ -268,7 +276,7 @@ async fn adopt(host: &Host) -> Result<()> {
             continue;
         }
         let name = entry.label.as_deref();
-        let record = record_from_status(entry.id, name, &[line], status, now_ms());
+        let record = record_from_status(entry.id, name, &[line], &[], status, now_ms());
         persist(host, &record).await?;
     }
     Ok(())
@@ -422,6 +430,7 @@ async fn host_status(host: &Host, id: &str) -> Option<BackgroundStatus> {
 
 fn apply_status(record: &mut Record, status: BackgroundStatus, now: u64) {
     record.truncated = status.truncated;
+    record.reason = status.reason;
     if status.started_at_ms != 0 {
         record.started_at_ms = status.started_at_ms;
     }
@@ -567,6 +576,7 @@ fn record_from_status(
     id: String,
     name: Option<&str>,
     argv: &[String],
+    listen: &[u16],
     status: &BackgroundStatus,
     now: u64,
 ) -> Record {
@@ -595,6 +605,8 @@ fn record_from_status(
         exit_code,
         signal,
         unverified: status.unverified.clone(),
+        listen: listen.to_vec(),
+        reason: status.reason.clone(),
     }
 }
 
@@ -666,11 +678,13 @@ pub(crate) async fn start(
     background.set_log_cap(log_cap);
     let highest = in_store(move || highest_recorded(&dir)).await?;
     let id = background.next_id(highest).await?;
+    let listen = asked.listen.clone();
     let job = BackgroundStart::new(&id, argv.to_vec(), cwd)
         .with_origin(asked.origin.clone())
         .with_label(name.map(str::to_owned))
         .with_wake(asked.waits.wake)
-        .with_excluded(asked.waits.exclude);
+        .with_excluded(asked.waits.exclude)
+        .with_listen(listen.clone());
     let status = match background.start_for(&job).await {
         Ok(status) => status,
         Err(error) => {
@@ -681,7 +695,7 @@ pub(crate) async fn start(
             });
         }
     };
-    let record = record_from_status(id.clone(), name, argv, &status, now_ms());
+    let record = record_from_status(id.clone(), name, argv, &listen, &status, now_ms());
     match persist(host, &record).await {
         Ok(()) => Ok(record),
         Err(write_error) => {

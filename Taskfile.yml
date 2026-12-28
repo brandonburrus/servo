@@ -155,9 +155,9 @@ tasks:
       # take as long to compile as the rest. These need the real kernel and binary:
       # escalation and when it must not ask, the mach-lookup allowlist, the refused
       # terminal write, a session in a worktree, read-only agents, the files permission
-      # entries guard, and reading with git in `manual`. One read-only test calls the
-      # MCP fixture.
-      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
+      # entries guard, a job that listens on a port, and reading with git in `manual`.
+      # One read-only test calls the MCP fixture.
+      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|a_job_listens|git_reads_without_a_question/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::args::{DocsArgs, Fail};
 use crate::out::Out;
+use crate::table::{Gives, column};
 use markdown::Page;
 
 // `PAGES`, each page's name and MDX source, written by `build.rs`.
@@ -87,7 +88,13 @@ fn list(manual: &[(&str, Page)]) -> String {
         .filter(|(_, page)| !page.hidden)
         .map(|(name, page)| vec![(*name).to_owned(), page.title.clone()])
         .collect();
-    let table = crate::table::render(vec!["PAGE".to_owned(), "TITLE".to_owned()], rows);
+    let table = crate::table::render(
+        vec![
+            column("PAGE", Gives::Nothing),
+            column("TITLE", Gives::Title),
+        ],
+        rows,
+    );
     format!(
         "{table}\nRead a page with servo docs <page>; search them all with servo docs --grep <text>."
     )
