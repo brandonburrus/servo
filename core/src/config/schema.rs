@@ -1091,7 +1091,11 @@ const BASH: Node = Node::Object(&[
         "default_timeout_s",
         NarrowOnly,
         Reload,
-        doc(Json("120"), "Timeout when the model does not name one."),
+        doc(
+            Json("120"),
+            "Seconds a command gets when the model names no timeout. It then goes on as a background \
+             job, or is killed when the `jobs` plugin is off.",
+        ),
         Node::Integer,
     ),
     entry(

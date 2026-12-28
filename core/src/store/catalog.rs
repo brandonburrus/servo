@@ -504,35 +504,6 @@ impl SessionStore {
         }
     }
 
-    /// The entries ordered the way a resume chooses: the newest activity first,
-    /// with the id breaking a tie because a ULID is monotonic in time.
-    ///
-    /// A listing and the resume that follows it must agree on how recent a
-    /// session is, so both are ordered out of the log's own last activity
-    /// timestamp. The cache is only the fallback for a log that has no readable
-    /// record, because a stale `meta.json` must not move a session past one whose
-    /// log is newer. A listing is ordered before its limit is applied rather than
-    /// after.
-    ///
-    /// The order says nothing about which sessions are listed. A listing shows
-    /// every session, children included, so its first entry is the newest one of
-    /// any kind; [`SessionStore::latest_in`] takes the first of the ones a person
-    /// started, and a child is resumed by its id while the session that started it
-    /// is still stored.
-    #[must_use]
-    pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
-        let mut ordered: Vec<(String, SessionMeta)> = entries
-            .into_iter()
-            .map(|meta| {
-                let dir = self.root.join(meta.id.as_str());
-                let activity = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
-                (activity, meta)
-            })
-            .collect();
-        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
-        ordered.into_iter().map(|(_, meta)| meta).collect()
-    }
-
     /// Every session, newest activity first.
     ///
     /// The sessions of a run that is not saved are kept apart in
@@ -564,11 +535,27 @@ impl SessionStore {
         // the answer does not change inside one walk.
         let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
         let mut resolved_stored = BTreeMap::new();
-        self.list_where(|stored| {
+        self.list_where(None, |stored| {
             asked.as_ref().is_none_or(|(cwd, resolved)| {
                 same_workspace(stored, cwd, resolved.as_deref(), &mut resolved_stored)
             })
         })
+    }
+
+    /// What [`list`](Self::list) finds without a directory, for a process that asks again and
+    /// again: a session that has not changed since the last time is taken from `index`.
+    pub fn list_again(&self, index: &SessionIndex) -> Result<Listed, StoreError> {
+        let mut known = index.0.lock().unwrap_or_else(PoisonError::into_inner);
+        self.list_where(Some(&mut known), |_| true)
+    }
+
+    /// What [`list_here`](Self::list_here) finds, for a process that asks again and again.
+    pub fn list_here_again(&self, cwd: &str, index: &SessionIndex) -> Result<Listed, StoreError> {
+        let mut listed = self.list_again(index)?;
+        let mut wanted = here(cwd);
+        listed.entries.retain(|meta| wanted(&meta.cwd));
+        listed.unsaved.retain(|meta| wanted(&meta.cwd));
+        Ok(listed)
     }
 
     /// The sessions started anywhere in the checkout `cwd` is in, newest activity
@@ -578,20 +565,16 @@ impl SessionStore {
     /// repository cloned inside this one. A session whose directory is gone is in no
     /// checkout: nothing says which one it was in.
     pub fn list_here(&self, cwd: &str) -> Result<Listed, StoreError> {
-        let Some(here) = resume::checkout(Path::new(cwd)) else {
-            return self.list(Some(cwd));
-        };
-        // Many sessions share a directory, and finding its checkout reads the disk.
-        let mut in_checkout = BTreeMap::new();
-        self.list_where(|stored| {
-            *in_checkout
-                .entry(stored.to_owned())
-                .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(&here))
-        })
+        self.list_where(None, here(cwd))
     }
 
-    /// The walk behind every listing, over the sessions whose directory is `wanted`.
-    fn list_where(&self, mut wanted: impl FnMut(&str) -> bool) -> Result<Listed, StoreError> {
+    /// The walk behind every listing, over the sessions whose directory is `wanted`. What is in
+    /// `known` and has not changed is not read again, and what was found takes its place there.
+    fn list_where(
+        &self,
+        mut known: Option<&mut Known>,
+        mut wanted: impl FnMut(&str) -> bool,
+    ) -> Result<Listed, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
@@ -599,6 +582,8 @@ impl SessionStore {
         };
 
         let mut listed = Listed::default();
+        let (mut found, mut unsaved_found) = (Vec::new(), Vec::new());
+        let mut before = known.as_deref_mut().map(std::mem::take);
         let going = crate::storage::going(self);
         for entry in entries {
             let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
@@ -611,8 +596,19 @@ impl SessionStore {
                 continue;
             }
             let unsaved = is_unsaved(&dir);
-            let meta = match listed_meta(&dir, &id) {
-                Ok(Some(meta)) => meta,
+            // Taken before the files are read, so a write meanwhile shows the next time.
+            let from = before.as_ref().and_then(|_| Stamps::of(&dir));
+            let same = before.as_mut().and_then(|before| before.remove(&id));
+            let same = same.filter(|dated| from.is_some() && dated.from == from);
+            let read = match same {
+                Some(dated) => Ok(Some(dated)),
+                None => listed_meta(&dir, &id).map(|meta| {
+                    let meta = meta.filter(|meta| wanted(&meta.cwd))?;
+                    Some(dated(&dir, meta, from))
+                }),
+            };
+            let dated = match read {
+                Ok(Some(dated)) => dated,
                 Ok(None) => continue,
                 // Nobody is owed word of a session no list shows.
                 Err(_) if unsaved => continue,
@@ -621,17 +617,17 @@ impl SessionStore {
                     continue;
                 }
             };
-            if wanted(&meta.cwd) {
-                if unsaved {
-                    listed.unsaved.push(meta);
-                } else {
-                    listed.entries.push(meta);
-                }
+            if let Some(known) = known.as_deref_mut() {
+                known.insert(id, dated.clone());
+            }
+            match unsaved {
+                true => unsaved_found.push(dated),
+                false => found.push(dated),
             }
         }
 
-        listed.entries = self.ordered_by_activity(listed.entries);
-        listed.unsaved = self.ordered_by_activity(listed.unsaved);
+        listed.entries = ordered_by_activity(found);
+        listed.unsaved = ordered_by_activity(unsaved_found);
         Ok(listed)
     }
 
@@ -722,6 +718,35 @@ impl SessionStore {
     }
 }
 
+/// `meta`, read from `from`, with when something last happened in the session in `dir`.
+///
+/// That comes from the log's own last activity timestamp. The cache is only the fallback for
+/// a log that has no readable record, because a stale `meta.json` must not move a session past
+/// one whose log is newer.
+fn dated(dir: &Path, meta: SessionMeta, from: Option<Stamps>) -> Dated {
+    let activity = last_activity(dir).unwrap_or_else(|| meta.updated_at.clone());
+    Dated {
+        meta,
+        activity,
+        from,
+    }
+}
+
+/// The entries ordered the way a resume chooses: the newest activity first, with the id
+/// breaking a tie because a ULID is monotonic in time.
+///
+/// A listing and the resume that follows it must agree on how recent a session is. A listing
+/// is ordered before its limit is applied rather than after.
+///
+/// The order says nothing about which sessions are listed. A listing shows every session,
+/// children included, so its first entry is the newest one of any kind;
+/// [`SessionStore::latest_in`] takes the first of the ones a person started, and a child is
+/// resumed by its id while the session that started it is still stored.
+fn ordered_by_activity(mut entries: Vec<Dated>) -> Vec<SessionMeta> {
+    entries.sort_by(|a, b| b.activity.cmp(&a.activity).then(b.meta.id.cmp(&a.meta.id)));
+    entries.into_iter().map(|dated| dated.meta).collect()
+}
+
 /// The index entry a listing shows for the session in `dir`, or `None` for one that
 /// was never started.
 fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
@@ -751,5 +776,20 @@ fn listed_meta(dir: &Path, id: &SessionId) -> Result<Option<SessionMeta>, StoreE
             })?;
             Ok(created.then(|| rebuilt.finish().0))
         }
+    }
+}
+
+/// Whether a stored folder is in the checkout that `cwd` is in, or outside a repository is
+/// `cwd` itself.
+fn here(cwd: &str) -> impl FnMut(&str) -> bool {
+    let checkout = resume::checkout(Path::new(cwd));
+    let (cwd, resolved) = (cwd.to_owned(), fs::canonicalize(cwd).ok());
+    // Many sessions share a directory, and finding its checkout reads the disk.
+    let (mut in_checkout, mut resolved_stored) = (BTreeMap::new(), BTreeMap::new());
+    move |stored| match &checkout {
+        Some(here) => *in_checkout
+            .entry(stored.to_owned())
+            .or_insert_with(|| resume::checkout(Path::new(stored)).as_ref() == Some(here)),
+        None => same_workspace(stored, &cwd, resolved.as_deref(), &mut resolved_stored),
     }
 }

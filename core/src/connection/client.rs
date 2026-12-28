@@ -30,12 +30,12 @@ use crate::socket;
 
 /// The most one message from a host may hold. A host sends its own log, which it
 /// refuses to read past this size.
-const MESSAGE_MOST: usize = 256 * 1024 * 1024;
+pub(super) const MESSAGE_MOST: usize = 256 * 1024 * 1024;
 /// How much of what the host said may wait for the surface, as JSON, before no more is
 /// read, or no more pieces are kept while a call waits for its answer.
 const UNREAD_MOST: usize = 8 * 1024 * 1024;
 /// How long a host has to answer the greeting.
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 /// An answer, and how many things the host had said by then.
 type Answered = (u64, std::result::Result<Box<RawValue>, RpcError>);
@@ -375,12 +375,18 @@ impl Client {
 }
 
 /// Where a call goes among the others.
+pub(super) fn lane_of<C: Call>() -> Lane {
+    lane_named(C::METHOD)
+}
+
+/// Where a call of `method` to a host goes among the others.
 ///
 /// Some must not wait behind a file that is still going out. All the same they go behind
 /// what is short: the host has to have the message that an interrupt is for, and the
 /// command that is cancelled. An aside is closed however much of anything is on its way.
-pub(super) fn lane_of<C: Call>() -> Lane {
-    match C::METHOD {
+#[must_use]
+pub fn lane_named(method: &str) -> Lane {
+    match method {
         Interrupt::METHOD | Answer::METHOD | CancelSlash::METHOD | Stop::METHOD => Lane::PastLong,
         CloseAside::METHOD => Lane::Quick,
         _ => Lane::Ordered,

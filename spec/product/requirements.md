@@ -25,7 +25,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Acceptance criteria:
   - The model can only act through bash; no other tool is offered to it.
   - A directory change in one fresh command does not affect the next; the model can name a directory to run a single command in.
-  - A command exceeding its timeout is killed with its child processes, and the model is told it timed out.
+  - A command exceeding its timeout is killed with its child processes, and the model is told it timed out. Without a timeout of its own, it goes on as a background job where the session has jobs.
   - Output larger than the inline limit is shortened for the model, with the output saved up to a configurable cap and its location given; output past the cap is counted but not saved.
   - Several commands requested in one model reply run in the order given.
   - A malformed command request from the model is returned to the model as an error; the session continues.

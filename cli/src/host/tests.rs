@@ -1,9 +1,12 @@
+use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use servo_agent_core::connection::{Client, RemoteSession};
-use servo_agent_core::{LoadedConfig, ProjectConfigPolicy};
+use servo_agent_core::host::HostFile;
+use servo_agent_core::{LoadedConfig, LockedDir, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{ClientKind, Hello};
 use servo_agent_sdk::{ReasoningEffort, SessionId, SessionRef as _, WorktreeChoice};
 use tokio::io::AsyncWriteExt as _;
@@ -135,6 +138,34 @@ async fn ready(root: &Path, session: Asked) -> (Starting, Ready) {
         Ok(Launched::Ready(starting, ready)) => (starting, ready),
         other => panic!("it is ready: {other:?}"),
     }
+}
+
+/// This process has the stored session, and is no host of it.
+pub(crate) fn hold(root: &Path) -> LockedDir {
+    let store = SessionStore::new(root.join("home/.servo"));
+    store
+        .lock_only(&SessionId::new(STORED))
+        .expect("it is free")
+}
+
+/// Publish a host of the stored session that is this process, and listen where it says.
+pub(crate) fn posing(root: &Path, pid: u32) -> (HostFile, UnixListener) {
+    let folder = servo_agent_core::connection::socket_path();
+    let folder = folder.parent().and_then(Path::file_name);
+    let folder = root.join("home/.servo/run").join(folder.expect("a folder"));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .expect("made");
+    let mut record = crate::sessions::running::tests::host(STORED, HostState::Idle);
+    record.pid = pid;
+    record.socket = folder.join("0.sock");
+    // What one before it left there.
+    let _ = std::fs::remove_file(&record.socket);
+    let listener = UnixListener::bind(&record.socket).expect("bound");
+    let file = files(root).publish(&record).expect("published");
+    (file, listener)
 }
 
 pub(crate) fn files(root: &Path) -> HostFiles {

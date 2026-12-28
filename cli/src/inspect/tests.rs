@@ -1,7 +1,7 @@
 use super::*;
 use servo_agent_core::{PluginSet, PluginSettings, render};
 use servo_agent_sdk::{
-    AssistantBlock, BlobRef, CallId, DEFAULT_TIMEOUT_S, FinishReason, MsgId, PromptEnv, ReqId,
+    AssistantBlock, BlobRef, CallId, DefaultTimeout, FinishReason, MsgId, PromptEnv, ReqId,
     SessionId, Sha256Hex, ToolCall, TurnId, Usage, bash_tool_schema,
 };
 
@@ -28,7 +28,11 @@ fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
     let env = PromptEnv::new("macos", "aarch64", "/repo");
     let commands = plugins.index();
     let prompt = crate::blocking::block_on(render(&env, plugins.contributions(), &commands, 2000));
-    (prompt, vec![bash_tool_schema(DEFAULT_TIMEOUT_S)], commands)
+    (
+        prompt,
+        vec![bash_tool_schema(DefaultTimeout::default())],
+        commands,
+    )
 }
 
 #[test]
@@ -72,7 +76,7 @@ fn the_human_report_spells_bidi_controls_in_the_prompt() {
 
     let text = human(
         &prompt,
-        &[bash_tool_schema(DEFAULT_TIMEOUT_S)],
+        &[bash_tool_schema(DefaultTimeout::default())],
         80,
         &plain(),
     );

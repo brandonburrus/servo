@@ -1,8 +1,8 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
-    Change, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId, StoppedBy,
-    Transcript, outside_words, split_mentions,
+    Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
+    StoppedBy, Transcript, hook_words, outside_words, split_mentions,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -750,6 +750,10 @@ impl Conversation {
                 Self::safe(text);
             }
             EventPayload::AgentReport { content, .. } => Self::safe(content),
+            EventPayload::HookContext { name, content, .. } => {
+                Self::safe(name);
+                Self::safe(content);
+            }
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
@@ -920,6 +924,12 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext {
+                event,
+                name,
+                content,
+                ..
+            } => self.hook_context(event, &name, &content),
             EventPayload::UserMessage {
                 msg_id,
                 steered,
@@ -1354,6 +1364,29 @@ impl Conversation {
         true
     }
 
+    /// What a hook gave the model to read, in one line. `/inspect` has all of it.
+    fn hook_context(&mut self, point: HookPoint, name: &str, content: &str) -> bool {
+        /// The most characters of its text.
+        const MOST: usize = 120;
+        let words = hook_words(content).map_or(content, |(_, words)| words);
+        let mut said = words.lines().map(str::trim).filter(|line| !line.is_empty());
+        let first = said.next().unwrap_or_default();
+        let mut line: String = first.chars().take(MOST).collect();
+        if line.len() < first.len() || said.next().is_some() {
+            line.push('…');
+        }
+        let did = match point {
+            HookPoint::PreTurnEnd => "kept the turn going",
+            _ => "told the model",
+        };
+        self.reply = None;
+        self.push_block(Block::Note {
+            kind: NoteKind::Feedback,
+            text: format!("Hook {name} {did}: {line}"),
+        });
+        true
+    }
+
     /// Text that came `from` somewhere else, under where that was. It has no mark of a line
     /// of the person's, because it is none.
     fn outside_message(&mut self, from: &str, content: &[ContentPart]) -> bool {
@@ -1659,6 +1692,7 @@ impl Conversation {
             output_bytes,
             output_lines,
             binary,
+            job,
             ..
         } = outcome;
         if person && !self.replaying {
@@ -1750,13 +1784,17 @@ impl Conversation {
         (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
         // An exit code has to say zero to be a success: a command killed by
         // a signal and one the executor could not launch have none.
-        tool.state = if interrupted {
+        tool.state = if job.is_some() {
+            tool.background_jobs += 1;
+            ToolState::Job
+        } else if interrupted {
             ToolState::Stopped
         } else if timed_out || exit_code != Some(0) {
             ToolState::Failed
         } else {
             ToolState::Ok
         };
+        tool.job = job;
         // The command is done, so the session is waiting on the model again
         // even if the next response is slow to arrive. The turn's clock is
         // the one that counts that wait; a reply's is the thought it spent,
@@ -2069,13 +2107,16 @@ impl Conversation {
 
     /// Count a nested invocation against the call that hosted it.
     ///
-    /// The invocation can close just after its bash call has finished, so both a
-    /// running and a succeeded call are still eligible.
+    /// The invocation can close just after its bash call has finished, so a running
+    /// call, a succeeded one, and one that became a job are all eligible.
     fn count_nested(&mut self, call_id: &CallId, kind: Nested) -> bool {
         let Some(at) = self.blocks.rposition(|block| {
             matches!(block, Block::Tool(tool)
-                if &tool.call_id == call_id
-                    && matches!(tool.state, ToolState::Running | ToolState::Ok))
+            if &tool.call_id == call_id
+                && matches!(
+                    tool.state,
+                    ToolState::Running | ToolState::Ok | ToolState::Job
+                ))
         }) else {
             return false;
         };
@@ -2263,6 +2304,7 @@ impl Conversation {
                     shell: None,
                     output: String::new(),
                     state: ToolState::Composing,
+                    job: None,
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,

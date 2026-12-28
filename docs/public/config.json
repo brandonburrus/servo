@@ -151,7 +151,7 @@
       "properties": {
         "default_timeout_s": {
           "default": 120,
-          "description": "Timeout when the model does not name one.",
+          "description": "Seconds a command gets when the model names no timeout. It then goes on as a background job, or is killed when the `jobs` plugin is off.",
           "minimum": 0,
           "type": "integer"
         },
@@ -583,6 +583,7 @@
                   "session_start",
                   "session_end",
                   "user_message",
+                  "pre_turn_end",
                   "turn_end",
                   "interrupt",
                   "tool_before",

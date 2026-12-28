@@ -34,6 +34,12 @@ each surface does is in `spec/tech/surfaces.md`.
   `dispatch` that no verb, page, or flag names. Every session of a terminal has one, and
   `servo run --detach` starts one. What opens and closes the session of a terminal is
   `src/host/hosted.rs`; `run_in_process` is for tests alone.
+- **What an app needs too does not go through `Manager`.** `src/host/library.rs` lists the
+  sessions of a home and starts some, and `src/projects.rs` settles whether a project is
+  trusted. `Manager` and the terminal use both.
+- **`servo rpc` passes a session's messages on unread** (`src/rpc/passing.rs`). Do not decode one there to
+  add a feature: only `state`, the answer to `place`, and `ui.switch` are read, because the handle follows the session.
+  A new session call needs nothing here.
 - **A host removes its file through `Manager::before_release`**, while it still has the
   session's lock. The next host of that session publishes as soon as the lock is free, so
   a file removed any later is that one's.

@@ -1,7 +1,24 @@
 # Log
 
+## 2026-12-28
+
+- [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
+  messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
+  `sessions.present`, and `attended` are still to come.
+
 ## 2026-12-27
 
+- A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
+  [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
+  event log is version 11. The owner approved the feedback message that the terminal shows for each.
+- [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
+  before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
+- A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed
+  ([long commands](tech/long-commands.md), `F192`, [ADR-0120](adr/0120-a-long-command-becomes-a-job.md)), by owner decision. There is no new setting. The owner chose the row
+  that the terminal ends it with.
+- [Usage records](tech/usage-records.md) (`F188`, `F189`, planned) bring `/usage` closer to a provider's bill, as the owner asked: `/btw`,
+  titles, and requests that were cut off are recorded, the last with an estimate ([ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)). A deleted
+  session leaves its token counts ([ADR-0116](adr/0116-usage-outlives-its-session.md)).
 - The [bash tool](tech/agent-loop.md#bash-tool) lists `description` first, and every provider API sends a tool's parameters in that order
   (`F191`, [ADR-0118](adr/0118-a-tools-parameters-keep-their-order.md)), so a person reads what a long command does while the model writes it.
   The tool text and the command index are shorter, the prompt has three sentences on how to work, and its budget is 125 tokens in place of
@@ -18,6 +35,9 @@
   it on Linux and macOS.
 - [`experimental`](tech/config.md#experimental-settings) in the user config mirrors the root of the file and ignores what a build does not take
   (`F190`, [ADR-0117](adr/0117-experimental-mirrors-the-config.md)), as the owner asked. New settings live there until their feature is released.
+- The groundwork for [`servo rpc`](tech/rpc.md) (`S717`): listing sessions, starting them, and settling a project's trust no
+  longer go through the terminal's session manager, and a process that lists again reads only what changed. The spec no longer
+  lists completion, progress, changes, and cost as missing from the session connection, which has them.
 - `@reviewer` in the prompt field names an agent for the main session, which does the delegating with a note from Servo
   ([agent mentions](tech/agent-mentions.md), `F178`). Two mentions of one agent ask for two. The owner dropped the line that went straight
   to an agent after trying it, because the name alone, or a task that needs the conversation, is as common. `NameSource` takes

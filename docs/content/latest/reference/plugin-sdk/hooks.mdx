@@ -25,6 +25,7 @@ pub trait ToolBeforeHook: Send + Sync + 'static {
 pub trait ConfiguredHook: Send + Sync + 'static {
     fn point(&self) -> HookPoint;
     fn handler_id(&self) -> String;
+    fn name(&self) -> String { self.handler_id() }
     fn timeout(&self) -> Duration;
     async fn call(&self, payload: HookPayload, ctx: &HandlerCtx)
         -> Result<HookOutcome>;
@@ -51,13 +52,14 @@ Each hook handles one `HookPoint`. Hooks at one point run by `HookPhase`
 throttling, then `Last` for observers), then by plugin id, and in registration
 order within one plugin and phase. A `ConfiguredHook` is registered with
 `hook_configured`, runs in `Last`, and answers from a read-only `HookPayload`
-copy without changing anything.
+copy without changing anything. Its `name()` is what the model and the person read when it
+gives the model text.
 
 A `ConfiguredHook` gets a `HandlerCtx` in place of a `SessionCtx`, because
 `worktree_remove` also runs [outside a session](/reference/built-in-plugins/hooks/#outside-a-session).
 It has `cwd()`, `redact(text)`, and `session_id()`, which is `None` when no session is open.
 
-`HookPoint` is `#[non_exhaustive]` with 21 snake_case points. Eighteen are
+`HookPoint` is `#[non_exhaustive]` with 22 snake_case points. Nineteen are
 configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 `ModelResponse` are internal plugin points.
 
@@ -73,6 +75,7 @@ configurable through `hooks.handlers`; `TurnStart`, `ModelRequest`, and
 | `ToolAfter` | `tool_after` | After a tool finishes; can replace output text and annotate the result. |
 | `Headless` | `headless` | When the session has no owner to ask, including `servo run` and child sessions. |
 | `InstructionsLoaded` | `instructions_loaded` | Once per loaded instruction source. |
+| `PreTurnEnd` | `pre_turn_end` | When the model of a main session has answered without a tool call and nothing waits to be read, before the turn ends; may keep it going. |
 | `TurnEnd` | `turn_end` | After a turn's terminal record commits. |
 | `Interrupt` | `interrupt` | When a running turn is interrupted. |
 | `PreCompaction` | `pre_compaction` | Before manual or automatic compaction. |
@@ -106,7 +109,8 @@ A `ConfiguredHook` answers with a `HookOutcome`, which is `#[non_exhaustive]`:
 | `Deny { reason }` | Refuses the tool call, permission request, or elicitation. |
 | `Allow { reason }` | At a permission request, lets the line run once, or grants only the narrow offered capability once for a rerun. |
 | `Ask { reason }` | Escalates to the owner at a permission or elicitation request. |
-| `Block { reason }` | Stops at an operation boundary without ending the turn. |
+| `Block { reason }` | Stops at an operation boundary without ending the turn. At `PreTurnEnd`, keeps the turn going with the reason. |
+| `Context { text }` | At `SessionStart`, `UserMessage`, and `ToolAfter`, goes on and gives the model the text. |
 
 A point accepts only the outcomes it allows; an unsupported outcome is a fault.
 
@@ -281,6 +285,11 @@ and no request is sent.
 
 `BashOutput::set_text` updates a command's returned text and recomputes its line
 and byte counts unless the output is truncated or binary.
+
+`BashOutput::job` is set when the command reached the default time limit and goes
+on as a [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs).
+`text` is then the output so far and there is no exit code. The hook does not run
+again when the job ends.
 
 ## Related
 

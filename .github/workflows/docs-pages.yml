@@ -63,7 +63,7 @@ jobs:
       # The pages keep describing the latest stable release, so a release candidate
       # adds only its notes to the site of that release.
       - name: Return to the stable site
-        if: github.event.release.prerelease
+        if: contains(github.event.release.tag_name || inputs.ref, '-rc.')
         run: |
           candidate="$(git rev-parse HEAD)"
           stable="$(jq -er .current docs/versions.json)"

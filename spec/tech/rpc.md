@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: servo rpc
-description: "The planned servo rpc command: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files."
+description: "The servo rpc command, partly built: one process that an app in any language starts and talks to, for every session, the conversation as finished blocks, and what an app would otherwise read from Servo's files."
 tags: [spec, tech, protocol, surfaces]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # servo rpc
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Partly built, as [below](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F157`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 The [session connection](protocols.md#session-connection) lets another process drive one session. An
@@ -25,6 +25,13 @@ app  <-- JSON-RPC over stdin and stdout -->  servo rpc  <-- session connection -
 ```
 
 The owner approved the command, its methods, and the form of a block, as below. That includes the additions for the [web interface](web.md#what-the-server-does).
+
+## What is built
+
+`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
+call that the session connection has, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`
+or `chat` yet, a row has no `attended`, `root`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
+planned. So is the rest of this page. The types are in `sdk/src/protocol/rpc.rs`.
 
 ## The process
 
@@ -69,7 +76,11 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
   The calls a host makes to its client, such as `ui.ask`, arrive in the same form. `servo rpc` gives
   each message a new number in both directions, since every host counts from 1, and joins and splits
-  large ones itself. It reads nothing else in them.
+  large ones itself.
+- **It reads three messages of a session**, since they say that the session is over or goes on as another: `state`, the answer to
+  `place`, and a `ui.switch` that comes outside any command. It then connects to the other session, keeps the handle, and sends
+  `sessions.moved`. An app calls `session.open` again after that, as a terminal does. A switch that comes from the app's own slash
+  command is passed on, and the app opens the session it names.
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
   `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `busy`, or `exists`.
@@ -81,10 +92,10 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`. Each has what `servo session ls --json` gives, and `state`, `line`, `agents`, and `since` when it runs, with `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | Blocks of a stored session, from its log. It starts no host, asks no trust, and runs nothing |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `handle`, `id`, `warnings`, or `needs` |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The folders inside one, and which are repositories. Without a path, the projects of stored sessions and the home folder. It lists no files. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
@@ -97,7 +108,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 |---|---|
 | `sessions.changed` | After `sessions.watch`, as above |
 | `sessions.moved` | `handle`, `id`, and `cwd` of a session that moved into a worktree |
-| `sessions.ended` | `handle` and why: it was stopped, it had nothing to do, or its host crashed |
+| `sessions.ended` | `handle` and `how`: `ended` when it was stopped or had nothing to do, and `crashed` when its host is gone without a word. `problem` is the last warning before the end, if one came. The handle is closed then |
 
 - **Looking at a session does not start it.** An app shows a stored one with `sessions.read`, and
   calls `sessions.open` when the owner does something with it or when it runs already.
@@ -114,7 +125,7 @@ with the reply in `answers`:
 
 | `needs` | Holds | Reply |
 |---|---|---|
-| `trust` | The project's root, why it is asked, the files and keys that need trust, and a digest of them | `trust`: `true` or `false`, with the digest. A digest that no longer matches asks again. `false` follows `trust.deny_behavior`: the session is not opened, or opens without the project's config and says so |
+| `trust` | The project's root, why it is asked, the files and keys that need trust, and a digest of them | `trust`: `accept`, with the `digest`. A digest that no longer matches asks again. `false` follows `trust.deny_behavior`: the session is not opened, or opens without the project's config and says so |
 | `provider` | That no model is configured | None. The app sets one up with `providers.*` |
 | `stop_old` | A host too old to talk to, its version, and what it is doing | `stop_old`: `true` |
 | `locked` | The process that holds the session, when it is not a host | None |
@@ -362,8 +373,10 @@ shows the same conversation.
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
-| `data` for changes and cost | What `Changes` shows. They come with `F125`, as [planned](detached-sessions.md#the-connection). `Agents` reads the group `state` has |
 | `view.*` | The blocks above |
+
+It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
 `ui.page`, `ui.aside`, `ui.switch`, `ui.submit`, and `ui.progress`.
@@ -391,7 +404,7 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | The app is slow | Pieces of text are dropped and the block is sent whole later, by the rule for a [slow client](detached-sessions.md#the-connection) |
 | A line that is not JSON, or is too long | An error answer, and `servo rpc` ends with exit code `2` |
 | The protocol numbers differ | `hello` answers with both versions, and everything but `bye` is refused |
-| Servo's home cannot be read | `hello` fails with the reason |
+| Servo's home is not known | `servo rpc` ends with exit code `2` and the reason on standard error |
 
 ## Performance targets
 
@@ -402,10 +415,16 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
 | `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
-| Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB for each session | End-to-end test |
+| Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
-None of these is measured yet. Listing 1,000 sessions takes 132 ms today, so the first needs an
-index of titles and times.
+Only the listing of stored sessions is measured so far, with the bench `sessions/5k_list` in `core/benches/sessions.rs`.
+On Linux, 5,000 sessions take 87 ms the first time and 30 ms after that (`sessions/5k_list_again`), without what runs. A
+process that lists again keeps an index in memory and reads only the sessions whose files changed. On macOS, where 1,000
+sessions took 132 ms, neither is measured yet.
+
+`servo rpc` answers `hello` about 10 ms after it is started, in a debug build on Linux. A piece of a reply takes 79 µs through it and 63 µs
+without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. The other rows are not
+measured yet.
 
 ## Testing
 

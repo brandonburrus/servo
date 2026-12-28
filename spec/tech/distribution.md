@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Distribution and updates
 
 **Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned. Used since 0.20.0-rc.1 · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md), [ADR-0121](../adr/0121-merging-the-release-pull-request-releases.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
 holds binaries. A script installs one, `servo update` replaces it with a newer one, and `servo uninstall`
@@ -36,25 +36,27 @@ reads the variable. A build from source has no mark.
 
 ## How a release is made
 
-The [release skill](../adr/0014-local-releases-with-the-release-skill.md) makes every release.
-Its second phase, after the release pull request merges:
+The [release skill](../adr/0014-local-releases-with-the-release-skill.md) prepares one pull request, in any clean checkout: the version, the changelog,
+and what `scripts/prepare-release.py` does (archived docs, manifests, golden log). [Merging it](../adr/0121-merging-the-release-pull-request-releases.md)
+starts the rest, which runs on GitHub:
 
-1. It checks that immutable releases are on, that crates.io knows every crate, and that each compiles
-   from its package (`scripts/publish-crates.sh --preflight`).
-2. It creates the GitHub release as a **draft** on the release commit, then pushes the tag.
-3. The tag starts a workflow (`.github/workflows/release.yml`). Four jobs build one target each and
-   run its `--version`. The next writes `SHA256SUMS`, attests the five files, and uploads them to
-   the draft. It then checks that the draft holds exactly the five files, that each archive matches its
-   checksum, and that each has an attestation for this repository and commit
+1. `.github/workflows/tag-release.yml` creates the GitHub release as a **draft** on the release commit, then the tag, and starts
+   `.github/workflows/release.yml` on that tag (`scripts/release-steps.py start`).
+2. Four jobs build one target each and run its `--version`. Next to them, one compiles every crate from its package
+   (`scripts/publish-crates.sh --preflight`), after checking that crates.io knows each of them.
+3. The next job writes `SHA256SUMS`, attests the five files, and uploads them to the draft. It then checks that the draft holds exactly
+   the five files, that each archive matches its checksum, and that each has an attestation for this repository and commit
    (`scripts/release-assets.py check`).
-4. The last job publishes the crates (`scripts/publish-crates.sh --ci`), through
+4. The run waits for the owner to approve the environment `release`. Then it publishes the crates (`scripts/publish-crates.sh --ci`), through
    [trusted publishing](../adr/0114-crates-are-published-by-the-release-workflow.md).
-5. The skill waits for the workflow, then publishes the release, which deploys the docs.
+5. The next job checks the draft again and publishes it, then starts `.github/workflows/docs-pages.yml` for the tag
+   (`scripts/release-steps.py publish`).
+6. The last job comments the outcome on the release pull request, also when a job failed.
 
 - **Nobody sees a release without its files.** A draft is not public and is never the latest release.
 - **Nothing final happens before the binaries exist.** crates.io versions cannot be taken back, so
   they come after the build.
-- **A fault should show before the tag.** The same four builds run, and upload nothing, when a
+- **A fault should show before the tag.** The same builds and the compile job run, and upload nothing, when a
   `release/v*` branch is pushed and on a pull request that changes the workflow or the install script.
   Each but the Intel Mac job, whose runner the script rightly gives the other file, also installs its
   archive with that script. Only the attestation and the upload wait for a real tag.
@@ -70,28 +72,29 @@ Its second phase, after the release pull request merges:
   one unless it is named, and like any version it cannot be taken back.
 - **A new crate** needs the owner's approval and a first version that the owner publishes by hand, since trusted
   publishing cannot create a crate. The preflight and the crates job stop before any upload when one is missing.
-- **Resuming.** The skill looks at what is there. A public release is complete. A draft without all
-  five files waits for the workflow or runs it again. The crates job can be run again, and
-  skips crates that are already published. A tag with no release gets a draft, never a public
-  release, since an immutable one could not be given files later.
+- **Resuming.** Failed jobs are run again on the same tag, and each makes only what is missing: the draft, the tag, the
+  crates that are not published, the public release. A tag that names another commit stops the release before anything is made.
+  A run that nobody approves ends after 30 days, and can be started again by name on the tag.
+- **Workflows start each other by name**, because what a workflow pushes or publishes with its own token starts none.
 - **Published files cannot be swapped.** The repository has GitHub's immutable releases turned on,
-  which locks the files and the tag when a release is published. The skill refuses to publish while
-  the setting is off.
+  which locks the files and the tag when a release is published. The skill opens no release pull request while
+  the setting is off, and the job that publishes fails when the published release is not immutable.
 - **The page of the [web interface](web.md#how-it-is-built)** is planned to be built once, in a job of its own, for all four binaries.
 - **The apps add files to this.** The [Mac app](mac-app.md#getting-and-updating-it) is planned to add one and the
-  [Linux app](linux-app.md#getting-and-updating-it) two, built and checked in the same way. The skill then waits for
+  [Linux app](linux-app.md#getting-and-updating-it) two, built and checked in the same way. The upload then waits for
   all of them.
 - **The workflow holds no secret** until the [Mac app](mac-app.md#getting-and-updating-it) ships.
   From then on it signs the macOS files with the owner's certificate, which is in a protected
   environment that opens only for a release tag, after the owner approved the run
   ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
-- **Only its last job may write**: `contents: write` for the upload, and `id-token: write` with
-  `attestations: write` for the attestation. Every action is pinned to a commit.
+- **The jobs that may write compile nothing.** The upload has `contents: write`, and `id-token: write` with
+  `attestations: write` for the attestation. Publishing the release has `contents: write`, and `actions: write` to start the docs
+  deployment. The comment has `pull-requests: write`. Every action is pinned to a commit.
 - **Where each is built.** Both macOS files on an Apple silicon runner, where the Intel one starts
   under Rosetta. Each Linux file on a runner of its own processor.
 - **The `dist` profile builds for size (`opt-level = "s"`), with 4 codegen units and no LTO**, because
-  a hosted Mac takes about 10 minutes for it. A build job may take 15, the owner's exception to the 10 minute
-  cap of [quality](quality.md). Each group was built from nothing on one machine:
+  a hosted Mac takes about 10 minutes for it. A build job, and the one that compiles the crates, may take 15, the owner's
+  exception to the 10 minute cap of [quality](quality.md). Each group was built from nothing on one machine:
 
   | Machine | Setting | Build | Binary | Archive |
   |---|---|---|---|---|

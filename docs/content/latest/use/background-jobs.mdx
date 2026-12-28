@@ -19,6 +19,18 @@ Say what to run in the background and what to do in the meantime:
 The model can also decide by itself that a command belongs in the background. Asking
 for it makes sure.
 
+A command that turns out to be slow becomes a job without anyone asking. After two minutes
+its row in the terminal ends with `→ Job 3 · 2m`, and the command goes on where it was. The
+model gets the output so far, and a new turn when the job ends. To have this happen sooner,
+set a shorter time in seconds:
+
+```sh
+servo config set bash.default_timeout_s 60
+```
+
+A command you run yourself with `!` is stopped at that time instead. So is one that the
+model gave a time limit of its own.
+
 ## Say what happens when it ends
 
 A job that ends does not call the model back unless it was asked to watch the job. If

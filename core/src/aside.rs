@@ -53,8 +53,8 @@ pub(crate) struct Seed {
     pub(crate) redaction: RedactionBoundary,
     /// Whether the session offers the model no tool at all.
     pub(crate) tools_disabled: bool,
-    /// The tools it offers. What they say depends on its settings, which a copy
-    /// doesn't have.
+    /// The tools it offers. What they say depends on its settings and its commands,
+    /// and a copy has neither.
     pub(crate) tools: Vec<ToolDefinition>,
 }
 

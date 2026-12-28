@@ -260,7 +260,7 @@ Limits for the single `bash` tool.
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `default_timeout_s` | No, narrows only | integer | `120` | Timeout when the model does not name one. | after `/reload` |
+| `default_timeout_s` | No, narrows only | integer | `120` | Seconds a command gets when the model names no timeout. It then goes on as a background job, or is killed when the `jobs` plugin is off. | after `/reload` |
 | `max_timeout_s` | No, narrows only | integer | `3600` | Ceiling every requested timeout is clamped to. | after `/reload` |
 | `inline_output_bytes` | No, narrows only | integer | `16384` | Bytes of command output returned inline. | after `/reload` |
 | `inline_output_lines` | No, narrows only | integer | `400` | Lines of command output returned inline. | after `/reload` |

@@ -511,7 +511,11 @@ fn a_command_that_did_not_end_says_so() {
     let mut killed = finished("c", 0, 5, "");
     killed["exit_code"] = Value::Null;
     killed["signal"] = json!(9);
+    let mut handed = finished("c", 0, 5, "");
+    handed["exit_code"] = Value::Null;
+    handed["job"] = json!("3");
     let cases = [
+        (vec![(9, started("c", "x")), (9, handed)], "Job 3"),
         (vec![(9, started("c", "x")), (9, stopped)], "Interrupted"),
         (vec![(9, started("c", "x")), (9, slow)], "Timed out"),
         (vec![(9, started("c", "x")), (9, killed)], "signal 9"),
@@ -1879,4 +1883,28 @@ fn what_was_dropped_says_so() {
         &book.read(OWN + 1, Sheet::Details),
         &["The provider refused it at 10:00:13 ›\nHm"],
     );
+}
+
+/// What a hook had the model read is titled by the hook, and shows only its words.
+#[test]
+fn a_hooks_text_names_the_hook() {
+    let mut inspection = inspection();
+    for (at, event, words) in [
+        (41, "user_message", "Use staging"),
+        (42, "pre_turn_end", "Run the tests"),
+    ] {
+        let told = json!({"type": "hook.context", "msg_id": "m", "event": event,
+            "handler": "command#0", "name": "h.sh", "content": words});
+        let step = step(StepKind::Message, words, vec![(at, told)]);
+        inspection.steps.push(step);
+    }
+    let book = Book::new(inspection, &prices(), None);
+    let browser = book.browser();
+    for (words, title) in [
+        ("Use staging", "Hook h.sh told the agent"),
+        ("Run the tests", "Hook h.sh kept the turn going"),
+    ] {
+        let row = &browser.rows[row_of(&browser, words)];
+        assert_eq!(row.title.as_deref(), Some(title));
+    }
 }

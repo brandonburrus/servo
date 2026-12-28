@@ -16,6 +16,7 @@ use servo_agent_sdk::{
     StatusContribution, Taken, Warning,
 };
 
+use super::library::Library;
 use super::news::Told;
 use super::open::{Hosts, Reached};
 use super::start::{Asked, Start};
@@ -55,13 +56,12 @@ impl Own {
 
 /// Opens every session in its host. Everything else is `manager`'s, which opens none.
 pub(crate) struct Hosted {
-    pub(super) manager: Arc<Manager>,
-    pub(super) hosts: Hosts,
+    manager: Arc<Manager>,
+    hosts: Arc<Hosts>,
+    library: Arc<Library>,
     own: Mutex<Own>,
     /// What was opened here and is still held by somebody.
     open: Mutex<Vec<Weak<RemoteSession>>>,
-    /// The session that is looked at here, for as long as it is.
-    pub(super) looked_at: Mutex<Weak<RemoteSession>>,
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
     newer: Daily,
@@ -69,15 +69,22 @@ pub(crate) struct Hosted {
 
 impl Hosted {
     pub(super) fn new(manager: Arc<Manager>, hosts: Hosts, own: Own) -> Self {
+        let hosts = Arc::new(hosts);
+        let library = Library::new(Arc::clone(&hosts), manager.projects().clone());
         Self {
             manager,
             hosts,
+            library: Arc::new(library),
             own: Mutex::new(own),
             open: Mutex::default(),
-            looked_at: Mutex::default(),
             told: Mutex::default(),
             newer: Daily::default(),
         }
+    }
+
+    /// The sessions there are to choose among.
+    pub(crate) fn library(&self) -> Arc<Library> {
+        Arc::clone(&self.library)
     }
 
     /// Open `session`, which works in `dir` if that is known, and remember it as one of this
@@ -98,7 +105,8 @@ impl Hosted {
             name: asked.name,
             base: asked.base,
             agent: asked.agent,
-            ..self.start_in(session, dir)
+            walk: self.manager.startup_walk(),
+            ..self.library.start_in(session, dir)
         };
         let others = async {
             match first {
@@ -114,24 +122,12 @@ impl Hosted {
         } = reached?;
         self.manager.note_opened();
         // One that cannot be marked is only shown as new for longer.
-        let _ = self.mark_seen(&session.id()).await;
+        let _ = self.library.mark_seen(&session.id()).await;
         notes.extend(running::others(&others, &session.id()));
         self.remember(&session);
         Ok(Opened::new(session)
             .with_warnings(warnings)
             .with_notes(notes))
-    }
-
-    /// How `session`, which works in `dir` if that is known, is started here.
-    pub(super) fn start_in(&self, session: Asked, dir: Option<&Path>) -> Start {
-        let policy = match dir {
-            Some(dir) => self.manager.policy_in(dir),
-            None => self.manager.policy(),
-        };
-        Start {
-            walk: self.manager.startup_walk(),
-            ..Start::plain(session, self.manager.given().clone(), policy)
-        }
     }
 
     fn remember(&self, session: &Arc<RemoteSession>) {
@@ -369,7 +365,7 @@ impl SessionControl for Hosted {
         let Some(moved) = settled.moved else {
             return Ok(Placed::Kept { note: settled.note });
         };
-        let next = self.hosts.join_as_is(&moved.session_id).await?;
+        let next: Arc<RemoteSession> = self.hosts.join_as_is(&moved.session_id).await?;
         next.was_typed_in(session.id());
         self.remember(&next);
         // The host may be gone by the time that it is asked why.
@@ -390,9 +386,7 @@ impl SessionControl for Hosted {
         let Some(hosts) = self.hosts.all().await else {
             return newer.into_iter().collect();
         };
-        let looked_at = self.looked_at.lock();
-        let looked_at = looked_at.unwrap_or_else(PoisonError::into_inner).upgrade();
-        let looked_at = looked_at.map(|session| session.id());
+        let looked_at = self.library.looked_at();
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let told = told.look(hosts, looked_at.as_ref());
         newer.into_iter().chain(told).collect()

@@ -5533,6 +5533,7 @@ fn a_command_is_opened_in_full_and_closed_again() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5647,6 +5648,7 @@ fn ctrl_o_opens_the_command_the_transcript_is_showing() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5695,6 +5697,7 @@ fn ctrl_o_follows_the_block_a_dropped_call_moved() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -5778,6 +5781,7 @@ fn opening_a_reply_or_command_closes_the_other_one() {
         command: "ls".to_owned(),
         output: "line one…".to_owned(),
         state: ToolState::Running,
+        job: None,
         exit: None,
         duration_ms: None,
         output_bytes: None,
@@ -10379,4 +10383,73 @@ fn a_wake_on_output_names_the_job() {
         ended_caption(&trigger).as_deref(),
         Some("Background job 3 printed the text waited for")
     );
+}
+
+/// One line says which hook had the model read what, and `/inspect` has the rest.
+#[test]
+fn a_hooks_text_is_one_dim_line_that_names_it() {
+    use servo_agent_sdk::HookPoint;
+
+    let told = |point: HookPoint, words: &str| {
+        event(CommittedPayload::HookContext {
+            msg_id: MsgId::from("msg_2"),
+            event: point,
+            handler: "command#0".to_owned(),
+            name: "check.sh".to_owned(),
+            content: format!(
+                "The hook check.sh, which ran.\n\n[k3 hook check.sh begins]\n{words}\n[k3 hook check.sh ends]"
+            ),
+        })
+    };
+    let mut app = app();
+    app.apply(told(HookPoint::PreTurnEnd, "The tests have not run."));
+    app.apply(told(HookPoint::SessionStart, "\nUse staging.\nAlways."));
+    app.apply(told(HookPoint::ToolAfter, &"é".repeat(200)));
+    let notes: Vec<(NoteKind, &str)> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Note { kind, text } => Some((*kind, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let long = format!("Hook check.sh told the model: {}…", "é".repeat(120));
+    let lines = [
+        "Hook check.sh kept the turn going: The tests have not run.",
+        "Hook check.sh told the model: Use staging.…",
+        &long,
+    ];
+    assert_eq!(notes, lines.map(|line| (NoteKind::Feedback, line)));
+}
+
+#[test]
+fn a_call_that_became_a_job_is_folded_as_a_job_that_was_started() {
+    let mut app = app();
+    app.apply(turn_started("t1"));
+    app.apply(started("c1"));
+    let CommittedPayload::ToolFinished {
+        call_id,
+        outcome,
+        shell,
+        ..
+    } = finished_payload("c1", None, "so far\n")
+    else {
+        unreachable!("it is one");
+    };
+    app.apply(event(CommittedPayload::ToolFinished {
+        call_id,
+        shell_reset: false,
+        shell,
+        cwd: None,
+        outcome: outcome.with_job(Some("3".to_owned())),
+        annotations: Vec::new(),
+    }));
+    let Some(Block::Tool(tool)) = app.blocks.last() else {
+        panic!("the call has a row");
+    };
+    assert!(tool.state == ToolState::Job);
+    assert_eq!(tool.job.as_deref(), Some("3"));
+    app.apply(turn_finished("t1"));
+    let summary = summary_stats(&app.blocks).expect("something to say");
+    assert_eq!((summary.background_jobs, summary.commands), (1, 0));
 }

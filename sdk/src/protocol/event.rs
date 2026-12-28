@@ -809,7 +809,7 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 10;
+pub const EVENT_SCHEMA_VERSION: u32 = 11;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -1512,6 +1512,21 @@ event_payload! {
         content: String,
         agents: Vec<crate::protocol::ReportedAgent>,
     },
+    /// What a configured hook gave the model to read: text that it added, or at
+    /// `pre_turn_end` why it kept the turn going. It is not the owner speaking: it runs no
+    /// `UserMessage` hooks and names no session title.
+    HookContext("hook.context") {
+        msg_id: MsgId,
+        /// The point the hook ran at.
+        event: HookPoint,
+        /// `<type>#<index>`, as `hook.completed` names it.
+        handler: String,
+        /// What a person knows the hook by, such as the name of its script.
+        name: String,
+        /// The text between two lines with a token, which
+        /// [`hook_words`](crate::protocol::hook_words) reads.
+        content: String,
+    },
     /// The owner started an agent of this session or told it something, past this session's
     /// model. It adds nothing to the conversation: the `agent.directions` that names its
     /// `seq` does, and until there is one the model has not been told.
@@ -2159,6 +2174,10 @@ pub struct ExecOutcome {
     pub output_bytes: u64,
     pub output_lines: u64,
     pub binary: bool,
+    /// The background job the command goes on as, when it reached the default time
+    /// limit. It has not ended, so it has neither an exit code nor a signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 impl ExecOutcome {
@@ -2175,6 +2194,7 @@ impl ExecOutcome {
             output_bytes: 0,
             output_lines: 0,
             binary: false,
+            job: None,
         }
     }
 
@@ -2226,11 +2246,21 @@ impl ExecOutcome {
         self
     }
 
+    #[must_use]
+    pub fn with_job(mut self, job: Option<String>) -> Self {
+        self.job = job;
+        self
+    }
+
     /// Whether this outcome is a tool failure, as a dialect's error flag means.
-    /// A clean exit is the only non-error outcome; a signal, timeout, interrupt,
-    /// or missing exit (a call that never ran) is an error.
+    /// A clean exit and a command that goes on as a job are the only non-error
+    /// outcomes; a signal, timeout, interrupt, or missing exit (a call that never
+    /// ran) is an error.
     #[must_use]
     pub fn is_error(&self) -> bool {
+        if self.job.is_some() {
+            return false;
+        }
         self.interrupted || self.timed_out || self.signal.is_some() || self.exit_code != Some(0)
     }
 }

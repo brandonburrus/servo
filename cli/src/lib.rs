@@ -32,10 +32,12 @@ mod out;
 mod permissions_cmd;
 mod plan;
 mod plugins;
+mod projects;
 mod provider_cmd;
 mod providers;
 mod refused;
 mod relay;
+mod rpc;
 mod run;
 mod sandbox;
 mod secrets;
@@ -197,6 +199,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Completions(args) => match completions::run(args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Rpc => match rpc::run(overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -583,7 +589,13 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
         default_timeout_s,
     } = rendered;
     let commands = app::with_program(plugins.index());
-    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(default_timeout_s);
+    let tools = servo_agent_sdk::ToolDefinition::bash_with_timeout(
+        if commands.iter().any(|command| command.name == "job") {
+            servo_agent_sdk::DefaultTimeout::BecomesJob(default_timeout_s)
+        } else {
+            servo_agent_sdk::DefaultTimeout::Kills(default_timeout_s)
+        },
+    );
     // Plugin load warnings are for the surfaces that start sessions; this only
     // reports the prompt, which none of them are part of.
     if json {
@@ -897,8 +909,10 @@ fn opened_by(
 ) -> servo_agent_sdk::Result<FrontendHost> {
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
-        Some(hosted) => frontend_host(manager, hosted.clone(), hosted.clone(), hosted.clone())
-            .with_library(hosted),
+        Some(hosted) => {
+            let library = hosted.library();
+            frontend_host(manager, hosted.clone(), hosted.clone(), hosted).with_library(library)
+        }
         None => served_by(manager),
     })
 }

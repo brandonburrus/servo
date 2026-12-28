@@ -27,6 +27,41 @@ pub(crate) enum Origin {
     Job,
 }
 
+/// What interrupts a call, until the call goes on as a background job: no turn's end
+/// stops that, nor a command that was already running in it.
+#[derive(Clone, Debug)]
+pub(crate) struct Interrupt {
+    cancel: CancellationToken,
+    released: Arc<AtomicBool>,
+}
+
+impl From<CancellationToken> for Interrupt {
+    fn from(cancel: CancellationToken) -> Self {
+        Self {
+            cancel,
+            released: Arc::default(),
+        }
+    }
+}
+
+impl Interrupt {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        !self.released.load(Ordering::SeqCst) && self.cancel.is_cancelled()
+    }
+
+    /// Resolve once the call is interrupted.
+    pub(crate) async fn cancelled(&self) {
+        self.cancel.cancelled().await;
+        if self.released.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    fn release(&self) {
+        self.released.store(true, Ordering::SeqCst);
+    }
+}
+
 /// One holder of a token.
 #[derive(Clone, Debug)]
 pub(crate) struct Caller {
@@ -34,7 +69,7 @@ pub(crate) struct Caller {
     /// The call the invocations belong to. A job has none of its own.
     pub(crate) call_id: Option<CallId>,
     /// Interrupts the call.
-    pub(crate) cancel: CancellationToken,
+    pub(crate) cancel: Interrupt,
     /// Only a live model bash call on an owner-capable surface may ask questions.
     pub(crate) questions: bool,
     /// What the call is timed out by, which a command that waits may pause. A job
@@ -57,7 +92,7 @@ impl Caller {
         Self {
             origin,
             call_id,
-            cancel,
+            cancel: cancel.into(),
             questions: false,
             clock: None,
             live: Arc::new(AtomicBool::new(true)),
@@ -65,6 +100,18 @@ impl Caller {
             approved: Arc::default(),
             root: Root::default(),
             refused: Arc::default(),
+        }
+    }
+
+    /// The background job that this call goes on as. It keeps what the call was allowed,
+    /// and is asked for and interrupted as a job is.
+    fn into_job(self) -> Self {
+        self.cancel.release();
+        Self {
+            settled: self.settled,
+            approved: self.approved,
+            root: self.root,
+            ..Self::new(Origin::Job, None, CancellationToken::new())
         }
     }
 
@@ -165,6 +212,28 @@ impl Callers {
             .filter(|(held, _)| held.as_bytes().ct_eq(token.as_bytes()).into())
             .map(|(_, caller)| caller.clone())
             .next()
+    }
+
+    /// Have the call that holds the token of `pass` go on as a background job, with the
+    /// same token. The answer is the job's pass, and that of the call says nothing more.
+    pub(crate) fn hand_over(&self, pass: &Pass) -> Pass {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let holder = held
+            .iter_mut()
+            .map(|(_, caller)| caller)
+            .find(|caller| Arc::ptr_eq(&caller.live, &pass.live));
+        match holder {
+            Some(caller) => {
+                *caller = caller.clone().into_job();
+                Pass::new(pass.env.clone(), caller)
+            }
+            // It was given no token, so there is nothing to keep alive.
+            None => Pass {
+                env: pass.env.clone(),
+                root: pass.root.clone(),
+                live: Arc::default(),
+            },
+        }
     }
 
     /// The running call named `call_id`.

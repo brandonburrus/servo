@@ -1219,3 +1219,96 @@ async fn each_handler_in_one_session_answers_for_its_own_file() {
         ]
     );
 }
+
+#[tokio::test]
+async fn context_is_given_to_the_model_where_an_event_takes_it() {
+    let answer = r#"{"context":"Use staging."}"#;
+    for (event, point) in [
+        ("session_start", HookPoint::SessionStart),
+        ("user_message", HookPoint::UserMessage),
+        ("tool_after", HookPoint::ToolAfter),
+    ] {
+        let told = response_hook(event, answer);
+        let told = told.call(payload(point), &ctx()).await;
+        let text = "Use staging.".to_owned();
+        assert_eq!(told.expect("told"), HookOutcome::Context { text });
+
+        let wrong = response_hook(event, r#"{"context":7}"#);
+        let wrong = wrong.call(payload(point), &ctx()).await;
+        assert!(wrong.is_err(), "{event}");
+    }
+    for (event, point) in [
+        ("tool_before", HookPoint::ToolBefore),
+        ("turn_end", HookPoint::TurnEnd),
+        ("pre_turn_end", HookPoint::PreTurnEnd),
+    ] {
+        let ignored = response_hook(event, answer);
+        let ignored = ignored.call(payload(point), &ctx()).await;
+        assert_eq!(ignored.expect("ignored"), HookOutcome::Continue);
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_is_blocked_before_it_gets_context() {
+    let both = r#"{"decision":"block","reason":"no","context":"Use staging."}"#;
+    let hook = response_hook("user_message", both);
+    let answer = hook.call(payload(HookPoint::UserMessage), &ctx()).await;
+    let reason = "no".to_owned();
+    assert_eq!(answer.expect("blocks"), HookOutcome::Block { reason });
+}
+
+#[tokio::test]
+async fn pre_turn_end_blocks_with_the_whole_reason() {
+    let blocks = |reason: &str| HookOutcome::Block {
+        reason: reason.to_owned(),
+    };
+    let decided = r#"{"decision":"block","reason":"Run the tests."}"#;
+    let long = "x".repeat(3_000);
+    let exits = format!("cat >/dev/null; echo ' {long} ' >&2; exit 2");
+    let stops = r#"{"continue":false,"stopReason":"enough"}"#;
+    for (hook, answer) in [
+        (
+            response_hook("pre_turn_end", decided),
+            blocks("Run the tests."),
+        ),
+        (hook_for("pre_turn_end", &exits), blocks(&long)),
+        // It would end the turn, which is ending already.
+        (response_hook("pre_turn_end", stops), HookOutcome::Continue),
+    ] {
+        let given = hook.call(payload(HookPoint::PreTurnEnd), &ctx()).await;
+        assert_eq!(given.expect("an answer"), answer);
+    }
+}
+
+#[test]
+fn a_handler_is_named_by_its_script_or_host() {
+    for (command, args, name) in [
+        ("/opt/hooks/check-tests.sh", &[][..], "check-tests.sh"),
+        (
+            "/usr/bin/python3",
+            &["-u", "hooks/branch-facts.py", "main"],
+            "branch-facts.py",
+        ),
+        (
+            "/usr/bin/env",
+            &["A=1", "python3.13", "facts.py"],
+            "facts.py",
+        ),
+        ("/opt/uv", &["run", "facts.py"], "facts.py"),
+        ("/bin/sh", &["-c", "echo hi"], "sh"),
+        ("/usr/bin/jq", &["-r", ".prompt"], "jq"),
+    ] {
+        let contributions = registered(
+            serde_json::json!({"handlers": [{
+                "event": "turn_end", "type": "command", "command": command, "args": args
+            }]}),
+            HostContext::new(),
+        )
+        .expect("registers");
+        let hook = contributions.hooks()[0].configured_hook().expect("one");
+        assert_eq!(hook.name(), name, "{command}");
+        assert_eq!(hook.handler_id(), "command#0");
+    }
+    let hook = http_hook("turn_end", "https://hooks.example.com:8443/x");
+    assert_eq!(hook.name(), "hooks.example.com");
+}

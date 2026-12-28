@@ -19,7 +19,7 @@ fn a_session_is_listed_named_and_stopped_wherever_it_runs() {
             let sessions = hosted(&root);
             let opened = sessions.create(new_in(&root)).await.expect("it opens");
             // Nobody has written in it, so there is nothing to go to.
-            assert_eq!(sessions.running().await.expect("read"), []);
+            assert_eq!(sessions.library.running().await.expect("read"), []);
             let ended = sessions.close(opened.session, EndReason::Completed);
             ended.await.expect("it ends");
 
@@ -28,11 +28,11 @@ fn a_session_is_listed_named_and_stopped_wherever_it_runs() {
             let session = opened.expect("it opens").session;
             let id = session.id();
 
-            let named = sessions.rename(&id, " Fix the docs ").await;
+            let named = sessions.library.rename(&id, " Fix the docs ").await;
             assert_eq!(named.expect("it takes a name"), "Fix the docs");
             let mut listed = Vec::new();
             for _ in 0..100 {
-                listed = sessions.running().await.expect("read");
+                listed = sessions.library.running().await.expect("read");
                 if listed[0].title.as_deref() == Some("Fix the docs") {
                     break;
                 }
@@ -44,10 +44,14 @@ fn a_session_is_listed_named_and_stopped_wherever_it_runs() {
             assert_eq!(listed[0].state, RunningState::Idle);
 
             let pid = pid(&root, &id).expect("it has a host");
-            sessions.stop(&id).await.expect("it ends");
+            sessions.library.stop(&id).await.expect("it ends");
             eventually("the host is gone", || !runs(pid)).await;
-            assert_eq!(sessions.running().await.expect("read"), []);
-            sessions.stop(&id).await.expect("one that is over is fine");
+            assert_eq!(sessions.library.running().await.expect("read"), []);
+            sessions
+                .library
+                .stop(&id)
+                .await
+                .expect("one that is over is fine");
         },
     );
 }
@@ -63,14 +67,18 @@ fn a_stored_session_says_what_it_came_to_until_it_is_seen() {
             let store = SessionStore::new(root.join("home/.servo"));
             let now = servo_agent_core::rfc3339_millis(std::time::SystemTime::now());
             store.note_ended(&id, &ended(&now)).expect("kept");
-            let list = sessions.stored().await.expect("read");
+            let list = sessions.library.stored().await.expect("read");
             assert!(list.listing.entries.iter().any(|meta| meta.id == id));
             assert_eq!(list.ended, [(id.clone(), ended(&now))]);
 
-            let name = sessions.rename(&id, "Docs").await.expect("it takes a name");
+            let name = sessions
+                .library
+                .rename(&id, "Docs")
+                .await
+                .expect("it takes a name");
             assert_eq!(name, "Docs");
-            sessions.mark_seen(&id).await.expect("marked");
-            assert_eq!(sessions.stored().await.expect("read").ended, []);
+            sessions.library.mark_seen(&id).await.expect("marked");
+            assert_eq!(sessions.library.stored().await.expect("read").ended, []);
 
             // To open one is to see it.
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -99,12 +107,18 @@ fn a_session_is_archived_until_it_is_opened() {
             let id = SessionId::from(STORED);
             let store = SessionStore::new(root.join("home/.servo"));
             servo_agent_core::storage::keep(&store, &id, true).expect("kept");
-            let list = sessions.stored().await.expect("read");
+            let list = sessions.library.stored().await.expect("read");
             assert_eq!((list.archived, list.kept), (vec![], vec![id.clone()]));
 
-            assert!(sessions.archive(&id, true).await.expect("archived"));
-            assert!(!sessions.archive(&id, true).await.expect("it is already"));
-            let list = sessions.stored().await.expect("read");
+            assert!(sessions.library.archive(&id, true).await.expect("archived"));
+            assert!(
+                !sessions
+                    .library
+                    .archive(&id, true)
+                    .await
+                    .expect("it is already")
+            );
+            let list = sessions.library.stored().await.expect("read");
             assert_eq!(list.archived, std::slice::from_ref(&id));
             assert_eq!(list.listing.entries.len(), 1, "it is told of all the same");
 
@@ -116,7 +130,11 @@ fn a_session_is_archived_until_it_is_opened() {
                 marks.archived.is_empty()
             })
             .await;
-            let refused = sessions.archive(&id, true).await.expect_err("it runs");
+            let refused = sessions
+                .library
+                .archive(&id, true)
+                .await
+                .expect_err("it runs");
             assert!(refused.to_string().contains("is open"), "{refused}");
             let ended = sessions.close(session, EndReason::Completed);
             ended.await.expect("it ends");
@@ -132,18 +150,18 @@ fn a_session_is_looked_at_and_nobody_is_there() {
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let sessions = hosted(&root);
             let id = SessionId::from(STORED);
-            let looked = sessions.preview(&id).await.expect("it can be read");
+            let looked = sessions.library.preview(&id).await.expect("it can be read");
             let Preview::Stored(page) = &looked else {
                 panic!("nothing runs it: {looked:?}");
             };
             assert!(!page.events.is_empty() && !page.more, "{page:?}");
             assert_eq!(pid(&root, &id), None, "none was started for that");
-            let nowhere = sessions.preview(&SessionId::new("not-there")).await;
+            let nowhere = sessions.library.preview(&SessionId::new("not-there")).await;
             nowhere.expect_err("there is none");
 
             let opened = sessions.resume(stored(&root, STORED)).await;
             let open = opened.expect("it opens").session;
-            let looked = sessions.preview(&id).await.expect("it answers");
+            let looked = sessions.library.preview(&id).await.expect("it answers");
             let Preview::Running(session) = &looked else {
                 panic!("it runs: {looked:?}");
             };
@@ -170,13 +188,13 @@ fn a_message_starts_a_session_that_does_not_run() {
             store_session(&root, STORED, &root.join("project").to_string_lossy());
             let sessions = hosted(&root);
             let id = SessionId::from(STORED);
-            let sent = sessions.send(&id, Input::new("go on")).await;
+            let sent = sessions.library.send(&id, Input::new("go on")).await;
             sent.expect("it is taken");
             let host = pid(&root, &id).expect("it has a host");
-            let sent = sessions.send(&id, Input::new("and then")).await;
+            let sent = sessions.library.send(&id, Input::new("and then")).await;
             sent.expect("it is taken too");
             assert_eq!(pid(&root, &id), Some(host), "by the same one");
-            sessions.stop(&id).await.expect("it ends");
+            sessions.library.stop(&id).await.expect("it ends");
         },
     );
 }
@@ -191,6 +209,7 @@ fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
             std::fs::create_dir_all(&folder).expect("a folder");
             let sessions = hosted(&root);
             let id = sessions
+                .library
                 .start(&folder, "write it")
                 .await
                 .expect("it begins");
@@ -199,15 +218,17 @@ fn a_task_starts_a_session_in_a_folder_with_nobody_there() {
                 store.cwd_of(&id),
                 Some(folder.canonicalize().expect("a path"))
             );
-            let Preview::Running(session) = sessions.preview(&id).await.expect("it answers") else {
+            let Preview::Running(session) =
+                sessions.library.preview(&id).await.expect("it answers")
+            else {
                 panic!("it runs");
             };
             assert_eq!(session.activity().surfaces, Some(0));
             drop(session);
-            sessions.stop(&id).await.expect("it ends");
+            sessions.library.stop(&id).await.expect("it ends");
 
             let nowhere = root.join("nowhere");
-            let refused = sessions.start(&nowhere, "write it").await;
+            let refused = sessions.library.start(&nowhere, "write it").await;
             refused.expect_err("there is no such folder");
         },
     );
@@ -226,7 +247,7 @@ fn what_sessions_used_is_added_up_unless_the_plugin_is_off() {
                 UsageQuery::new(),
                 UsageQuery::new().with_project(Some(project.clone())),
             ] {
-                let news = sessions.usage(query).await.expect("it is read");
+                let news = sessions.library.usage(query).await.expect("it is read");
                 let news: Vec<_> = news.collect().await;
                 let Some(Ok(UsageNews::Report(report))) = news.last() else {
                     panic!("a report comes last: {news:?}");
@@ -237,6 +258,7 @@ fn what_sessions_used_is_added_up_unless_the_plugin_is_off() {
             let config = root.join("home/.servo/config.json");
             std::fs::write(&config, r#"{"budgeting": {"disabled": true}}"#).expect("written");
             let news = sessions
+                .library
                 .usage(UsageQuery::new())
                 .await
                 .expect("it is asked");

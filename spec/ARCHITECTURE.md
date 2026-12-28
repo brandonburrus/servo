@@ -70,7 +70,7 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc, planned]
+  DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc]
   RPC -->|session connection| SERVE[session host]
   TUI -->|session connection| SERVE
   RUN --> CORE

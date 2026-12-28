@@ -1,7 +1,7 @@
 //! Wire types for every boundary servo speaks across: the canonical transcript,
 //! the session event log, the provider seam, the dispatcher JSON-RPC protocol
-//! plugin commands arrive on, and the [`connection`] a surface in another process
-//! drives a session over.
+//! plugin commands arrive on, the [`connection`] a surface in another process
+//! drives a session over, and the [`rpc`] an app speaks with `servo rpc`.
 //!
 //! The types are MIT like the crate that holds them, so a plugin author can
 //! vendor them without inheriting the harness license (see
@@ -33,6 +33,8 @@ mod plugin_host;
 mod prompt;
 mod question;
 mod queue;
+#[cfg(feature = "plugin")]
+pub mod rpc;
 mod run;
 mod session;
 mod snapshot;
@@ -60,7 +62,7 @@ pub use event::{
     SessionId, Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload,
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
-pub use hook::{HookPoint, ModelRef, SessionView};
+pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
 pub use log::{LogReadError, visit_committed};
 pub use message::{
     AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,
@@ -95,8 +97,9 @@ pub use snapshot::{
 };
 pub use text::{display_safe, is_hidden, is_invisible, without_escapes};
 pub use tool::{
-    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, OutputAnnotation,
-    ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema, resolve_dir,
+    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, DefaultTimeout, FunctionDefinition,
+    OutputAnnotation, ToolDefinition, ToolKind, bash_tool_description, bash_tool_schema,
+    resolve_dir,
 };
 pub use transcript::{
     Change, FOLDER_MOVED_NOTE, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id,

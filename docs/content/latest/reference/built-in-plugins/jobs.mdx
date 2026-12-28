@@ -21,6 +21,7 @@ resume.
 - A `session_start` hook that applies the configured log cap, reconciles the
   plugin's records with the host, and warns about any unverified job the host
   has not already reported.
+- A `tool_after` hook that records a [command that became a job](#commands-that-become-jobs).
 - A `session_end` hook that stops outstanding jobs when the session is really
   ending, refreshes the metadata, and warns when cleanup or a guard could not be
   settled. A `/reload` does not stop live jobs.
@@ -57,6 +58,31 @@ refuses one.
 
 Waiting for a job is a command of its own, [`wake`](#wakes). The `job` help, and
 its line in the model's command index, say to use it and not `sleep`.
+
+## Commands that become jobs
+
+A `bash` call without a `timeout` becomes a job when it reaches
+`bash.default_timeout_s`, 120 seconds by default. The process keeps running, and
+its result starts like this:
+
+```text
+running job=3 120.0s
+[This command reached the default time limit, so it goes on as background job 3. Nothing was stopped. A wake is armed for it, so you can safely end your turn. `job logs 3` shows its output and `job kill 3` stops it.]
+```
+
+The output so far follows.
+
+- The job is named after the call's description, and its log has all of the
+  command's output, from its start.
+- A wake for its end is armed, as with `job start --wake`.
+- It has no time limit, and interrupting the turn does not stop it.
+- It keeps what the call was allowed, including access that you granted when the
+  sandbox refused it.
+- A named shell that it ran in stays as it was before the command.
+
+The command is killed instead when the model set a `timeout`, when you ran it
+with `!`, when the session has no `job` command, or when its log cannot be
+written.
 
 ## Exit status
 

@@ -345,6 +345,12 @@ pub enum ErrorCode {
     Secret,
     /// Plugin failure.
     Plugin,
+    /// An app named a session that it does not have open.
+    NotOpen,
+    /// An app has as many of these under way as it may.
+    TooMany,
+    /// There is no session by that name.
+    NotFound,
     /// Unclassified failure, including codes from a newer peer.
     #[serde(other)]
     Other,
@@ -380,6 +386,9 @@ impl ErrorCode {
             Self::Locked => "locked",
             Self::Secret => "secret",
             Self::Plugin => "plugin",
+            Self::NotOpen => "not_open",
+            Self::TooMany => "too_many",
+            Self::NotFound => "not_found",
             Self::Other => "other",
         }
     }

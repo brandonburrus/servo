@@ -189,3 +189,34 @@ async fn end_only_stops_and_reports_when_the_session_is_ending() {
         "{warnings:?}"
     );
 }
+
+#[tokio::test]
+async fn a_call_that_became_a_job_is_recorded_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let session = temp.path().join("session");
+    let fake = Arc::new(FakeBackground::new(&session));
+    let (ctx, warnings) = context(&session, &fake, false);
+    fake.put_call("Run the tests", "make test");
+    let record = session.join("plugins/jobs/1.json");
+    let output = servo_agent_sdk::BashOutput::new(
+        servo_agent_sdk::CallId::from("call_1"),
+        None,
+        None,
+        false,
+        false,
+        120_000,
+        String::new(),
+        false,
+        None,
+        0,
+        0,
+        false,
+    );
+
+    let call = |output| Became.call(ToolAfterInput::new(output), &ctx);
+    call(output.clone()).await.unwrap();
+    assert!(!record.exists(), "it is no job");
+    call(output.with_job(Some("1".to_owned()))).await.unwrap();
+    assert!(record.exists());
+    assert!(warnings.lock().unwrap().is_empty());
+}

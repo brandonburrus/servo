@@ -339,6 +339,21 @@ impl<'a> Observation<'a> {
                 .content(Some("content"), Some("servo.content.agent_report"), || {
                     content.as_str()
                 }),
+            EventPayload::HookContext {
+                msg_id,
+                event,
+                handler,
+                name,
+                content,
+            } => new("hook.context", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("event", event.as_str())
+                .log("handler", handler.as_str())
+                .log("name", name.as_str())
+                .log("chars", content.chars().count() as u64)
+                .content(Some("content"), Some("servo.content.hook_context"), || {
+                    content.as_str()
+                }),
             EventPayload::AgentDirected {
                 id,
                 label,
@@ -601,6 +616,7 @@ impl<'a> Observation<'a> {
                 .both("signal", "tool.signal", outcome.signal.map(i64::from))
                 .both("timed_out", "servo.timed_out", outcome.timed_out)
                 .both("interrupted", "servo.interrupted", outcome.interrupted)
+                .both("job", "servo.job", outcome.job.as_deref())
                 .both("shell", "servo.shell", shell.shell.as_deref())
                 .both("shell_reset", "servo.shell_reset", *shell_reset)
                 .both(

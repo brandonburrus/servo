@@ -15,8 +15,9 @@ pub const FOLDER_MOVED_NOTE: &str = "This session's folder changed";
 
 use crate::protocol::{
     ApprovalRecord, AssistantBlock, CallId, ContentPart, ContextEdit, Escalation, Event,
-    EventPayload, ForkWorkspace, ForkedFiles, Message, MsgId, NetworkGrant, QuestionRecord,
-    ReapedRecord, SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord, display_safe,
+    EventPayload, ExecOutcome, ForkWorkspace, ForkedFiles, Message, MsgId, NetworkGrant,
+    QuestionRecord, ReapedRecord, SessionInfo, SessionSnapshot, ShellRecord, ToolCall, TurnRecord,
+    display_safe,
 };
 
 /// One entry in the conversation. Tool results have no message id of their own:
@@ -468,6 +469,9 @@ impl Transcript {
             }
             EventPayload::AgentReport {
                 msg_id, content, ..
+            }
+            | EventPayload::HookContext {
+                msg_id, content, ..
             } => {
                 change.first_changed = Some(self.entries.len());
                 self.push_entry(
@@ -565,18 +569,7 @@ impl Transcript {
                     message: Message::Tool {
                         tool_call_id: call_id.clone(),
                         content: vec![ContentPart::Text {
-                            text: in_shell(
-                                tool_result_text(
-                                    outcome.exit_code,
-                                    outcome.signal,
-                                    outcome.timed_out,
-                                    outcome.interrupted,
-                                    outcome.duration_ms,
-                                    &outcome.output_inline,
-                                ),
-                                shell,
-                                *shell_reset,
-                            ),
+                            text: in_shell(call_result_text(outcome), shell, *shell_reset),
                         }],
                         is_error: outcome.is_error(),
                         annotations: annotations.clone(),
@@ -842,6 +835,12 @@ impl Transcript {
         self.last_message_id.as_ref()
     }
 
+    /// The edits of the context, in log order.
+    #[must_use]
+    pub fn edits(&self) -> &[ContextEdit] {
+        &self.edits
+    }
+
     /// Whether the message holds what the owner told agents, and not this session.
     #[must_use]
     pub fn is_directions(&self, id: &MsgId) -> bool {
@@ -942,6 +941,32 @@ pub fn hash_message_id(state: u64, id: &MsgId) -> u64 {
 #[must_use]
 pub fn message_ids_hash<'a>(ids: impl IntoIterator<Item = &'a MsgId>) -> u64 {
     ids.into_iter().fold(MESSAGE_IDS_HASH_SEED, hash_message_id)
+}
+
+/// The text the result of a `bash` call carries.
+fn call_result_text(outcome: &ExecOutcome) -> String {
+    let Some(job) = &outcome.job else {
+        return tool_result_text(
+            outcome.exit_code,
+            outcome.signal,
+            outcome.timed_out,
+            outcome.interrupted,
+            outcome.duration_ms,
+            &outcome.output_inline,
+        );
+    };
+    let mut text = format!(
+        "running job={job} {:.1}s\n[This command reached the default time limit, so it goes on as \
+         background job {job}. Nothing was stopped. A wake is armed for it, so you can safely end \
+         your turn. `job logs {job}` shows its output and `job kill {job}` stops it.]",
+        outcome.duration_ms as f64 / 1000.0
+    );
+    let output = display_safe(&outcome.output_inline);
+    if !output.is_empty() {
+        text.push('\n');
+        text.push_str(&output);
+    }
+    text
 }
 
 /// The text a tool result carries.

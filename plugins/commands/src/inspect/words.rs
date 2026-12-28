@@ -1,8 +1,9 @@
 //! What a step is called, and how it came out.
 
 use servo_agent_sdk::{
-    AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, InspectedStep,
-    ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
+    AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
+    InspectedStep, ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal,
+    display_safe,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -13,6 +14,8 @@ use super::message::typed;
 /// How a command came out.
 pub(super) enum Outcome<'a> {
     Worked(&'a ExecOutcome),
+    /// It reached the default time limit and went on as this background job.
+    Job(&'a ExecOutcome, &'a str),
     Failed(&'a ExecOutcome),
     /// It ended because it was stopped.
     Interrupted(&'a ExecOutcome),
@@ -69,7 +72,9 @@ impl<'a> Outcome<'a> {
                 }
                 EventPayload::ToolFinished { outcome: ran, .. }
                 | EventPayload::ShellFinished { outcome: ran, .. } => {
-                    outcome = if ran.interrupted {
+                    outcome = if let Some(job) = &ran.job {
+                        Self::Job(ran, job)
+                    } else if ran.interrupted {
                         Self::Interrupted(ran)
                     } else if ran.exit_code == Some(0) && !ran.timed_out {
                         Self::Worked(ran)
@@ -91,6 +96,7 @@ impl<'a> Outcome<'a> {
     pub(super) fn cell(&self) -> BrowserCell {
         match self {
             Self::Worked(_) => BrowserCell::new("✓", Role::User),
+            Self::Job(_, job) => BrowserCell::new(format!("Job {job}"), Role::Dim),
             Self::Failed(ran) => BrowserCell::new(failure(ran), Role::Alert),
             Self::Interrupted(_) => BrowserCell::new("Interrupted", Role::Warn),
             Self::Refused => BrowserCell::new("You said no", Role::Alert),
@@ -448,6 +454,16 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
             }
             EventPayload::AgentDirections { .. } => {
                 "You told its agents".clone_into(&mut said.title);
+            }
+            EventPayload::HookContext {
+                event: point, name, ..
+            } => {
+                let name = display_safe(name);
+                said.title = match point {
+                    HookPoint::PreTurnEnd => format!("Hook {name} kept the turn going"),
+                    _ => format!("Hook {name} told the agent"),
+                };
+                said.mark = BrowserCell::new("↵", Role::Dim);
             }
             EventPayload::AgentReport { agents, .. } => {
                 let names: Vec<String> = agents.iter().map(|ended| agent(&ended.id)).collect();

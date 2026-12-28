@@ -4,7 +4,7 @@ use serde_json::Value;
 use servo_agent_sdk::{
     ApprovalDecision, AssistantBlock, COMPACTION_PURPOSE, ContentPart, EventPayload, InspectedStep,
     Message, PERMISSIONS_ID, PagePart, QuestionOutcome, REVIEW_PURPOSE, ReviewResult, Role,
-    SentRequest, Sheet, StepKind, ToolDefinition, protocol::ExecOutcome,
+    SentRequest, Sheet, StepKind, ToolDefinition, hook_words, protocol::ExecOutcome,
 };
 
 use super::beside::{blocked_details, called_details, calls, hooks, refused_by};
@@ -402,6 +402,10 @@ impl Book {
         let outcome = Outcome::of(step);
         match &outcome {
             Outcome::Worked(ran) => result(&mut parts, "Worked".to_owned(), ran, Role::User),
+            Outcome::Job(ran, job) => {
+                let said = format!("Went on as background job {job}");
+                result(&mut parts, said, ran, Role::Dim);
+            }
             Outcome::Failed(ran) => {
                 let code = failure(ran);
                 let said = match ran.timed_out {
@@ -915,8 +919,14 @@ impl Book {
                 "Servo".to_owned()
             }
             Message::Report { content, .. } => {
-                parts.push(PagePart::text(content.clone()));
-                "Agent's answer".to_owned()
+                let hook = hook_words(content);
+                parts.push(PagePart::text(
+                    hook.map_or(content.as_str(), |(_, words)| words).to_owned(),
+                ));
+                hook.map_or_else(
+                    || "Agent's answer".to_owned(),
+                    |(name, _)| format!("Hook {name}"),
+                )
             }
             Message::Assistant { blocks, .. } => {
                 for block in blocks {

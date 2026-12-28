@@ -42,7 +42,9 @@ blocks; they do not replace it or run a loop of their own.
    request.
 5. **The loop repeats or closes.** A reply with no tool calls is the answer,
    unless input was steered into the turn while the model was writing it: then
-   the turn continues and the model answers that input too.
+   the turn continues and the model answers that input too. A configured
+   [`pre_turn_end` hook](/reference/built-in-plugins/hooks/#keep-a-turn-going) can
+   also keep the turn going, up to five times.
 
    A reply that ends in a refusal, at the endpoint's content filter, or for a
    reason Servo does not know commits a `refusal`, `content_filter`, or
@@ -126,8 +128,12 @@ and `TERM=dumb`, strips configured credential variables, and adds the session's
 
 Limits apply per command:
 
-- A command runs with the session's timeout; `bash.default_timeout_s` is 120
-  seconds and `bash.max_timeout_s` is 3600 seconds.
+- The model can give a command a timeout of up to `bash.max_timeout_s` (3600
+  seconds). A command that reaches it is killed.
+- A command without a timeout goes on as a
+  [background job](/reference/built-in-plugins/jobs/#commands-that-become-jobs)
+  after `bash.default_timeout_s` (120 seconds). In a session without the `job`
+  command it is killed.
 - Output is shown inline up to `bash.inline_output_bytes` (16384) and
   `bash.inline_output_lines` (400). Beyond that, the output is streamed to
   `outputs/bash-<n>.txt` and the tool result points at the path. A spill saves at

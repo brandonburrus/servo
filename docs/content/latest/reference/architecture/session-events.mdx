@@ -65,8 +65,8 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `10` and carry the fields listed in the reference.
-Servo reads versions 1 through 10, upgrading older records on read. Each of these versions
+Records name schema version `11` and carry the fields listed in the reference.
+Servo reads versions 1 through 11, upgrading older records on read. Each of these versions
 changes nothing about how a log of the version before it reads:
 
 | Version | Adds |
@@ -75,6 +75,7 @@ changes nothing about how a log of the version before it reads:
 | 8 | `thinking.dropped` and the `native` value of `reasoning_field` |
 | 9 | `permission.reviewed` and the `typed` text of `user.message` |
 | 10 | `agent.directed`, `agent.directions`, and the `quiet` of `developer.message` |
+| 11 | `hook.context` |
 
 Credentials are redacted before an event is written.
 
@@ -106,6 +107,7 @@ The default view maps each event to at most one message:
 | `run.started`, `run.ended` | No message. These record what a detached run was started with, and what it came to. |
 | `developer.message` | A developer message. The harness writes it, not the person: it starts a turn without user hooks, attachments, mentions, skills, steering markers, or title derivation. See [developer messages](#developer-messages). |
 | `agent.report` | What the agents named by the message before it answered, between markers none of them saw. The transcript keeps it as a role of its own, and it is sent to the model in the `user` role: an agent's words carry neither the harness's authority nor the owner's. |
+| `hook.context` | What a configured hook gave the model, or why it kept the turn going, between markers the hook never saw. It has the same role as `agent.report`, because a hook's words are not the owner's. |
 | `agent.directed`, `agent.directions` | The first adds no message. It records that the owner started or messaged an agent past the model, with `/agents`. Before the next request, a `developer.message` names those agents, and `agent.directions` follows as a user message with what the owner told each. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `denied by <plugin>: <reason>`, where the plugin is `permissions` for a refused permission. |

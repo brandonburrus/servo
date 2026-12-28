@@ -1,0 +1,621 @@
+//! `servo rpc`: an app with sessions open, which this process stands in for.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::process::{Child, ChildStdin};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+
+use serde_json::{Value, json};
+use servo_agent_core::host::HostState;
+
+use super::moving::Moving;
+use super::terminal::Terminal;
+use super::*;
+
+/// An app with a `servo rpc` of its own.
+struct App {
+    process: Child,
+    input: Option<ChildStdin>,
+    output: Receiver<String>,
+    /// What came and nobody has asked for yet.
+    kept: RefCell<VecDeque<Value>>,
+    pieces: RefCell<BTreeMap<u64, String>>,
+    last: Cell<u64>,
+}
+
+impl App {
+    fn bare(home: &Home, mock: &Mock) -> Self {
+        Self::of(home, mock, |_| {})
+    }
+
+    fn of(home: &Home, mock: &Mock, with: impl FnOnce(&mut Command)) -> Self {
+        let mut command = harness::command_for("servo-fixture", home.path(), &mock.base_url());
+        with(&mut command);
+        let mut process = command
+            .env("FIXTURE_COPIES", "1")
+            .current_dir(home.path())
+            .arg("rpc")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("it starts");
+        let output = BufReader::new(process.stdout.take().expect("it is piped"));
+        let (tell, told) = channel();
+        std::thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                if tell.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            input: process.stdin.take(),
+            process,
+            output: told,
+            kept: RefCell::default(),
+            pieces: RefCell::default(),
+            last: Cell::new(0),
+        }
+    }
+
+    /// One that has said hello.
+    fn start(home: &Home, mock: &Mock) -> Self {
+        let mut app = Self::bare(home, mock);
+        app.greet();
+        app
+    }
+
+    fn greet(&mut self) {
+        let client = json!({"name": "test", "version": "0"});
+        let welcome = self.call("hello", json!({"protocol": 1, "client": client}));
+        assert_eq!(welcome["protocol"], 1, "{welcome}");
+    }
+
+    fn write(&mut self, line: &str) {
+        let input = self.input.as_mut().expect("it is open");
+        writeln!(input, "{line}").expect("it is written");
+    }
+
+    /// Call `method` without waiting, and give back the number of the call.
+    fn begin(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.last.get() + 1;
+        self.last.set(id);
+        let call = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.write(&call.to_string());
+        id
+    }
+
+    /// The next message for which `wanted` has something to say. The others are kept.
+    fn next<T>(&self, what: &str, wanted: impl Fn(&Value) -> Option<T>) -> T {
+        let mut kept = self.kept.borrow_mut();
+        if let Some(at) = kept.iter().position(|said| wanted(said).is_some()) {
+            let said = kept.remove(at).expect("it is there");
+            return wanted(&said).expect("as before");
+        }
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            let left = give_up.saturating_duration_since(Instant::now());
+            let line = match self.output.recv_timeout(left) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => panic!("never said: {what}; {kept:?}"),
+                Err(RecvTimeoutError::Disconnected) => panic!("over before {what}; {kept:?}"),
+            };
+            let Some(said) = self.whole(&line) else {
+                continue;
+            };
+            match wanted(&said) {
+                Some(found) => return found,
+                None => kept.push_back(said),
+            }
+        }
+    }
+
+    /// What `line` says, unless it is one more piece of a long message.
+    fn whole(&self, line: &str) -> Option<Value> {
+        let said: Value = serde_json::from_str(line).expect("JSON");
+        if said["method"] != "piece" {
+            return Some(said);
+        }
+        let piece = &said["params"];
+        let id = piece["id"].as_u64().expect("a number");
+        let mut pieces = self.pieces.borrow_mut();
+        let message = pieces.entry(id).or_default();
+        message.push_str(piece["data"].as_str().expect("text"));
+        let last = piece["last"] == true;
+        last.then(|| pieces.remove(&id).expect("it is there"))
+            .map(|message| serde_json::from_str(&message).expect("JSON"))
+    }
+
+    fn answer(&self, id: u64) -> Result<Value, Value> {
+        self.next(&format!("the answer to call {id}"), |said| {
+            let is_it = said.get("method").is_none() && said["id"] == id;
+            is_it.then(|| match said.get("error") {
+                Some(error) => Err(error.clone()),
+                None => Ok(said["result"].clone()),
+            })
+        })
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.begin(method, params);
+        self.answer(id)
+            .unwrap_or_else(|error| panic!("{method}: {error}"))
+    }
+
+    fn refused(&mut self, method: &str, params: Value) -> Value {
+        let id = self.begin(method, params);
+        self.answer(id).expect_err("it is refused")
+    }
+
+    /// Call the session that is open as `handle`.
+    fn ask(&mut self, handle: &str, method: &str, params: Value) -> Value {
+        self.call(&format!("session.{method}"), within(handle, params))
+    }
+
+    fn told(&self, method: &str) -> Value {
+        self.next(method, |said| {
+            (said["method"] == method).then(|| said["params"].clone())
+        })
+    }
+
+    /// Wait until the session behind `handle` has committed an event of `kind` that has `text`.
+    fn event(&self, handle: &str, kind: &str, text: &str) {
+        self.next(&format!("{kind} with {text}"), |said| {
+            let event = &said["params"]["params"];
+            let is_it = said["method"] == "session.event" && said["params"]["handle"] == handle;
+            let whole = event.to_string();
+            (is_it && whole.contains(&format!("\"{kind}\"")) && whole.contains(text)).then_some(())
+        });
+    }
+
+    fn open(&mut self, params: Value) -> (String, String) {
+        let opening = self.call("sessions.open", params);
+        let opened = &opening["opened"];
+        let text = |name: &str| opened[name].as_str().map(str::to_owned);
+        let named = text("handle").zip(text("id"));
+        named.unwrap_or_else(|| panic!("it is not open: {opening}"))
+    }
+
+    /// Open the session `id`, or a new one here, and read it from its beginning on.
+    fn join(&mut self, home: &Home, id: Option<&str>) -> (String, String) {
+        let (handle, id) = self.open(match id {
+            Some(id) => json!({"id": id}),
+            None => json!({"new": {"cwd": home.path()}}),
+        });
+        self.ask(&handle, "open", json!({}));
+        (handle, id)
+    }
+
+    fn exits(&mut self) -> i32 {
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            if let Some(status) = self.process.try_wait().expect("it can be asked") {
+                return status.code().unwrap_or(-1);
+            }
+            assert!(Instant::now() < give_up, "it does not end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Go on purpose, which leaves every session.
+    fn bye(mut self) {
+        self.write(&json!({"jsonrpc": "2.0", "method": "bye"}).to_string());
+        self.input.take();
+        assert_eq!(self.exits(), 0);
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn within(handle: &str, params: Value) -> Value {
+    json!({"handle": handle, "params": params})
+}
+
+/// From an empty home to a session that was listed, watched, left, opened again, and ended.
+#[test]
+fn an_app_opens_drives_leaves_and_ends_a_session() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer."), says("The second answer.")]);
+    let mut app = App::start(&home, &mock);
+    let listed = app.call("sessions.list", json!({}));
+    assert_eq!(listed, json!({"sessions": [], "more": false}));
+    let running = app.call("sessions.watch", json!({}));
+    assert_eq!(running, json!({"sessions": []}));
+
+    let (handle, id) = app.join(&home, None);
+    assert_eq!(home.host().session.as_str(), id);
+    eventually("somebody shows it", || home.host().surfaces == 1);
+    app.ask(&handle, "send", json!({"text": "say something"}));
+    app.event(&handle, "model.response", "The first answer.");
+    let changed = app.told("sessions.changed");
+    assert_eq!(changed["changed"][0]["id"], id.as_str(), "{changed}");
+    assert_eq!(changed["removed"], json!([]));
+    eventually("it is idle", || home.host().state == HostState::Idle);
+    let listed = app.call("sessions.list", json!({"cwd": home.path()}));
+    let row = &listed["sessions"][0];
+    assert_eq!(row["id"], id.as_str(), "{listed}");
+    assert_eq!(row["title"], "say something");
+    assert_eq!(row["running"]["state"], "idle", "{listed}");
+
+    assert_eq!(
+        app.call("sessions.close", json!({"handle": handle})),
+        json!({})
+    );
+    let error = app.refused("session.send", within(&handle, json!({"text": "again"})));
+    assert_eq!(error["data"]["code"], "not_open", "{error}");
+    eventually("nobody shows it", || home.host().surfaces == 0);
+
+    let (again, same) = app.join(&home, Some(&id));
+    assert_ne!(again, handle, "a handle is given once");
+    assert_eq!(same, id);
+    app.ask(&again, "send", json!({"text": "and again"}));
+    app.event(&again, "model.response", "The second answer.");
+    app.call("sessions.stop", json!({"id": id}));
+    let ended = app.told("sessions.ended");
+    assert_eq!(ended, json!({"handle": again, "how": "ended"}));
+    app.next("that it runs no longer", |said| {
+        (said["params"]["removed"] == json!([id])).then_some(())
+    });
+    let missing = app.refused("sessions.open", json!({"id": "01JR0000000000000000000000"}));
+    assert_eq!(missing["data"]["code"], "not_found", "{missing}");
+    app.bye();
+    assert!(home.nothing_runs());
+}
+
+/// Nothing is answered before the greeting, and nothing after one of another protocol.
+#[test]
+fn an_app_says_hello_first_and_speaks_the_same_protocol() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let mut app = App::bare(&home, &mock);
+    let early = app.refused("sessions.list", json!({}));
+    assert_eq!(early["code"], -32010, "{early}");
+    let client = json!({"name": "test", "version": "0"});
+    let welcome = app.call("hello", json!({"protocol": 7, "client": client}));
+    assert_eq!(welcome["protocol"], 1);
+    assert_eq!(welcome["home"], json!(home.servo()));
+    let late = app.refused("sessions.list", json!({}));
+    assert_eq!(late["code"], -32010, "{late}");
+
+    let mut other = App::start(&home, &mock);
+    let twice = other.refused("hello", json!({"protocol": 1, "client": client}));
+    assert_eq!(twice["code"], -32010, "{twice}");
+    let unknown = other.refused("sessions.dance", json!({}));
+    assert_eq!(unknown["code"], -32601, "{unknown}");
+    let wrong = other.refused("sessions.close", json!({}));
+    assert_eq!(wrong["code"], -32602, "{wrong}");
+    other.write("this is not JSON");
+    assert_eq!(other.exits(), 2);
+}
+
+#[test]
+fn an_agent_cannot_start_it() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let ran = harness::command_for("servo-fixture", home.path(), &mock.base_url())
+        .env("SERVO_BASH", "1")
+        .arg("rpc")
+        .output()
+        .expect("it runs");
+    assert_eq!(ran.status.code(), Some(2), "{ran:?}");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.contains("servo rpc is not available"), "{said}");
+}
+
+/// What the app was doing in a turn goes on when it says goodbye, and ends as the config says
+/// when it is only gone, however it went.
+#[test]
+fn an_app_that_goes_leaves_its_sessions_and_one_that_is_lost_loses_them() {
+    enum Goes {
+        Bye,
+        Closed,
+        Killed,
+    }
+    for (goes, stays) in [
+        (Goes::Bye, true),
+        (Goes::Closed, false),
+        (Goes::Killed, false),
+    ] {
+        let home = Home::new();
+        let config = json!({"session": {"on_disconnect": "stop"}});
+        std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
+        let (reply, last) = slowly();
+        let mock = Mock::start(vec![reply]);
+        let mut app = App::start(&home, &mock);
+        let (handle, id) = app.join(&home, None);
+        app.ask(&handle, "send", json!({"text": "say much"}));
+        eventually("it is at work", || home.host().state == HostState::Working);
+        let host = home.host();
+        match goes {
+            Goes::Bye => app.bye(),
+            Goes::Closed => {
+                app.input.take();
+                assert_eq!(app.exits(), 0);
+            }
+            Goes::Killed => app.process.kill().expect("it is killed"),
+        }
+        match stays {
+            true => eventually("it is done", || home.host().state == HostState::Idle),
+            false => eventually("it ended", || !runs(host.pid)),
+        }
+        let log = home.servo().join("sessions").join(&id).join("events.jsonl");
+        let log = std::fs::read_to_string(log).expect("a log");
+        assert_eq!(log.contains(&last), stays, "{log}");
+        home.stop_all();
+    }
+}
+
+/// Two apps and a terminal have one session, and each sees what the others send.
+#[test]
+fn two_apps_and_a_terminal_share_a_session() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer."), says("The second answer.")]);
+    let mut one = App::start(&home, &mock);
+    let mut other = App::start(&home, &mock);
+    let (first, id) = one.join(&home, None);
+    one.ask(&first, "send", json!({"text": "from the one"}));
+    one.event(&first, "model.response", "The first answer.");
+    let (second, _) = other.join(&home, Some(&id));
+    let program = harness::binary("servo-fixture");
+    let args = ["session", "resume", &id];
+    let mut terminal = Terminal::of(&program, home.path(), &mock, &args, |_| {});
+    terminal.wait_for("The first answer.");
+    terminal.wait_until_ready();
+    eventually("all three are counted", || home.host().surfaces == 3);
+
+    terminal.type_at("from the terminal\r");
+    one.event(&first, "user.message", "from the terminal");
+    other.event(&second, "model.response", "The second answer.");
+    // A look at it from a notification counts for nobody.
+    let (look, _) = other.open(json!({"id": id, "as": "preview"}));
+    other.ask(&look, "open", json!({}));
+    assert_eq!(home.host().surfaces, 3);
+    terminal.wait_until_idle();
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    one.bye();
+    eventually("one is left", || home.host().surfaces == 1);
+    other.bye();
+    home.stop_all();
+}
+
+/// A host that is killed is told of, with the calls that waited for it.
+#[test]
+fn a_host_that_crashes_is_told_of() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("sleep 60")]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.join(&home, None);
+    let shell = json!({"command": "sleep 60"});
+    app.ask(&handle, "shell", shell);
+    signal(home.host().pid, "KILL");
+    let ended = app.told("sessions.ended");
+    assert_eq!(ended, json!({"handle": handle, "how": "crashed"}));
+    let error = app.refused("session.interrupt", within(&handle, json!({})));
+    assert_eq!(error["data"]["code"], "not_open", "{error}");
+    let (_, again) = app.open(json!({"id": id}));
+    assert_eq!(again, id);
+    app.bye();
+    home.stop_all();
+}
+
+/// A project that brings config is asked about, once more when it changes meanwhile, and
+/// opens as the owner replied.
+#[test]
+fn a_project_is_asked_about_before_its_session_opens() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let project = home.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("a repository");
+    let config = |command: &str| {
+        let hooks = json!({"hooks": {"handlers": [
+            {"event": "session_start", "type": "command", "command": command}
+        ]}});
+        std::fs::write(project.join(".servo.json"), hooks.to_string()).expect("a config");
+    };
+    config("/bin/true");
+    let mut app = App::start(&home, &mock);
+    let new = json!({"cwd": project});
+    let asked = app.call("sessions.open", json!({"new": new}));
+    let need = &asked["needs"];
+    assert_eq!(need["kind"], "trust", "{asked}");
+    let root = project.canonicalize().expect("a folder");
+    assert_eq!(need["root"], json!(root), "{asked}");
+    assert_eq!(need["files"], json!([".servo.json"]), "{asked}");
+    assert!(need["keys"].to_string().contains("hooks"), "{asked}");
+    assert_eq!(need["opens_without"], false);
+    assert!(home.hosts().is_empty(), "nothing is started for a question");
+
+    let reply = |accept: bool, need: &Value| {
+        let trust = json!({"accept": accept, "digest": need["digest"]});
+        json!({"new": new, "answers": {"trust": trust}})
+    };
+    config("/bin/ls");
+    let again = app.call("sessions.open", reply(true, need));
+    let changed = &again["needs"];
+    assert_ne!(changed["digest"], need["digest"], "{again}");
+    let declined = app.refused("sessions.open", reply(false, changed));
+    assert!(declined.to_string().contains("not trusted"), "{declined}");
+    let opened = app.call("sessions.open", reply(true, changed));
+    assert_eq!(opened["opened"]["handle"], "s1", "{opened}");
+    let (second, _) = app.open(json!({"new": new}));
+    assert_eq!(second, "s2", "it is asked once");
+    app.bye();
+    home.stop_all();
+}
+
+/// Declining opens the session without the project's config when the owner's own says so.
+#[test]
+fn a_project_that_is_declined_can_open_without_its_config() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let config = json!({"trust": {"deny_behavior": "no_config"}});
+    std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
+    let project = home.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).expect("a repository");
+    let theirs = json!({"model": {"default": "openai/other"}});
+    std::fs::write(project.join(".servo.json"), theirs.to_string()).expect("a config");
+    let mut app = App::start(&home, &mock);
+    let new = json!({"cwd": project});
+    let asked = app.call("sessions.open", json!({"new": new}));
+    assert_eq!(asked["needs"]["opens_without"], true, "{asked}");
+    let trust = json!({"accept": false, "digest": asked["needs"]["digest"]});
+    let opened = app.call(
+        "sessions.open",
+        json!({"new": new, "answers": {"trust": trust}}),
+    );
+    let warnings = opened["opened"]["warnings"].to_string();
+    assert!(warnings.contains("is not trusted"), "{opened}");
+    app.bye();
+    home.stop_all();
+}
+
+/// A session that a run has is not taken from it.
+#[test]
+fn a_session_of_another_process_is_not_opened() {
+    let home = Home::new();
+    let mock = Mock::start(vec![calls("sleep 60")]);
+    let mut run = harness::command_for("servo-fixture", home.path(), &mock.base_url())
+        .current_dir(home.path())
+        .args(["run", "wait"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("it starts");
+    let mut app = App::start(&home, &mock);
+    let id = loop {
+        let listed = app.call("sessions.list", json!({}));
+        if let Some(id) = listed["sessions"][0]["id"].as_str() {
+            break id.to_owned();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let opening = app.call("sessions.open", json!({"id": id}));
+    assert_eq!(
+        opening,
+        json!({"needs": {"kind": "locked", "pid": run.id()}})
+    );
+    signal(run.id(), "KILL");
+    run.wait().expect("it ended");
+    app.bye();
+}
+
+/// A machine that has no model yet is told apart from any other failure.
+#[test]
+fn without_a_model_the_app_is_told_to_set_one_up() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let mut app = App::of(&home, &mock, |command| {
+        command
+            .env_remove("SERVO_MODEL")
+            .env_remove("SERVO_BASE_URL");
+    });
+    app.greet();
+    let opening = app.call("sessions.open", json!({"new": {"cwd": home.path()}}));
+    assert_eq!(opening, json!({"needs": {"kind": "provider"}}));
+    app.bye();
+}
+
+/// The first message takes the session to a worktree. The handle stays, whoever sent it, and
+/// a call that was under way is answered.
+#[test]
+fn a_session_that_moves_keeps_its_handle() {
+    let moving = Moving::new();
+    let mock = Mock::start(vec![says("The first answer."), says("The second answer.")]);
+    let mut app = App::start(&moving.home, &mock);
+    let mut other = App::start(&moving.home, &mock);
+    let new = json!({"cwd": moving.project});
+    let asked = app.call("sessions.open", json!({"new": new}));
+    let trust = json!({"accept": true, "digest": asked["needs"]["digest"]});
+    let (handle, id) = app.open(json!({"new": new, "answers": {"trust": trust}}));
+    app.ask(&handle, "open", json!({}));
+    let (theirs, _) = other.join(&moving.home, Some(&id));
+
+    moving.mark("hold");
+    let placed = app.begin("session.place", within(&handle, json!({})));
+    eventually("the hook is asked", || moving.is_marked("asked"));
+    let meanwhile = app.begin("session.changes.views", within(&handle, json!({})));
+    app.answer(meanwhile).expect("the old one answers");
+    moving.clear("hold");
+    let settled = app.answer(placed).expect("it is settled");
+    let now = settled["moved"]["session_id"].clone();
+    assert!(now.is_string(), "{settled}");
+    for (app, handle) in [(&app, &handle), (&other, &theirs)] {
+        let moved = app.told("sessions.moved");
+        assert_eq!(moved["handle"], handle.as_str(), "{moved}");
+        assert_eq!(moved["id"], now, "{moved}");
+        let cwd = moved["cwd"].as_str().expect("a folder");
+        assert!(cwd.contains("/worktrees/project/"), "{moved}");
+    }
+    app.ask(&handle, "open", json!({}));
+    app.ask(&handle, "send", json!({"text": "from the one"}));
+    app.event(&handle, "model.response", "The first answer.");
+    other.ask(&theirs, "open", json!({}));
+    other.ask(&theirs, "send", json!({"text": "from the other"}));
+    app.event(&handle, "model.response", "The second answer.");
+    let host = moving.host_after_it();
+    assert_eq!(json!(host.session), now);
+    eventually("both are counted", || moving.home.host().surfaces == 2);
+    assert_eq!(moving.worktrees(), 1);
+    app.bye();
+    other.bye();
+    moving.home.stop_all();
+}
+
+/// 16 calls wait and the 17th is refused, but an interrupt after it is not.
+#[test]
+fn the_calls_that_wait_have_a_limit_that_an_interrupt_does_not() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let mut app = App::start(&home, &mock);
+    let (handle, _) = app.join(&home, None);
+    signal(home.host().pid, "STOP");
+    let models = |app: &mut App| app.begin("session.changes.views", within(&handle, json!({})));
+    let waiting: Vec<u64> = (0..16).map(|_| models(&mut app)).collect();
+    let more = models(&mut app);
+    let error = app.answer(more).expect_err("one too many");
+    assert_eq!(error["data"]["code"], "too_many", "{error}");
+    let interrupt = app.begin("session.interrupt", within(&handle, json!({})));
+    signal(home.host().pid, "CONT");
+    for id in waiting.into_iter().chain([interrupt]) {
+        let _ = app.answer(id);
+    }
+    for (method, instead) in [("leave", "sessions.close"), ("stop", "sessions.stop")] {
+        let error = app.refused(&format!("session.{method}"), within(&handle, json!({})));
+        assert!(error.to_string().contains(instead), "{error}");
+    }
+    app.bye();
+}
+
+/// A message longer than a line goes in pieces, both ways, and a longer line is refused.
+#[test]
+fn a_long_message_goes_in_pieces() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let mut app = App::start(&home, &mock);
+    let (handle, _) = app.join(&home, None);
+    let long = format!("{}the end", "word ".repeat(600_000));
+    let id = 1_000;
+    let params = within(&handle, json!({"text": long}));
+    let call = json!({"jsonrpc": "2.0", "id": id, "method": "session.send", "params": params});
+    let call = call.to_string();
+    let count = call.len().div_ceil(200_000);
+    for (at, piece) in call.as_bytes().chunks(200_000).enumerate() {
+        let data = std::str::from_utf8(piece).expect("ASCII");
+        let piece = json!({"id": 1, "data": data, "last": at + 1 == count});
+        app.write(&json!({"jsonrpc": "2.0", "method": "piece", "params": piece}).to_string());
+    }
+    app.answer(id).expect("it is taken");
+    app.event(&handle, "user.message", "the end");
+    app.write(&"x".repeat(1024 * 1024 + 1));
+    assert_eq!(app.exits(), 2);
+    home.stop_all();
+}

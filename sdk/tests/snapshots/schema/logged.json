@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 10,
+          "default": 11,
           "minimum": 0
         },
         "servo_version": {
@@ -699,6 +699,42 @@
         "msg_id",
         "content",
         "agents"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "content": {
+          "description": "The text between two lines with a token, which\n[`hook_words`](crate::protocol::hook_words) reads.",
+          "type": "string"
+        },
+        "event": {
+          "description": "The point the hook ran at.",
+          "$ref": "#/$defs/HookPoint"
+        },
+        "handler": {
+          "description": "`<type>#<index>`, as `hook.completed` names it.",
+          "type": "string"
+        },
+        "msg_id": {
+          "$ref": "#/$defs/MsgId"
+        },
+        "name": {
+          "description": "What a person knows the hook by, such as the name of its script.",
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "const": "hook.context"
+        }
+      },
+      "required": [
+        "type",
+        "msg_id",
+        "event",
+        "handler",
+        "name",
+        "content"
       ]
     },
     {
@@ -1303,6 +1339,13 @@
         "interrupted": {
           "type": "boolean"
         },
+        "job": {
+          "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "output_bytes": {
           "type": "integer",
           "format": "uint64",
@@ -1460,6 +1503,13 @@
         },
         "interrupted": {
           "type": "boolean"
+        },
+        "job": {
+          "description": "The background job the command goes on as, when it reached the default time\nlimit. It has not ended, so it has neither an exit code nor a signal.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "msg_id": {
           "description": "The message this result folds to, so `context.edit` can drop or\nsummarize it.",
@@ -3687,6 +3737,11 @@
           "description": "Instructions were loaded for the model.",
           "type": "string",
           "const": "instructions_loaded"
+        },
+        {
+          "description": "The model has finished its answer and nothing waits to be read, so the turn is\nabout to end.",
+          "type": "string",
+          "const": "pre_turn_end"
         },
         {
           "description": "A turn ended, however it ended.",
