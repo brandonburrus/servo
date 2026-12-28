@@ -67,8 +67,8 @@ async fn the_first_time_asks_for_the_defaults_and_keeps_them() {
         .lock()
         .unwrap()
         .clone();
-    assert_eq!(kept["experimental.auto_merge.merge"], "auto");
-    assert_eq!(kept["experimental.auto_merge.comments"], "false");
+    assert_eq!(kept["auto_merge.merge"], "auto");
+    assert_eq!(kept["auto_merge.comments"], "false");
     assert_eq!(kept.len(), 6);
     assert_eq!(world.hub.config().defaults, Some(expected));
 }
