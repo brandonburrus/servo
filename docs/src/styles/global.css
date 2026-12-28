@@ -1265,7 +1265,7 @@ body.has-no-chrome {
   aspect-ratio: auto;
 }
 
-@media (min-width: 1180px) {
+@media (min-width: 1024px) {
   .landing-page {
     max-width: 1224px;
   }
@@ -1274,7 +1274,7 @@ body.has-no-chrome {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 72px;
+    gap: clamp(40px, calc(40px + (100vw - 1024px) * 0.21), 72px);
     max-width: none;
     text-align: left;
   }
@@ -1310,6 +1310,13 @@ body.has-no-chrome {
     width: 100%;
     max-width: 600px;
     margin: 0;
+  }
+}
+
+/* Keeps the install command on one line in the narrowest two-column layout. */
+@media (min-width: 1024px) and (max-width: 1119px) {
+  .landing-actions .install-bar code {
+    font-size: 0.78rem;
   }
 }
 
