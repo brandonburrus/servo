@@ -4,6 +4,9 @@
 
 - Resuming, sending to, or waiting for an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) names the session whose host has it
   and how to open that one. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
+  [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
+  nothing that was said. The owner approved the lines that say so.
 - A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,

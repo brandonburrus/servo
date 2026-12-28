@@ -165,3 +165,29 @@ fn a_refused_try_costs_nothing() {
     );
     assert_eq!(report["total"]["input_tokens"], 10, "{report}");
 }
+
+/// The bill does not fall when a session goes.
+#[test]
+fn a_deleted_session_and_a_run_that_was_not_saved_stay_in_the_report() {
+    let used = json!({"input_tokens": 1_000, "output_tokens": 100});
+    let mock = Mock::start(vec![says("one", used.clone()), says("two", used)]);
+    let workspace = workspace(&mock, false);
+    runs(&workspace, &mock, &["run", "a secret plan"]);
+    runs(&workspace, &mock, &["run", "--no-session", "a secret plan"]);
+    let both = 2.0 * (1_000.0 * 10.0 + 100.0 * 50.0) / 1e6;
+    let before = report(&workspace, &mock);
+    assert!((cost(&before) - both).abs() < 1e-9, "{before}");
+    assert_eq!(before["scope"]["sessions"], 1, "{before}");
+    assert_eq!(before["scope"]["deleted_sessions"], 1, "{before}");
+
+    let sessions = std::fs::read_dir(workspace.home.join("sessions")).expect("the store");
+    let id = sessions.flatten().next().expect("a session").file_name();
+    let id = id.to_string_lossy();
+    let gone = runs(&workspace, &mock, &["session", "rm", "--yes", &id]);
+    assert!(!gone.contains("could not"), "{gone}");
+    let after = report(&workspace, &mock);
+    assert_eq!(after["total"], before["total"], "{after}");
+    assert_eq!(after["scope"]["deleted_sessions"], 2, "{after}");
+    let kept = std::fs::read_to_string(workspace.home.join("usage/kept.jsonl")).expect("kept");
+    assert!(!kept.contains("secret"), "{kept}");
+}

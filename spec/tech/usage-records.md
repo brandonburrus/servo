@@ -3,17 +3,17 @@ type: Technical Spec
 title: Usage records
 description: "The records that bring /usage closer to a provider's bill: side questions, titles, and requests that were cut off, the price of one-hour cache writes, and what stays when a session is deleted."
 tags: [spec, tech, sessions, budgeting, providers]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
 # Usage records
 
-**Status**: The owner asked for it on 2026-12-27. The records and the price of a one-hour write are built (`F188`). [Usage that outlives its session](#usage-that-outlives-its-session) is planned (`F189`) · **Owner**: @brandonburrus
+**Status**: The owner asked for it on 2026-12-27. All of it is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F188`, `F189`) · **Decisions**: [ADR-0115](../adr/0115-every-request-leaves-a-usage-record.md), [ADR-0116](../adr/0116-usage-outlives-its-session.md)
 
 Someone who uses one provider only through Servo should find about the same cost in `/usage` as on the provider's bill.
-So every request leaves a record. A deleted session still takes its records with it, which is what is left to build.
+So every request leaves a record, and the record outlives its session.
 
 This page owns what is recorded for each request. [Agent visibility](visibility.md#usage) owns the screens that show it, and
 [config](config.md) how a price is found.
@@ -28,8 +28,8 @@ This page owns what is recorded for each request. [Agent visibility](visibility.
 | A `/btw` question | Tokens and cost, and no request |
 | A session's title | Tokens and cost, and no request |
 | One that was cut off: interrupted, failed after it began, or tried again | [An estimate](#requests-that-were-cut-off) |
-| `servo provider test --probe` | Not counted. Planned: [counted, in no session](#what-is-kept) |
-| All those of a deleted session, or of a `--no-session` run | Gone with the session. Planned: [kept](#usage-that-outlives-its-session) |
+| `servo provider test --probe` | [An estimate](#what-is-kept), in no session and no project |
+| All those of a deleted session, or of a `--no-session` run | As before the deletion, from [what is kept](#usage-that-outlives-its-session) |
 | The list of a provider's models | Not counted, because it is not billed |
 
 "No request" means that `requests` leaves it out, in reports and in limits, as for a [review](auto-permissions.md#cost). That
@@ -135,8 +135,6 @@ catalog has only the second.
 
 ## Usage that outlives its session
 
-This part is planned (`F189`, [ADR-0116](../adr/0116-usage-outlives-its-session.md)).
-
 Deleting a session removes the conversation. What it used stays, because the bill does.
 
 ### What is kept
@@ -182,14 +180,14 @@ and the end of a [`--no-session`](visibility.md#runs-that-are-not-saved) run or 
 - **All sessions** includes every line, and **this project** those whose `root`, or else `folder`, belongs to it, also when
   that folder is gone by now.
 - **The first line says so**: `Usage across all 212 sessions and 38 deleted ones`, and with `--here`
-  `Usage across 12 sessions and 3 deleted ones in <main checkout>`. With none deleted it is as today. `--json` gains `scope.deleted_sessions`, and
+  `Usage across 12 sessions and 3 deleted ones in <main checkout>`. With none deleted it has only the first number. `--json` has `scope.deleted_sessions`, and
   `UsageReport` a field `deleted`.
 - **A model's own `servo usage`** counts them like the rest, with the cache figures withheld as always.
 - `servo usage --session <id>` still refuses the ID of a deleted session.
-- **The question before a deletion** says `Its cost stays in servo usage.` where it now says that it leaves.
-- `servo storage` adds the file to `other`, which only has files of sessions today. Nothing trims it.
+- **The question before a deletion** says `Its cost stays in servo usage.`
+- `servo storage` adds the file to `other`, beside the files of sessions that nothing trims. Nothing trims it either.
 
-**To forget it**, delete the file. Servo starts a new one. `servo uninstall --data` removes it with the sessions, so `usage/` joins the
+**To forget it**, delete the file. Servo starts a new one. `servo uninstall --data` removes it with the sessions, so `usage/` is on the
 list of what that deletes. The
 documentation of deletion and of `--no-session` says what stays and how to remove it.
 
@@ -197,10 +195,10 @@ documentation of deletion and of `--no-session` says what stays and how to remov
 
 | Failure | What happens |
 |---|---|
-| `kept.jsonl` cannot be read | The report goes on without it, and names it as it does a log |
+| `kept.jsonl` cannot be read | The report goes on without it, and names it as it does a log: `usage/kept.jsonl` in `skipped_sessions`, below the table, and in a warning |
 | One line of it is broken, or from a newer Servo | It is skipped and counted in the same note |
 | Two processes delete at once | The file's lock lets one write at a time |
-| An older Servo deletes a session | Its usage is gone, as today |
+| An older Servo deletes a session | Its usage is gone |
 | An older Servo opens a session with `model.unfinished` | It refuses it as a [newer log](sessions.md), so the schema version goes up by one |
 
 ## Testing
@@ -233,4 +231,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F188` a
 - **OpenRouter's own cost for a request.** It could be read as [Copilot's](copilot.md#cost) is, and is worth a look later.
 - **Tools that run at the provider**, such as web search. Servo turns none on.
 - **Asking a provider for its bill.** That needs another key, and reports ask nobody.
-- **Sessions that were deleted before this is built.**
+- **Sessions that a Servo without this deleted.**

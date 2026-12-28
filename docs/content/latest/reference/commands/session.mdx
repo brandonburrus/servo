@@ -794,7 +794,7 @@ It says what goes and what stays, then asks. Several sessions are shown and agre
 ```text
 $ servo session rm 01K1
 "Rate limiter for the API" (01K1QM...)
-  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost leaves servo usage.
+  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost stays in servo usage.
   Stays: its worktree, with uncommitted work   ~/.servo/worktrees/api/rate-limiter
   Stays: the branch agents/parser, not merged
 Delete it for good? [y/N]
@@ -805,7 +805,7 @@ Delete it for good? [y/N]
 | The session and its agents, with everything stored in them | Forks of it, which are copies |
 | Its prompts, which `Up` and `Ctrl+R` no longer find | A worktree with uncommitted, unmerged, or ignored files in it, one that another session works in, and one Servo did not make |
 | An empty worktree that Servo made for it, with its trust | Branches that are not merged, its agents' included |
-| The Git refs Servo kept for its agents and forks | |
+| The Git refs Servo kept for its agents and forks | The number of tokens it used, for `servo usage`, with nothing that was said. [Deleted sessions](/reference/commands/usage/#deleted-sessions) says what is kept and how to remove it |
 
 A folder that Git ignores as a whole, such as `target/`, does not keep a worktree.
 
