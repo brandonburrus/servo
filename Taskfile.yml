@@ -21,6 +21,7 @@ vars:
   CARGO_ZIGBUILD: cargo-zigbuild@0.25.1
   PYYAML: PyYAML==6.0.5
   RUFF: ruff==0.17.6
+  TYPESCRIPT: typescript@6.0.3
 
 tasks:
   default:
@@ -154,9 +155,9 @@ tasks:
       # take as long to compile as the rest. These need the real kernel and binary:
       # escalation and when it must not ask, the mach-lookup allowlist, the refused
       # terminal write, a session in a worktree, read-only agents, the files permission
-      # entries guard, and reading with git in `manual`. One read-only test calls the
-      # MCP fixture.
-      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|git_reads_without_a_question/)'
+      # entries guard, a job that listens on a port, and reading with git in `manual`.
+      # One read-only test calls the MCP fixture.
+      - cargo nextest run {{.SELECTED}} --test '*' --no-fail-fast -E 'package(servo-agent-e2e) & test(/a_refused_command|an_approved_rerun|a_sandboxed_|read_only|a_filter_of_the_project|a_failed_command_does_not_ask|a_guarded_file|a_job_listens|git_reads_without_a_question/)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -346,10 +347,30 @@ tasks:
     cmds:
       - cargo test -p servo-agent-sdk --features schema --test schema_snapshot --locked
 
+  app:types:
+    desc: Rewrite the Swift and TypeScript types of `servo rpc` from the schema snapshots
+    cmds:
+      - python3 scripts/app-types.py
+
+  app:test:
+    desc: Compile the Swift and TypeScript types and read a sample of each (needs Swift 6 and Node)
+    vars:
+      SAMPLES: "{{.ROOT_DIR}}/target/app-types"
+    cmds:
+      - python3 scripts/app-types.py --samples {{.SAMPLES}}
+      - npx --yes --package {{.TYPESCRIPT}} tsc --noEmit --strict --target es2022 --module esnext {{.SAMPLES}}/samples.ts
+      - SERVO_SAMPLES={{.SAMPLES}} swift test --package-path clients/swift
+
+  app:speed:
+    desc: Measure how fast Swift reads what `servo rpc` sends, in a release build
+    cmds:
+      - swift test --package-path clients/swift -c release --filter SpeedTests
+
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
       - task: schema:check
+      - python3 scripts/app-types.py --check
       - cargo check -p servo-agent --no-default-features --locked
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - python3 scripts/check-sdk-non-exhaustive.py

@@ -211,6 +211,8 @@ impl Report {
                 "mode": self.network.mode.as_str(),
                 "allow": self.network.allow.iter().map(ToString::to_string).collect::<Vec<_>>(),
                 "deny": self.network.deny.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "listen": self.network.listen.clone(),
+                "connect": self.network.connect.clone(),
                 "effective_allow": self.network.effective_allow().iter().map(ToString::to_string).collect::<Vec<_>>(),
             },
             "egress_broker": posture.and_then(|posture| posture.egress_broker.clone()),
@@ -248,6 +250,28 @@ impl Report {
                     .deny
                     .iter()
                     .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !self.network.listen.is_empty() {
+            out.push_str(&format!(
+                "  jobs may listen on: {}\n",
+                self.network
+                    .listen
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !self.network.connect.is_empty() {
+            out.push_str(&format!(
+                "  commands may connect to: {}\n",
+                self.network
+                    .connect
+                    .iter()
+                    .map(u16::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
             ));

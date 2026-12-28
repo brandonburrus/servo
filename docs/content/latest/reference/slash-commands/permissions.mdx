@@ -11,7 +11,7 @@ would happen to a command without running it.
 ```text
 /permissions [ls]
 /permissions all | auto | manual
-/permissions forget <glob> | --all
+/permissions forget <glob> | <port> | --all
 ```
 
 | Form | Action |
@@ -20,8 +20,8 @@ would happen to a command without running it.
 | `all` | Run every command no rule stops. |
 | `auto` | Have a [model review](/docs/use/auto-review/) a command no rule decides. |
 | `manual` | Ask before a command no rule allows. |
-| `forget <glob>` | Take back one answer, spelled as the page shows it. |
-| `forget --all` | Take back every answer. |
+| `forget <glob>` | Take back one answer, spelled as the page shows it; a port takes back that local listen grant for the session and project. |
+| `forget --all` | Take back every session answer and session port grant; project grants stay. |
 
 `rm`, `remove`, and `delete` do the same as `forget`. Anything else is refused
 with the forms the command takes, and changes nothing.

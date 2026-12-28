@@ -1,6 +1,7 @@
 //! Setting up the providers that sessions ask, for a surface that lets a person do it.
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, OfferedModel, OfferedPrice, Result, SecretValue};
 
@@ -52,7 +53,8 @@ pub trait ProviderAdmin: Send + Sync + 'static {
 }
 
 /// One configured provider.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ConfiguredProvider {
     pub name: String,
@@ -60,7 +62,21 @@ pub struct ConfiguredProvider {
     pub api: String,
     /// Where its key comes from and whether it is there, in words. Never the key.
     pub key: String,
+    /// Whether its key is known not to be there. The keychain is only asked for names, which
+    /// opens no prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_missing: bool,
+    /// The built-in provider it is, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// What it calls itself, for a built-in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Where it is asked, without anything that could be a secret.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_url: String,
     /// The default model, when this provider serves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
 }
 
@@ -71,17 +87,22 @@ impl ConfiguredProvider {
             name: name.into(),
             api: api.into(),
             key: key.into(),
-            default_model: None,
+            ..Self::default()
         }
     }
 
     with_fields!(
+        with_key_missing => key_missing: bool,
+        with_preset => preset: Option<String>,
+        with_title => title: Option<String>,
+        with_base_url => base_url: String,
         with_default_model => default_model: Option<String>,
     );
 }
 
 /// What can be set up, and how.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderChoices {
     pub providers: Vec<ProviderChoice>,
@@ -101,7 +122,8 @@ impl ProviderChoices {
 }
 
 /// A provider that can be set up.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderChoice {
     /// What the config would call it, which is a name that is free.
@@ -109,24 +131,32 @@ pub struct ProviderChoice {
     /// What it calls itself.
     pub title: String,
     /// The built-in provider it is, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     /// Where it is, or empty when that has to be asked. It can hold blanks to fill in,
     /// such as `https://${ACCOUNT}.example.com`.
     pub base_url: String,
     /// The API to ask it over, for one that is not built in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
     /// The variables its key is usually in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_env: Vec<String>,
     /// Those of them that are set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub key_env_set: Vec<String>,
     /// It is a server on this machine, which needs no key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local: bool,
     /// It is reached through a program that is signed in on its own, so it is asked for
     /// no key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub signs_in: bool,
     /// It answered just now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub running: bool,
     /// It comes from the public catalog, so nobody has tried it with Servo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untested: bool,
 }
 
@@ -222,7 +252,9 @@ impl ReviewerChoice {
 }
 
 /// Where the key of a provider that is being set up comes from.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SetupKey {
     /// It needs none.
@@ -231,26 +263,60 @@ pub enum SetupKey {
     /// The environment variable that holds it.
     Env(String),
     /// The key itself, which is stored in the keychain.
-    Given(SecretValue),
+    Given(
+        #[serde(with = "in_the_open")]
+        #[cfg_attr(feature = "schema", schemars(with = "String"))]
+        SecretValue,
+    ),
+}
+
+impl SetupKey {
+    fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+/// A key on its way from an app to the process that stores it, which is the only place
+/// where one is written out.
+mod in_the_open {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::SecretValue;
+
+    pub(super) fn serialize<S: Serializer>(key: &SecretValue, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(key.expose_secret())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<SecretValue, D::Error> {
+        String::deserialize(from).map(SecretValue::new)
+    }
 }
 
 /// A provider to check, and then to add.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderSetup {
     /// What the config calls it.
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
     /// The API, for one that is not built in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<String>,
     /// Where it is, when that is not what its preset says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "SetupKey::is_none")]
     pub key: SetupKey,
     /// The model that new sessions start on from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     /// The effort that model is asked for, when it is not left to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
     /// The model of it that reviews commands from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
 }
 
@@ -275,12 +341,14 @@ impl ProviderSetup {
 }
 
 /// What a provider that answered said.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderChecked {
     /// Its models, newest first, or none when it has no list.
     pub models: Vec<OfferedModel>,
     /// What the person has to know, such as that the key was not checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
@@ -292,7 +360,8 @@ impl ProviderChecked {
 }
 
 /// A provider that was added.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderAdded {
     pub name: String,
@@ -311,11 +380,13 @@ impl ProviderAdded {
 }
 
 /// A provider that was removed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ProviderRemoved {
     pub path: String,
     /// The stored key that went with it, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
 }
 

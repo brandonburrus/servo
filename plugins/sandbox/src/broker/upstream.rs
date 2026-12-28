@@ -78,6 +78,9 @@ pub(crate) fn resolved_denial_reason(
     if let Some(reason) = policy.ip_denial_reason(address, port) {
         return Some(reason);
     }
+    if policy.connect_allows(host, port) && address.is_loopback() {
+        return None;
+    }
     if !reserved_address(address) {
         return None;
     }

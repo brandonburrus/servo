@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use servo_agent_core::{SessionStore, StoreError};
 use servo_agent_sdk::protocol::rpc::{
-    Answers, Holder, Need, NewSession, OldHost, OpenSession, OpenedSession, Opening, Shown,
+    Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, Shown, StartSession,
     TrustAnswer, TrustNeed, Which,
 };
 use servo_agent_sdk::{
@@ -174,8 +174,8 @@ impl App {
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
-        let NewSession { effort, mode, .. } =
-            new.unwrap_or_else(|| NewSession::new(PathBuf::new()));
+        let StartSession { effort, mode, .. } =
+            new.unwrap_or_else(|| StartSession::new(PathBuf::new()));
         let start = Start {
             effort,
             permissions: mode,

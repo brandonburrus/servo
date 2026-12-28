@@ -1,0 +1,513 @@
+//! The projects that an app groups sessions by, and the files in them.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Warning;
+
+/// List the projects that the owner has worked in.
+///
+/// After this the app hears of each [`WorkspacesChanged`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListWorkspaces {}
+
+/// The projects, the one that was last worked in first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Workspaces {
+    pub workspaces: Vec<Workspace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<Warning>,
+}
+
+impl Workspaces {
+    #[must_use]
+    pub fn new(workspaces: Vec<Workspace>) -> Self {
+        Self {
+            workspaces,
+            warnings: Vec::new(),
+        }
+    }
+
+    with_fields!(with_warnings => warnings: Vec<Warning>);
+}
+
+/// A repository or a folder with what its owner calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct Workspace {
+    /// The main checkout of the repository, or the folder where there is none.
+    pub root: PathBuf,
+    /// What its owner calls it, or the name of the folder.
+    pub name: String,
+    /// The name of an icon that an app has. One that it does not know is the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The name of a color, as for `icon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Whether the owner has trusted it. What has changed there since is still asked about
+    /// when a session is opened.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trusted: bool,
+    /// Whether the folder is gone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+}
+
+impl Workspace {
+    #[must_use]
+    pub fn new(root: PathBuf, name: impl Into<String>) -> Self {
+        Self {
+            root,
+            name: name.into(),
+            icon: None,
+            color: None,
+            trusted: false,
+            missing: false,
+        }
+    }
+
+    with_fields!(
+        with_icon => icon: Option<String>,
+        with_color => color: Option<String>,
+        with_trusted => trusted: bool,
+        with_missing => missing: bool,
+    );
+}
+
+/// Change what a project is called and how it is shown. What is left out stays as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetWorkspace {
+    /// As [`Workspace::root`] has it.
+    pub root: PathBuf,
+    /// At most 80 characters. An empty one goes back to the name of the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// At most 40 letters, digits, `.`, and `-`. An empty one goes back to the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// As for `icon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Whether it and its sessions are left out of the lists, which ends when a session is
+    /// started there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+}
+
+impl SetWorkspace {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            name: None,
+            icon: None,
+            color: None,
+            hidden: None,
+        }
+    }
+
+    with_fields!(
+        with_name => name: Option<String>,
+        with_icon => icon: Option<String>,
+        with_color => color: Option<String>,
+        with_hidden => hidden: Option<bool>,
+    );
+}
+
+/// Make the folder of a new project, which is trusted, since nothing is in it.
+///
+/// Refused with `exists` when something is at `path`. The folder it is made in has to be
+/// there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CreateWorkspace {
+    pub path: PathBuf,
+    /// As [`SetWorkspace::name`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whether to make it a git repository, which has no commit yet.
+    #[serde(default)]
+    pub git: bool,
+}
+
+impl CreateWorkspace {
+    #[must_use]
+    pub fn new(path: PathBuf, git: bool) -> Self {
+        Self {
+            path,
+            name: None,
+            git,
+        }
+    }
+
+    with_fields!(with_name => name: Option<String>);
+}
+
+/// A folder that the calls about files take from here on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FolderRoot {
+    /// The folder as it really is, with every link followed.
+    pub root: PathBuf,
+}
+
+impl FolderRoot {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+/// Something about the projects changed, here or in another process: list them again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WorkspacesChanged {}
+
+impl WorkspacesChanged {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {}
+    }
+}
+
+/// List the folders in one, for an owner who looks for a project and an app that cannot show
+/// the dialog of the system.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListFolders {
+    /// Left out, the projects and the home folder are listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+}
+
+impl ListFolders {
+    #[must_use]
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self { path }
+    }
+}
+
+/// Folders, without hidden ones and without any file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FolderList {
+    pub folders: Vec<ListedFolder>,
+    /// Whether there are more than the 1,000 that are listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+impl FolderList {
+    #[must_use]
+    pub fn new(folders: Vec<ListedFolder>, more: bool) -> Self {
+        Self { folders, more }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListedFolder {
+    pub path: PathBuf,
+    /// Whether a git repository starts there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repository: bool,
+}
+
+impl ListedFolder {
+    #[must_use]
+    pub fn new(path: PathBuf, repository: bool) -> Self {
+        Self { path, repository }
+    }
+}
+
+/// Let the calls about files read the folder at `path`, which the owner chose in the app.
+///
+/// A project of [`Workspaces`] and the worktrees of one need none of this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct OpenFolder {
+    pub path: PathBuf,
+}
+
+impl OpenFolder {
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+/// List one folder of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListFiles {
+    /// A [`Workspace::root`], one of its worktrees, or a [`FolderRoot::root`].
+    pub root: PathBuf,
+    /// The folder, from `root` on and with `/` between its names. Empty for `root` itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    /// The name that the page before this one ended with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+impl ListFiles {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>) -> Self {
+        Self {
+            root,
+            path: path.into(),
+            after: None,
+        }
+    }
+
+    with_fields!(with_after => after: Option<String>);
+}
+
+/// What is in a folder: folders first, and at most 1,000 in one answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FileList {
+    pub entries: Vec<FileEntry>,
+    /// Whether others come after these.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+}
+
+impl FileList {
+    #[must_use]
+    pub fn new(entries: Vec<FileEntry>, more: bool) -> Self {
+        Self { entries, more }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FileEntry {
+    pub name: String,
+    pub kind: EntryKind,
+    /// How large a file is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// Whether git ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignored: bool,
+    /// Whether it is one of those that Servo keeps from being read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub denied: bool,
+}
+
+impl FileEntry {
+    #[must_use]
+    pub fn new(name: impl Into<String>, kind: EntryKind) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            bytes: None,
+            ignored: false,
+            denied: false,
+        }
+    }
+
+    with_fields!(
+        with_bytes => bytes: Option<u64>,
+        with_ignored => ignored: bool,
+        with_denied => denied: bool,
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum EntryKind {
+    Folder,
+    File,
+    /// It is not followed, wherever it leads.
+    Link,
+    /// Something else, such as a socket, or a kind that this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// Find files and folders of a project by their names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FindFiles {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    pub text: String,
+}
+
+impl FindFiles {
+    #[must_use]
+    pub fn new(root: PathBuf, text: impl Into<String>) -> Self {
+        Self {
+            root,
+            text: text.into(),
+        }
+    }
+}
+
+/// Paths, from the root of the project on, the best match first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FoundFiles {
+    /// At most 100, each folder with a `/` at its end. What is hidden or ignored is not
+    /// among them, and in a very large project not every file is looked at.
+    pub paths: Vec<String>,
+}
+
+impl FoundFiles {
+    #[must_use]
+    pub fn new(paths: Vec<String>) -> Self {
+        Self { paths }
+    }
+}
+
+/// Read a file of a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadFile {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// As [`ListFiles::path`].
+    pub path: String,
+}
+
+impl ReadFile {
+    #[must_use]
+    pub fn new(root: PathBuf, path: impl Into<String>) -> Self {
+        Self {
+            root,
+            path: path.into(),
+        }
+    }
+}
+
+/// What is in a file, when an app can show it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FileContent {
+    pub kind: ContentKind,
+    pub bytes: u64,
+    /// All of it, for a [`ContentKind::Text`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How many lines the text has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
+    /// The hash of its bytes in lower-case hex, for a text or a picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Such as `image/png`, for a [`ContentKind::Picture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// Base64 of a [`ContentKind::Picture`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_b64: Option<String>,
+}
+
+impl FileContent {
+    #[must_use]
+    pub fn new(kind: ContentKind, bytes: u64) -> Self {
+        Self {
+            kind,
+            bytes,
+            text: None,
+            lines: None,
+            sha256: None,
+            media_type: None,
+            data_b64: None,
+        }
+    }
+
+    with_fields!(
+        with_text => text: Option<String>,
+        with_lines => lines: Option<u64>,
+        with_sha256 => sha256: Option<String>,
+        with_media_type => media_type: Option<String>,
+        with_data => data_b64: Option<String>,
+    );
+}
+
+/// Prints what kind it is and the size, never what is in it.
+impl std::fmt::Debug for FileContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileContent")
+            .field("kind", &self.kind)
+            .field("bytes", &self.bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ContentKind {
+    Text,
+    Picture,
+    /// It has more than the 4 MiB of a text or the 32 MiB of a picture that are read.
+    Large,
+    /// Neither text nor a picture, or a kind that this build does not know.
+    #[serde(other)]
+    Other,
+}
+
+/// Be told when files of a project change. Each of these takes the place of the last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct WatchFiles {
+    /// As [`ListFiles::root`].
+    pub root: PathBuf,
+    /// The folders and files, as [`ListFiles::path`], at most 200. None ends the watch. A
+    /// folder changes when something in it is made, removed, or renamed.
+    pub paths: Vec<String>,
+}
+
+impl WatchFiles {
+    #[must_use]
+    pub fn new(root: PathBuf, paths: Vec<String>) -> Self {
+        Self { root, paths }
+    }
+}
+
+/// These of the watched files and folders changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FilesChanged {
+    pub root: PathBuf,
+    pub paths: Vec<String>,
+}
+
+impl FilesChanged {
+    #[must_use]
+    pub fn new(root: PathBuf, paths: Vec<String>) -> Self {
+        Self { root, paths }
+    }
+}

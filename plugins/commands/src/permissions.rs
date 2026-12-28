@@ -50,7 +50,7 @@ impl SlashCommand for Permissions {
          - `Ctrl+S` on a mode makes it your default\n\
          - `r` on Auto chooses the model that reviews, and says who receives your commands with it\n\
          - `all`, `auto`, and `manual` set the mode for this session, and a resume keeps it\n\
-         - `forget` drops one answer you gave for this session, spelled as it is listed, or all of them with `--all`; `rm`, `remove`, and `delete` do the same\n\
+         - `forget` drops one answer you gave for this session, spelled as it is listed, a local port grant, or all answers with `--all`; `rm`, `remove`, and `delete` do the same\n\
          - A change applies from the next command, so it works while a turn is running"
     }
 
@@ -70,11 +70,12 @@ impl SlashCommand for Permissions {
             CommandDoc::new("manual", "Ask before a command no entry allows")
                 .with_details("Sets the mode for this session, which a resume keeps."),
             CommandDoc::new("forget", "Take back what you allowed for this session")
-                .with_usage("<glob> | --all")
+                .with_usage("<glob> | <port> | --all")
                 .with_aliases(["rm", "remove", "delete"].map(str::to_owned).to_vec())
                 .with_details(
-                    "Takes the glob or path as `/permissions` lists it. An entry in your config \
-                     stays; remove that on the page.",
+                    "Takes the glob or path as `/permissions` lists it, or a port and its local \
+                     listen grant for this session and project. An entry in your config stays; \
+                     remove that on the page.",
                 ),
         ]
     }

@@ -1,0 +1,39 @@
+# A job listens on a port the user's config allows, and a command in the sandbox
+# reaches it through the same config's connect list. Then the job is killed.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "job start --name web --port 5188 -- /usr/bin/ruby -rsocket server.rb 5188 && sleep 2 && curl -sS http://127.0.0.1:5188/ && echo && job list"
+          description: "Start a server in the sandbox and reach it"
+  - assert:
+      last_tool_result: '(?s)1\nok\n1\tweb\trunning'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "job kill 1 && job list"
+          description: "Stop the server"
+  - assert:
+      last_tool_result: '(?s)1\tweb\tkilled'
+    text: "the server ran and stopped"
+actions:
+  - run: ["run", "--json", "start a local server"]
+    wait_ms: 30000
+    write:
+      .servo/config.json: |
+        { "sandbox": { "network": { "listen": [5188], "connect": [5188] } } }
+      server.rb: |
+        require "socket"
+        server = TCPServer.new("127.0.0.1", Integer(ARGV[0]))
+        loop do
+          client = server.accept
+          client.write "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+          client.close
+        end
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "web"
+        - '"type":"tool.finished"'

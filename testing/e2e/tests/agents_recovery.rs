@@ -5,8 +5,9 @@
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Workspace, listed, runs, says, text, to, told, tool_result, wait_until,
+    Terminal, Workspace, listed, runs, says, text, to, told, tool_result, wait_until,
 };
+use servo_agent_e2e::common::harness::Hosts;
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -615,4 +616,64 @@ fn a_message_to_an_agent_that_is_open_elsewhere_names_the_process_that_has_it() 
     assert!(result.contains("\ncode 2\n"), "{result}");
     assert_eq!(listed(&result)[0]["state"], "finished", "{result}");
     assert_eq!(mock.received(), 2);
+}
+
+#[test]
+fn resuming_an_agent_that_runs_opens_the_session_it_runs_in_at_the_agent() {
+    let workspace = Workspace::repo();
+    workspace.succeeds(&Mock::start(Vec::new()), &["trust", "grant"]);
+    let mock = Mock::start(vec![
+        to(
+            "lead the work",
+            runs(&format!("agent start 'dig here'\n{UNTIL_DONE}")),
+        ),
+        to("dig here", never()),
+    ]);
+    // Its host goes on by itself, so this ends it with the test.
+    let command = workspace.command(&mock);
+    let env: Vec<_> = command
+        .get_envs()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
+        .collect();
+    let of = |wanted: &str| env.iter().find(|(name, _)| name == wanted);
+    let _hosts = Hosts::of(|name| of(name).map(|(_, value)| value.clone()));
+    workspace.succeeds(&mock, &["run", "--detach", "lead the work"]);
+    wait_until("the agent works", || {
+        mock.requests_to("dig here").len() == 1
+    });
+    let top = workspace.session_of("lead the work");
+    let agent = workspace.session_of("dig here");
+
+    // Its conversation, over the session it runs in.
+    let mut resume = workspace.command(&mock);
+    resume.args(["session", "resume", &agent]);
+    let mut terminal = Terminal::start(&resume);
+    terminal.wait_for("dig here");
+    terminal.wait_for("Esc Back");
+    assert!(
+        !terminal.text().contains("lead the work"),
+        "{}",
+        terminal.text()
+    );
+    terminal.press("\x1b");
+    terminal.wait_for("Esc Close");
+    terminal.press("\x1b");
+    terminal.wait_for("lead the work");
+    // From in there it is no other session to go to.
+    terminal.enter(&format!("/resume {agent}"));
+    terminal.wait_for("is an agent that runs in session");
+    terminal.enter("/detach");
+    terminal.wait_to_end();
+    let said = terminal.text().replace('\n', "");
+    assert!(
+        said.contains(&format!("servo session resume {top}")),
+        "{said}"
+    );
+
+    // A model that is asked for with it is not put on the session it runs in.
+    let mut resume = workspace.command(&mock);
+    resume.args(["-r", &agent, "-m", "mock/other"]);
+    let mut terminal = Terminal::start(&resume);
+    terminal.wait_for(&format!("Hint: servo session resume {top}"));
+    terminal.wait_to_end();
 }

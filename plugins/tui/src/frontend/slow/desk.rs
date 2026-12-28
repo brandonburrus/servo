@@ -8,8 +8,8 @@ use std::time::Duration;
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use servo_agent_sdk::{
-    CommittedPayload, Escalation, FrontendHost, FrontendStart, Result, SessionControl,
-    SessionLibrary, SessionSurfaces, Sessions,
+    CommittedPayload, Escalation, FrontendHost, FrontendStart, GrantRequest, Result,
+    SessionControl, SessionLibrary, SessionSurfaces, Sessions,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -232,6 +232,16 @@ impl Desk {
             }
             Call::Permission => {
                 desk.asks_permission().await;
+                desk.press(KeyCode::Esc);
+            }
+            Call::Grant => {
+                desk.commits(CommittedPayload::GrantRequested {
+                    grant_id: "grant_1".into(),
+                    call_id: None,
+                    request: GrantRequest::listen(vec![5173], "npm run dev"),
+                    agent: None,
+                });
+                desk.shows("Let this job listen on port 5173?").await;
                 desk.press(KeyCode::Esc);
             }
             Call::ConfigWrite => {

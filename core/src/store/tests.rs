@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 
 use servo_agent_sdk::protocol::{ForkWorkspace, ForkedFiles};
 use servo_agent_sdk::{CallId, ContentPart, MsgId, PLUGIN_STATE_DIR, TransientPayload};
@@ -1416,7 +1416,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     let (id, dir) = leftover(&store);
     append(
             &dir,
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":12,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":13,\"servo_version\":\"9.9.9\",\"future_field\":true}\n",
         );
 
     let check = |error: &StoreError| {
@@ -1424,7 +1424,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
             matches!(
                 error,
                 StoreError::NewerLog {
-                    schema_version: 12,
+                    schema_version: 13,
                     written_by: Some(by),
                 } if by == "9.9.9"
             ),
@@ -1433,7 +1433,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
         let text = error.to_string();
         assert!(text.contains("newer Servo"), "{text}");
         assert!(text.contains("9.9.9"), "{text}");
-        assert!(text.contains("version 11"), "{text}");
+        assert!(text.contains("version 12"), "{text}");
     };
     check(&store.committed(&id).expect_err("committed refuses newer"));
     check(&store.open(&id).expect_err("open refuses newer"));
@@ -1453,7 +1453,7 @@ fn a_newer_schema_log_is_reported_as_newer() {
     write_meta(&cached_dir, &cached_meta).expect("seed cached meta");
     fs::write(
             cached_dir.join(EVENTS_FILE),
-            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":12,\"servo_version\":\"9.9.9\"}\n",
+            b"{\"seq\":1,\"ts\":\"2026-09-01T10:00:00.000Z\",\"type\":\"session.created\",\"schema_version\":13,\"servo_version\":\"9.9.9\"}\n",
         )
         .expect("newer cached log");
     let listed = store.list(None).expect("list with cache");
@@ -1479,7 +1479,7 @@ fn a_torn_newer_header_is_not_a_schema_error() {
     let (id, dir) = leftover(&store);
     append(
         &dir,
-        b"{\"type\":\"session.created\",\"schema_version\":12,\"servo_version\":\"9.9.9\"",
+        b"{\"type\":\"session.created\",\"schema_version\":13,\"servo_version\":\"9.9.9\"",
     );
     assert!(store.committed(&id).expect("torn tail ignored").is_empty());
 }
@@ -2060,9 +2060,41 @@ fn here_is_the_whole_checkout_and_no_other() {
     }
     assert_eq!(here(&cloned), [started[&cloned].clone()]);
     assert_eq!(here(&worktree), [started[&worktree].clone()]);
+    // Git has not registered the one that looks like a worktree.
+    let listed = store.list_repository(&root).expect("list").entries;
+    let listed: Vec<_> = listed.into_iter().map(|meta| meta.id).collect();
+    assert_eq!(listed, here(&root));
     // The exact folder is still what a filter by folder asks for.
     let exact = store.list(Some(&docs)).expect("list").entries;
     assert!(exact.is_empty(), "{exact:?}");
+}
+
+#[test]
+fn a_repository_has_the_sessions_of_all_its_worktrees() {
+    let (_home, store) = store();
+    let work = tempfile::tempdir().expect("temp dir");
+    let base = work.path().canonicalize().expect("canonical");
+    let root = folder(&base, "repo", true);
+    let cloned = folder(&base, "repo/vendor/lib", true);
+    let tree = folder(&base, "fix", false);
+    let below = folder(&base, "fix/src", false);
+    let admin = Path::new(&root).join(".git/worktrees/fix");
+    fs::create_dir_all(&admin).expect("registered");
+    fs::write(admin.join("commondir"), "../..\n").expect("written");
+    fs::write(admin.join("gitdir"), format!("{tree}/.git\n")).expect("written");
+    let pointer = format!("gitdir: {}\n", admin.display());
+    fs::write(Path::new(&tree).join(".git"), pointer).expect("written");
+    let at = |hour: u8| format!("2026-12-09T1{hour}:00:00.000Z");
+    let main = stored_until(&store, &root, None, &at(0));
+    let linked = stored_until(&store, &below, None, &at(1));
+    stored_until(&store, &cloned, None, &at(2));
+
+    for cwd in [&root, &tree, &below] {
+        let listed = store.list_repository(cwd).expect("list").entries;
+        let listed: Vec<_> = listed.into_iter().map(|meta| meta.id).collect();
+        assert_eq!(listed, [linked.clone(), main.clone()], "{cwd}");
+    }
+    assert_eq!(store.latest_in(&root).expect("latest").0, main);
 }
 
 /// Without a checkout there is nothing to say two folders belong together.
@@ -2076,6 +2108,8 @@ fn outside_a_repository_here_is_the_folder_itself() {
     let id = stored_until(&store, &notes, None, "2026-12-09T10:00:00.000Z");
 
     assert_eq!(store.latest_in(&notes).expect("latest").0, id);
+    let listed = |cwd: &str| store.list_repository(cwd).expect("list").entries.len();
+    assert_eq!((listed(&notes), listed(&inner)), (1, 0));
     assert!(matches!(
         store.latest_in(&inner),
         Err(StoreError::NothingToResume { cwd, .. }) if cwd == inner
@@ -3430,6 +3464,10 @@ const RECORDED_LOGS: &[(&str, &[u8])] = &[
         "0.21.0",
         include_bytes!("../../tests/fixtures/logs/0.21.0.jsonl"),
     ),
+    (
+        "0.22.0",
+        include_bytes!("../../tests/fixtures/logs/0.22.0.jsonl"),
+    ),
 ];
 
 /// Seed a session directory with a release's log and the one blob its
@@ -4247,6 +4285,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
     let (_home, store) = store();
     let (id, dir) = leftover(&store);
     let queued = CommittedPayload::MessageQueued {
+        reader: None,
         typed: None,
         queue_id: servo_agent_sdk::QueueId::new("queue_1"),
         text: "first".to_owned(),
@@ -5414,4 +5453,29 @@ fn a_waiting_message_moves_with_its_session_and_not_with_a_fork() {
     assert_eq!(waiting(&forked.id), []);
     let fork = store.open(&forked.id).expect("its log has no gap");
     assert_eq!(fork.meta().cwd, "/elsewhere");
+}
+
+#[test]
+fn a_saved_output_is_opened_only_from_the_sessions_own_folder() {
+    let (home, store) = store();
+    let open = store.create(new_session("/work")).expect("it is made");
+    let outputs = open.outputs_dir();
+    std::fs::create_dir_all(&outputs).expect("a folder");
+    std::fs::write(outputs.join("bash-1.txt"), "all of it").expect("written");
+    std::fs::write(home.path().join("bash-2.txt"), "a secret").expect("written");
+    let read = |path: &Path| {
+        let mut text = String::new();
+        let file = open.open_output(&path.display().to_string());
+        file.map(|mut file| file.read_to_string(&mut text).map(|_| text))
+    };
+    let saved = read(&outputs.join("bash-1.txt")).expect("it was saved");
+    assert_eq!(saved.expect("text"), "all of it");
+    read(&home.path().join("bash-2.txt")).expect_err("it is somewhere else");
+    read(&outputs.join("..")).expect_err("no file");
+    #[cfg(unix)]
+    {
+        let link = outputs.join("bash-3.txt");
+        std::os::unix::fs::symlink(home.path().join("bash-2.txt"), &link).expect("a link");
+        read(&link).expect_err("it leads elsewhere");
+    }
 }

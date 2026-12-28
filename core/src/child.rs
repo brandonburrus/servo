@@ -1342,6 +1342,29 @@ impl SessionOps for CurrentSession {
         permissions.policy().allows_by_name(argv)
     }
 
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        let posture = self.lineage.hosting.posture();
+        let agent = self.lineage.hosting.place().agent.clone();
+        self.lineage
+            .hosting
+            .permissions
+            .grant_listen(
+                ports,
+                command,
+                call_id,
+                agent.as_ref(),
+                posture.as_ref(),
+                cancel,
+            )
+            .await
+    }
+
     // Reading and editing the context are not driving the session: a command
     // reads what the session published and commits an edit to the log, and the
     // next request is the one that carries it. Neither waits for the turn.
@@ -1627,6 +1650,29 @@ impl SessionOps for ChildSession {
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         let permissions = &self.lineage.hosting.permissions;
         permissions.policy().allows_by_name(argv)
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        let posture = self.lineage.hosting.posture();
+        let agent = self.lineage.hosting.place().agent.clone();
+        self.lineage
+            .hosting
+            .permissions
+            .grant_listen(
+                ports,
+                command,
+                call_id,
+                agent.as_ref(),
+                posture.as_ref(),
+                cancel,
+            )
+            .await
     }
 }
 

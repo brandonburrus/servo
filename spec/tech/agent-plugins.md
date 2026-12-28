@@ -112,8 +112,7 @@ somebody who means it: such a command runs with the owner's rights, and could re
 
 ## Updates
 
-Planned, except for `overrides.<package>.disabled` and `env`. Until the first release with Agent Plugins, `packages` is taken under
-[`experimental`](config.md#experimental-settings) alone.
+Planned, except for `overrides.<package>.disabled` and `env`.
 
 ```jsonc
 "packages": {                    // user config only

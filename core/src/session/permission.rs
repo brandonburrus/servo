@@ -26,7 +26,8 @@ use crate::dispatch::{Caller, Dispatcher, Origin};
 use crate::events::Emitter;
 use crate::hooks::{HookChain, Verdict};
 use crate::permissions::{
-    Allowed, Examined, Permissions, Policy, Surroundings, examine, examine_command, sort_refused,
+    Allowed, Examined, ModelOnlyPlace, Permissions, Policy, Surroundings, examine, examine_command,
+    sort_refused,
 };
 use crate::plugins::RedactionBoundary;
 use crate::shell::CallClocks;
@@ -101,6 +102,10 @@ impl Desk {
         PermissionId::new(self.ids.next("perm"))
     }
 
+    pub(crate) fn next_grant_id(&self) -> servo_agent_sdk::GrantId {
+        servo_agent_sdk::GrantId::new(self.ids.next("grant"))
+    }
+
     fn record(
         &self,
         permission_id: &PermissionId,
@@ -140,6 +145,8 @@ pub(crate) struct Permitted {
     /// The commands on it, for a Servo command that is checked again when it is
     /// invoked.
     pub(crate) commands: Vec<Vec<Option<String>>>,
+    /// The places on it a command only its own model line may use was named.
+    pub(crate) model_only: Vec<ModelOnlyPlace>,
     /// It was let through because its `git` runs with settings that keep it from
     /// starting anything else.
     pub(crate) hardened_git: bool,
@@ -197,7 +204,11 @@ impl Gate {
         cancel: &CancellationToken,
     ) -> Option<Examined> {
         let line = line.to_owned();
-        self.examined(around, cancel, move |policy, around| {
+        let may_model_only = around
+            .hosted
+            .iter()
+            .any(|(name, command)| command.has_model_only() && could_name(&line, name));
+        self.examined(around, cancel, may_model_only, move |policy, around| {
             examine(&line, policy, around)
         })
         .await
@@ -211,7 +222,7 @@ impl Gate {
         cancel: &CancellationToken,
     ) -> Option<Examined> {
         let argv = argv.to_vec();
-        self.examined(around, cancel, move |policy, around| {
+        self.examined(around, cancel, false, move |policy, around| {
             examine_command(&argv, policy, around)
         })
         .await
@@ -221,10 +232,11 @@ impl Gate {
         &self,
         around: Surroundings,
         cancel: &CancellationToken,
+        may_model_only: bool,
         look: impl FnOnce(&Policy, &Surroundings) -> Examined + Send + 'static,
     ) -> Option<Examined> {
         let policy = self.permissions.policy();
-        if !policy.in_use() {
+        if !policy.in_use() && !may_model_only {
             return None;
         }
         let read_only = policy.allowance(AllowedBy::ReadOnly);
@@ -258,6 +270,7 @@ impl Gate {
                 return Settled::Runs(Permitted {
                     approved: Vec::new(),
                     commands: asked.examined.commands,
+                    model_only: asked.examined.model_only,
                     hardened_git: asked.examined.hardened_git,
                     allowed: allowed.or_else(|| Some(policy.allowance(nothing))),
                 });
@@ -290,7 +303,8 @@ impl Gate {
                 Reviewed::Runs(by) => {
                     return Settled::Runs(Permitted {
                         approved: approved(&asked.examined.items),
-                        commands: asked.examined.commands,
+                        commands: asked.examined.commands.clone(),
+                        model_only: asked.examined.model_only.clone(),
                         hardened_git: asked.examined.hardened_git,
                         allowed: Some(self.permissions.policy().allowance(by)),
                     });
@@ -406,6 +420,7 @@ impl Gate {
             _ => Settled::Runs(Permitted {
                 approved: approved(&asked.examined.items),
                 commands: asked.examined.commands,
+                model_only: asked.examined.model_only.clone(),
                 hardened_git: asked.examined.hardened_git,
                 // The record of the answer says which plugin's it was.
                 allowed: (by == ApprovalBy::User)
@@ -706,6 +721,16 @@ impl Checkpoint {
         cancel: &CancellationToken,
     ) -> Result<(), String> {
         let live = caller.is_live();
+        if let Some(name) = argv.first()
+            && let Some(command) = self.around.hosted.get(name)
+        {
+            let words: Vec<Option<String>> = argv[1..].iter().cloned().map(Some).collect();
+            if command.model_only(&words) {
+                caller
+                    .take_model_only(name, &argv[1..])
+                    .map_err(|reason| self.gate.desk.redaction.redact_text(&reason))?;
+            }
+        }
         if live && (caller.origin == Origin::Owner || caller.has_settled(argv)) {
             return Ok(());
         }
@@ -931,6 +956,15 @@ pub(crate) fn checkout_of(dir: &Path, workspace: &Path) -> PathBuf {
         .find(|folder| folder.join(".git").exists())
         .unwrap_or(workspace)
         .to_path_buf()
+}
+
+/// Whether `line` could name `name` at all, as a cheap necessary condition before
+/// reading a line only for a model-only command. A spelling this misses leaves no
+/// place, so the invocation is refused rather than allowed.
+fn could_name(line: &str, name: &str) -> bool {
+    let mut chars = line.chars();
+    name.chars()
+        .all(|wanted| chars.any(|found| found == wanted))
 }
 
 /// One part of a line, as a reviewer reads it.

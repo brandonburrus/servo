@@ -200,6 +200,7 @@ impl App {
         }
         self.modal = up.under.map(|under| *under);
         self.stand_leaving();
+        self.stand_grant();
         self.stand_permission();
         Some(shown)
     }

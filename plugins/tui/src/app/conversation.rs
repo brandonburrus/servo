@@ -40,6 +40,9 @@ pub(crate) struct Conversation {
     pub(crate) frozen_high: usize,
     pub(crate) unseen: usize,
     pub(crate) approval: Option<Approval>,
+    /// The grant requests waiting for an answer, oldest first. The first is the
+    /// one on screen.
+    pub(crate) grants: VecDeque<grant::Grant>,
     /// The permission questions waiting for an answer, oldest first. The first is
     /// the one on screen.
     pub(crate) permissions: VecDeque<permission::Ask>,
@@ -223,6 +226,7 @@ impl Conversation {
             frozen_high: 0,
             unseen: 0,
             approval: None,
+            grants: VecDeque::new(),
             permissions: VecDeque::new(),
             agent_asks: VecDeque::new(),
             taking_agents: false,
@@ -758,6 +762,18 @@ impl Conversation {
             EventPayload::ApprovalRequested { detail, .. } => {
                 Self::safe_escalation(detail);
             }
+            EventPayload::GrantRequested { request, agent, .. } => {
+                if let servo_agent_sdk::GrantRequest::Listen { command, .. } = request {
+                    Self::safe(command);
+                }
+                if let Some(agent) = agent {
+                    Self::safe(&mut agent.id);
+                    Self::safe(&mut agent.label);
+                    if let Some(dir) = &mut agent.dir {
+                        Self::safe(dir);
+                    }
+                }
+            }
             EventPayload::PermissionRequested {
                 line,
                 items,
@@ -1240,10 +1256,18 @@ impl Conversation {
                     .take_if(|approval| approval.id == approval_id)
                     .is_some();
                 if resolved {
+                    self.stand_grant();
                     self.show_next_question();
                 }
                 resolved
             }
+            EventPayload::GrantRequested {
+                grant_id,
+                request,
+                agent,
+                ..
+            } => self.grant_requested(grant_id, request, agent),
+            EventPayload::GrantResolved { grant_id, .. } => self.grant_resolved(&grant_id),
             EventPayload::PermissionRequested {
                 permission_id,
                 call_id,
@@ -1846,6 +1870,7 @@ impl Conversation {
         at: Option<i64>,
     ) -> bool {
         if self.approval.take().is_some() {
+            self.stand_grant();
             self.stand_permission();
         }
         self.clear_questions();

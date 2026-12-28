@@ -32,7 +32,6 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["auto_merge", "reply"],
     &["auto_merge", "merge"],
     &["auto_merge", "limits"],
-    &["packages"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.
@@ -235,6 +234,20 @@ impl Offer<'_> {
             && self.ignored[since..].iter().any(|ignored| {
                 ignored.len() == 3 && matches!(ignored[2].as_str(), "api" | "preset")
             })
+    }
+}
+
+/// Where Servo itself writes the setting `key` in the user config: at the root, or under
+/// `experimental` while its feature is not released.
+#[must_use]
+pub fn written_key(key: &str) -> String {
+    placed_key(key, UNRELEASED)
+}
+
+fn placed_key(key: &str, unreleased: &[&[&str]]) -> String {
+    match unreleased.iter().any(|path| path.join(".") == key) {
+        true => format!("{ROOT}.{key}"),
+        false => key.to_owned(),
     }
 }
 

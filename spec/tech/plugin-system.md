@@ -764,8 +764,8 @@ pub struct FrontendStart {
 ## Session API
 
 A frontend is handed a `FrontendHost`. `Sessions` is required; `SessionControl`,
-`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`, and
-`ProviderAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
+`SessionSurfaces`, `ConfigAdmin`, `PluginAdmin`, `WorktreeAdmin`, `StorageAdmin`,
+`ProviderAdmin`, and `UpdateAdmin` are each optional (`with_*` to add, an `Option` to read), and `FrontendServices` offers a
 slash command the same set, so a consumer depends on no capability it does not
 use.
 
@@ -940,6 +940,15 @@ pub trait StorageAdmin: Send + Sync + 'static {      // storage.md
     async fn trim(&self, request: TrimRequest) -> Result<TrimReport>;
     /// Keep a session and its agents from being trimmed, or stop; whether that changed anything.
     async fn keep(&self, session: &SessionId, kept: bool) -> Result<bool>;
+}
+#[async_trait]
+pub trait UpdateAdmin: Send + Sync + 'static {       // distribution.md#update
+    /// Newer { current, latest }, Current(why), or ByHand(what to run). Changes nothing.
+    async fn check(&self) -> Result<UpdateCheck>;
+    async fn install(&self, version: &str) -> Result<()>;
+    /// Whether updates install themselves, and why they cannot here.
+    async fn auto(&self) -> Result<AutoUpdates>;
+    async fn set_auto(&self, on: bool) -> Result<()>;
 }
 #[async_trait]
 pub trait ProviderAdmin: Send + Sync + 'static {     // provider-setup.md; no answer holds a key
@@ -1327,7 +1336,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `hooks` | servo-agent-plugin-hooks | Configured command and HTTP user handlers at the lifecycle events (`F51`, [ADR-0040](../adr/0040-user-hooks-and-mcp-elicitation.md)); records `hook.completed` for each invocation |
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
-| `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
+| `acp` (planned, `F73`) | servo-agent-plugin-acp | `servo acp`: Servo in an editor, through the Agent Client Protocol ([editors](editors.md)) |
 | `auto_merge` | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
@@ -1337,14 +1346,15 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 ### `job` command
 
 ```text
-job start [--name N] [--wake | --exclude] -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
+job start [--name N] [--wake | --exclude] [--port N]... -- <command…>    start in background (via executor, exact argv, merged output to jobs/<id>.log); prints job id
 job list [--only agents|commands]     id, name, status, kind, age, log size, truncated/unverified notes
 job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
 job kill <id>                         SIGTERM group, configured grace, then SIGKILL; stops an agent as `agent stop` does
 ```
 
-Planned (`F166`): `job start --port N`, up to 4 times, lets the job listen on that port of this computer once
-the owner allowed it ([executors](executors.md#listening-on-this-computer)).
+`job start --port N`, up to 4 times, lets the job listen on that port of this computer once the owner allowed it
+([executors](executors.md#listening-on-this-computer)). It is model-only (a script cannot use it), and a command refused for listening
+gets the hint to start it this way.
 
 Waiting for a job is a command of core, [`wake`](wakes.md), which `job start --wake` arms as the job starts. `--exclude`
 [keeps a job out](wakes.md#which-jobs-a-wake-covers) of a wake for all or for any.
@@ -1448,7 +1458,7 @@ context unpin <id>...                   withdraw a pin
   | `turn-prompt` | The first line of what the last turn was asked, for `/diff`. |
 
 - **Where it runs.** Only inside a git checkout: the nearest ancestor of the session's working directory that has a `.git` entry (or the directory itself when none does, which is then not a checkout). The plugin reads this from the session itself, not from the host context it registered with, because the frontend's `/undo` is registered by a build made for the directory the process started in and would otherwise restore files into the wrong checkout after a `/worktree new` or a resume from another project. Detection reads files only (the `.git` entry, `gitdir:`, and `commondir`), the way the sandbox does, so a hostile repository's config is never run to find out. Outside one, the first `ToolBefore` warns once per session, `checkpoints are off: <root> is not a git checkout`, and nothing else happens; `/undo` says so. A child session's hooks have no session handle (`ctx.session()` is `None`), so every hook returns at once there: the parent's call that ran the child already captures the child's changes, and a child whose working directory is outside the parent's project is not checkpointed at all.
-- **The shadow repository.** The git directory is `<plugin dir>/repo` and the work tree is the project root. Each git process runs with the ambient `GIT_*` variables removed, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, and `LC_ALL=C`, over the shadow's own config (no hooks, no `fsmonitor`, no `autocrlf`, no signing, no reflog, no automatic gc, symlinks and the executable bit kept), so raw bytes go in and come out and no checkout config or hook ever runs. `objects/info/alternates` names the checkout's common `objects`, so a file unchanged since the checkout last wrote it is stored by reference and only new or changed content is written. A new shadow takes the checkout's object format, because Git cannot share objects between SHA-1 and SHA-256: the plugin reads `extensions.objectFormat`, the one thing it reads from the checkout's config, with `git config --no-includes --file <common>/config` run from `/`; any answer but `sha256`, or none, is SHA-1. `git init` is given the result in `GIT_DEFAULT_HASH`, so the person's environment does not choose and a Git older than 2.29 still makes SHA-1. An existing shadow is never converted or deleted: one of another format keeps its rows and stores its own copies ([ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md)). Ignores match `git status`: in-tree `.gitignore` files, the checkout's `info/exclude` (copied when the repository is opened), the global excludes file (`git config --global --path --get core.excludesFile`, falling back to the XDG default), resolved once, and the `exclude` patterns, written after the checkout's `info/exclude` on every open. Ignored files are never captured and never touched. When the rules in `info/exclude` change between opens, the newest state is rebased past the newly skipped files without recording a row, so adding a pattern is not itself a change.
+- **The shadow repository.** The git directory is `<plugin dir>/repo` and the work tree is the project root. Each git process runs with the ambient `GIT_*` variables removed, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, and `LC_ALL=C`, over the shadow's own config (no hooks, no `fsmonitor`, no `autocrlf`, no signing, no reflog, no automatic gc, symlinks and the executable bit kept), which the plugin writes to the file in one go, with its settings, and not with a `git config` for each key, because a session's first message waits for it, so raw bytes go in and come out and no checkout config or hook ever runs. `objects/info/alternates` names the checkout's common `objects`, so a file unchanged since the checkout last wrote it is stored by reference and only new or changed content is written. A new shadow takes the checkout's object format, because Git cannot share objects between SHA-1 and SHA-256: the plugin reads `extensions.objectFormat`, the one thing it reads from the checkout's config, with `git config --no-includes --file <common>/config` run from `/`; any answer but `sha256`, or none, is SHA-1. `git init` is given the result in `GIT_DEFAULT_HASH`, so the person's environment does not choose and a Git older than 2.29 still makes SHA-1. An existing shadow is never converted or deleted: one of another format keeps its rows and stores its own copies ([ADR-0058](../adr/0058-shadow-takes-the-checkouts-object-format.md)). Ignores match `git status`: in-tree `.gitignore` files, the checkout's `info/exclude` (copied when the repository is opened), the global excludes file (`git config --global --path --get core.excludesFile`, falling back to the XDG default), resolved once, and the `exclude` patterns, written after the checkout's `info/exclude` on every open. Ignored files are never captured and never touched. When the rules in `info/exclude` change between opens, the newest state is rebased past the newly skipped files without recording a row, so adding a pattern is not itself a change.
 - **Refs, one per restore point.** `refs/servo/checkpoints/<seq>` (zero-padded) points at a commit whose tree is the **after** state and whose single parent is a parentless commit holding the **before** state. Every row therefore carries its own before-tree, the oldest row kept stays restorable, and dropping a row rewrites nothing. `refs/servo/head` points at the newest state: the latest row, or the parentless baseline before any change. The commit subject is the label, and the trailers are `Servo-Kind` (`start`, `call`, `outside`, or `undo`), `Servo-Call` (the call id), `Servo-Prompt` (the first line of the turn's prompt, at most 60 characters), and `Servo-Files` (how many paths the row changed, so one `for-each-ref` lists every row). A label or prompt is model or user text, so control characters become spaces and cannot write a trailer of their own.
 - **Snapshot.** `add -A` into the shadow's index, then `write-tree`. If the tree equals `head`'s tree nothing is recorded. Otherwise two `commit-tree` calls make the parentless before-commit and the after-commit (message on stdin), and one `update-ref --stdin` transaction creates the new row, moves `head`, and deletes the oldest rows beyond `max_history`, except the first one recorded since the owner's latest message. That row stays until their next message, so a long run can always be taken back to where they left it. `repo/servo-message` holds the number of the last row before the message, and the first `ToolBefore` after the message writes it once its own snapshot is taken. When it deleted any, it writes `prune-due`. A nested repository is not captured: `add -A --ignore-errors` skips one with no commit (tolerating only that error), and the entry it makes for any other, which names a commit, is removed from the shadow's index before the tree is written. The shadow's `info/attributes` is `* -text -ident -filter -working-tree-encoding`, which outranks the checkout's `.gitattributes`, so no line-ending, `$Id$` or encoding conversion changes the bytes that go in or come back. The ignore rules (the checkout's `info/exclude` and the `exclude` patterns) are read again before every snapshot, and a change rebases the newest state past what is newly skipped without recording a row. A path the shadow captured earlier that the checkout now ignores is removed from the shadow's index before each snapshot, so an ignored file is never reverted or deleted by an undo. The shadow refuses to open when its directory is inside the checkout, because it would snapshot itself. The plugin runs the `git` binary on `PATH`; with none, or when a git call fails, the hook warns once per session (`checkpoints are off: <reason>` when the repository cannot be opened, `checkpoints: <what> failed: <reason>` afterwards) and the call carries on: the plugin never vetoes or stops a call.
 

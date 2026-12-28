@@ -24,6 +24,7 @@ pub mod connection;
 mod context;
 mod dispatch;
 mod event;
+mod grant;
 mod hook;
 mod log;
 mod message;
@@ -41,6 +42,7 @@ mod snapshot;
 mod text;
 mod tool;
 pub(crate) mod transcript;
+#[cfg(feature = "plugin")]
 pub mod view;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
@@ -63,6 +65,7 @@ pub use event::{
     SessionId, Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy, ToolCallDelta, TransientPayload,
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
+pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
 #[cfg(feature = "plugin")]
 pub(crate) use log::open_regular;

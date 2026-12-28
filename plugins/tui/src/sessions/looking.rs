@@ -202,7 +202,11 @@ impl Looking {
 /// Look at the session `id`, and lay out what it has said, around what was `found` in it if
 /// that is why it is looked at.
 async fn read(library: &dyn SessionLibrary, id: &SessionId, found: Option<Place>) -> Result<Seen> {
-    if let Some(Place { agent, seq, .. }) = found {
+    if let Some(Place {
+        agent,
+        at: Some((seq, _)),
+    }) = found
+    {
         let of = agent.as_ref().unwrap_or(id);
         let page = library.around(of, seq).await?;
         return Ok(Seen::Stored(Box::new(stored(of, page))));

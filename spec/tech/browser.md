@@ -307,11 +307,9 @@ command ran in, and is stored as an attached file is.
 
 ## Servers in the sandbox
 
-A dev server has to listen on a port, and the sandbox refuses that today unless the network is
-`open`. With `F166` the model names the port, `job start --port 5173 -- npm run dev`, and the owner
-is asked once. The rules are in [executors](executors.md#listening-on-this-computer), and why in
-[ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md). It does not depend on
-the browser and can come sooner.
+A dev server has to listen on a port, and the sandbox refuses that for an ordinary command unless the network is
+`open`. The model names the port, `job start --port 5173 -- npm run dev`, and the owner is asked once. The rules are in
+[executors](executors.md#listening-on-this-computer), and why in [ADR-0087](../adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md).
 
 ## Delivering Chromium
 
