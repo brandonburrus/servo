@@ -538,7 +538,7 @@ fn what_an_agent_had_done_when_a_limit_ended_it_is_committed() {
         says("waiting"),
         says("done"),
     ]);
-    workspace.succeeds(&mock, &["run", ASKED]);
+    workspace.succeeds(&mock, &["run", "--permissions", "all", ASKED]);
     let report = told(&mock.requests_to(ASKED)[2], "developer").pop();
     let report = report.expect("a report");
     assert!(report.contains("was stopped by a limit"), "{report}");

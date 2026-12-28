@@ -5,29 +5,37 @@
 //! event on stderr, and the answer alone on stdout. A tool call reads as a block
 //! of its own: the description, the command, and what it printed.
 //!
+//! A run whose stream is a terminal is drawn there as the terminal frontend draws its
+//! transcript ([`screen`]). The lines here are what a file or a pipe gets.
+//!
 //! A frontend is a viewer, so a session never waits for one: the sink hands each
 //! event to a writer thread and returns. A pipe nobody is reading then costs the
 //! stream what it could not take, rather than stopping the turn behind a write
 //! that cannot finish.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use servo_agent_core::EventSink;
+use servo_agent_core::{EventSink, TuiConfig};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Role, Theme};
 use servo_agent_sdk::{
-    ApprovalDecision, Capabilities, Event, EventPayload, NetworkGrant, PERMISSIONS_ID, ReapOutcome,
-    SessionId, TransientPayload, TurnReason,
+    ApprovalDecision, Capabilities, Event, EventPayload, MsgId, NetworkGrant, PERMISSIONS_ID,
+    ReapOutcome, SessionId, TransientPayload, TurnReason,
 };
 
 use crate::hint;
 use crate::refused::Refused;
 use crate::style::{self, Ink};
 use crate::table::printable_json;
+
+mod screen;
+
+use screen::Screen;
 
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +62,12 @@ enum Job {
     Event(Box<Event>),
     /// Draw the turn's answer, which is the last thing a run says.
     Answer(String),
+    /// What each message has cost, now that a turn is over.
+    Cost(BTreeMap<MsgId, u64>),
+    /// Say this line of the command line's own on the screen.
+    Say(String),
+    /// Leave nothing on the screen that would be drawn again.
+    End,
     /// Close a reply the model streamed: a line ends where the reply does, and a
     /// reply that was never streamed leaves the answer stream as it was.
     Break,
@@ -86,6 +100,9 @@ pub(crate) struct StreamSink {
     /// Whether the pieces of a reply are kept back, because the run's answer is checked
     /// once it is whole. The log still says all of it, in `model.response`.
     whole: bool,
+    /// Whether the work of the run is drawn on a terminal, where its cost is shown and
+    /// what the command line says goes through the writer.
+    screen: bool,
     /// Whether the reply is being drawn as it arrives. `--no-stream` fetches the
     /// whole reply, so its deltas are the answer arriving in one piece behind the
     /// turn rather than a line being written, and none of it is drawn here.
@@ -115,13 +132,54 @@ impl StreamSink {
         context: impl Into<Option<hint::Context>>,
         theme: &Theme,
     ) -> Self {
+        Self::with(mode, stream, context.into(), theme, None)
+    }
+
+    /// The sink of a run, which has a terminal to itself where there is one. `answers` says
+    /// whether the reply is drawn at all.
+    pub(crate) fn of_run(
+        mode: Mode,
+        stream: bool,
+        context: Option<hint::Context>,
+        tui: &TuiConfig,
+        answers: bool,
+    ) -> Self {
+        let screen = match mode {
+            Mode::Jsonl => None,
+            Mode::Human { quiet, commands } => screen::open(tui, quiet, commands, answers),
+        };
+        let sink = Self::with(mode, stream, context, &tui.theme, screen);
+        if sink.screen {
+            let (jobs, behind) = (sink.jobs.clone(), Arc::clone(&sink.behind));
+            let written = Arc::clone(&sink.written);
+            style::say_through(Some(Box::new(move |line| {
+                behind.fetch_add(1, Ordering::Relaxed);
+                if jobs.send(Job::Say(line.to_owned())).is_err() {
+                    return false;
+                }
+                // The process may end right after it.
+                settle(&jobs, &behind, &written);
+                true
+            })));
+        }
+        sink
+    }
+
+    fn with(
+        mode: Mode,
+        stream: bool,
+        context: Option<hint::Context>,
+        theme: &Theme,
+        screen: Option<Screen>,
+    ) -> Self {
+        let on_screen = screen.as_ref().is_some_and(Screen::draws_work);
         let (jobs, queue) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let written = Arc::new(AtomicUsize::new(0));
         let reached = Arc::clone(&behind);
         let progressed = Arc::clone(&written);
         let lost = Lost::default();
-        let writer = Writer::new(mode, stream, context.into(), theme, Arc::clone(&lost));
+        let writer = Writer::new(mode, stream, context, theme, Arc::clone(&lost), screen);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue, &reached, &progressed))
@@ -136,6 +194,7 @@ impl StreamSink {
             streamed: AtomicBool::new(false),
             mode,
             whole: false,
+            screen: on_screen,
             stream,
             jobs,
             behind,
@@ -157,6 +216,16 @@ impl StreamSink {
     /// command that produced it whenever the stream was behind.
     pub(crate) fn answer(&self, text: String) {
         self.post(Job::Answer(text));
+    }
+
+    /// Whether the cost of a turn is shown when it ends.
+    pub(crate) fn shows_cost(&self) -> bool {
+        self.screen && matches!(self.mode, Mode::Human { quiet: false, .. })
+    }
+
+    /// Say what each message has cost, now that a turn is over.
+    pub(crate) fn cost(&self, messages: BTreeMap<MsgId, u64>) {
+        self.post(Job::Cost(messages));
     }
 
     /// Whether any of the answer reached the answer stream as it arrived.
@@ -280,6 +349,10 @@ impl StreamSink {
 /// unwritten would have dropped the end of its own stream.
 impl Drop for StreamSink {
     fn drop(&mut self) {
+        if self.screen {
+            style::say_through(None);
+        }
+        self.post(Job::End);
         self.settle();
     }
 }
@@ -307,8 +380,8 @@ fn settle(jobs: &Sender<Job>, behind: &AtomicUsize, written: &AtomicUsize) -> bo
     loop {
         match settled.recv_timeout(SETTLE_STALL) {
             Ok(()) => return true,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) => {
                 let now = written.load(Ordering::Relaxed);
                 if now == last {
                     return false;
@@ -436,7 +509,13 @@ struct Writer<O: Write, E: Write, A: Write> {
     /// The model the run began with, once a backup has taken over from it.
     main: Option<String>,
     lost: Lost,
+    /// What draws the run where a stream of it is a terminal.
+    screen: Option<Screen>,
 }
+
+/// How often what goes on is drawn again at most, and how often its marks turn.
+const FRAME: Duration = Duration::from_millis(33);
+const TICK: Duration = Duration::from_millis(120);
 
 impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>> {
     /// The writer the process uses: the log on stdout, and anything said in words
@@ -449,6 +528,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
         context: Option<hint::Context>,
         theme: &Theme,
         lost: Lost,
+        screen: Option<Screen>,
     ) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
@@ -471,6 +551,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             closed: false,
             main: None,
             lost,
+            screen,
         }
     }
 }
@@ -478,20 +559,74 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
 impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     /// Write until the sink is dropped, answering a flush when one arrives.
     fn run(mut self, queue: Receiver<Job>, behind: &AtomicUsize, written: &AtomicUsize) {
-        for job in queue {
+        let mut drawn = Instant::now();
+        let mut turned = Instant::now();
+        // Whether something was taken in since the screen was drawn.
+        let mut stale = false;
+        loop {
+            let moves = self.screen.as_ref().is_some_and(Screen::moves);
+            let job = if stale {
+                queue.recv_timeout(FRAME.saturating_sub(drawn.elapsed()))
+            } else if moves {
+                queue.recv_timeout(TICK.saturating_sub(turned.elapsed()))
+            } else {
+                queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            };
             match job {
-                Job::Event(event) => self.event(&event),
-                Job::Answer(text) => self.answer(&text),
-                Job::Break => self.break_line(),
-                Job::Flush(ack) => {
-                    let flushed = self.out.flush();
-                    self.note_lost(flushed);
-                    let _ = self.answer.flush();
-                    let _ = ack.send(());
+                Ok(job) => {
+                    self.job(job);
+                    behind.fetch_sub(1, atomic::Ordering::Relaxed);
+                    written.fetch_add(1, atomic::Ordering::Relaxed);
+                    stale = self.screen.is_some();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            let Some(screen) = &mut self.screen else {
+                continue;
+            };
+            let turns = moves && turned.elapsed() >= TICK;
+            if turns {
+                screen.tick();
+                turned = Instant::now();
+            }
+            if turns || (stale && drawn.elapsed() >= FRAME) {
+                screen.draw();
+                drawn = Instant::now();
+                stale = false;
+            }
+        }
+    }
+
+    fn job(&mut self, job: Job) {
+        match job {
+            Job::Event(event) => self.event(&event),
+            Job::Answer(text) => self.answer(&text),
+            Job::Break => self.break_line(),
+            Job::Cost(messages) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.cost(messages);
                 }
             }
-            behind.fetch_sub(1, atomic::Ordering::Relaxed);
-            written.fetch_add(1, atomic::Ordering::Relaxed);
+            Job::Say(line) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.say(&line);
+                }
+            }
+            Job::End => {
+                if let Some(screen) = &mut self.screen {
+                    screen.end();
+                }
+            }
+            Job::Flush(ack) => {
+                if let Some(screen) = &mut self.screen {
+                    screen.settle();
+                }
+                let flushed = self.out.flush();
+                self.note_lost(flushed);
+                let _ = self.answer.flush();
+                let _ = ack.send(());
+            }
         }
     }
 
@@ -533,7 +668,15 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         }
     }
 
+    /// Whether the answer is on the screen, and not to be written as it is.
+    fn draws_answer(&self) -> bool {
+        self.screen.as_ref().is_some_and(Screen::draws_answer)
+    }
+
     fn answer(&mut self, text: &str) {
+        if self.draws_answer() {
+            return;
+        }
         // Drawn only once what was queued before it is out, so the answer lands
         // under the block that produced it and never inside one.
         let _ = self.out.flush();
@@ -555,7 +698,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     /// all a person can be given before the turn ends — the formatted answer is
     /// the `--no-stream` run's.
     fn streamed_text(&mut self, text: &str) {
-        if !self.stream || !matches!(self.mode, Mode::Human { .. }) {
+        if !self.stream || !matches!(self.mode, Mode::Human { .. }) || self.draws_answer() {
             return;
         }
         let _ = self.out.flush();
@@ -575,6 +718,36 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     }
 
     fn human(&mut self, event: &Event) {
+        let Some(screen) = &mut self.screen else {
+            return self.said(event, None);
+        };
+        // What is fetched whole is drawn once the response has it.
+        let drawn = (self.stream || !is_text(event)) && screen.event(event);
+        if !screen.draws_work() {
+            return self.said(event, None);
+        }
+        if drawn {
+            // The answer can go somewhere else, as the model wrote it.
+            match &event.payload {
+                EventPayload::Transient(TransientPayload::ModelDelta {
+                    text: Some(text), ..
+                }) if !text.is_empty() => self.streamed_text(text),
+                EventPayload::ModelResponse { .. } => self.break_line(),
+                _ => {}
+            }
+            return;
+        }
+        let mut words = Vec::new();
+        self.said(event, Some(&mut words));
+        if let Some(screen) = &mut self.screen
+            && !words.is_empty()
+        {
+            screen.say(&String::from_utf8_lossy(&words));
+        }
+    }
+
+    /// Say `event` in lines, to `words` for the screen or else to the stream of the run.
+    fn said(&mut self, event: &Event, words: Option<&mut Vec<u8>>) {
         // A retry or a failure can arrive while a streamed line is still open. The
         // diagnostic is written to a different stream, but on a terminal both
         // streams are one screen, so the line is ended first or the note lands
@@ -595,9 +768,14 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         // reads is on stderr; in log mode prose is the only thing that is not
         // JSON, so it goes to stderr and the log stays parseable.
         let (out, ink, quiet, commands): (&mut dyn Write, &Ink, bool, CommandLevel) =
-            match self.mode {
-                Mode::Jsonl => (&mut self.err, &self.err_ink, false, CommandLevel::Command),
-                Mode::Human { quiet, commands } => (&mut self.out, &self.out_ink, quiet, commands),
+            match (self.mode, words) {
+                (Mode::Jsonl, _) => (&mut self.err, &self.err_ink, false, CommandLevel::Command),
+                (Mode::Human { quiet, commands }, Some(words)) => {
+                    (words, &self.out_ink, quiet, commands)
+                }
+                (Mode::Human { quiet, commands }, None) => {
+                    (&mut self.out, &self.out_ink, quiet, commands)
+                }
             };
         match &event.payload {
             // The answer's text, drawn between the blocks the turn ran rather than
@@ -774,11 +952,12 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 }
                 // Said even when quiet: the run widened what a command may do.
                 ApprovalDecision::AllowOnce => {
-                    let line = format!("rerunning with {}", granted(self.offered.as_ref()));
+                    let line =
+                        format!("warning: rerunning with {}", granted(self.offered.as_ref()));
                     let _ = writeln!(out, "{}", ink.feedback(Role::Warn, &line));
                 }
                 ApprovalDecision::AllowUnsandboxed => {
-                    let line = "rerunning with no sandbox";
+                    let line = "warning: rerunning with no sandbox";
                     let _ = writeln!(out, "{}", ink.feedback(Role::Warn, line));
                 }
                 _ => {}

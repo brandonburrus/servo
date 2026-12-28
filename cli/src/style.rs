@@ -17,11 +17,22 @@ use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::io::{IsTerminal, Write as _};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use servo_agent_sdk::palette::{Palette, Role, Theme};
 
 const RESET: &str = "\x1b[0m";
+
+/// Takes a line that is said, and answers whether it could.
+type Through = Box<dyn Fn(&str) -> bool + Send>;
+
+static THROUGH: Mutex<Option<Through>> = Mutex::new(None);
+
+/// Have `through` say every line from here on, or stderr again with none. What is drawn on
+/// a terminal and taken back again would leave a line said beside it in the wrong place.
+pub(crate) fn say_through(through: Option<Through>) {
+    *THROUGH.lock().unwrap_or_else(PoisonError::into_inner) = through;
+}
 
 static THEME: OnceLock<Theme> = OnceLock::new();
 
@@ -42,7 +53,16 @@ fn theme_of_words(adopted: Option<&Theme>) -> Theme {
 
 /// Print `line` to stderr, on the way out. The window can be gone by then, which makes
 /// `eprintln!` panic and the process end with that in place of its own exit code.
+///
+/// While a run draws on the terminal, its writer has to say it ([`say_through`]).
 pub(crate) fn say(line: impl Display) {
+    let through = THROUGH.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(through) = &*through
+        && through(&line.to_string())
+    {
+        return;
+    }
+    drop(through);
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 

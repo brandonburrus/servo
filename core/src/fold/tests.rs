@@ -54,6 +54,7 @@ fn approvals_are_history_so_a_live_snapshot_keeps_them() {
 
 fn created() -> CommittedPayload {
     CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: 1,
         session_id: SessionId::from("sess_1"),
         parent_id: None,
@@ -416,6 +417,7 @@ fn a_developer_message_folds_to_a_developer_message() {
     let snapshot = fold([committed(
         1,
         CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_5"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -755,6 +757,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
         committed(
             2,
             CommittedPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 9,
@@ -784,6 +787,7 @@ fn a_resume_replaces_the_prompt_hash_and_the_model() {
 #[test]
 fn reasoning_effort_folds_from_creation_resume_and_changes() {
     let resume = |effort: Option<&str>| CommittedPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 1,
         dropped_bytes: 0,
@@ -853,6 +857,7 @@ fn a_resume_without_an_override_keeps_the_stored_model() {
         committed(
             2,
             CommittedPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,

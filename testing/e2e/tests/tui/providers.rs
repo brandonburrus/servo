@@ -81,6 +81,8 @@ fn the_first_start_sets_a_provider_up_and_goes_on_to_a_conversation() {
     surface.wait_for("mine/alpha");
     assert!(!surface.raw.contains(KEY), "the key is never drawn");
     at_step(&mut surface, "mine/alpha", &["/beta", ENTER]);
+    at_step(&mut surface, "Without a model", &[ENTER]);
+    surface.wait_for("beta checks commands. Saved in");
     surface.wait_until_ready();
     surface.type_at("hi\r");
     surface.wait_for("hello from beta");
@@ -90,6 +92,9 @@ fn the_first_start_sets_a_provider_up_and_goes_on_to_a_conversation() {
 
     let config = world.config();
     assert_eq!(config["model"]["default"], "mine/beta", "{config}");
+    // The recommended reviewer is named nowhere, so that a later one can take its place.
+    assert_eq!(config["permissions"]["mode"], "auto", "{config}");
+    assert_eq!(config["model"]["permissions"], json!(null), "{config}");
     assert_eq!(
         config["providers"]["mine"]["base_url"],
         world.mock.base_url()

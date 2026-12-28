@@ -14,6 +14,7 @@ use servo_agent_e2e::common::scenario::Reply;
 
 mod choosing;
 mod cost;
+mod default;
 mod edits;
 mod failures;
 mod flagged;

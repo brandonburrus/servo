@@ -7,9 +7,10 @@ use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 
 use serde_json::{Map, Value};
+use servo_agent_e2e::common::agents::Terminal;
 use servo_agent_e2e::common::harness;
 use servo_agent_e2e::common::mock::Mock;
-use servo_agent_e2e::common::scenario::{Assert, Reply};
+use servo_agent_e2e::common::scenario::{Assert, Reply, ToolCall};
 
 /// Output larger than a pipe buffer, written to a reader that closes after one
 /// line, exits successfully without a panic or a diagnostic.
@@ -145,4 +146,59 @@ fn a_json_stream_starts_with_the_runs_schema_version_line() {
         resumed_fork["schema_version"],
         servo_agent_sdk::EVENT_SCHEMA_VERSION
     );
+}
+
+/// A person at a terminal sees a run as the terminal frontend shows its transcript, with
+/// nothing left of what turned while it went on. A program that reads stdout gets the words of
+/// the model alone.
+#[test]
+fn a_run_in_a_terminal_reads_as_the_transcript() {
+    let call = |description: &str, command: &str| Reply {
+        tool_calls: vec![ToolCall {
+            name: "bash".to_owned(),
+            arguments: serde_json::json!({ "description": description, "command": command }),
+        }],
+        ..Reply::default()
+    };
+    let replies = || {
+        vec![
+            call("Count to twelve", "seq 12; exit 3"),
+            call("Greet", "echo hello"),
+            Reply {
+                text: Some("It is **done**.".to_owned()),
+                ..Reply::default()
+            },
+        ]
+    };
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(replies());
+    let mut command = harness::command(scratch.path(), &mock.base_url());
+    command.args(["run", "count and greet"]);
+    let mut terminal = Terminal::start(&command);
+    terminal.wait_for("Completed in");
+    terminal.wait_to_end();
+    let text = terminal.text();
+    let rows: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .collect();
+    let count = rows
+        .iter()
+        .position(|row| row.starts_with("$ Count to twelve"));
+    let count = count.unwrap_or_else(|| panic!("{text}"));
+    assert!(rows[count].contains("✗ (exit 3)"), "{text}");
+    assert_eq!(rows[count + 2], "… 2 more lines above", "{text}");
+    assert_eq!(rows[count + 12], "12", "{text}");
+    assert!(rows[count + 13].starts_with("$ Greet"), "{text}");
+    assert_eq!(rows[count + 15], "● It is done.", "{text}");
+    assert!(rows[count + 16].starts_with("✓ Completed in"), "{text}");
+    assert_eq!(rows.len(), count + 17, "{text}");
+
+    let piped = harness::command(scratch.path(), &Mock::start(replies()).base_url())
+        .args(["run", "count and greet"])
+        .stdin(Stdio::null())
+        .output();
+    let piped = piped.expect("servo runs");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), "It is **done**.\n");
 }

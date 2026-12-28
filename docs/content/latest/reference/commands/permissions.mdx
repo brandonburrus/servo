@@ -38,6 +38,7 @@ each command in it, each file a rule is about, and each file it redirects to.
 |---|---|
 | `entry "<glob>" (<file>)` | That entry matched, from that file or `-c`. |
 | `mode <mode> (<file>)` | No entry matched, and the permission mode decided. |
+| `a rule of Servo's own: <reason>` | Servo [always refuses it](/reference/slash-commands/permissions/#commands-that-are-always-refused). |
 | `it only reads, or only touches the session` | `manual` and `auto` run it at once. |
 
 When a command only edits files of the project, a line below the table says that
