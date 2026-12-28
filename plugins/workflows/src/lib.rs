@@ -15,6 +15,7 @@ mod graph;
 mod live;
 mod outside;
 mod page;
+mod paint;
 mod plan;
 mod prompt;
 mod run;
@@ -107,6 +108,7 @@ impl Plugin for Workflows {
         if let Some(index) = prompt::Index::new(&workflows.listed) {
             registry.prompt(Arc::new(index));
         }
+        registry.snippet_reader(Arc::new(paint::Reader));
         registry.command(Arc::new(command::WorkflowCommand::new(workflows)));
         registry.hook_session_start(Arc::new(TellOfCutOff));
         Ok(())

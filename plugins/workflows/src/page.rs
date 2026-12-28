@@ -19,7 +19,9 @@ use crate::start::{limits, outline};
 use crate::store::{Told, now_ms};
 
 mod chart;
+mod files;
 mod up;
+pub(crate) use chart::plan;
 pub(crate) use up::{attend, visualize};
 
 /// The most past runs on the page. `/workflows list` has them all.
@@ -38,6 +40,7 @@ const SKIP: &str = "skip";
 const STOP: &str = "stop";
 const DIAGRAM: &str = "diagram";
 const FOLD: &str = "fold";
+const DEFINITION: &str = "definition";
 
 /// What replaces the secrets in a text.
 pub(crate) type Redact = dyn Fn(&str) -> String + Send + Sync;
@@ -107,6 +110,10 @@ fn end_of(text: &str) -> String {
         .filter(|line| !line.trim().is_empty())
         .collect();
     lines[lines.len().saturating_sub(PREVIEW_LINES)..].join("\n")
+}
+
+fn definition() -> PageAction {
+    PageAction::new(DEFINITION, Some(PageKey::Letter('d')), "Definition")
 }
 
 /// The id of a run's row, and with `work` that of a step's.
@@ -322,6 +329,7 @@ impl Screen {
         if !self.rows.is_empty() {
             let key = Some(PageKey::Letter('v'));
             actions.push(PageAction::new(DIAGRAM, key, "Diagram"));
+            actions.push(definition());
         }
         let empty = vec![
             PagePart::text("No workflows yet."),
@@ -370,9 +378,13 @@ impl Screen {
 
     /// The workflow that a row is of.
     fn workflow_of(&self, row: &str) -> Option<&Workflow> {
+        self.found_of(row)?.read.as_ref().ok()
+    }
+
+    /// The same, also when it cannot be read.
+    fn found_of(&self, row: &str) -> Option<&Found> {
         let name = row.strip_prefix(WORKFLOW)?;
-        let found = self.found.iter().find(|found| found.name == name)?;
-        found.read.as_ref().ok()
+        self.found.iter().find(|found| found.name == name)
     }
 
     fn run_details(&self, moment: &Moment) -> Vec<PagePart> {

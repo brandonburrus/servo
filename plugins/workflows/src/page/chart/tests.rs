@@ -53,7 +53,7 @@ flowchart LR
     let actions: Vec<&str> = failed.actions.iter().map(|it| it.id.as_str()).collect();
     assert_eq!(actions, [OPEN, REDO, SKIP]);
     let actions: Vec<&str> = diagram.actions.iter().map(|it| it.id.as_str()).collect();
-    assert_eq!(actions, [FOLD, STOP]);
+    assert_eq!(actions, [FOLD, STOP, crate::page::DEFINITION]);
 }
 
 #[tokio::test]

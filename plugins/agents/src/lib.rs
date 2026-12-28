@@ -25,6 +25,7 @@ mod testing;
 mod transcript;
 mod writing;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
@@ -32,11 +33,11 @@ use servo_agent_sdk::{
     SlashCommandOptions, StepAgent, grouped, joined,
 };
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, discover};
 use crate::command::AgentCommand;
 use crate::mention::Mentions;
 use crate::prompt::DefinitionIndex;
-use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Settings};
+use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Dirs, Settings};
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
 
@@ -89,6 +90,21 @@ pub fn definition(config: &PluginConfig, name: &str, model: Option<String>) -> R
 /// Those of [`definition`], and a definition that wants a worktree, which a step has none of.
 pub fn step(config: &PluginConfig, step: &StepAgent) -> Result<ChildSpec> {
     Agents::load(config)?.for_step(step)
+}
+
+/// The file that the definition of [`step`] is in, and the skills that it names. `None` when the
+/// step has no definition, or one that is nowhere.
+#[must_use]
+pub fn definition_file(config: &PluginConfig, step: &StepAgent) -> Option<(PathBuf, Vec<String>)> {
+    let name = step.definition.as_deref()?;
+    let own = step.folder.as_ref();
+    let own = own.map(|folder| discover(&Dirs::only(folder.join("agents"))));
+    let catalog = match own.filter(|own| own.find(name).is_some() || own.ignored(name).is_some()) {
+        Some(own) => own,
+        None => Agents::load(config).ok()?.catalog,
+    };
+    let definition = catalog.find(name)?;
+    Some((definition.path.clone(), definition.skills.clone()))
 }
 
 /// How many agents work at once.

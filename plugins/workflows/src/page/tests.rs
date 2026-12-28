@@ -140,7 +140,7 @@ async fn the_page_opens_on_the_step_that_needs_a_decision() {
     );
     let start = &browser(&page).rows[browser(&page).start];
     assert_eq!(start.text, "  Test: b.js");
-    assert_eq!(start.cells[0].text, "needs a decision");
+    assert_eq!(start.cells[0].text, "needs your input");
     let actions: Vec<&str> = start.actions.iter().map(|it| it.id.as_str()).collect();
     assert_eq!(actions, [REDO, SKIP]);
     assert_eq!(browser(&page).actions[0].id, STOP);
@@ -229,4 +229,94 @@ async fn a_surface_without_pages_is_said_so() {
     let stage = Stage::new("convert-files", CONVERT, |_, _| Reply::Works);
     let session: Arc<dyn SessionHandle> = Arc::clone(&stage) as _;
     assert!(!attend(&stage.workflows, &Desk::plain(), session).await);
+}
+
+/// The files page that `row` leads to, from the list or from the diagram of a run.
+async fn files_of(stage: &Arc<Stage>, row: String, from_diagram: bool) -> Page {
+    let (desk, acts) = Desk::new();
+    acts.send(PageAct::new(DEFINITION, vec![row])).unwrap();
+    drop(acts);
+    let session: Arc<dyn SessionHandle> = Arc::clone(stage) as _;
+    match from_diagram {
+        true => visualize(&stage.workflows, &desk, session, "")
+            .await
+            .unwrap(),
+        false => assert!(attend(&stage.workflows, &desk, session).await),
+    }
+    let pages = desk.seen.pages.lock().unwrap();
+    let is_files = |page: &&Page| match &page.content {
+        PageContent::Browser { browser, .. } => browser.workflow.is_some(),
+        _ => false,
+    };
+    pages.iter().find(is_files).expect("the files").clone()
+}
+
+fn read(page: &Page, name: &str) -> PagePart {
+    let PageContent::Browser { browser, sheets } = &page.content else {
+        panic!("another page");
+    };
+    let row = browser.rows.iter().position(|row| row.text == name);
+    let parts = sheets.read(row.expect("the file"), Sheet::Details);
+    parts.into_iter().next().expect("what is in it")
+}
+
+#[tokio::test]
+async fn the_definition_is_shown_with_every_file_that_belongs_to_it() {
+    let text = CONVERT.replace("- outputs: files", "- agent: judge\n- outputs: files");
+    let stage = Stage::new("convert-files", &text, |_, _| Reply::Works);
+    let folder = stage.path("project/.servo/workflows/convert-files");
+    std::fs::create_dir_all(folder.join("scripts")).unwrap();
+    std::fs::write(folder.join("scripts/list.py"), "print(1)\n").unwrap();
+    std::fs::create_dir_all(stage.path("home/agents")).unwrap();
+    std::fs::write(stage.path("home/agents/judge.md"), "Be strict.\n").unwrap();
+    let page = files_of(&stage, format!("{WORKFLOW}convert-files"), false).await;
+    assert_eq!(page.title, "Convert Files workflow");
+    assert_eq!(
+        rows(&page),
+        [
+            "In the workflow".to_owned(),
+            format!("· WORKFLOW.md {} lines", text.lines().count()),
+            "· scripts/list.py 1 line".to_owned(),
+            "From elsewhere".to_owned(),
+            "· ~/home/agents/judge.md 1 line".to_owned(),
+        ]
+    );
+    assert_eq!((browser(&page).start, browser(&page).open), (1, false));
+    let script = PagePart::Source {
+        text: "print(1)\n".to_owned(),
+        language: Some("py".to_owned()),
+        line: None,
+    };
+    assert_eq!(read(&page, "scripts/list.py"), script);
+    let PageContent::Browser { sheets, .. } = &page.content else {
+        panic!("another page");
+    };
+    assert_eq!(sheets.find("be STRICT"), [4]);
+}
+
+#[tokio::test]
+async fn the_definition_of_a_run_is_the_one_it_goes_by_at_the_step() {
+    let stage = convert().await;
+    let file = stage.path("project/.servo/workflows/convert-files/WORKFLOW.md");
+    std::fs::write(file, "Something else").unwrap();
+    let opening = screen(&stage).opening();
+    let row = browser(&opening).rows.iter();
+    let row = row.filter(|row| row.text == "  Test: b.js").next_back();
+    let row = row.expect("the step").id.clone();
+    let line = CONVERT.lines().position(|line| line == "## Test");
+    for from_diagram in [false, true] {
+        let page = files_of(&stage, row.clone(), from_diagram).await;
+        assert!(browser(&page).open, "there is no other file");
+        let PagePart::Source { text, line: at, .. } = read(&page, "WORKFLOW.md") else {
+            panic!("no file");
+        };
+        assert_eq!(text, CONVERT);
+        assert_eq!(at, line.map(|line| line + 1));
+    }
+    // A workflow that cannot be read can still be looked at.
+    let page = files_of(&stage, format!("{WORKFLOW}convert-files"), false).await;
+    let PagePart::Source { text, .. } = read(&page, "WORKFLOW.md") else {
+        panic!("no file");
+    };
+    assert_eq!(text, "Something else");
 }

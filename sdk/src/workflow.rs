@@ -53,6 +53,13 @@ pub trait WorkflowHost: Send + Sync {
     /// A definition, model, or skill that there is none of.
     async fn agent(&self, step: &StepAgent) -> Result<ChildSpec>;
 
+    /// The files outside its folder that an agent for `step` is made from: its definition and
+    /// its skills. One that is not there is left out.
+    fn files(&self, step: &StepAgent) -> Vec<PathBuf> {
+        let _ = step;
+        Vec::new()
+    }
+
     /// How many agents the config lets work at once.
     fn at_once(&self) -> usize;
 

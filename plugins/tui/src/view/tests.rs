@@ -9682,6 +9682,31 @@ fn other_news_of_a_workflow_is_one_line_with_the_reason_in_its_own_color() {
     assert_eq!(sign.style, Palette::default().style(Role::Dim));
 }
 
+/// The diagram of a workflow stands over its start, from top to bottom where it is too wide.
+/// One that has no room at all is left out.
+#[test]
+fn the_diagram_of_a_workflow_stands_over_its_start() {
+    let source = "flowchart LR\n  b0[\"Find<br/>agent\"]\n  subgraph g0[\"Convert: each file\"]\n    \
+                  b1[\"Rewrite<br/>agent\"]\n    b2[\"Test<br/>npm test\"]\n  end\n  \
+                  b1 --> b2\n  b0 --> g0";
+    let started = WorkflowNews::started("convert", 1, vec!["Find".to_owned()]);
+    let started = started.with_diagram(source);
+    let rows = |width| plain_rows(&news_rows(started.clone(), width));
+    let at = |rows: &[String], text: &str| {
+        let row = rows.iter().position(|row| row.contains(text));
+        row.unwrap_or_else(|| panic!("no {text} in {rows:#?}"))
+    };
+    let wide = rows(100);
+    assert_eq!(at(&wide, "Find"), at(&wide, "Rewrite"), "{wide:#?}");
+    let line = at(&wide, "❯  Started Convert workflow");
+    assert_eq!(wide[line - 1], "");
+    assert!(line > at(&wide, "Rewrite"));
+    let narrow = rows(34);
+    assert!(at(&narrow, "Find") < at(&narrow, "Rewrite"), "{narrow:#?}");
+    assert!(narrow.iter().any(|row| row.contains('▼')), "{narrow:#?}");
+    assert!(rows(12)[0].starts_with(" ❯  "));
+}
+
 #[test]
 fn the_inputs_of_a_typed_workflow_are_marked_up_to_its_text() {
     let candidates = [Candidate {

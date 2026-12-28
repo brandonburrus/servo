@@ -23,7 +23,7 @@ use servo_agent_sdk::{
     Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
     PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
     RegisteredDictation, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, SlashCommandSource, StatusContribution,
+    Registry, Result, SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -222,6 +222,8 @@ pub(crate) struct Surface {
     pub(crate) commands: Vec<Arc<SlashCommandEntry>>,
     /// Every prompt adornment the build's plugins registered, in load order.
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// What knows a kind of code, in load order.
+    pub(crate) snippet_readers: Vec<Arc<dyn SnippetReader>>,
     /// Every live status the build's plugins registered, in load order.
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     /// The source of spoken text a plugin registered, when one did.
@@ -244,6 +246,8 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
     let commands = commands(plugins);
     let prompt_adornments = adornments(plugins);
+    let snippet_readers = contributions.snippet_readers().iter();
+    let snippet_readers = snippet_readers.map(Registered::item_arc).collect();
     let statuses = statuses(plugins);
     let dictations = dictations(plugins);
     contributions
@@ -256,6 +260,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             frontend: registered.into_item(),
             commands,
             prompt_adornments,
+            snippet_readers,
             statuses,
             dictations,
         })

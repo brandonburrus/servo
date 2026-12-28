@@ -1,7 +1,9 @@
 //! A run, or a workflow that does not run, as a diagram: a box for each agent and command, a
 //! frame around each group, and an arrow from each step to the next.
 
+use std::collections::BTreeMap;
 use std::ptr;
+use std::sync::Arc;
 
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
@@ -9,7 +11,7 @@ use servo_agent_sdk::{
     Role,
 };
 
-use super::{FOLD, OPEN, REDO, SKIP, STOP, Screen, end_of, id, mark, printed};
+use super::{FOLD, OPEN, REDO, SKIP, STOP, Screen, definition, end_of, id, mark, printed};
 use crate::file::{Count, Kind, Repeat, Step, Workflow};
 use crate::live::Moment;
 use crate::run::{Progress, together};
@@ -47,6 +49,18 @@ struct Chart<'a> {
     links: Vec<DiagramLink>,
 }
 
+/// The diagram of `workflow` as it is written, which nothing can be done on.
+pub(crate) fn plan(workflow: &Workflow) -> Diagram {
+    // The names and the lines of the file are all that is on it.
+    let screen = Screen::new(
+        Vec::new(),
+        Vec::new(),
+        BTreeMap::new(),
+        Arc::new(str::to_owned),
+    );
+    screen.outline(workflow)
+}
+
 impl Screen {
     /// The diagram of a run. Without a word about it, many boxes are folded.
     pub(super) fn chart(&self, moment: &Moment, folds: Option<bool>) -> (Diagram, bool) {
@@ -65,12 +79,14 @@ impl Screen {
             let key = Some(PageKey::Letter('x'));
             actions.push(PageAction::new(STOP, key, "Stop the run"));
         }
+        actions.push(definition());
         (chart.done(workflow).with_actions(actions), folds)
     }
 
     /// The diagram of a workflow that does not run.
     pub(crate) fn outline(&self, workflow: &Workflow) -> Diagram {
-        self.drawn(workflow, None, true).done(workflow)
+        let chart = self.drawn(workflow, None, true);
+        chart.done(workflow).with_actions(vec![definition()])
     }
 
     fn drawn<'a>(

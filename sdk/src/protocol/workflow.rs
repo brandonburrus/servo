@@ -137,6 +137,9 @@ pub enum WorkflowNews {
         run: u32,
         /// The steps that are not in a group.
         steps: Vec<String>,
+        /// All of them as a Mermaid flowchart from left to right.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diagram: Option<String>,
     },
     #[non_exhaustive]
     StepFailed {
@@ -224,7 +227,17 @@ impl WorkflowNews {
             workflow: workflow.into(),
             run,
             steps,
+            diagram: None,
         }
+    }
+
+    /// A start with the drawing of its steps.
+    #[must_use]
+    pub fn with_diagram(mut self, mermaid: impl Into<String>) -> Self {
+        if let Self::Started { diagram, .. } = &mut self {
+            *diagram = Some(mermaid.into());
+        }
+        self
     }
 
     #[must_use]
@@ -483,7 +496,7 @@ mod tests {
         let file = Some("src/cart.js".to_owned());
         for (news, says) in [
             (
-                WorkflowNews::started("convert", 1, steps),
+                WorkflowNews::started("convert", 1, steps).with_diagram("flowchart LR"),
                 "Started Convert workflow: Find, Merge",
             ),
             (

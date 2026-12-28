@@ -14,11 +14,14 @@ use servo_agent_sdk::{
 use tokio::time::{Interval, MissedTickBehavior};
 
 use super::chart::title;
+use super::files::Files;
 use super::{
-    DIAGRAM, FOLD, OPEN, PAST_MAX, PREVIEW_LINES, REDO, Redact, SKIP, STOP, Screen, end_of,
+    DEFINITION, DIAGRAM, FOLD, OPEN, PAST_MAX, PREVIEW_LINES, REDO, RUN, Redact, SKIP, STOP,
+    Screen, WORKFLOW, end_of,
 };
 use crate::command::{current, runs_of};
 use crate::file::Workflow;
+use crate::folder::Place;
 use crate::live::{self, Moment};
 use crate::show;
 use crate::start::Workflows;
@@ -45,6 +48,16 @@ enum Drawn {
     /// The run with this number, folded or not once somebody has said so.
     Run(u32, Option<bool>),
     Workflow(Box<Workflow>),
+}
+
+impl Drawn {
+    /// The id of the row that it is of.
+    fn row(&self) -> String {
+        match self {
+            Self::Run(number, _) => format!("{RUN}{number}"),
+            Self::Workflow(workflow) => format!("{WORKFLOW}{}", workflow.name),
+        }
+    }
 }
 
 /// Show the list until the person closes it. Says whether the surface has pages.
@@ -74,6 +87,7 @@ pub(crate) async fn attend(
         match (act.action.as_str(), up.drawn(act.row().unwrap_or_default())) {
             // A surface that has shown one page has room for another.
             (DIAGRAM, Some(drawn)) => drop(up.diagram(drawn).await),
+            (DEFINITION, _) => up.definition(&*page, act.row().unwrap_or_default()).await,
             _ => up.does(&*page, &act).await,
         }
         up.refresh().await;
@@ -264,6 +278,11 @@ impl<'a> Up<'a> {
             if let Some(act) = act {
                 match (act.action.as_str(), &mut drawn) {
                     (FOLD, Drawn::Run(_, folds)) => *folds = Some(!folded),
+                    (DEFINITION, drawn) => {
+                        let row = act.row().filter(|row| self.screen.run_of(row).is_some());
+                        let row = row.map_or_else(|| drawn.row(), str::to_owned);
+                        self.definition(&*page, &row).await;
+                    }
                     _ => self.does(&*page, &act).await,
                 }
             }
@@ -279,6 +298,43 @@ impl<'a> Up<'a> {
                 page.show(Page::diagram(title, diagram.with_start(start)));
             }
         }
+    }
+
+    /// Show the files of what the person is on until they close them.
+    async fn definition(&self, page: &dyn OpenPage, row: &str) {
+        let shown = match self.files(row) {
+            Ok(None) => return,
+            Ok(Some(files)) => self.services.page(files.page()).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = shown {
+            page.say(&self.session.redact_text(error.message()));
+        }
+    }
+
+    /// The files of the run or the workflow that a row is of, or of the newest run.
+    fn files(&self, row: &str) -> Result<Option<Files>> {
+        let unread = |error: std::io::Error| Error::Invalid(error.to_string());
+        let redact = Arc::clone(&self.screen.redact);
+        if let Some(found) = self.screen.found_of(row) {
+            let workflow = found.read.as_ref().ok();
+            let files = self.workflows.files(&found.at, workflow).map_err(unread)?;
+            return Ok(Some(Files::new(&found.name, files, None, redact)));
+        }
+        let newest = || Some((self.screen.runs.first()?, None));
+        let Some((moment, work)) = self.screen.run_of(row).or_else(newest) else {
+            return Ok(None);
+        };
+        let Some(runs) = runs_of(self.session.as_ref()) else {
+            return Ok(None);
+        };
+        // What it runs by, also when the workflow has changed since.
+        let folder = store::folder(&runs.join(moment.stored.number.to_string()));
+        let at = Place::of_run(&folder).map_err(unread)?;
+        let workflow = moment.run.workflow();
+        let files = self.workflows.files(&at, Some(workflow)).map_err(unread)?;
+        let line = work.map(|work| moment.run.step(work).line as usize);
+        Ok(Some(Files::new(&workflow.name, files, line, redact)))
     }
 
     async fn does(&mut self, page: &dyn OpenPage, act: &PageAct) {

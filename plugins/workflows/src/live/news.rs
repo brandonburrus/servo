@@ -18,9 +18,10 @@ const WORDS_MAX: usize = 16 * 1024;
 impl Live {
     pub(super) fn log_start(&self) {
         let held = self.held();
-        let steps = held.run.workflow().steps.iter();
-        let steps = steps.map(|step| step.name.clone()).collect();
-        self.log(&WorkflowNews::started(&self.name, self.number, steps));
+        let workflow = held.run.workflow();
+        let steps = workflow.steps.iter().map(|step| step.name.clone());
+        let news = WorkflowNews::started(&self.name, self.number, steps.collect());
+        self.log(&news.with_diagram(crate::page::plan(workflow).mermaid()));
     }
 
     /// Say how the run stands, with what the session has to read.

@@ -6355,10 +6355,39 @@ const JOINED_LAST: &str = "└→";
 /// because an arrow that joins its line takes two.
 const WORKFLOW_MARK: usize = MARK + 1;
 
+/// The most rows of the diagram over the start of a workflow. A larger one would push away what
+/// the person was reading, and `/workflows` has it.
+const PLAN_MAX: usize = 60;
+
+/// The steps of a workflow from left to right, or from top to bottom where that is too wide.
+fn workflow_plan(
+    source: &str,
+    width: usize,
+    chrome: crate::markdown::Chrome,
+) -> Option<Vec<Line<'static>>> {
+    let down = source.replacen("flowchart LR", "flowchart TB", 1);
+    let drawn = [source, &down]
+        .into_iter()
+        .find_map(|source| crate::markdown::diagram(source, width, chrome))?;
+    (drawn.len() <= PLAN_MAX).then_some(drawn)
+}
+
 /// What happened to a run of a workflow. The rows that belong to it hang below, joined by a
 /// line in the gutter.
 fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usize, ink: Ink) {
     let body = width.saturating_sub(WORKFLOW_MARK).max(1);
+    if let WorkflowNews::Started {
+        diagram: Some(source),
+        ..
+    } = news
+        && let Some(rows) = workflow_plan(source, body, ink.chrome)
+    {
+        for mut row in rows {
+            row.spans.insert(0, Span::raw(" ".repeat(WORKFLOW_MARK)));
+            out.push(row);
+        }
+        out.push(Line::default());
+    }
     let gutter = |mark: &str, style: Style| {
         let left = " ".repeat(MARK - 2);
         let right = " ".repeat(WORKFLOW_MARK.saturating_sub(MARK - 2 + cells(mark)));

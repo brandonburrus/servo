@@ -35,6 +35,13 @@ pub struct Browser {
     /// The view the page opens on, by its place in `views`.
     #[serde(default)]
     pub view: usize,
+    /// Whether it opens with what is behind that row on the whole page. When there is no other
+    /// row, there is no list to go back to either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// The workflow that the title of the page begins with, whose name is drawn in its color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
     /// What can be done on the page whatever row the person is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PageAction>,
@@ -59,6 +66,8 @@ impl Browser {
             rows,
             start: 0,
             view: 0,
+            open: false,
+            workflow: None,
             actions: Vec::new(),
             empty: Vec::new(),
             facts: Vec::new(),
@@ -68,6 +77,8 @@ impl Browser {
     with_fields!(
         with_start => start: usize,
         with_view => view: usize,
+        with_open => open: bool,
+        with_workflow => workflow: Option<String>,
         with_actions => actions: Vec<PageAction>,
         with_empty => empty: Vec<PagePart>,
         with_facts => facts: Vec<BrowserCell>,

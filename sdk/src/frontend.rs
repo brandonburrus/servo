@@ -32,6 +32,7 @@ use crate::protocol::GithubState;
 use crate::protocol::{NoticeKind, PickItem, ReasoningEffort, SessionId};
 use crate::providers::ProviderAdmin;
 use crate::session::SessionHandle;
+use crate::snippet::SnippetReader;
 use crate::status::StatusContribution;
 use crate::storage::StorageAdmin;
 use crate::theme::{Role, Theme};
@@ -854,6 +855,15 @@ pub trait Frontend: Send + Sync + 'static {
         let _ = adornments;
     }
 
+    /// Take what knows a kind of text in a block of code, as the build registered it.
+    ///
+    /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install). It
+    /// goes by the text alone, so it is the same for every session. A surface that draws no
+    /// code can ignore this.
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {
+        let _ = readers;
+    }
+
     /// Take the live statuses the build registered.
     ///
     /// Called once, before [`run`](Frontend::run), alongside [`install`](Self::install).
@@ -1005,6 +1015,16 @@ pub enum PagePart {
         /// The language that it is code in, such as `python`, for a surface that colors code.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         language: Option<String>,
+    },
+    /// A file, with a number before each of its lines. The person can copy it.
+    Source {
+        text: String,
+        /// The language that it is code in, such as `python`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        /// The line, counted from 1, that it is opened at.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<usize>,
     },
     /// Words about what is being read, drawn dimmed so they are not taken for it.
     Note { text: String },

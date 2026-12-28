@@ -150,6 +150,7 @@ mod secrets;
 mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
+mod snippet;
 #[cfg(feature = "plugin")]
 mod spend;
 #[cfg(feature = "plugin")]
@@ -427,6 +428,7 @@ pub use session::{
     SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
     ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
+pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
 #[cfg(feature = "plugin")]
 pub use spend::{
     COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,

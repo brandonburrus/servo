@@ -67,6 +67,7 @@ mod readout;
 mod seen;
 mod sessions;
 mod setup;
+mod snippets;
 mod surface;
 mod terminal;
 mod tips;

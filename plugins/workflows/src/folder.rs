@@ -1,7 +1,7 @@
 //! Where workflows are, and the copy that a run has of its own.
 
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -72,6 +72,14 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// The copy that a run has, in Servo's own files.
+    pub(crate) fn of_run(folder: &Path) -> io::Result<Self> {
+        Ok(Self {
+            root: fs::canonicalize(folder)?,
+            below: PathBuf::new(),
+        })
+    }
+
     pub(crate) fn path(&self) -> PathBuf {
         // Joining nothing would end the path in a slash.
         match self.below.as_os_str().is_empty() {
@@ -102,6 +110,19 @@ pub(crate) struct Listed {
 }
 
 impl Shelves {
+    /// How a person writes the path of a file that is not in a workflow.
+    pub(crate) fn called(&self, path: &Path) -> String {
+        let user = self.home.as_deref().and_then(Path::parent);
+        let project = self.project.as_ref().or(self.untrusted.as_ref());
+        if let Some(below) = project.and_then(|root| path.strip_prefix(root).ok()) {
+            return below.display().to_string();
+        }
+        match user.and_then(|user| path.strip_prefix(user).ok()) {
+            Some(below) => format!("~/{}", below.display()),
+            None => path.display().to_string(),
+        }
+    }
+
     /// The folders of a session on `host`.
     pub(crate) fn of(host: &HostContext) -> Self {
         let root = host.project_root().map(Path::to_path_buf);
@@ -361,16 +382,7 @@ struct Copy<'a> {
 impl Copy<'_> {
     fn folder(&mut self, folder: &OwnedFd, shown: &Path, to: &Path) -> io::Result<()> {
         fs::create_dir(to)?;
-        let mut entries = Vec::new();
-        for entry in Dir::from_fd(folder.try_clone()?)?.iter() {
-            let entry = entry?;
-            let name = OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
-            let is_part = name != "." && name != ".." && !LEFT_BEHIND.iter().any(|it| name == *it);
-            if is_part {
-                entries.push((name, entry.file_type()));
-            }
-        }
-        for (name, kind) in entries {
+        for (name, kind) in entries(folder)? {
             self.files += 1;
             if self.files > FILES_MAX {
                 return Err(io::Error::other(format!(
@@ -409,6 +421,102 @@ impl Copy<'_> {
         }
         out.set_permissions(permissions)
     }
+}
+
+/// The most files that are read to be shown, and the most bytes of one and of all.
+const SHOWN_FILES: usize = 200;
+const SHOWN_FILE: u64 = 1024 * 1024;
+const SHOWN_ALL: u64 = 8 * 1024 * 1024;
+
+/// A file to look at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shown {
+    /// Its way from the folder, or how a person writes where it is.
+    pub(crate) name: String,
+    /// What is in it, or why that cannot be shown, as a sentence.
+    pub(crate) text: Result<String, String>,
+}
+
+/// The files of the workflow in `at`, its `WORKFLOW.md` first and then by name, and how many
+/// there are besides those.
+pub(crate) fn shown(at: &Place) -> io::Result<(Vec<Shown>, usize)> {
+    let folder = opened(at)?;
+    let mut names = Vec::new();
+    names_in(&folder, Path::new(""), &mut names)?;
+    names.sort_by_key(|name| (name.as_path() != Path::new(FILE), name.clone()));
+    let left_out = names.len().saturating_sub(SHOWN_FILES);
+    names.truncate(SHOWN_FILES);
+    let mut room = SHOWN_ALL;
+    let shown = names.into_iter().map(|name| {
+        let at = Place {
+            root: at.root.clone(),
+            below: at.below.join(name.parent().unwrap_or(Path::new(""))),
+        };
+        let file = opened(&at).and_then(|folder| {
+            let file = file_in(&folder, name.file_name().unwrap_or_default())?;
+            contents(file, &mut room)
+        });
+        Shown {
+            name: name.display().to_string(),
+            text: file.map_err(|error| error.to_string()),
+        }
+    });
+    Ok((shown.collect(), left_out))
+}
+
+/// The file at `path`, which a definition or a skill is in, by a name that says where.
+pub(crate) fn shown_outside(path: &Path, name: String) -> Shown {
+    let text = File::open(path).and_then(|file| contents(file, &mut SHOWN_ALL.clone()));
+    Shown {
+        name,
+        text: text.map_err(|error| error.to_string()),
+    }
+}
+
+fn contents(file: File, room: &mut u64) -> io::Result<String> {
+    let size = file.metadata()?.len();
+    if size > SHOWN_FILE || size > *room {
+        return Err(io::Error::other("It is too large to show here."));
+    }
+    let mut bytes = Vec::new();
+    file.take(SHOWN_FILE).read_to_end(&mut bytes)?;
+    *room = room.saturating_sub(bytes.len() as u64);
+    let is_text = !bytes.contains(&0);
+    let text = String::from_utf8(bytes).ok().filter(|_| is_text);
+    text.ok_or_else(|| io::Error::other("It is not text."))
+}
+
+fn names_in(folder: &OwnedFd, below: &Path, names: &mut Vec<PathBuf>) -> io::Result<()> {
+    for (name, kind) in entries(folder)? {
+        if names.len() > FILES_MAX {
+            return Ok(());
+        }
+        let way = below.join(&name);
+        // Some file systems do not say what an entry is. A link is a file that is not read.
+        let inside = match kind {
+            Some(Type::Directory) | None => folder_in(folder, &name).ok(),
+            Some(_) => None,
+        };
+        match inside {
+            Some(inside) => names_in(&inside, &way, names)?,
+            None => names.push(way),
+        }
+    }
+    Ok(())
+}
+
+/// What is in a folder, without what tools leave behind.
+fn entries(folder: &OwnedFd) -> io::Result<Vec<(OsString, Option<Type>)>> {
+    let mut entries = Vec::new();
+    for entry in Dir::from_fd(folder.try_clone()?)?.iter() {
+        let entry = entry?;
+        let name = OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
+        let is_part = name != "." && name != ".." && !LEFT_BEHIND.iter().any(|it| name == *it);
+        if is_part {
+            entries.push((name, entry.file_type()));
+        }
+    }
+    Ok(entries)
 }
 
 /// Everything that `workflow` names in its own `folder` and that is not there.

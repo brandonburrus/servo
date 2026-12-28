@@ -92,6 +92,25 @@ impl WorkflowHost for Steps {
         Ok(spec)
     }
 
+    fn files(&self, step: &StepAgent) -> Vec<PathBuf> {
+        let config = self.agents.as_ref();
+        let defined = config.and_then(|it| servo_agent_plugin_agents::definition_file(it, step));
+        let (definition, mut names) = defined.unzip();
+        let names = names.get_or_insert_default();
+        names.extend(step.skills.iter().cloned());
+        let mut files: Vec<PathBuf> = definition.into_iter().collect();
+        for name in names {
+            let own = step.folder.as_ref();
+            let own = own.map(|folder| folder.join("skills").join(&name).join("SKILL.md"));
+            let other = || {
+                let config = self.skills.as_ref()?;
+                servo_agent_plugin_skills::skill_file(config, &name)
+            };
+            files.extend(own.filter(|own| own.is_file()).or_else(other));
+        }
+        files
+    }
+
     fn at_once(&self) -> usize {
         let config = self.agents.as_ref();
         config

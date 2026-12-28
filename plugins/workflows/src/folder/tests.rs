@@ -164,3 +164,65 @@ fn what_a_step_names_in_the_folder_has_to_be_there() {
     put(root.path(), "scripts/measure.py", "a");
     assert_eq!(missing(&workflow, root.path()).len(), 1);
 }
+
+#[test]
+fn the_files_are_shown_and_no_link_is_followed() {
+    let root = tempfile::tempdir().expect("a folder");
+    let shelves = shelves(root.path());
+    let shelf = root.path().join("project/.servo/workflows");
+    workflow(&shelf, "review", "Ours");
+    put(&shelf, "review/scripts/list.py", "print(1)\n");
+    put(&shelf, "review/AGENTS.md", "Read it");
+    put(&shelf, "review/.DS_Store", "none");
+    put(root.path(), "secret", "a key");
+    symlink(root.path().join("secret"), shelf.join("review/key")).expect("a link");
+    fs::write(shelf.join("review/picture"), [0, 1, 2]).expect("a file");
+    fs::write(shelf.join("review/large"), vec![b'a'; 1024 * 1024 + 1]).expect("a file");
+    let found = shelves.find("review").expect("a workflow");
+    let (files, left_out) = shown(&found.at).expect("its files");
+    let said: Vec<(&str, Result<&str, &str>)> = files
+        .iter()
+        .map(|file| {
+            (
+                file.name.as_str(),
+                file.text.as_deref().map_err(String::as_str),
+            )
+        })
+        .collect();
+    assert!(said[0].1.is_ok_and(|text| text.contains("Ours")));
+    assert_eq!(said[0].0, FILE);
+    assert_eq!(
+        said[1..],
+        [
+            ("AGENTS.md", Ok("Read it")),
+            ("key", Err("key is a link, which is not followed")),
+            ("large", Err("It is too large to show here.")),
+            ("picture", Err("It is not text.")),
+            ("scripts/list.py", Ok("print(1)\n")),
+        ]
+    );
+    assert_eq!(left_out, 0);
+}
+
+#[test]
+fn a_file_from_elsewhere_is_called_as_a_person_writes_it() {
+    let root = Path::new("/work/repo");
+    let shelves = Shelves {
+        project: Some(root.to_path_buf()),
+        home: Some(PathBuf::from("/home/kim/.servo")),
+        untrusted: None,
+    };
+    for (path, called) in [
+        (
+            "/work/repo/.servo/agents/judge.md",
+            ".servo/agents/judge.md",
+        ),
+        (
+            "/home/kim/.agents/skills/tidy/SKILL.md",
+            "~/.agents/skills/tidy/SKILL.md",
+        ),
+        ("/opt/judge.md", "/opt/judge.md"),
+    ] {
+        assert_eq!(shelves.called(Path::new(path)), called);
+    }
+}

@@ -17,13 +17,14 @@ mod settings;
 mod skill;
 mod slash;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
     Command, CommandSpec, Manifest, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
 };
 
-use crate::catalog::{Catalog, Skill, discover};
+use crate::catalog::{Catalog, SKILL_FILE, Skill, discover};
 pub use crate::command::{Audience, DrawTable};
 use crate::command::{Form, SkillCommand};
 pub use crate::preload::{preload, preload_from};
@@ -68,6 +69,15 @@ pub fn skills(config: &PluginConfig) -> Result<Vec<(String, String)>> {
     Ok(described
         .map(|skill| (skill.name, skill.description))
         .collect())
+}
+
+/// The file of the skill `name`, one of [`skills`].
+#[must_use]
+pub fn skill_file(config: &PluginConfig, name: &str) -> Option<PathBuf> {
+    let catalog = discover(&Dirs::resolve(config).ok()?);
+    let mut skills = catalog.skills.into_iter();
+    let skill = skills.find(|skill| skill.name == name)?;
+    Some(skill.dir.join(SKILL_FILE))
 }
 
 #[derive(Clone, Copy, Debug, Default)]

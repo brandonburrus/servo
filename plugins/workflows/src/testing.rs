@@ -116,7 +116,8 @@ impl JobPost for Heard {
     }
 }
 
-struct Host(Arc<Mutex<Vec<String>>>, Arc<Sandbox>);
+/// What was trusted, the sandbox, and the definition `judge`, which is no part of a workflow.
+struct Host(Arc<Mutex<Vec<String>>>, Arc<Sandbox>, PathBuf);
 
 #[async_trait]
 impl WorkflowHost for Host {
@@ -125,6 +126,11 @@ impl WorkflowHost for Host {
             Some("nobody") => Err(Error::Invalid("no agent is called nobody".to_owned())),
             _ => Ok(ChildSpec::new("").with_read_only(step.read_only)),
         }
+    }
+
+    fn files(&self, step: &StepAgent) -> Vec<PathBuf> {
+        let judge = step.definition.iter().filter(|name| *name == "judge");
+        judge.map(|_| self.2.clone()).collect()
     }
 
     fn at_once(&self) -> usize {
@@ -165,7 +171,11 @@ impl Stage {
         std::fs::write(folder.join("WORKFLOW.md"), text).expect("a file");
         let trusted = Arc::new(Mutex::new(vec![name.to_owned()]));
         let sandbox = Arc::<Sandbox>::default();
-        let host = Host(Arc::clone(&trusted), Arc::clone(&sandbox));
+        let host = Host(
+            Arc::clone(&trusted),
+            Arc::clone(&sandbox),
+            at.join("home/agents/judge.md"),
+        );
         let host = WorkflowSupport::new(Arc::new(host));
         let shelves = Shelves {
             project: Some(at.join("project")),

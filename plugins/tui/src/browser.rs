@@ -180,6 +180,8 @@ pub(crate) struct Browser {
     scroll: Cell<usize>,
     /// Whether the next frame scrolls to the first place that says `find`.
     seek: Cell<bool>,
+    /// Whether the next frame scrolls to the line that a file is opened at.
+    begin: Cell<bool>,
     /// What came of the last key that did something out of sight.
     told: Option<String>,
     /// What the last key or click asks the command to do.
@@ -237,6 +239,7 @@ impl Browser {
             }
         }
         let at = page.start.min(page.rows.len().saturating_sub(1));
+        let page_open = page.open;
         let mut browser = Self {
             title,
             trail: Vec::new(),
@@ -253,7 +256,7 @@ impl Browser {
             find: String::new(),
             typing: false,
             found: None,
-            open: false,
+            open: page_open,
             sent: None,
             raw: Raw::No,
             all: false,
@@ -261,6 +264,7 @@ impl Browser {
             focus: Cell::new(None),
             scroll: Cell::new(0),
             seek: Cell::new(false),
+            begin: Cell::new(true),
             told: None,
             act: None,
             held: Vec::new(),
@@ -387,6 +391,7 @@ impl Browser {
                 self.turned = old.turned.clone();
                 self.focus.set(old.focus.get());
                 self.scroll = Cell::new(old.scroll.get());
+                self.begin.set(old.begin.get());
             }
             None => {
                 let before = old.stops().iter().position(|row| *row == old.at);
@@ -702,6 +707,7 @@ impl Browser {
         self.all = false;
         self.turned.clear();
         self.seek.set(self.finding());
+        self.begin.set(!self.finding());
         self.laid.borrow_mut().take();
     }
 
@@ -886,7 +892,7 @@ impl Browser {
                 };
                 self.turned();
             }
-            'c' if self.raw != Raw::No => {
+            'c' if self.can_copy() => {
                 if let Some(text) = self.read().map(|read| lay::copied(&read.parts)) {
                     return Control::Copy(text);
                 }
@@ -1194,7 +1200,19 @@ impl Browser {
         self.settle();
     }
 
+    /// Whether what is on the screen is something as it is stored.
+    fn can_copy(&self) -> bool {
+        let is_file = |part: &PagePart| matches!(part, PagePart::Source { .. });
+        self.raw != Raw::No
+            || self
+                .read()
+                .is_some_and(|read| read.parts.iter().any(is_file))
+    }
+
     fn back(&mut self) -> Control {
+        if self.open && self.page.open && self.stops().len() == 1 {
+            return Control::Close;
+        }
         if self.open {
             self.open = false;
             self.focus.set(None);
@@ -1473,7 +1491,7 @@ impl Browser {
             }
             hints.push(hint("/", "Find"));
         }
-        if self.raw != Raw::No {
+        if self.can_copy() {
             hints.push(hint("c", "Copy"));
         }
         match (self.sent, self.next_sent()) {

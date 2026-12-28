@@ -1,19 +1,19 @@
 //! From the name of a workflow to a run that goes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    CallId, CancellationToken, Error, HostedJob, Result, SessionOps, StartRequest, WorkflowSupport,
-    format_count, format_usd,
+    CallId, CancellationToken, Error, HostedJob, Result, SessionOps, StartRequest, StepAgent,
+    WorkflowSupport, format_count, format_usd,
 };
 
 use crate::ask::{self, Allowed, Answer, Findings};
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
-use crate::folder::{FILE, Found, Listed, Scope, Shelves, copy, missing};
+use crate::folder::{self, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing};
 use crate::given::Given;
 use crate::live::{self, Begin, Hosted, Live, wanted};
 use crate::run::{Run, whole, with_defaults};
@@ -63,6 +63,42 @@ impl Workflows {
     /// Every workflow as its file is now.
     pub(crate) fn list(&self) -> Listed {
         self.shelves.list()
+    }
+
+    /// The files that a run of `workflow` in `at` goes by, and how many more there are: those in
+    /// its folder, and then those that are elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// The folder cannot be read.
+    pub(crate) fn files(
+        &self,
+        at: &Place,
+        workflow: Option<&Workflow>,
+    ) -> std::io::Result<(Vec<Shown>, Vec<Shown>, usize)> {
+        fn agents(steps: &[Step], folder: &Path, all: &mut Vec<StepAgent>) {
+            for step in steps {
+                if matches!(step.kind, Kind::Agent { .. }) {
+                    all.push(wanted(step, folder.to_path_buf()));
+                }
+                agents(step.steps(), folder, all);
+            }
+        }
+        let (own, left_out) = folder::shown(at)?;
+        let root = at.path();
+        let mut all = Vec::new();
+        agents(
+            workflow.map_or(&[], |workflow| &workflow.steps),
+            &root,
+            &mut all,
+        );
+        let host = self.host.iter();
+        let paths = host.flat_map(|host| all.iter().flat_map(|step| host.files(step)));
+        let paths: BTreeSet<PathBuf> = paths.filter(|path| !path.starts_with(&root)).collect();
+        let others = paths
+            .iter()
+            .map(|path| folder::shown_outside(path, self.shelves.called(path)));
+        Ok((own, others.collect(), left_out))
     }
 
     /// The workflow that somebody calls `name`, which is a path when it has a `/` in it.

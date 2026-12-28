@@ -123,3 +123,29 @@ fn trust_in_one_is_kept_for_the_next_session() {
     assert!(host.is_trusted("fix"));
     assert!(supported(dir.path(), json!({})).is_trusted("fix"));
 }
+
+#[test]
+fn the_files_that_a_step_is_made_from_are_named() {
+    let dir = tree();
+    let at = dir.path();
+    write(
+        &at.join("servo/agents/judge.md"),
+        "---\nname: judge\ndescription: Judges\nskills: [tidy]\n---\nBe strict.\n",
+    );
+    let host = supported(at, json!({}));
+    let mut wanted = step(at, &["count", "sweep"]);
+    wanted.definition = Some("judge".to_owned());
+    let files = host.files(&wanted);
+    let below = files
+        .iter()
+        .map(|file| file.strip_prefix(at).expect("here"));
+    assert_eq!(
+        below.collect::<Vec<_>>(),
+        [
+            Path::new("servo/agents/judge.md"),
+            Path::new("servo/skills/tidy/SKILL.md"),
+            Path::new("repo/.servo/workflows/fix/skills/count/SKILL.md"),
+        ]
+    );
+    assert!(host.files(&step(at, &[])).is_empty());
+}

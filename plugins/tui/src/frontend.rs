@@ -30,7 +30,7 @@ use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
     FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
     ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    StatusContribution, StreamItem, TurnOutcome, Warning,
+    SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -131,6 +131,10 @@ impl Frontend for Interactive {
 
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
         let _ = self.adornments.set(adornments);
+    }
+
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {
+        crate::snippets::install(readers);
     }
 
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {

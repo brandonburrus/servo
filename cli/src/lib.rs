@@ -838,6 +838,9 @@ fn surface(
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    chosen
+        .frontend
+        .install_snippet_readers(chosen.snippet_readers);
     let own = host::Own::of(&chosen.commands, &chosen.statuses);
     chosen.frontend.install_statuses(chosen.statuses);
     chosen.frontend.install_dictations(chosen.dictations);
