@@ -1794,6 +1794,7 @@ on a narrow terminal. By default:
 One row between the field and the status line, blank as a rule, for what needs the person and is not in this conversation:
 
 - `1 agent needs permission` or `2 sessions need you` in `WARN`, with the key that answers and `Answer` after it.
+- What [automations](tech/automations.md#commands) ran since the last start, in `DIM` with what did not finish in `WARN`, until a line is sent.
 - The notice of a start, and that a backup model answers in place of the main one.
 - The adornments that a plugin puts below the field.
 

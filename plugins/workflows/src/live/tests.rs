@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::protocol::WorkflowRepair;
-use servo_agent_sdk::{JobSpent, RunState, SessionRef as _, Spend, SpendCap, SpendLimit};
+use servo_agent_sdk::{JobSpent, SessionRef as _, Spend, SpendCap, SpendLimit, WorkflowState};
 
 use super::*;
 use crate::testing::{Reply, Stage};
@@ -29,7 +29,7 @@ async fn a_run_ends_at_its_limit_of_time() {
         Reply::Works
     })
     .await;
-    stage.stands(RunState::Failed).await;
+    stage.stands(WorkflowState::Failed).await;
     let moment = of(stage.as_ref()).unwrap().moment();
     let reason = moment.run.reason().unwrap_or_default().to_owned();
     assert_eq!(reason, "it has reached its limit of 1s");
@@ -44,7 +44,7 @@ async fn a_run_ends_with_the_agent_that_reached_its_limit() {
     let reached = limit.reached(Spend::new(2, 0, 0));
     *stage.heard.spent.lock().unwrap() = JobSpent::default().with_reached(reached);
     stage.workflow(&["start", "one"]).await;
-    stage.stands(RunState::Failed).await;
+    stage.stands(WorkflowState::Failed).await;
     let moment = of(stage.as_ref()).unwrap().moment();
     assert_eq!(
         moment.run.reason(),
@@ -55,7 +55,7 @@ async fn a_run_ends_with_the_agent_that_reached_its_limit() {
 #[tokio::test]
 async fn a_step_ends_at_its_own_limit_of_time() {
     let stage = begun(&text("", "- time limit: 1s\n\nDo it."), |_| Reply::Works).await;
-    stage.stands(RunState::Blocked).await;
+    stage.stands(WorkflowState::Blocked).await;
     assert_eq!(why(&stage), "it took longer than its time limit of 1s");
 }
 
@@ -70,7 +70,7 @@ async fn a_step_fails_with_its_agent() {
             _ => Reply::Says("  "),
         });
         stage.workflow(&["start", "one"]).await;
-        stage.stands(RunState::Blocked).await;
+        stage.stands(WorkflowState::Blocked).await;
         assert_eq!(why(&stage), reason);
     }
 }
@@ -86,12 +86,12 @@ async fn a_command_fails_by_its_code_and_by_what_it_prints() {
         ),
     ] {
         let stage = begun(&text("", step), |_| Reply::Works).await;
-        stage.stands(RunState::Blocked).await;
+        stage.stands(WorkflowState::Blocked).await;
         assert_eq!(why(&stage), reason);
     }
     let gives = "- run: echo '{\"size\": 3}'\n- outputs: size (number)";
     let stage = begun(&text("", gives), |_| Reply::Works).await;
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     let said = stage.workflow(&["show", "Do"]).await.1;
     assert!(said.contains("size: 3"), "{said}");
 }
@@ -103,12 +103,12 @@ async fn the_owner_repairs_and_stops_and_the_session_hears_of_it() {
         _ => Reply::Works,
     })
     .await;
-    stage.stands(RunState::Blocked).await;
+    stage.stands(WorkflowState::Blocked).await;
     let live = of(stage.as_ref()).unwrap();
     live.repair("Do", WorkflowRepair::Redo).unwrap();
     assert!(live.repair("Do", WorkflowRepair::Skip).is_err());
     live.stop_for_owner().await;
-    stage.stands(RunState::Stopped).await;
+    stage.stands(WorkflowState::Stopped).await;
     assert_eq!(
         *stage.heard.notes.lock().unwrap(),
         [
@@ -140,9 +140,9 @@ async fn a_session_that_ends_stops_its_run() {
 #[tokio::test]
 async fn past_runs_can_be_shown() {
     let stage = begun(&text("", "- run: echo first"), |_| Reply::Works).await;
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     stage.workflow(&["start", "one"]).await;
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     let (_, list) = stage.workflow(&["list"]).await;
     let runs: Vec<&str> = list
         .lines()

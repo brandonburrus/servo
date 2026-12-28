@@ -1775,6 +1775,7 @@ impl Taking {
                 system_prompt_blob: servo_agent_sdk::BlobRef::new(""),
                 reasoning_effort: None,
                 forked_from: None,
+                automation: None,
             },
         );
         Arc::get_mut(&mut session)

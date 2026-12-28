@@ -1,4 +1,4 @@
-use servo_agent_sdk::{CancellationToken, RunState};
+use servo_agent_sdk::{CancellationToken, WorkflowState};
 
 use super::*;
 use crate::testing::{Reply, Stage, write};
@@ -89,7 +89,7 @@ async fn a_yes_of_the_person_trusts_a_new_one() {
     assert!(live.is_ok());
     assert_eq!(*stage.trusted.lock().expect("a lock"), ["count"]);
     assert!(stage.asked.lock().expect("a lock").is_empty());
-    stage.stands(RunState::Running).await;
+    stage.stands(WorkflowState::Running).await;
 }
 
 #[tokio::test]

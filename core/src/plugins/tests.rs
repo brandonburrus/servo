@@ -334,7 +334,11 @@ struct Echo {
 #[async_trait]
 impl Command for Echo {
     fn spec(&self) -> CommandSpec {
-        CommandSpec::new(self.name, self.summary, format!("usage: {}", self.name))
+        let spec = CommandSpec::new(self.name, self.summary, format!("usage: {}", self.name));
+        match self.name {
+            "hush" => spec.unlisted(),
+            _ => spec,
+        }
     }
 
     async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
@@ -1052,6 +1056,19 @@ fn a_wrapped_summary_is_one_index_line() {
     ]);
     let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
     assert_eq!(set.index()[0].summary, "run a command in the background");
+}
+
+/// A command that something else tells the model about is still there to run.
+#[test]
+fn an_unlisted_command_is_in_no_index() {
+    let plugins = arced(vec![
+        TestPlugin::new("jobs").with_command("job", "run it"),
+        TestPlugin::new("quiet").with_command("hush", "say nothing"),
+    ]);
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
+    let names: Vec<String> = set.index().into_iter().map(|entry| entry.name).collect();
+    assert_eq!(names, ["job"]);
+    assert_eq!(set.contributions().commands().len(), 2);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, RunState, SessionOps,
+    CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, SessionOps, WorkflowState,
     WorkflowSupport,
 };
 use tokio::sync::Semaphore;
@@ -308,13 +308,13 @@ impl Held {
 }
 
 /// How the job stands when the run does so.
-pub(crate) fn standing(state: State) -> RunState {
+pub(crate) fn standing(state: State) -> WorkflowState {
     match state {
-        State::Running => RunState::Running,
-        State::Blocked => RunState::Blocked,
-        State::Finished => RunState::Finished,
-        State::Failed => RunState::Failed,
-        State::Stopped => RunState::Stopped,
+        State::Running => WorkflowState::Running,
+        State::Blocked => WorkflowState::Blocked,
+        State::Finished => WorkflowState::Finished,
+        State::Failed => WorkflowState::Failed,
+        State::Stopped => WorkflowState::Stopped,
     }
 }
 

@@ -39,7 +39,7 @@ pub(crate) use kinds::{OUTPUTS, hold_output_number, output_number};
 use kinds::{empty_temporary, temporary};
 pub use over::{Deletes, Gone, Holding, Plan};
 pub(crate) use record::Record;
-pub use room::Room;
+pub use room::{Room, full};
 
 /// How long after a pass the next one is due.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);

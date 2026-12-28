@@ -220,6 +220,7 @@ The terminal draws a message with a `trigger` as an activation note:
 | `{"kind":"job_output","job":"ID"}` | `--on-output` matched. |
 | `{"kind":"agents","count":N}` | Agents ended. |
 | `{"kind":"workflow","name":"NAME"}` | A step of a workflow failed, or its run ended. |
+| `{"kind":"plugin","plugin":"ID","cause":"TEXT"}` | A plugin has work for the model, such as a fix of [Auto-Merge](/docs/use/auto-merge/). |
 
 A kind that this build does not know stays readable.
 
@@ -974,12 +975,16 @@ never answers it. A build that predates these events cannot open a log that hold
 | Field | Meaning |
 |---|---|
 | `question_id` | The question, with a `q_` prefix. |
-| `call_id` | The `bash` call that asks. |
+| `call_id` | The `bash` call that asks, or an ID of its own when a plugin asks outside of a command. |
 | `question` | The question, redacted. |
 | `title?` | The label of the box. Without it, the surface uses `Question`. |
 | `choices?` | One-line choices. Absent for a free-form question. |
 | `multiple` | Whether more than one choice may be picked. It requires `choices`. |
 | `allow_blank?` | `true` when a free-form answer may be blank. An MCP elicitation sets it for a text field with no minimum length. |
+| `warning?` | One line on what is not as usual, which the terminal shows in its warning color. |
+| `only_choices?` | `true` when only a choice answers it, and no text can be added. |
+| `warning?` | One line on what is unusual about it, which stands out. |
+| `only_choices?` | `true` when the choices are all there is to answer. |
 
 `title` and `choices` are redacted too. They are trimmed, single-line, and not blank, and
 the choices are distinct. Records from before `title`, `choices`, and `multiple` existed
@@ -1135,6 +1140,16 @@ An MCP server asked the person for something. It has `server`, `request_id`, `mo
 An event of a plugin's own. It has `plugin`, `kind`, and `data`, an object the plugin
 defines.
 
+The `auto_merge` plugin writes what it did, for the pull request in `number`:
+
+| `kind` | `data` |
+|---|---|
+| `auto_merge.started`, `auto_merge.changed` | The settings |
+| `auto_merge.fix` | The causes, the turn, the commits, and what became of each comment |
+| `auto_merge.paused`, `auto_merge.stopped` | The `reason` |
+| `auto_merge.merged` | The commit, the merge commit, the method, and in `by` who said yes |
+| `auto_merge.refused` | The commit and the reason GitHub gave |
+
 The `macos` executor of the `sandbox` plugin emits `network.denied`, whose `data` has the
 redacted `host`, `reason`, `command_id`, `port`, `ts_ms`, and `session_id?`. It never holds
 paths, query strings, headers, or bodies.
@@ -1224,7 +1239,7 @@ none.
 | Field | Meaning |
 |---|---|
 | `kind` | `needs_you` when something waits for them, `error` when a turn stopped with one, or `finished` when the work they asked for is over. |
-| `line` | Fixed text, such as `Needs you: permission` or `Finished in 4m 12s`. It never holds a command, a question, or an answer. |
+| `line` | Fixed text, such as `Needs you: permission` or `Finished in 4m 12s`. A `finished` with neither `work_ms` nor `agents` is news of a plugin's, such as a merge. It never holds a command, a question, or an answer. |
 | `work_ms?` | For `finished`, how long the work took since the person's last message, to the session or to an agent, or the last agent they started. |
 | `agents?` | For `finished`, how many agents ended during it. |
 

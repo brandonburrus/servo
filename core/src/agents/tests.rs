@@ -246,6 +246,8 @@ pub(crate) struct World {
     pub(crate) jobs: AtomicBool,
     /// What the next top session to open is held to, over what its log says.
     pub(crate) run: Mutex<Option<HeldRun>>,
+    /// What the model is to read with the first message.
+    pub(crate) beside: Mutex<Option<String>>,
     /// Every broadcast that wants the owner's attention, with the session it came from.
     pub(crate) wanted: Mutex<Vec<(SessionId, TransientPayload)>>,
     /// What each session asks its owner through, in the order they opened.
@@ -344,6 +346,7 @@ impl World {
             session_id: id.clone(),
             parent_id: parent,
             depth,
+            automation: None,
             cwd: cwd.display().to_string(),
             model: "talk".to_owned(),
             provider: "talk".to_owned(),
@@ -554,6 +557,9 @@ impl Top {
         let tree = place.tree.clone();
         let agents = place.agents.clone();
         let (mut session, fanout) = world.session(id.clone(), 0, None, place.clone());
+        if let Some(text) = world.beside.lock().expect("beside").take() {
+            session.read_beside_first("last-run", text);
+        }
         let new = world.run.lock().expect("run").take();
         if let Some(run) = new.or_else(|| HeldRun::left_open(&history)) {
             run.limit(&tree, &id);

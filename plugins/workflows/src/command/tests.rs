@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::RunState;
+use servo_agent_sdk::WorkflowState;
 
 use super::*;
 use crate::testing::{Reply, Stage, write};
@@ -51,7 +51,7 @@ async fn a_workflow_runs_from_start_to_end() {
     let (code, said) = stage.workflow(&["start", "two", "what=a cart"]).await;
     assert_eq!(code, 0, "{said}");
     assert!(said.starts_with("Started two."), "{said}");
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
 
     let tasks = stage.tasks();
     let steps: Vec<&str> = tasks.iter().map(|(step, _)| step.as_str()).collect();
@@ -166,7 +166,7 @@ Go on.
 async fn a_failed_step_is_reported_and_repaired() {
     let stage = Stage::new("one", ONE, |_, _| Reply::Says("fine"));
     stage.workflow(&["start", "one"]).await;
-    stage.stands(RunState::Blocked).await;
+    stage.stands(WorkflowState::Blocked).await;
     let news = stage.news();
     assert_eq!(news.len(), 1);
     assert!(news[0].facts[0].contains("exited with code 3"), "{news:?}");
@@ -195,7 +195,7 @@ async fn a_failed_step_is_reported_and_repaired() {
     assert!(stage.news()[1].facts[0].contains("Test#2"));
     let (code, said) = stage.workflow(&["skip", "Test#2"]).await;
     assert_eq!(code, 0, "{said}");
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     assert_eq!(stage.tasks().len(), 1);
     assert_eq!(
         stage.logged(),
@@ -221,7 +221,7 @@ async fn an_agent_that_works_is_stopped_with_its_run() {
     }
     let (code, said) = stage.workflow(&["stop"]).await;
     assert_eq!((code, said.as_str()), (0, "Stopped long.\n"));
-    stage.stands(RunState::Stopped).await;
+    stage.stands(WorkflowState::Stopped).await;
     // Whoever stopped it knows.
     assert!(stage.news().is_empty());
     let (code, said) = stage.workflow(&["stop"]).await;
@@ -271,7 +271,7 @@ async fn a_result_that_does_not_fit_fails_the_step() {
         .line(&["finish", "Rate#3", "score=-"], Some("9\n"))
         .await;
     assert_eq!(code, 0);
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
 }
 
 #[tokio::test]
@@ -320,7 +320,7 @@ async fn a_file_has_to_be_there_and_to_be_readable() {
     }
     let (code, said) = stage.workflow(&["start", "read", "file=@a b.txt"]).await;
     assert_eq!(code, 0, "{said}");
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     assert_eq!(stage.news()[0].words.as_deref(), Some("hello"));
 }
 
@@ -336,7 +336,7 @@ async fn a_draft_in_the_temporary_folder_runs_and_is_always_asked_for() {
     let (code, _) = stage.workflow(&["start", path]).await;
     assert_eq!(code, 0);
     assert!(!stage.asked.lock().expect("a lock")[0].keeps);
-    stage.stands(RunState::Finished).await;
+    stage.stands(WorkflowState::Finished).await;
     write(&draft.join("WORKFLOW.md"), "# Say\n- agent: nobody\n");
     let (code, said) = stage.workflow(&["check", path]).await;
     assert_eq!(code, 1, "{said}");

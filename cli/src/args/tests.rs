@@ -1363,7 +1363,7 @@ fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
     assert_eq!(error.problem, "plugin install is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, enable, disable, add, and rm"
+        "the sub-commands are ls, enable, disable, add, update, and rm"
     );
     assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
 }

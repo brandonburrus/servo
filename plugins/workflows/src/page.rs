@@ -7,7 +7,7 @@ use std::sync::Arc;
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
-    Page, PageAction, PageKey, PagePart, Role, RunState, Sheet,
+    Page, PageAction, PageKey, PagePart, Role, Sheet, WorkflowState,
 };
 
 use crate::file::{Kind, Workflow};
@@ -83,12 +83,12 @@ fn mark(state: Progress, is_command: bool) -> (BrowserCell, &'static str) {
     (BrowserCell::new(sign, tone), word)
 }
 
-fn run_mark(state: RunState) -> BrowserCell {
+fn run_mark(state: WorkflowState) -> BrowserCell {
     let (sign, tone) = match state {
-        RunState::Finished => ("✓", Role::User),
-        RunState::Blocked => ("▲", Role::Warn),
-        RunState::Failed => ("✕", Role::Alert),
-        RunState::Stopped => ("–", Role::Faint),
+        WorkflowState::Finished => ("✓", Role::User),
+        WorkflowState::Blocked => ("▲", Role::Warn),
+        WorkflowState::Failed => ("✕", Role::Alert),
+        WorkflowState::Stopped => ("–", Role::Faint),
         _ => ("◆", Role::Workflow),
     };
     BrowserCell::new(sign, tone)

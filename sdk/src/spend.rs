@@ -335,6 +335,12 @@ pub trait Spending: fmt::Debug + Send + Sync {
     /// and the next call tries again.
     async fn restore(&self) -> Result<()>;
 
+    /// What this session and everything below it cost so far, in millionths of a US dollar.
+    /// `None` when some of it has no known price, and before the first reply.
+    fn cost_micros(&self) -> Option<u64> {
+        None
+    }
+
     /// The first limit that is used up.
     fn reached(&self) -> Option<LimitReached>;
 

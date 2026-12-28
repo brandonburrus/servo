@@ -6,7 +6,7 @@ use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
-use servo_agent_sdk::{EventPayload, RunState, TurnReason};
+use servo_agent_sdk::{EventPayload, TurnReason, WorkflowState};
 
 use super::*;
 
@@ -663,6 +663,28 @@ fn a_command_counts_what_the_commands_inside_it_did() {
 }
 
 #[test]
+fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "automation")]));
+    script.starts("c", "automation");
+    let page = json!({
+        "path": ["Proposed automation", "news"], "about": "Tell the news",
+        "sections": [{"title": "Task", "lines": [{"type": "text", "text": "a \u{202e}b"}]}],
+    });
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "c",
+        "question": "Turn it on?", "choices": ["Save", "No"], "page": page,
+    }));
+    let blocks = script.blocks();
+    let BlockKind::Question(asked) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
+}
+
+#[test]
 fn a_question_ends_with_its_answer_or_with_the_turn() {
     let mut script = Script::new();
     script.turn("t");
@@ -841,7 +863,7 @@ fn what_a_workflow_did_is_a_note_and_other_records_of_plugins_are_not_shown() {
         ),
         (
             "other",
-            WorkflowNews::ended("other", 1, RunState::Finished, 1),
+            WorkflowNews::ended("other", 1, WorkflowState::Finished, 1),
         ),
     ] {
         let (kind, data) = news.event();

@@ -38,6 +38,9 @@ ALLOW: dict[str, str] = {
     "sdk/src/packages.rs::PackageTransport": PACKAGE,
     "sdk/src/packages.rs::PackageValue": PACKAGE,
     "sdk/src/packages.rs::PackagePiece": PACKAGE,
+    "sdk/src/packages.rs::PackageEvent": PACKAGE,
+    "sdk/src/packages.rs::PackageDialect": PACKAGE,
+    "sdk/src/packages.rs::PackageProgram": PACKAGE,
 }
 
 ITEM = re.compile(r"\bpub\s+(struct|enum)\s+(\$?\w+)")

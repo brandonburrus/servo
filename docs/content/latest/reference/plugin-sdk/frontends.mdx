@@ -378,9 +378,9 @@ one of four slots from the live session state:
 | Type | Surface |
 |---|---|
 | `PromptAdornmentSlot` | `AboveLeft`, `AboveRight`, `BelowLeft`, or `BelowRight`; `ALL` lists all four, and `as_str()` spells them `above-left`, `above-right`, `below-left`, `below-right`. |
-| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. |
+| `PromptAdornmentSpan` | `new(text, role)` builds one span; `text` is a single line and `role` is the palette role it is drawn in. `with_link` makes it a link, `with_item` marks the start of one of several listed things, so that a narrow terminal can leave out the last ones and count them, and `with_turning` draws the turning wedge in place of the text. |
 | `PromptAdornmentEnv` | Per-frame state: `cwd`, `model`, `effort`, `busy`, `turn_ms`, `background_jobs`, `agents` (queued or working below the session), and `tick`. |
-| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), and `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`. |
+| `PromptAdornment` | `Send + Sync`; `id()`, `slot()`, `order()` (default `0`), `render(&PromptAdornmentEnv) -> Option<Vec<PromptAdornmentSpan>>`, and `shown(&dyn SessionOps)`, which a surface calls every now and then while it shows the session. |
 
 Rendering must be a pure function of the environment: the same environment
 renders the same spans, and drawing a frame changes nothing. `render` returns
@@ -758,6 +758,11 @@ pub trait SessionOps: SessionRef {
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply>;
     async fn complete(&self, typed: &str) -> Result<Completions>;
     async fn complete_reference(&self, typed: &str) -> Result<Completions>;
+    fn plugin_ctx(&self, plugin: &str) -> Option<SessionCtx>;
+    async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId>;
+    async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>>;
+    fn tell_owner(&self, news: OwnerNews);
+    fn stay_open(&self) -> Option<StayOpen>;
 }
 
 #[async_trait]
@@ -806,6 +811,17 @@ pub trait SessionDriver: SessionOps {
 
 pub trait SessionHandle: SessionDriver {}
 ```
+
+The last five of `SessionOps` are for a plugin that sees to something in the background, as
+[`/auto-merge`](/reference/built-in-plugins/auto-merge/) does:
+
+| Method | Does |
+|---|---|
+| `plugin_ctx` | Gives a plugin's slash command the `SessionCtx` that its hooks get. |
+| `start_turn` | Queues a turn that nobody typed. `OwnTurn::new(plugin, cause, text)` holds the words for the model, and `with_outside` adds text that somebody else wrote, which the model reads as theirs. The terminal shows `Servo activated from <cause>`. |
+| `ask_owner` | Asks the person something outside of any command. `None` means that nobody was there. Dropping the future takes the question back. |
+| `tell_owner` | Sends a notification with a fixed line. |
+| `stay_open` | Keeps a session that nobody has open from ending, until the returned value is dropped. |
 
 `send` takes an `Input`: the message `text` and any `attachments`. Each
 attachment is a file read with `Attachment::new`; `Input::new(text)` is a

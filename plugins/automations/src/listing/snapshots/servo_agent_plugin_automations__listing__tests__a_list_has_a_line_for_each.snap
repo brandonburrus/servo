@@ -1,0 +1,7 @@
+---
+source: plugins/automations/src/listing/tests.rs
+expression: text
+---
+NAME  STATE   NEXT                          LAST RUN              TODAY
+bad   broken  Off: the file cannot be read  -                     $0.00
+news  on      Today, 09:00                  skipped, Today 07:00  $0.84

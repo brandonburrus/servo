@@ -12,8 +12,8 @@ use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, CallId, CancellationToken,
     ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions, Error, EventStream,
     ExitStatus, HostedJob, HostedWork, Input, Invocation, JobNews, JobPost, JobSpent, LineOutcome,
-    LineRan, ModelInfo, PluginLine, Result, RunState, SessionDriver, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost,
+    LineRan, ModelInfo, PluginLine, Result, SessionDriver, SessionOps, SessionRef, SessionSnapshot,
+    Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost, WorkflowState,
     WorkflowSupport,
 };
 use tokio::io::AsyncReadExt as _;
@@ -60,7 +60,7 @@ pub(crate) struct Heard {
     pub(crate) news: Mutex<Vec<JobNews>>,
     pub(crate) notes: Mutex<Vec<String>>,
     pub(crate) log: Mutex<Vec<(String, serde_json::Value)>>,
-    pub(crate) state: Mutex<Option<RunState>>,
+    pub(crate) state: Mutex<Option<WorkflowState>>,
     pub(crate) spent: Mutex<JobSpent>,
     changed: Notify,
 }
@@ -74,12 +74,12 @@ impl JobPost for Heard {
         self.spent.lock().expect("a lock").clone()
     }
 
-    fn stands(&self, state: RunState, _note: Option<String>) {
+    fn stands(&self, state: WorkflowState, _note: Option<String>) {
         *self.state.lock().expect("a lock") = Some(state);
         self.changed.notify_waiters();
     }
 
-    fn tell(&self, news: JobNews, state: RunState, note: Option<String>) {
+    fn tell(&self, news: JobNews, state: WorkflowState, note: Option<String>) {
         self.news.lock().expect("a lock").push(news);
         self.stands(state, note);
     }
@@ -187,7 +187,7 @@ impl Stage {
     }
 
     /// Wait until the job stands like this.
-    pub(crate) async fn stands(&self, wanted: RunState) {
+    pub(crate) async fn stands(&self, wanted: WorkflowState) {
         let wait = async {
             loop {
                 let changed = self.heard.changed.notified();

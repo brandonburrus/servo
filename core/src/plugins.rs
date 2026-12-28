@@ -228,7 +228,11 @@ impl PluginSet {
         let mut dormant_frontends = Vec::new();
         let mut contributions = Contributions::default();
         let secrets = servo_agent_sdk::SecretsSlot::new();
-        let host = host.clone().with_secrets(secrets.handle());
+        let github = servo_agent_sdk::GitHubHandle::default();
+        let host = host
+            .clone()
+            .with_secrets(secrets.handle())
+            .with_github(github.clone());
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
                 if !runnable && owns_frontend(plugin.as_ref(), manifest).await {
@@ -283,6 +287,7 @@ impl PluginSet {
                 .first()
                 .map(|registered| registered.item_arc()),
         );
+        github.provide(contributions.github_reader());
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
         warnings.extend(contributions.warnings().iter().map(|warning| {
@@ -616,6 +621,7 @@ impl PluginSet {
             .commands()
             .iter()
             .filter(|registered| owner || !registered.requires_owner())
+            .filter(|registered| !registered.spec().unlisted)
             .map(|registered| {
                 let spec = registered.spec();
                 let summary = spec.one_line_summary();
@@ -628,6 +634,7 @@ impl PluginSet {
                 self.contributions
                     .external_commands()
                     .iter()
+                    .filter(|registered| !registered.item().spec.unlisted)
                     .map(|registered| {
                         let spec = &registered.item().spec;
                         (

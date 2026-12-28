@@ -160,10 +160,14 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     // After the skills, which keep a name that both have.
     plugins.push(servo_agent_plugin_workflows::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
+    plugins.push(servo_agent_plugin_auto_merge::plugin());
     plugins.push(servo_agent_plugin_mcp::plugin());
     plugins.push(servo_agent_plugin_budgeting::plugin());
     plugins.push(servo_agent_plugin_hooks::plugin());
     plugins.push(servo_agent_plugin_reviewer::plugin());
+    plugins.push(servo_agent_plugin_automations::plugin(Arc::new(
+        crate::automation::host::Runs,
+    )));
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {

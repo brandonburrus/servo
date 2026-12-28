@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-28
+
+### Added
+
+- **Install Agent Plugins.** `servo plugin add owner/repository` installs a plugin
+  made for Claude Code or for the Agent Plugins specification, with its skills,
+  commands, agents, MCP servers, and the programs in its `bin/` folder. Servo
+  first shows what is in it and what it runs outside the sandbox, then asks. Any
+  variable of your environment that it wants, and any npm package it needs, is a
+  question of its own. `servo plugin rm` removes it. The hooks of Agent Plugins do
+  not run in this version.
+- **Update from the terminal with `/update`.** It installs the newest release, and
+  the next start of `servo` uses it. A `servo` from Cargo is not replaced, and the
+  command to run instead is printed.
+- **Let Servo update itself.** `/update auto on` installs a new release when a
+  terminal starts, at most once a day, and says so in one line. It is off by
+  default. `update.auto` in your config is the same setting.
+- **Run a dev server in the sandbox.** On macOS the model can now start a server
+  as a job that names its port, such as `job start --port 5173 -- npm run dev`.
+  Servo asks you the first time: once, for this session, or always in this
+  project. A job whose server other computers could reach is ended.
+  `sandbox.network.listen` in your config allows ports without a question, and
+  `sandbox.network.connect` names the local ports that commands may connect to.
+- **Short forms of most flags.** `-e` is `--effort`, `-w` is `--worktree`, `-j` is
+  `--json`, and `-y` is `--yes`, with the same meaning in every command except
+  `servo mcp`, whose letters follow `claude mcp add`. Flags that loosen what a run
+  may do have no short form.
+- **Open an agent that is still running.** `servo session resume` with an agent's
+  ID opens the session it runs in, with the agent in front. It used to refuse.
+  `servo session ls` marks agents with `(agent)`.
+- **More of `servo rpc` for apps.** An app can now draw a conversation, set up
+  providers and models, change settings and agents, and list projects and their
+  files.
+
+### Changed
+
+- **Breaking: skills are trusted by name.** Once you trust a project, a change to
+  one of its skills does not ask again, also when you pull it. A skill with a new
+  name, `.servo.json`, and agent definitions still ask. Review changes to skills
+  as you review code. A project you trusted before this release may ask one last
+  time.
+- **Breaking: sessions of the whole repository.** `servo session ls` lists the
+  sessions of every worktree, with a `DIR` column that says where each one works.
+  `servo -r` without an ID can open one from another worktree when your checkout
+  has none that fits. `servo run -r` keeps to your checkout.
+- **Breaking: a newer log format.** Older versions of Servo can neither open a new
+  session of this one nor join one that is running.
+- **Breaking: plugins must be rebuilt for 0.22.** Plugins and applications built
+  against `servo-agent-sdk` 0.21 need to depend on 0.22 and be rebuilt to work
+  with this release.
+- **Help in color.** `--help` has bold headings and cyan commands and flags in a
+  terminal. It stays plain when it is piped or `NO_COLOR` is set.
+- **Tables that fit your terminal.** Lists such as `servo session ls` shorten long
+  text and leave out columns that do not fit, and name those below the table.
+  Session IDs show their first 12 characters, which every command accepts. Piped
+  output is never cut.
+- **A smoother spinner in kitty and Ghostty.** It is a turning arc there. Other
+  terminals show the one they had.
+- **Faster starts.** Servo looks through a large project once when it starts
+  instead of three times, and the first message of a session goes out sooner.
+
+### Fixed
+
+- **`/diff` shows agents that end quickly.** The changes of an agent that had
+  only just started and ended could be missing until you pressed `Ctrl+R`.
+
 ## [0.21.0] - 2026-12-28
 
 ### Added
@@ -2006,7 +2072,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/brandonburrus/servo/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/brandonburrus/servo/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/brandonburrus/servo/compare/v0.19.0...v0.20.0
 [0.20.0-rc.2]: https://github.com/brandonburrus/servo/compare/v0.20.0-rc.1...v0.20.0-rc.2

@@ -16,7 +16,7 @@ const KIND: &str = "workflow.";
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
-pub enum RunState {
+pub enum WorkflowState {
     /// Its files are being made ready, and no step runs yet.
     Preparing,
     /// Steps run, or are about to.
@@ -35,7 +35,7 @@ pub enum RunState {
     Stopped,
 }
 
-impl RunState {
+impl WorkflowState {
     /// The word a listing and the log spell the state with.
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -64,7 +64,7 @@ impl RunState {
     }
 }
 
-impl std::fmt::Display for RunState {
+impl std::fmt::Display for WorkflowState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -107,7 +107,7 @@ pub enum WorkflowNews {
     Ended {
         workflow: String,
         run: u32,
-        state: RunState,
+        state: WorkflowState,
         /// Why it did not finish.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
@@ -193,7 +193,7 @@ impl WorkflowNews {
 
     /// The end of a run that took `ms`. What else is known of it is set on the value.
     #[must_use]
-    pub fn ended(workflow: impl Into<String>, run: u32, state: RunState, ms: u64) -> Self {
+    pub fn ended(workflow: impl Into<String>, run: u32, state: WorkflowState, ms: u64) -> Self {
         Self::Ended {
             workflow: workflow.into(),
             run,
@@ -286,12 +286,15 @@ impl WorkflowNews {
                     return vec![plain("You stopped the "), name(workflow), plain(&after)];
                 }
                 let how = match state {
-                    RunState::Finished => format!(" workflow finished in {took}{cost}"),
-                    RunState::Failed => format!(" workflow failed after {took}{cost}"),
+                    WorkflowState::Finished => format!(" workflow finished in {took}{cost}"),
+                    WorkflowState::Failed => format!(" workflow failed after {took}{cost}"),
                     _ => format!(" workflow stopped after {took}{cost}"),
                 };
                 let mut line = vec![name(workflow), plain(&how)];
-                if let Some(reason) = reason.as_ref().filter(|_| *state != RunState::Finished) {
+                if let Some(reason) = reason
+                    .as_ref()
+                    .filter(|_| *state != WorkflowState::Finished)
+                {
                     line.extend([plain(". "), (Wrong, capital(reason))]);
                 }
                 line
@@ -342,7 +345,7 @@ mod tests {
 
     #[test]
     fn news_come_back_from_the_log_and_say_what_happened() {
-        let mut ended = WorkflowNews::ended("review-change", 2, RunState::Failed, 142_000);
+        let mut ended = WorkflowNews::ended("review-change", 2, WorkflowState::Failed, 142_000);
         if let WorkflowNews::Ended {
             reason,
             cost_micros,
@@ -352,7 +355,7 @@ mod tests {
             *reason = Some("it has reached its limit".to_owned());
             *cost_micros = Some(880_000);
         }
-        let mut stopped = WorkflowNews::ended("convert", 1, RunState::Stopped, 3_000);
+        let mut stopped = WorkflowNews::ended("convert", 1, WorkflowState::Stopped, 3_000);
         if let WorkflowNews::Ended { by_owner, .. } = &mut stopped {
             *by_owner = true;
         }
@@ -377,7 +380,7 @@ mod tests {
             ),
             (stopped, "You stopped the Convert workflow after 3s"),
             (
-                WorkflowNews::ended("convert", 1, RunState::Finished, 60_000),
+                WorkflowNews::ended("convert", 1, WorkflowState::Finished, 60_000),
                 "Convert workflow finished in 1m",
             ),
         ] {
@@ -396,24 +399,28 @@ mod tests {
 
     #[test]
     fn a_state_that_waits_for_someone_neither_goes_on_nor_is_over() {
-        for state in [RunState::Blocked, RunState::Interrupted, RunState::Limited] {
+        for state in [
+            WorkflowState::Blocked,
+            WorkflowState::Interrupted,
+            WorkflowState::Limited,
+        ] {
             assert!(!state.is_live() && !state.is_over(), "{state}");
         }
-        assert!(RunState::Preparing.is_live() && !RunState::Preparing.is_over());
-        assert!(RunState::Stopped.is_over() && !RunState::Stopped.is_live());
+        assert!(WorkflowState::Preparing.is_live() && !WorkflowState::Preparing.is_over());
+        assert!(WorkflowState::Stopped.is_over() && !WorkflowState::Stopped.is_live());
     }
 
     #[test]
     fn the_wire_spells_a_state_as_a_listing_does() {
         for state in [
-            RunState::Preparing,
-            RunState::Running,
-            RunState::Blocked,
-            RunState::Interrupted,
-            RunState::Limited,
-            RunState::Finished,
-            RunState::Failed,
-            RunState::Stopped,
+            WorkflowState::Preparing,
+            WorkflowState::Running,
+            WorkflowState::Blocked,
+            WorkflowState::Interrupted,
+            WorkflowState::Limited,
+            WorkflowState::Finished,
+            WorkflowState::Failed,
+            WorkflowState::Stopped,
         ] {
             assert_eq!(serde_json::json!(state), state.as_str());
         }

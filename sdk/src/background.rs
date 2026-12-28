@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::protocol::{AgentState, RunState};
+use crate::protocol::{AgentState, WorkflowState};
 use crate::{ExitStatus, Result};
 
 /// The default largest log a background job keeps, in bytes.
@@ -209,7 +209,7 @@ impl BackgroundKind {
 pub enum BackgroundEntryState {
     Command(BackgroundStatus),
     Agent(AgentState),
-    Workflow(RunState),
+    Workflow(WorkflowState),
 }
 
 /// One thing the service holds.
@@ -282,7 +282,7 @@ impl BackgroundEntry {
     pub fn workflow(
         id: impl Into<String>,
         name: impl Into<String>,
-        state: RunState,
+        state: WorkflowState,
         started_at_ms: u64,
         ended_at_ms: Option<u64>,
     ) -> Self {

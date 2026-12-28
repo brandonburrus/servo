@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::protocol::RunState;
+use crate::protocol::WorkflowState;
 use crate::{LimitReached, SpendLimits};
 
 /// Why a hosted job is told to stop.
@@ -106,12 +106,12 @@ pub trait JobPost: Send + Sync {
     fn spent(&self) -> JobSpent;
 
     /// How the work stands now, and a note a listing shows beside it. While it
-    /// [goes on](RunState::is_live) the session is not idle, and a headless run waits.
-    fn stands(&self, state: RunState, note: Option<String>);
+    /// [goes on](WorkflowState::is_live) the session is not idle, and a headless run waits.
+    fn stands(&self, state: WorkflowState, note: Option<String>);
 
     /// Leave news for the session, and then say how the work stands, in one step: the
     /// session never looks as if it had neither work to wait for nor news to read.
-    fn tell(&self, news: JobNews, state: RunState, note: Option<String>);
+    fn tell(&self, news: JobNews, state: WorkflowState, note: Option<String>);
 
     /// Leave a line for the next time the session asks the model. It starts no turn.
     fn note(&self, line: &str);

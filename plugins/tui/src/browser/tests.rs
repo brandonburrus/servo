@@ -1438,3 +1438,158 @@ fn a_page_says_what_it_is_under_and_why_it_is_empty() {
     assert_eq!((action.as_str(), rows.len()), ("add", 0));
     desk.closes();
 }
+
+/// Two automations in a table that has the whole page. The first one has three runs, of
+/// which each can be taken.
+#[derive(Clone)]
+struct Runs(usize);
+
+impl BrowserSource for Runs {
+    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
+        let run = |mark: (&str, Role), name: &str, text: &str, id: &str| PagePart::Entry {
+            mark: BrowserCell::new(mark.0, mark.1),
+            name: name.to_owned(),
+            text: text.to_owned(),
+            value: "$0.22".to_owned(),
+            action: "open".to_owned(),
+            id: id.to_owned(),
+            label: "Open its session".to_owned(),
+        };
+        let mut parts = vec![
+            PagePart::heading("When"),
+            PagePart::field("Runs", "Monday to Friday at 09:00"),
+            PagePart::heading("Last runs"),
+        ];
+        if row == 0 {
+            let long = "3 new issues.\nOne needs you, because it blocks the release that is \
+                        planned for the end of this week, and nobody has looked at it";
+            parts.extend([
+                run(("?", Role::Warn), "Fri 09:00", "Waits for you", "sess_3"),
+                run(("✓", Role::User), "Yesterday 09:00", long, "sess_2"),
+                run(("×", Role::Shell), "Wed 09:00", "At its limit", "sess_1"),
+            ]);
+        }
+        parts.push(PagePart::heading("Task"));
+        parts.extend((0..self.0).map(|n| PagePart::text(format!("line {n}"))));
+        parts
+    }
+
+    fn find(&self, text: &str) -> Vec<usize> {
+        let names = ["morning-issues", "nightly-tests"];
+        let found = names.iter().enumerate();
+        found
+            .filter(|(_, name)| name.contains(text))
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+fn table() -> sdk::Browser {
+    let cell = |text: &str| BrowserCell::new(text, Role::Prose);
+    let view = BrowserView::new("", vec![0, 1, 2]).with_table(Some("Name".to_owned()));
+    let columns = vec![
+        BrowserColumn::new("Next"),
+        BrowserColumn::new("Last run").with_optional(true),
+        BrowserColumn::new("Today"),
+    ];
+    let row = |name: &str, mark: (&str, Role), at: &str, cells: [&str; 3]| {
+        BrowserRow::new(name, BrowserCell::new(mark.0, mark.1), vec![0])
+            .with_id(name.to_owned())
+            .with_title(Some(format!("What {name} is for")))
+            .with_at(at.to_owned())
+            .with_cells(cells.map(cell).to_vec())
+            .with_actions(vec![PageAction::new("run", None, "Run it now")])
+    };
+    let waits = ["A run waits for you", "waits, Fri 09:00", "$0.22"];
+    let next = ["Tonight, 02:00", "completed, today 02:41", "$0.84"];
+    let rows = vec![
+        row("morning-issues", ("?", Role::Warn), "On", waits),
+        row("nightly-tests", ("●", Role::User), "On", next),
+    ];
+    sdk::Browser::new(vec![view], columns, rows).with_facts(vec![cell("Today $1.06 of $25.00")])
+}
+
+fn runs(width: u16, height: u16, lines: usize) -> Desk {
+    let source = Source::default();
+    let mut desk = Desk {
+        browser: Browser::new(
+            "Automations".to_owned(),
+            table(),
+            BrowserSheets::new(Runs(lines)),
+        ),
+        source,
+        width,
+        height,
+    };
+    let asks = desk.browser.wants();
+    desk.answers(asks);
+    desk.screen();
+    desk
+}
+
+#[test]
+fn a_table_has_the_whole_page_until_a_row_is_opened() {
+    let mut desk = runs(110, 16, 3);
+    insta::assert_snapshot!("a_table", desk.screen().join("\n"));
+    desk.press(KeyCode::Enter);
+    insta::assert_snapshot!("a_row_of_a_table", desk.screen().join("\n"));
+}
+
+#[test]
+fn a_narrow_table_goes_without_an_optional_column() {
+    let desk = runs(70, 12, 3);
+    desk.hides("Last run");
+    desk.shows(&["Name", "Next", "Today", "A run waits for you", "$0.84"]);
+    let desk = runs(44, 12, 3);
+    desk.shows(&["morning-issues", "$0.84"]);
+}
+
+#[test]
+fn an_entry_is_chosen_and_taken() {
+    let mut desk = runs(110, 16, 40);
+    desk.press(KeyCode::Enter);
+    assert!(desk.teaches("↑↓", "Choose"));
+    assert!(desk.teaches("Enter", "Open its session"));
+    let takes = |desk: &mut Desk| {
+        let control = desk.browser.key(
+            Keymap::standard(),
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        );
+        match control {
+            Control::Act(act) => (act.action.clone(), act.row().map(str::to_owned)),
+            _ => panic!("nothing was taken"),
+        }
+    };
+    let opens = |id: &str| ("open".to_owned(), Some(id.to_owned()));
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    desk.press(KeyCode::Down);
+    assert_eq!(takes(&mut desk), opens("sess_2"));
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Up);
+    desk.press(KeyCode::Up);
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    // After the last one the rest is read, and going up again comes back to them.
+    for _ in 0..12 {
+        desk.press(KeyCode::Down);
+    }
+    desk.shows(&["line 9"]);
+    for _ in 0..12 {
+        desk.press(KeyCode::Up);
+    }
+    desk.shows(&["Fri 09:00"]);
+    assert_eq!(takes(&mut desk), opens("sess_3"));
+    desk.click("Wed 09:00");
+    let acted = desk.browser.act.take().expect("a click takes it");
+    assert_eq!(acted.row(), Some("sess_1"));
+}
+
+#[test]
+fn a_row_without_entries_is_only_read() {
+    let mut desk = runs(110, 12, 40);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Enter);
+    assert!(desk.teaches("↑↓", "Scroll"));
+    desk.press(KeyCode::Down);
+    assert_eq!(desk.browser.focus.get(), None);
+    assert_eq!(desk.browser.scroll.get(), 1);
+}

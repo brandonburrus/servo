@@ -111,7 +111,7 @@ impl SlashCommand for Help {
 /// The order that slash completion lists commands in: sessions, models,
 /// daily drivers, security, and configuration and updates, with help and the two that
 /// leave at the end. Skills are not listed here: they follow every other command.
-const LISTED: [&str; 35] = [
+const LISTED: [&str; 37] = [
     "new",
     "sessions",
     "fork",
@@ -125,11 +125,13 @@ const LISTED: [&str; 35] = [
     "branch",
     "undo",
     "diff",
+    "auto-merge",
     "cost",
     "usage",
     "agents",
     "jobs",
     "workflows",
+    "automation",
     "btw",
     "voice",
     "compact",

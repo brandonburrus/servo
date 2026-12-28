@@ -15,7 +15,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::browser::BrowserCell;
 use crate::frontend::{Page, PagePart};
+use crate::protocol::QuestionPage;
+use crate::theme::Role;
 
 /// One thing that can be done to a row, or on a page.
 ///
@@ -97,7 +100,8 @@ impl PageAct {
 ///
 /// With no title it is a small list beside the row the person is on, with one it is a box
 /// over the page, and with a [`path`](Self::path) it has the whole page, as one step of
-/// several. It has a field to type in, choices, or both, which answer it either way.
+/// several. It has a field to type in, choices, or both, which answer it either way. With
+/// a [`form`](Self::form) it has that instead.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
@@ -124,6 +128,14 @@ pub struct PageQuestion {
     /// is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// Several things to set at once, which [`PageAnswer::Filled`] answers. It has the whole
+    /// page, so the question has a [`path`](Self::path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<PageForm>,
+    /// What has to be read first. The question is then this with its choices, the last of
+    /// which changes nothing, and it uses none of the other fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Box<QuestionPage>>,
 }
 
 impl PageQuestion {
@@ -144,7 +156,183 @@ impl PageQuestion {
         with_path => path: Vec<String>,
         with_error => error: Option<String>,
         with_verb => verb: Option<String>,
+        with_form => form: Option<PageForm>,
+        with_page => page: Option<Box<QuestionPage>>,
     );
+}
+
+/// Things to pick, and settings: some to turn on or off, and one with several values.
+///
+/// With both, the settings stand beside what is picked, or behind it where there is no room.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PageForm {
+    /// What can be picked, any number of them but one at least. Empty for settings alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<FormItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<FormSwitch>,
+    /// What the values of [`levels`](Self::levels) are of, such as `Merge`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub level_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<FormLevel>,
+    /// The value it opens on, by its place in `levels`.
+    #[serde(default)]
+    pub level: usize,
+    /// What there is to know of the settings, when they are beside something to pick.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+impl PageForm {
+    /// A form of settings.
+    #[must_use]
+    pub fn new(switches: Vec<FormSwitch>) -> Self {
+        Self {
+            switches,
+            ..Self::default()
+        }
+    }
+
+    /// Have one more setting, called `name`, with these values, and start on `level`.
+    #[must_use]
+    pub fn with_levels(
+        mut self,
+        name: impl Into<String>,
+        levels: Vec<FormLevel>,
+        level: usize,
+    ) -> Self {
+        self.level_name = name.into();
+        self.levels = levels;
+        self.level = level;
+        self
+    }
+
+    with_fields!(
+        with_items => items: Vec<FormItem>,
+        with_note => note: String,
+    );
+}
+
+/// One thing to pick.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FormItem {
+    /// What it is called for short, such as `#312`.
+    pub name: BrowserCell,
+    pub text: String,
+    /// What else there is to know, at the end of its line where there is room.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
+}
+
+impl FormItem {
+    #[must_use]
+    pub fn new(name: BrowserCell, text: impl Into<String>) -> Self {
+        Self {
+            name,
+            text: text.into(),
+            note: String::new(),
+            picked: false,
+        }
+    }
+
+    with_fields!(
+        with_note => note: String,
+        with_picked => picked: bool,
+    );
+}
+
+/// A setting that is on or off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FormSwitch {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    /// The switch before it that it is part of, by its place. It does nothing while that
+    /// one is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<usize>,
+}
+
+impl FormSwitch {
+    #[must_use]
+    pub fn new(label: impl Into<String>, on: bool) -> Self {
+        Self {
+            label: label.into(),
+            on,
+            under: None,
+        }
+    }
+
+    with_fields!(with_under => under: Option<usize>);
+}
+
+/// One value of a setting that has several.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FormLevel {
+    pub label: String,
+    pub tone: Role,
+    /// What it means.
+    pub note: String,
+    /// What is said after that while the switches at `while_on` are on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub also: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub while_on: Vec<usize>,
+}
+
+impl FormLevel {
+    #[must_use]
+    pub fn new(label: impl Into<String>, tone: Role, note: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            tone,
+            note: note.into(),
+            also: String::new(),
+            while_on: Vec::new(),
+        }
+    }
+
+    /// Say `also` after the note while the switches at `while_on` are on.
+    #[must_use]
+    pub fn with_also(mut self, also: impl Into<String>, while_on: Vec<usize>) -> Self {
+        self.also = also.into();
+        self.while_on = while_on;
+        self
+    }
+}
+
+/// What a [`PageForm`] was left with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PageFilled {
+    /// The items that are picked, by their places.
+    #[serde(default)]
+    pub picked: Vec<usize>,
+    /// Whether each switch is on. One whose own switch is off is off.
+    #[serde(default)]
+    pub on: Vec<bool>,
+    /// The value that is chosen, by its place.
+    #[serde(default)]
+    pub level: usize,
+}
+
+impl PageFilled {
+    #[must_use]
+    pub fn new(picked: Vec<usize>, on: Vec<bool>, level: usize) -> Self {
+        Self { picked, on, level }
+    }
 }
 
 /// A line to type in.
@@ -257,6 +445,8 @@ pub enum PageAnswer {
     Chosen(usize),
     /// What the field held, as typed. It can be empty.
     Typed(String),
+    /// What the form was left with.
+    Filled(PageFilled),
 }
 
 /// What was typed can be a key, so it is not printed.
@@ -265,6 +455,7 @@ impl fmt::Debug for PageAnswer {
         match self {
             Self::Chosen(choice) => f.debug_tuple("Chosen").field(choice).finish(),
             Self::Typed(_) => f.write_str("Typed(..)"),
+            Self::Filled(filled) => f.debug_tuple("Filled").field(filled).finish(),
         }
     }
 }

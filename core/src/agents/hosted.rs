@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use servo_agent_sdk::{
     BackgroundEntry, CommittedPayload, Error, HostedJob, HostedWork, JobNews, JobPost, JobSpent,
-    JobStop, LimitReached, ReportedAgent, Result, RunState, SessionId,
+    JobStop, LimitReached, ReportedAgent, Result, SessionId, WorkflowState,
 };
 
 use super::{AgentTable, Report, Stop, Table};
@@ -27,7 +27,7 @@ pub(super) struct Hosted {
 }
 
 struct Stands {
-    state: RunState,
+    state: WorkflowState,
     note: Option<String>,
     ended_at_ms: Option<u64>,
 }
@@ -92,7 +92,7 @@ pub(crate) async fn host(lineage: &Lineage, job: HostedJob) -> Result<Arc<dyn Jo
         job,
         started_at_ms: now_ms(),
         stands: Mutex::new(Stands {
-            state: RunState::Preparing,
+            state: WorkflowState::Preparing,
             note: None,
             ended_at_ms: None,
         }),
@@ -135,7 +135,7 @@ impl fmt::Debug for Post {
 }
 
 impl Post {
-    fn stand(&self, state: RunState, note: Option<String>) {
+    fn stand(&self, state: WorkflowState, note: Option<String>) {
         let Some(hosted) = self.hosted.upgrade() else {
             return;
         };
@@ -163,7 +163,7 @@ impl JobPost for Post {
             .with_reached(self.tree.limit_reached(&self.account).filter(own))
     }
 
-    fn stands(&self, state: RunState, note: Option<String>) {
+    fn stands(&self, state: WorkflowState, note: Option<String>) {
         self.stand(state, note);
         // Whether the session is idle can depend on it.
         if let Some(table) = self.table() {
@@ -171,7 +171,7 @@ impl JobPost for Post {
         }
     }
 
-    fn tell(&self, news: JobNews, state: RunState, note: Option<String>) {
+    fn tell(&self, news: JobNews, state: WorkflowState, note: Option<String>) {
         let posted = self
             .table()
             .zip(self.hosted.upgrade())

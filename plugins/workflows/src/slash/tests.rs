@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use servo_agent_sdk::{FilledInputs, RunState};
+use servo_agent_sdk::{FilledInputs, WorkflowState};
 
 use super::*;
 use crate::testing::{Desk, Reply, Stage, write};
@@ -55,7 +55,7 @@ async fn a_person_starts_one_without_a_question() {
         .await
         .unwrap();
     assert!(stage.asked.lock().unwrap().is_empty());
-    stage.stands(RunState::Running).await;
+    stage.stands(WorkflowState::Running).await;
     let refused = run
         .run("file=cart.rs x", &desk, session(&stage))
         .await
@@ -67,7 +67,7 @@ async fn a_person_starts_one_without_a_question() {
     );
     let manage = Manage::new(Arc::clone(&stage.workflows));
     manage.run("stop", &desk, session(&stage)).await.unwrap();
-    stage.stands(RunState::Stopped).await;
+    stage.stands(WorkflowState::Stopped).await;
 }
 
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn a_form_asks_for_what_is_missing_until_it_fits() {
         assert_eq!(forms[0].inputs[1].wrong, None);
         assert!(forms[1].inputs[0].wrong.is_some());
     }
-    stage.stands(RunState::Running).await;
+    stage.stands(WorkflowState::Running).await;
 }
 
 #[tokio::test]

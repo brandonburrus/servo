@@ -116,6 +116,7 @@
   "jobs": { "max_log_bytes": 1048576 },
   "btw": {},
   "github": {},
+  "auto_merge": {},
   "commands": {},
   "voice": { "language": "de-DE", "record": "hold", "max_recording_s": 60 },
   "context_files": {
@@ -165,6 +166,7 @@
   },
   "copilot": { "disabled": false },
   "workflows": { "disabled": false },
+  "automations": { "disabled": false },
   "budgeting": {
     "limits": { "turns": 10, "requests": 200, "tokens": 2000000, "cost": 5.0 },
     "predictive_stopping": true

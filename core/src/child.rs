@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex, Weak};
 use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentLoad, Assignment, BackgroundProcesses, ChildHandle, ChildSpec, CommandFilter,
-    EndReason, Error, EventStream, HostedJob, HostedWork, JobPost, LineOutcome, ModelInfo,
-    PluginLine, ReasoningInfo, Result, SessionDriver, SessionError, SessionOps, SessionRef,
-    Spawned, StartRequest, SummarizerReply, SummarizerRequest, TurnOutcome, Warning,
+    EndReason, Error, EventStream, HostedJob, HostedWork, JobPost, LineOutcome, ModelInfo, OwnTurn,
+    PluginLine, QuestionReply, QuestionRequest, ReasoningInfo, Result, SessionDriver, SessionError,
+    SessionOps, SessionRef, Spawned, StartRequest, StayOpen, SummarizerReply, SummarizerRequest,
+    TurnOutcome, Warning,
 };
 use servo_agent_sdk::{
     AgentWorktree, AskingAgent, ChildKind, ChildSpawnSpec, CommittedPayload, ContextEdit,
@@ -29,6 +30,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use crate::actor::OwnWork;
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
 use crate::metering::Meter;
@@ -84,6 +86,8 @@ pub struct Place {
     pub agent: Option<AskingAgent>,
     /// What it works for, when that is not the session it was started from.
     pub assignment: Option<Assignment>,
+    /// What it does for a plugin rather than for a person or the model.
+    pub(crate) own: OwnWork,
 }
 
 /// An agent's session to open, for the first time or again.
@@ -1303,6 +1307,10 @@ impl SessionRef for CurrentSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.lineage.hosting.identity.automation()
+    }
 }
 
 #[async_trait]
@@ -1323,6 +1331,10 @@ impl SessionOps for CurrentSession {
             }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
@@ -1484,6 +1496,28 @@ impl SessionOps for CurrentSession {
         }
     }
 
+    async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
+        let hosting = &self.lineage.hosting;
+        hosting.place.own.start(turn, &hosting.redaction())
+    }
+
+    async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
+        let hosting = &self.lineage.hosting;
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        let redaction = hosting.redaction();
+        let own = &hosting.place.own;
+        own.ask(question, &self.lineage.emitter, &redaction).await
+    }
+
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.lineage.hosting.place.own.tell_owner(news);
+    }
+
+    fn stay_open(&self) -> Option<StayOpen> {
+        self.lineage.hosting.place.own.stay_open()
+    }
+
     async fn ask_summarizer(&self, request: SummarizerRequest) -> Result<SummarizerReply> {
         let hosting = &self.lineage.hosting;
         let summarizer = hosting.context.summarizer().ok_or_else(|| {
@@ -1639,6 +1673,10 @@ impl SessionOps for ChildSession {
             }
             None => servo_agent_sdk::HookOutcome::Continue,
         }
+    }
+
+    fn plugin_ctx(&self, plugin: &str) -> Option<servo_agent_sdk::SessionCtx> {
+        self.lineage.hosting.hooks.get()?.plugin_ctx(plugin)
     }
 
     async fn elicit(
@@ -1981,6 +2019,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         max_depth: above.max_depth,
         agent: None,
         assignment: None,
+        own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;
     above

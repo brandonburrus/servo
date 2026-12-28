@@ -1,4 +1,4 @@
-use servo_agent_sdk::RunState;
+use servo_agent_sdk::WorkflowState;
 
 use super::*;
 use crate::testing::{Reply, Stage};
@@ -18,7 +18,7 @@ Do it.
 async fn a_run_that_was_cut_off_is_told_of_once() {
     let stage = Stage::new("one", TEXT, |_, _| Reply::Works);
     stage.workflow(&["start", "one"]).await;
-    stage.stands(RunState::Running).await;
+    stage.stands(WorkflowState::Running).await;
     let runs = runs(&stage.path("session/workflows"));
     // As a process that was killed leaves it.
     let copy = stage.path("copy/runs");

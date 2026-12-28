@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use servo_agent_sdk::{LOCKS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, Sha256Hex};
 
 use super::contents::{Approvable, Format};
+use super::update::Seen;
 use super::{PackageError, files};
 use crate::durable::{self, LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
 
@@ -42,8 +43,19 @@ pub struct Installed {
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies_installed: Option<bool>,
-    /// In RFC 3339.
+    /// In RFC 3339, as every time here.
     pub installed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// The last look for another version that found the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<String>,
+    /// The versions since this one, the newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) seen: Vec<Seen>,
+    /// Whether one of them needs the owner's yes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) waits: bool,
 }
 
 /// Where a package came from.
@@ -111,9 +123,16 @@ impl From<Approvable> for Approved {
     }
 }
 
+impl Approved {
+    /// Whether it is `part` under any name.
+    pub(crate) fn is_as(&self, part: &Approvable) -> bool {
+        self.kind == part.kind && self.definition == part.definition
+    }
+}
+
 impl PartialEq<Approvable> for Approved {
     fn eq(&self, part: &Approvable) -> bool {
-        self.kind == part.kind && self.name == part.name && self.definition == part.definition
+        self.name == part.name && self.is_as(part)
     }
 }
 
