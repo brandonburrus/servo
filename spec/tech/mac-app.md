@@ -236,6 +236,22 @@ and is in [search](#search-everything) too.
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
 session that is being written starts there. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
+### The light of the message field
+
+Two cyan lights are on the rim of the message field, half a turn apart, and say what goes on. They go around clockwise:
+
+| State | They |
+|---|---|
+| The field is empty | Rest at the middle of its upper and lower edge, dim |
+| Text is in it, with the keyboard or without | Drift, a turn in about 33 seconds, brighter |
+| The owner types | Go a little faster, until about half a second after the last key |
+| Servo works | Go around in about 4 seconds, bright, each with a faint tail in teal, blue, purple, pink, and amber |
+
+- **Servo's work counts most**, then typing, then the text. While Servo waits for an answer, it does not work.
+- **Nothing jumps.** Speed and brightness ease from state to state. When all is quiet again, the lights roll on to the next middle and dim.
+- **With `Reduce motion` they stay in the middle**, and only their brightness and color change.
+- **A draft that waits in a window without the keyboard does not move them**, so it costs no power.
+
 ### A new session
 
 The message field is in the middle of the conversation, under `New session in` and the workspace's name, and moves to
@@ -283,7 +299,8 @@ opens the session there. The arrows and
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
-  can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
+  can be interrupted, and none is longer than 280 ms, except for the logo while the app starts and the
+  [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
 
 **While the app starts**, the window shows Servo's logo in white, or in the text's color in light mode. It turns in soft pulses that slow to a
 stop, with `Loading` pulsing in the same rhythm below it, until the sessions are there. With

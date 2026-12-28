@@ -21,6 +21,11 @@ nonisolated enum Look {
     static let ink = color(dark: 0xe6e4ea, light: 0x241f2e)
     /// The logo while the app starts.
     static let logo = color(dark: 0xffffff, light: 0x241f2e)
+    /// The lights around the message field: the light itself, and its tail while Servo works.
+    static let lights = [
+        color(dark: 0xa5ecf2, light: 0x17a3b8), accent, blue,
+        color(dark: 0xa078e1, light: 0x9747ff), color(dark: 0xde5dba, light: 0xf20dbd), need,
+    ]
     static let dim = color(dark: 0xaaa6b2, light: 0x655f66)
     static let base = color(dark: 0x17151c, light: 0xfffcf4)
     static let paper = color(dark: 0x100e14, light: 0x6e5014, opacity: 1, 0.085)

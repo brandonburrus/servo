@@ -189,6 +189,13 @@ struct SessionView: View {
         }
         .padding(7)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .overlay {
+            // Waiting for the owner is not work.
+            OrbitLight(
+                text: conversation.draft,
+                isWorking: conversation.isWorking && conversation.asks.isEmpty && need == nil,
+                corner: 24)
+        }
         .contentShape(.rect(cornerRadius: 24))
         .onTapGesture { place.focus.take() }
         .pointerStyle(.horizontalText)

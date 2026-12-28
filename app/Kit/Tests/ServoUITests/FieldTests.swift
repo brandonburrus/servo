@@ -5,6 +5,19 @@ import XCTest
 
 @MainActor
 final class FieldTests: XCTestCase {
+    func testTheLightGoesAroundTheField() {
+        let field = CGRect(x: 0, y: 0, width: 600, height: 48)
+        let way = OrbitView.way(around: field, corner: 24)
+        XCTAssertEqual(way.boundingBoxOfPath.minX, 0, accuracy: 0.1)
+        XCTAssertEqual(way.boundingBoxOfPath.maxX, 600, accuracy: 0.1)
+        XCTAssertEqual(way.boundingBoxOfPath.height, 48, accuracy: 0.1)
+        // It ends where it begins, in the middle of the upper edge.
+        XCTAssertEqual(way.currentPoint, CGPoint(x: 300, y: 0))
+        let view = OrbitView(corner: 24)
+        view.frame = field
+        XCTAssertNil(view.hitTest(CGPoint(x: 300, y: 1)))
+    }
+
     func testMarkdownIsStyledWhileItIsTyped() throws {
         let view = FieldText.make()
         func color(_ at: Int) -> NSColor? {
