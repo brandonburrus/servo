@@ -26,6 +26,8 @@ mod attachments;
 mod auto;
 #[path = "tui/backup.rs"]
 mod backup;
+#[path = "tui/browse.rs"]
+mod browse;
 #[path = "tui/composing.rs"]
 mod composing;
 #[path = "tui/cost.rs"]
@@ -773,7 +775,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     surface.wait_for("\u{25c6} ask something slow");
     // The alternate-submit key is the status row's word for a turn still running (the
     // harness terminal cannot tell Ctrl+Enter from Enter, so it names Alt+Enter). Waiting on
-    // a key hint that is up either way — `Ctrl+O Expand` is — returns before the
+    // a key hint that is up either way — `Ctrl+O Browse` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for(&alternate_key());
 

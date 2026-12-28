@@ -140,8 +140,14 @@ impl Conversation {
         // A group that began in the page goes by where it begins now.
         let all = self.blocks.all();
         let group = |at| group_start_at(all, self.transcript, at);
-        self.expanded_group = self.expanded_group.map(group);
-        self.command = self.command.map(group);
+        let start = group(seam);
+        Arc::make_mut(&mut self.open).joined(seam, start);
+        let joined = |item| match item {
+            Spot::Group(at) => Spot::Group(group(at)),
+            item => item,
+        };
+        self.newest = self.newest.map(joined);
+        self.cursor = self.cursor.map(joined);
     }
 
     /// Say of each agent what the page has in it too. `start` is the number of the page's
@@ -351,7 +357,7 @@ impl App {
         if asked.is_some() || failed {
             return None;
         }
-        match (to_first || self.aims_older(), near) {
+        match (to_first || self.aims_older() || self.finds_older(), near) {
             (true, _) => Some((before, LONG_PAGE)),
             (false, true) => Some((before, PAGE)),
             (false, false) => None,
@@ -374,6 +380,7 @@ impl App {
             Some(page) => {
                 self.put_in_front(page);
                 self.nears_aim();
+                self.finds_more();
             }
             None => self.reading.failed = true,
         }

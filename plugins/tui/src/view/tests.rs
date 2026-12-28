@@ -160,6 +160,15 @@ fn facts() -> Facts {
     }
 }
 
+static CLOSED: LazyLock<Arc<Opened>> = LazyLock::new(Arc::default);
+
+/// What is open when that is the group that begins at `at`.
+fn group_open(at: usize) -> Arc<Opened> {
+    let mut opened = Opened::default();
+    opened.set(Spot::Group(at), true);
+    Arc::new(opened)
+}
+
 fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
     queued_view(blocks, status, &[])
 }
@@ -205,8 +214,12 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         frozen: None,
         frozen_high: 0,
         unseen: 0,
-        expanded_reply: None,
-        expanded_group: None,
+        opened: &CLOSED,
+        browse: None,
+        spot: None,
+        spot_opens: None,
+        reveal: None,
+        clicks: None,
         transcript: TranscriptVerbosity::Full,
         turn_start: 0,
         queued: queued.iter().map(|line| line.as_str().into()).collect(),
@@ -808,7 +821,9 @@ fn the_draw_reports_where_the_transcript_settled() {
         window: 0,
         follow: false,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1014,7 +1029,9 @@ fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1163,7 +1180,9 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         window: 0,
         follow: true,
         height: 0,
-        command: None,
+        newest: None,
+        stood: None,
+        hits: Hits::default(),
         near_first: false,
         reached: false,
         frozen: None,
@@ -1183,7 +1202,7 @@ fn the_command_a_page_opens_is_one_the_reader_can_see() {
         terminal
             .draw(|frame| settled = draw(frame, &view))
             .expect("the frame renders");
-        let Some(index) = settled.command else {
+        let Some(Spot::Block(index)) = settled.newest else {
             continue;
         };
         chosen += 1;
@@ -1647,7 +1666,7 @@ fn a_narrow_row_keeps_the_hints_from_their_end() {
     assert!(row.chars().count() <= 40, "{row:?} is past the row");
     assert!(row.contains("Sonnet 5"), "the model survives: {row:?}");
     assert!(
-        row.contains("Ctrl+O Expand"),
+        row.contains("Ctrl+O Browse"),
         "the last hint survives: {row:?}"
     );
     assert!(!row.contains("Newline"), "the first hint goes: {row:?}");
@@ -6252,7 +6271,7 @@ fn a_running_surface_says_so_above_the_field() {
     let frame = probe_at(&view(&blocks, &status), 60, 12);
     let row = frame.row(11);
     assert!(row.contains("Sonnet 5"), "the model leads: {row}");
-    for key in ["Ctrl+O Expand", "Ctrl+Enter Queue"] {
+    for key in ["Ctrl+O Browse", "Ctrl+Enter Queue"] {
         assert!(row.contains(key), "{key:?} is off the row: {row}");
     }
     // What a row that names the model cannot pay for is a key, not the name.
@@ -6339,7 +6358,7 @@ fn the_idle_status_row_leaves_the_queue_key_out() {
     let row = frame.row(11);
     assert!(!row.contains("Ctrl+Enter"), "{row}");
     assert!(row.contains("Shift+Enter Newline"), "{row}");
-    assert!(row.contains("Ctrl+O Expand"), "{row}");
+    assert!(row.contains("Ctrl+O Browse"), "{row}");
 }
 
 #[test]
@@ -6780,7 +6799,8 @@ fn an_expanded_group_shows_the_summary_and_its_members() {
     let status = Status::Idle;
     let mut screen = view(&blocks, &status);
     screen.transcript = TranscriptVerbosity::Condensed;
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let drawn = drawn_at(&screen, 80, 16);
     assert!(
         drawn.contains("Thought for 1.2s, then: run the tests"),
@@ -7235,7 +7255,8 @@ fn collapsing_an_oversized_group_leaves_its_summary_visible() {
     let idle = Status::Idle;
     let mut screen = view(&blocks, &idle);
     screen.transcript = TranscriptVerbosity::Condensed;
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let (_, expanded) = drawn_settled(&screen, 60, 10);
     assert!(
         expanded.top > 0,
@@ -7245,7 +7266,7 @@ fn collapsing_an_oversized_group_leaves_its_summary_visible() {
     screen.scroll = expanded.top;
     screen.window = expanded.window;
     screen.follow = expanded.follow;
-    screen.expanded_group = None;
+    screen.opened = &CLOSED;
     let (collapsed, done) = drawn_settled(&screen, 60, 10);
     assert!(done.follow, "the view is still following");
     assert!(
@@ -7307,7 +7328,8 @@ fn an_expanded_group_keeps_the_carried_thought_visible() {
         "a closed group folds the carried thought away:\n{collapsed}"
     );
 
-    screen.expanded_group = Some(0);
+    let first = group_open(0);
+    screen.opened = &first;
     let expanded = drawn_at(&screen, 80, 16);
     assert!(
         expanded.contains("Thought for 576ms"),
@@ -7379,7 +7401,7 @@ fn full_verbosity_keeps_a_group_unfolded() {
 #[test]
 fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     let (keys, warnings) = crate::keymap_file::from_text(
-        r#"{ "prompt": { "newline": "alt+j" }, "transcript": { "toggle_output": [] } }"#,
+        r#"{ "prompt": { "newline": "alt+j" }, "transcript": { "browse": [] } }"#,
     );
     assert!(warnings.is_empty(), "{warnings:?}");
     let blocks = vec![turn("run the tests")];
@@ -7392,7 +7414,7 @@ fn the_status_row_teaches_the_keys_a_person_gave_the_actions() {
     let row = frame.row(11);
     assert!(row.contains(&format!("{ALT}+J Newline")), "{row}");
     assert!(!row.contains("Shift+Enter"), "{row}");
-    assert!(!row.contains("Expand"), "{row}");
+    assert!(!row.contains("Browse"), "{row}");
 }
 
 /// While a command that can be cancelled runs, the one key that does anything is the
@@ -7411,7 +7433,7 @@ fn a_command_that_can_be_cancelled_teaches_escape_and_nothing_else() {
 
     let row = drawn.lines().last().expect("a status row");
     assert!(row.ends_with("Esc Cancel"), "{row}");
-    assert!(!row.contains("Newline") && !row.contains("Expand"), "{row}");
+    assert!(!row.contains("Newline") && !row.contains("Browse"), "{row}");
     assert!(drawn.contains("Compacting"), "{drawn}");
 }
 
@@ -8289,9 +8311,8 @@ fn opening_a_block_far_above_the_tail_rebuilds_only_its_unit() {
     app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
     shown(&mut app);
     let kept: Vec<_> = app.rendered.borrow().blocks.clone();
-    app.command = Some(0);
 
-    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    app.sets_open(Spot::Block(0), true);
     shown(&mut app);
 
     let rendered = app.rendered.borrow();
@@ -8748,13 +8769,15 @@ fn a_windowed_transcript_draws_what_a_whole_one_would() {
                 assert_eq!(
                     (
                         settled.follow,
-                        settled.command,
+                        settled.newest,
+                        settled.stood,
                         settled.unseen,
                         settled.height
                     ),
                     (
                         expected.follow,
-                        expected.command,
+                        expected.newest,
+                        expected.stood,
                         expected.unseen,
                         expected.height
                     ),

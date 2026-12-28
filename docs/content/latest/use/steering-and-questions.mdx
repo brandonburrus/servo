@@ -120,8 +120,24 @@ The transcript follows the newest output while you work. Scroll up to freeze
 earlier output, and press `Ctrl+End` or scroll back to the bottom to follow
 again.
 
-Long command output, reasoning, and replies are folded. Press `Ctrl+O` to open
-or close the newest one in view.
+## Read back through the conversation
+
+Commands, their output, and reasoning are folded, so a long session stays short on
+screen. To open one, click it, or go to it with the keyboard:
+
+1. Press `Ctrl+O`. The newest item in view is highlighted, and the keyboard now moves
+   through the conversation.
+2. Press `Up` or `Down` to go from item to item, or `Shift+Up` to jump to your previous
+   message.
+3. Press `Enter` to open the item, and again to close it. A line such as
+   `Ran 3 commands` opens into its commands, and each of those opens too.
+4. Press `Esc` to return to the prompt. Your draft is still there, and a running turn
+   keeps going.
+
+To find something, press `Ctrl+O` and then `/`, and type a few words. Servo searches the
+whole session and starts at the newest match. `n` and `N` go through the others. `c`
+copies the highlighted item. The
+[transcript keys](/reference/configuration/keybinds/#browse-the-conversation) list the rest.
 
 ## Know when Servo needs you
 

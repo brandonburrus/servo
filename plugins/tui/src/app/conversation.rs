@@ -32,9 +32,12 @@ pub(crate) struct Conversation {
     pub(crate) status: Status,
     /// What waits for the session to read it.
     pub(crate) queue: Queue,
-    pub(crate) expanded_reply: Option<usize>,
-    pub(crate) expanded_group: Option<usize>,
-    pub(crate) command: Option<usize>,
+    /// The thoughts and the folded work that the person opened.
+    pub(crate) open: Arc<Opened>,
+    /// The newest item the last draw showed, which is where the cursor starts.
+    pub(crate) newest: Option<Spot>,
+    /// The item the cursor is on, while it is in the transcript.
+    pub(crate) cursor: Option<Spot>,
     pub(crate) transcript: TranscriptVerbosity,
     pub(crate) frozen: Option<crate::view::Snapshot>,
     pub(crate) frozen_high: usize,
@@ -218,9 +221,9 @@ impl Conversation {
             usage: None,
             status: Status::Idle,
             queue: Queue::default(),
-            expanded_reply: None,
-            expanded_group: None,
-            command: None,
+            open: Arc::default(),
+            newest: None,
+            cursor: None,
             transcript: TranscriptVerbosity::default(),
             frozen: None,
             frozen_high: 0,
@@ -2390,13 +2393,9 @@ impl Conversation {
         let group = group_start_at(self.blocks.all(), self.transcript, at);
         let removed = self.blocks.remove(at);
         self.reply = shifted(self.reply, at);
-        self.expanded_reply = shifted(self.expanded_reply, at);
-        if self.expanded_group == Some(at) {
-            self.expanded_group = None;
-        } else {
-            self.expanded_group = shifted(self.expanded_group, at);
-        }
-        self.command = shifted(self.command, at);
+        Arc::make_mut(&mut self.open).shift(at);
+        self.newest = self.newest.and_then(|item| item.shifted(at));
+        self.cursor = self.cursor.and_then(|item| item.shifted(at));
         self.compacting.shift(at);
         self.said.shift(at);
         self.own.shift(at);
@@ -2445,11 +2444,7 @@ impl Conversation {
             return;
         }
         self.mark(at);
-        let in_group = self.expanded_group.is_some_and(|start| {
-            units(self.blocks.all(), self.transcript).iter().any(|unit| {
-                matches!(unit, Unit::Group { start: group, end } if *group == start && *group <= at && at < *end)
-            })
-        });
+        let group = Spot::Group(group_start_at(self.blocks.all(), self.transcript, at));
         if at + 1 == self.blocks.end() {
             self.remove_block(at);
         } else if let Some(Block::Reply {
@@ -2471,16 +2466,9 @@ impl Conversation {
             *thinking = false;
             *running = false;
             // A reply with no reasoning is not open to `Ctrl+O` any more.
-            if self.expanded_reply == Some(at) {
-                self.expanded_reply = None;
-            }
-            if self.command == Some(at) {
-                self.command = None;
-            }
+            Arc::make_mut(&mut self.open).set(Spot::Block(at), false);
         }
-        if in_group {
-            self.expanded_group = None;
-        }
+        Arc::make_mut(&mut self.open).set(group, false);
     }
 
     /// Where the reply being written goes, appending one when it is not open.

@@ -225,6 +225,15 @@ impl Ask {
         self.pick = (self.pick + if down { 1 } else { count - 1 }) % count;
     }
 
+    /// Mark the answer that was clicked, when it can be given yet. It gives none.
+    pub(super) fn marks(&mut self, answer: usize) {
+        let answers = matches!(self.stage, Stage::Answering | Stage::Reasoning);
+        if answers && self.standing.seen() && answer < self.offered() {
+            self.stage = Stage::Answering;
+            self.pick = answer;
+        }
+    }
+
     fn scroll(&self, down: bool) {
         self.scroll_by(down, self.read().viewport.saturating_sub(1).max(1));
     }

@@ -461,3 +461,23 @@ async fn no_size_is_too_small_to_draw() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_click_selects_a_row_then_opens_it_and_shows_a_view() {
+    let mut surface = Surface::over(Ok(Some(report()))).await;
+    let clicks = |surface: &mut Surface, words: &str| surface.app.clicks_on(words, 80, 24);
+    assert_eq!(clicks(&mut surface, "◇ rounding"), Some(Action::None));
+    let frame = surface.narrow();
+    assert!(frame.contains("Enter Details"), "{frame}");
+    clicks(&mut surface, "◇ rounding");
+    let frame = surface.narrow();
+    assert!(
+        frame.contains("Esc Back to list") && frame.contains("Read the tax code"),
+        "{frame}"
+    );
+    clicks(&mut surface, "Back to list");
+    clicks(&mut surface, "By model");
+    let frame = surface.narrow();
+    assert!(frame.contains("Haiku 5"), "{frame}");
+    assert_eq!(clicks(&mut surface, "~/src/shop"), None);
+}

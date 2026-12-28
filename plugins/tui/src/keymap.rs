@@ -40,6 +40,8 @@ pub(crate) enum Context {
     Prompt,
     /// The conversation above it, scrolled while the line is still being written.
     Transcript,
+    /// The conversation while the cursor is in it.
+    Browse,
     /// The list of commands the field opens.
     Completion,
     /// A box a command offers rows in, and the question asked before leaving.
@@ -73,6 +75,7 @@ impl Context {
         match self {
             Self::Prompt => "prompt",
             Self::Transcript => "transcript",
+            Self::Browse => "browse",
             Self::Completion => "completion",
             Self::Picker => "picker",
             Self::Approval => "approval",
@@ -92,6 +95,7 @@ impl Context {
         match self {
             Self::Prompt => "Prompt",
             Self::Transcript => "Transcript",
+            Self::Browse => "Transcript cursor",
             Self::Completion => "Completion list",
             Self::Picker => "Picker",
             Self::Approval => "Approval question",
@@ -110,6 +114,7 @@ impl Context {
         [
             Self::Prompt,
             Self::Transcript,
+            Self::Browse,
             Self::Completion,
             Self::Picker,
             Self::Approval,
@@ -147,7 +152,8 @@ impl Context {
     pub(crate) fn binds_characters(self) -> bool {
         matches!(
             self,
-            Self::Picker
+            Self::Browse
+                | Self::Picker
                 | Self::Aside
                 | Self::ForceStop
                 | Self::Agents
@@ -224,7 +230,7 @@ actions! {
     EditFirstQueued, Prompt, "edit_first_queued", "Edit next waiting message", ["alt+up"], false;
     EditLastQueued, Prompt, "edit_last_queued", "Edit newest waiting message", ["alt+down"], false;
     ClearQueue, Prompt, "clear_queue", "Drop waiting messages", ["ctrl+x"], false;
-    ToggleOutput, Transcript, "toggle_output", "Expand output", ["ctrl+o"], false;
+    Browse, Transcript, "browse", "Browse the conversation", ["ctrl+o"], false;
     ScrollHalfPageUp, Transcript, "scroll_half_page_up", "Scroll half page up", ["shift+up", "ctrl+u"], false;
     ScrollHalfPageDown, Transcript, "scroll_half_page_down", "Scroll half page down", ["shift+down", "ctrl+d"], false;
     ScrollLineUp, Transcript, "scroll_line_up", "Scroll line up", ["ctrl+shift+up"], false;
@@ -233,6 +239,18 @@ actions! {
     PageDown, Transcript, "page_down", "Page down", ["pagedown", "ctrl+f"], false;
     Top, Transcript, "top", "Jump to top", ["ctrl+home"], false;
     Follow, Transcript, "follow", "Follow newest", ["ctrl+end"], false;
+    BrowsePrevious, Browse, "previous", "Previous item", ["up", "k"], false;
+    BrowseNext, Browse, "next", "Next item", ["down", "j"], false;
+    BrowsePreviousMessage, Browse, "previous_message", "Your previous message", ["shift+up"], false;
+    BrowseNextMessage, Browse, "next_message", "Your next message", ["shift+down"], false;
+    BrowseToggle, Browse, "toggle", "Open or close", ["enter", "ctrl+o"], false;
+    BrowseOpen, Browse, "open", "Open, or go into it", ["right", "l"], false;
+    BrowseClose, Browse, "close", "Close, or go out of it", ["left", "h"], false;
+    BrowseCopy, Browse, "copy", "Copy", ["c"], false;
+    BrowseFind, Browse, "find", "Find", ["/"], false;
+    BrowseNextMatch, Browse, "next_match", "Next match", ["n"], false;
+    BrowsePreviousMatch, Browse, "previous_match", "Previous match", ["N"], false;
+    BrowseBack, Browse, "back", "Back to the prompt", ["esc"], true;
     CompletionPrevious, Completion, "previous", "Previous row", ["up", "shift+tab"], false;
     CompletionNext, Completion, "next", "Next row", ["down", "tab"], false;
     Complete, Completion, "complete", "Select row", ["enter"], false;
@@ -382,7 +400,8 @@ impl Key {
     /// and any case, such as `ctrl+shift+up`. `plus` and `space` name the keys that
     /// cannot be written as themselves.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let text = text.trim().to_lowercase();
+        let written = text.trim();
+        let text = written.to_lowercase();
         if text.is_empty() {
             return Err("a key cannot be empty".to_owned());
         }
@@ -429,6 +448,10 @@ impl Key {
                 None => {
                     let mut chars = name.chars();
                     match (chars.next(), chars.next()) {
+                        // A letter alone is the one it is written as: `N` is `Shift+n`.
+                        (Some(ch), None) if modifiers.is_empty() => {
+                            KeyCode::Char(written.chars().next().unwrap_or(ch))
+                        }
                         (Some(ch), None) => KeyCode::Char(ch),
                         _ => return Err(format!("{name} is not a key this surface knows")),
                     }
@@ -442,6 +465,15 @@ impl Key {
             ));
         }
         Ok(Self { code, modifiers })
+    }
+
+    /// The keypress it is.
+    pub(crate) fn event(self) -> KeyEvent {
+        match (self.code, self.modifiers) {
+            // As terminals send it.
+            (KeyCode::Tab, KeyModifiers::SHIFT) => KeyEvent::new(KeyCode::BackTab, self.modifiers),
+            (code, modifiers) => KeyEvent::new(code, modifiers),
+        }
     }
 
     /// A character with nothing held that changes it: what typing is made of.
@@ -814,6 +846,12 @@ impl Keymap {
     /// held with a key is ignored when the key itself is bound.
     pub(crate) fn picker(&self, event: &KeyEvent) -> Option<KeyAction> {
         self.find_weaker(&[Context::Picker], Key::of(event), false)
+    }
+
+    /// What a key does while the cursor is in the transcript: exactly the key, since the ones
+    /// that scroll it are the same with something held. `Esc` goes back however it is held.
+    pub(crate) fn browse(&self, event: &KeyEvent) -> Option<KeyAction> {
+        self.exact_or_bare(Context::Browse, event, &[KeyCode::Esc])
     }
 
     /// What a key does to a floated answer. It is a box like the picker's, with

@@ -249,7 +249,7 @@ A save is a component of the Transcript Rollup, after `loaded <N> skills`:
 - **On its own it says what was saved**: `◌ Saved 1 memory: Staging is on port 8443`. This takes the place of the description that a group
   with one command has, because the owner wants to know what Servo will remember.
 - **`--everywhere` is said**: `◌ Saved 1 memory for every project: PR descriptions are three lines and a test plan`.
-- **`Ctrl+O`** opens the group as for any other, and shows each command with the note's line.
+- **Opening the group** works as for any other, and shows each command with the note's line.
 - **Reading one** is an ordinary command.
 
 ### On the attention line

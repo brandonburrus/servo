@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- `Ctrl+O` puts a [cursor in the conversation](tech/surfaces.md#transcript-cursor) that opens, copies, and searches (`F206`), in place of opening the newest block, which
+  the owner found clunky. Several blocks stay open at once, and members of a folded line open by themselves. The setting `transcript.toggle_output` is `transcript.browse`.
+- [Clicks](tech/surfaces.md#mouse) work everywhere in the terminal, by owner decision. They were evaluated and left out under `F28`. A click never answers a question about safety.
 - The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps

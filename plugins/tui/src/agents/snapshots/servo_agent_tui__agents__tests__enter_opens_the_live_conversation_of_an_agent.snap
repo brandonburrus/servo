@@ -25,4 +25,4 @@ expression: "surface.frame(80, 24)"
  │ Anything to add?                                                         → │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
- a/model                                    Ctrl+O Expand  Enter Send  Esc Back
+ a/model                                    Ctrl+O Browse  Enter Send  Esc Back

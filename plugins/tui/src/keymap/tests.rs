@@ -528,8 +528,7 @@ fn typing_is_a_character_with_nothing_held_that_changes_it() {
 }
 
 /// Only a key the file can write and read back as itself can be bound: Super is
-/// not a modifier a binding names, a capital is not the letter it is spelled as,
-/// and a lone modifier or a lock key is not a key at all.
+/// not a modifier a binding names, and a lone modifier or a lock key is not a key at all.
 #[test]
 fn only_a_key_that_reads_back_as_itself_can_be_bound() {
     let of = |code, modifiers| Key::of(&press(code, modifiers));
@@ -543,12 +542,19 @@ fn only_a_key_that_reads_back_as_itself_can_be_bound() {
         assert!(!of(KeyCode::Enter, held).bindable(), "{held:?}");
         assert!(!of(KeyCode::Char('j'), held | KeyModifiers::CONTROL).bindable());
     }
-    for capital in ['J', 'A', 'É', 'İ'] {
-        assert!(
-            !of(KeyCode::Char(capital), KeyModifiers::SHIFT).bindable(),
-            "{capital}"
+    for capital in ['J', 'A'] {
+        let typed = of(KeyCode::Char(capital), KeyModifiers::SHIFT);
+        assert!(typed.bindable(), "{capital}");
+        assert_ne!(
+            typed,
+            of(
+                KeyCode::Char(capital.to_ascii_lowercase()),
+                KeyModifiers::NONE
+            )
         );
     }
+    let two = of(KeyCode::Char('İ'), KeyModifiers::SHIFT);
+    assert!(!two.bindable(), "it is two letters when it is small");
     assert!(!of(KeyCode::F(13), KeyModifiers::NONE).bindable());
     assert!(!of(KeyCode::CapsLock, KeyModifiers::NONE).bindable());
     assert!(
