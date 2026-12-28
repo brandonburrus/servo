@@ -46,8 +46,8 @@ The prompt can also be edited with vim commands. See [Vim editing](#vim-editing)
 | `Esc` | Close the completion list if it is open. Otherwise, in [vim mode](#vim-editing) with the prompt in INSERT, go to NORMAL. Otherwise put back a waiting message that is open. Otherwise interrupt a running turn, or when idle close everything you opened in the conversation, or open the force-stop question if background jobs are running. While a slash command runs, [cancel it if it can be](/reference/built-in-plugins/tui/#while-a-command-runs). |
 | `Ctrl+C` | Put back a waiting message that is open. Otherwise interrupt a running turn. When idle, clear the draft, or exit Servo if the prompt is empty. If anything is still running, [Servo asks first](#question-before-leaving). While a cancellable slash command runs, cancel it instead of leaving. |
 
-This page writes keys in words. On a Mac the terminal draws them as symbols: `⌃` is `Ctrl`,
-`⌥` is `Option` or `Alt`, and `⇧` is `Shift`, so `Ctrl+Shift+Up` is `⌃⇧Up`. Set
+This page writes keys in words. On a Mac the terminal draws `Ctrl` as `⌃` and `Option` or
+`Alt` as `⌥`, so `Ctrl+O` is `⌃O`. A key held with `Shift` stays in words there too. Set
 [`tui.key_names`](/reference/configuration/terminal/#tui) to `"words"` to see words there.
 
 A key held with more modifiers than a binding names does what the nearest

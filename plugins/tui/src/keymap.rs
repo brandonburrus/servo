@@ -601,8 +601,7 @@ impl Key {
         }
     }
 
-    /// The key as it is taught: `Ctrl+Shift+Up`, or `⌃⇧Up` where keys are named with
-    /// symbols.
+    /// The key as it is taught: `Ctrl+O`, or `⌃O` where keys are named with symbols.
     pub(crate) fn spelled(self) -> String {
         self.caps().join("+")
     }
@@ -640,9 +639,13 @@ impl Key {
     }
 
     /// What the status row draws, a string for each cap: `["Ctrl", "Shift", "Up"]`. Symbols
-    /// are written against the key, so with those it is one: `["⌃⇧Up"]`.
+    /// are written against the key, so with those it is one: `["⌃O"]`.
+    ///
+    /// A key held with Shift is in words even then. Fonts for terminals draw `⇧` as a thin
+    /// outline, bold or not, that looks broken beside the letters.
     pub(crate) fn caps(self) -> Vec<String> {
-        match SYMBOLS.load(Ordering::Relaxed) {
+        let shifted = self.modifiers.contains(KeyModifiers::SHIFT);
+        match SYMBOLS.load(Ordering::Relaxed) && !shifted {
             true => vec![self.in_symbols()],
             false => self.in_words(),
         }
@@ -664,7 +667,8 @@ impl Key {
         Self::parse(&(written + key)).ok()
     }
 
-    /// The modifiers as Apple's symbols, in Apple's order, and the key.
+    /// The modifiers as Apple's symbols, in Apple's order, and the key. The search of
+    /// `/keybinds` finds a key by all of them, though `⇧` is never drawn.
     pub(crate) fn in_symbols(self) -> String {
         let held = [
             (KeyModifiers::CONTROL, "⌃"),

@@ -289,7 +289,7 @@ fn only_a_real_worktree_in_the_servo_home_is_reopened() {
         ),
     );
     let reopened = |workspace: &str| {
-        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).own_worktree
+        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).own_folder
     };
 
     let worktree = "home/.servo/worktrees/main/wt";
@@ -313,5 +313,37 @@ fn a_worktree_inside_a_protected_folder_stays_closed() {
     tree.link_worktree("home/.servo/sessions/s/wt");
     let context = tree.context("home/.servo/sessions/s/wt", NetworkPolicy::default());
 
-    assert_eq!(Layout::from_context(&context).own_worktree, None);
+    assert_eq!(Layout::from_context(&context).own_folder, None);
+}
+
+#[test]
+fn a_chat_may_write_in_its_own_folder_and_in_no_other_chat() {
+    let tree = Tree::new();
+    tree.write("home/.servo/app/chats/one/deep/file", "");
+    tree.write("home/.servo/app/chats/two/file", "");
+    let own = |workspace: &str| {
+        Layout::from_context(&tree.context(workspace, NetworkPolicy::default())).own_folder
+    };
+
+    let chat = "home/.servo/app/chats/one";
+    assert_eq!(own(chat), Some(tree.root.join(chat)));
+    for closed in [
+        "home/.servo/app",
+        "home/.servo/app/chats",
+        "home/.servo/app/chats/one/deep",
+    ] {
+        assert_eq!(own(closed), None, "{closed}");
+    }
+
+    std::os::unix::fs::symlink(
+        tree.root.join("home/.servo/app/chats/two"),
+        tree.root.join("home/.servo/app/chats/led"),
+    )
+    .expect("a link");
+    let led =
+        Layout::from_context(&tree.context("home/.servo/app/chats/led", NetworkPolicy::default()));
+    assert_ne!(
+        led.own_folder,
+        Some(tree.root.join("home/.servo/app/chats/led"))
+    );
 }

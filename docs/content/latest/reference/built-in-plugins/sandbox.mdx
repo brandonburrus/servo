@@ -143,11 +143,14 @@ symlinks.
 project root, and files of either name anywhere under the working directory are
 write-protected. So a sandboxed command cannot add project configuration that Servo would
 later act on outside the sandbox.
+`.zed/settings.json` files are protected the same way, because an editor can read MCP
+servers from one and [send them to Servo](/reference/commands/acp/#mcp-servers).
 
-Each `<dir>/.servo.json` from the nearest directory holding `.git` down to the
+Each of these files in a folder from the nearest directory holding `.git` down to the
 working directory (the working directory alone outside a repository) gets a
 literal write deny, whether or not the file exists, as the root's `.mcp.json` does. A
-regex deny covers both exact names at any depth below the working directory.
+regex deny covers `.servo.json`, `.mcp.json`, and `.zed/settings.json` at any depth below
+the working directory.
 
 The denies come after every allow, so a grant does not lift them. A file with a
 different name, such as `x.servo.json`, is not protected. Moving a whole

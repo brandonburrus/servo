@@ -20,7 +20,7 @@ use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{BackgroundProcesses, BackgroundWakeEvent, CommandLevel, grouped, joined};
 use servo_agent_sdk::{ChildSpec, CreateOpts, Input, OpenOptions, SessionHandle, SessionId};
 use servo_agent_sdk::{EndReason, Error, PermissionMode, TurnOutcome, TurnReason, WorktreeChoice};
-use servo_agent_sdk::{Reaped, SessionSurfaces as _, Warning};
+use servo_agent_sdk::{Reaped, SessionSource, SessionSurfaces as _, Warning};
 use servo_agent_sdk::{ReasoningEffort, SpendLimits, StopKind, StoppedBy};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_util::sync::CancellationToken;
@@ -205,6 +205,7 @@ pub(crate) async fn run(
             name,
             base,
             run_as: run_as.map(Arc::new),
+            source: Some(SessionSource::Run),
             ..First::default()
         });
     let opened = if resuming {

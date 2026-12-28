@@ -119,34 +119,130 @@ pub(super) fn each_event(
 ) -> Result<(u64, u64), StoreError> {
     let mut good = 0;
     let mut dropped = 0;
+    let mut batch = Batch::default();
     each_line(path, log, |number, line| {
         let Some(text) = line.strip_suffix(b"\n") else {
             // No newline: the write was cut off mid-line.
             dropped = line.len() as u64;
             return Ok(());
         };
-        gate_schema_line(path, text, number)?;
-        let corrupt = |reason: String| StoreError::Corrupt {
-            path: path.to_path_buf(),
-            reason: format!("line {number}: {reason}"),
-        };
-        let record = Logged::parse_line(text).map_err(|error| corrupt(error.to_string()))?;
-        let expected = number as u64;
-        match record.seq() {
-            Some(seq) if seq == expected => {}
-            Some(seq) => {
-                return Err(corrupt(format!(
-                    "seq {seq} follows {}, expected {expected}",
-                    expected - 1
-                )));
-            }
-            None => return Err(corrupt("committed record has no seq".to_owned())),
+        batch.push(number, text);
+        if batch.text.len() >= BATCH_BYTES {
+            good += batch.hand_over(path, &mut take)?;
         }
-        take(record.into_event(), text);
-        good += line.len() as u64;
         Ok(())
-    })?;
+    })
+    // What is wrong with an earlier line is what is wrong with the log.
+    .or_else(|error| batch.hand_over(path, &mut take).and(Err(error)))?;
+    good += batch.hand_over(path, &mut take)?;
     Ok((good, dropped))
+}
+
+/// How much of a log is read before its lines are parsed, side by side.
+const BATCH_BYTES: usize = 8 * 1024 * 1024;
+
+/// What one thread parses at the least, which takes it longer than starting it does.
+const PART_BYTES: usize = 256 * 1024;
+
+/// Lines of a log that wait to be parsed.
+#[derive(Default)]
+struct Batch {
+    text: Vec<u8>,
+    /// Where each line ends in `text`.
+    ends: Vec<usize>,
+    /// The number of the first line.
+    first: usize,
+}
+
+impl Batch {
+    fn push(&mut self, number: usize, text: &[u8]) {
+        if self.ends.is_empty() {
+            self.first = number;
+        }
+        self.text.extend_from_slice(text);
+        self.ends.push(self.text.len());
+    }
+
+    /// The line at `index` and its number.
+    fn line(&self, index: usize) -> (usize, &[u8]) {
+        let begins = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+        (self.first + index, &self.text[begins..self.ends[index]])
+    }
+
+    /// Parse the lines, hand their events to `take` in order up to the first that is wrong,
+    /// and leave the batch empty. Says how many bytes of the log they were.
+    fn hand_over(
+        &mut self,
+        path: &Path,
+        take: &mut impl FnMut(Event, &[u8]),
+    ) -> Result<u64, StoreError> {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let parts = (self.text.len() / PART_BYTES).clamp(1, threads.min(8));
+        let parsed = |part: usize| -> Vec<_> {
+            // By bytes and not by lines, since one line can be most of a log.
+            let begins = |part| {
+                let bytes = self.text.len() / parts * part;
+                self.ends.partition_point(|&end| end <= bytes)
+            };
+            let until = match part + 1 == parts {
+                true => self.ends.len(),
+                false => begins(part + 1),
+            };
+            let from = if part == 0 { 0 } else { begins(part) };
+            let lines = (from..until).map(|index| self.line(index));
+            lines
+                .map(|(number, text)| committed(path, number, text))
+                .collect()
+        };
+        let events: Vec<_> = std::thread::scope(|scope| {
+            let parsed = &parsed;
+            let others: Vec<_> = (1..parts)
+                .map(|part| scope.spawn(move || parsed(part)))
+                .collect();
+            let mut events = parsed(0);
+            for other in others {
+                events.extend(other.join().unwrap_or_else(|panic| {
+                    std::panic::resume_unwind(panic);
+                }));
+            }
+            events
+        });
+        let mut good = 0;
+        let mut wrong = None;
+        for (index, event) in events.into_iter().enumerate() {
+            let (_, text) = self.line(index);
+            match event {
+                Ok(event) => take(event, text),
+                Err(error) => {
+                    wrong = Some(error);
+                    break;
+                }
+            }
+            good += text.len() as u64 + 1;
+        }
+        self.text.clear();
+        self.ends.clear();
+        wrong.map_or(Ok(good), Err)
+    }
+}
+
+/// The event that line `number` of the log at `path` holds.
+fn committed(path: &Path, number: usize, text: &[u8]) -> Result<Event, StoreError> {
+    gate_schema_line(path, text, number)?;
+    let corrupt = |reason: String| StoreError::Corrupt {
+        path: path.to_path_buf(),
+        reason: format!("line {number}: {reason}"),
+    };
+    let record = Logged::parse_line(text).map_err(|error| corrupt(error.to_string()))?;
+    let expected = number as u64;
+    match record.seq() {
+        Some(seq) if seq == expected => Ok(record.into_event()),
+        Some(seq) => Err(corrupt(format!(
+            "seq {seq} follows {}, expected {expected}",
+            expected - 1
+        ))),
+        None => Err(corrupt("committed record has no seq".to_owned())),
+    }
 }
 
 #[cfg(feature = "fuzz")]

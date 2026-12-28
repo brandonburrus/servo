@@ -60,6 +60,7 @@ use crate::session::{
     SessionRefresher, SessionSettings, blocking, check_attachments, keep_attachments,
     stored_attachment,
 };
+use crate::spending::Budget;
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
@@ -582,6 +583,7 @@ pub(crate) fn launch(
     })));
     let queue = Queue::of(&mut session, &hosted);
     session.begin_plugins_log();
+    let budget = session.budget();
     let own = session.place().own.clone();
     own.wire(
         calls.downgrade(),
@@ -627,6 +629,7 @@ pub(crate) fn launch(
     let driver_handle = Arc::new(Driven {
         approvals,
         permissions,
+        budget,
         refresher,
         aside,
         names: names.clone(),
@@ -672,6 +675,8 @@ struct Driven {
     /// Changed here for the same reason: a mode chosen while a turn runs applies
     /// from its next command.
     permissions: Arc<Permissions>,
+    /// Set here for the same reason: it holds from the next request.
+    budget: Budget,
     /// Reads what config says about them again, for the same reason. The session's own:
     /// it holds the session's files, which are to be let go when the session ends, not
     /// when the last handle on it does.
@@ -854,11 +859,12 @@ fn check_from(input: &Input) -> Result<()> {
         return Ok(());
     };
     check_outside_name(from)?;
-    if input.expand.is_empty() {
+    if input.expand.is_empty() && input.excerpts.is_empty() {
         return Ok(());
     }
     Err(Error::Invalid(
-        "text from somewhere else names no files and no skills".to_owned(),
+        "text from somewhere else names no files and no skills, and has no lines of a file"
+            .to_owned(),
     ))
 }
 
@@ -906,6 +912,9 @@ impl Driven {
         };
         let names = &input.expand;
         self.names.check(&input.text, names, elsewhere.as_ref())?;
+        self.names
+            .check_excerpts(&input.excerpts, elsewhere.as_ref())
+            .await?;
         let mut message = Accepted::from_owner(input);
         message.files = kept_files(&self.aside, &self.hosted.id(), &message.input).await?;
         message.elsewhere = match from {
@@ -1225,6 +1234,12 @@ impl SessionDriver for Driven {
         off_the_runtime(move || permissions.choose(mode)).await
     }
 
+    async fn set_budget(&self, cost_micros: Option<u64>) -> Result<()> {
+        reached_itself(&self.hosted.id())?;
+        let budget = self.budget.clone();
+        off_the_runtime(move || budget.set(cost_micros)).await
+    }
+
     async fn forget_permission(&self, pattern: Option<&str>) -> Result<usize> {
         reached_itself(&self.hosted.id())?;
         self.permissions.forget(pattern)
@@ -1507,7 +1522,7 @@ async fn off_the_runtime<T: Send + 'static>(
 ) -> Result<T> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|error| Error::Other(format!("the permissions could not be changed: {error}")))?
+        .map_err(|error| Error::Other(format!("the session could not be changed: {error}")))?
 }
 
 /// The model a message's files are checked against, and where they are stored, for the

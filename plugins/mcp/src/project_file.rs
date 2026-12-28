@@ -189,6 +189,7 @@ fn entry(
         file: file.to_path_buf(),
         default_cwd: None,
         approved,
+        given: None,
         fixed: true,
     };
     Ok((entry, ignored))

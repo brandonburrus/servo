@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
+use crate::protocol::TurnId;
 use crate::session::SessionOps;
 
 /// The longest file whose lines are shown, in bytes.
@@ -30,6 +31,9 @@ pub const MOST_LINES: u64 = 20_000;
 pub enum ChangeView {
     /// From when the last turn started until it ended, or until now while it runs.
     Turn,
+    /// The same for one turn, whatever started since. A source keeps it for the last few
+    /// turns only, and offers it in no list.
+    OneTurn { turn_id: TurnId },
     /// From before the session's first turn until now.
     Session,
     /// From the last commit until now, new files included.
