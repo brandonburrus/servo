@@ -218,6 +218,8 @@ private struct RuleRow: View {
                 // All of a rule is in view, on as many lines as it takes.
                 TextField("What to allow", text: text, axis: .vertical)
                     .textFieldStyle(.plain).labelsHidden().lineLimit(1...)
+                    // With a little too little room, its last line would be left out.
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.code(12.5)).foregroundStyle(Color.ink)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 10).padding(.vertical, 6)
