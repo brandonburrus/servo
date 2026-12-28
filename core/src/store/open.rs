@@ -173,6 +173,16 @@ impl OpenSession {
         Ok(found.len())
     }
 
+    /// Open the saved output that a result says is at `path`, which only counts for its name.
+    pub(crate) fn open_output(&self, path: &str) -> Result<File, StoreError> {
+        let name = codec::spill_file(path, &self.meta().id).ok_or_else(|| {
+            let error = io::Error::new(io::ErrorKind::NotFound, "this session did not save it");
+            StoreError::io(Path::new(path), error)
+        })?;
+        let path = self.outputs_dir().join(name);
+        files::open_log(&path).map_err(|error| StoreError::io(&path, error))
+    }
+
     /// Where full command output goes: `outputs/bash-<n>.txt`.
     #[must_use]
     pub fn outputs_dir(&self) -> PathBuf {

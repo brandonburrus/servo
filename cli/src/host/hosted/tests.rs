@@ -6,14 +6,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::json;
-use servo_agent_core::{ProjectConfigPolicy, ProjectContent};
+use servo_agent_core::{ProjectConfigPolicy, ProjectContent, SessionStore};
 use servo_agent_core::{TrustStore, host::HostState};
 use servo_agent_sdk::{
     FrontendServices, OpenOptions, Placed, SlashCommand, SlashCommandOptions, WorktreeChoice,
 };
 
 use super::super::tests::{
-    STORED, at_home, effort, eventually, files, hang, program, runs, scripted,
+    STORED, at_home, effort, eventually, files, hang, posing, program, runs, scripted, store_agent,
 };
 use super::*;
 use crate::app::Given;
@@ -217,6 +217,35 @@ fn a_session_that_is_not_there_is_no_session_to_open_or_close() {
                 .close(session, EndReason::Completed)
                 .await
                 .expect("it ends");
+        },
+    );
+}
+
+/// The session it runs in is another one, which nobody said to change.
+#[test]
+fn what_is_asked_for_with_an_agent_is_not_put_on_the_session_it_runs_in() {
+    at_home(
+        "host::hosted::tests::what_is_asked_for_with_an_agent_is_not_put_on_the_session_it_runs_in",
+        |root| async move {
+            const AGENT: &str = "20261218-100000-a001";
+            store_session(&root, STORED, &root.join("project").to_string_lossy());
+            store_agent(&root, AGENT, STORED);
+            let store = SessionStore::new(root.join("home/.servo"));
+            let lock = store.lock_only(&SessionId::new(AGENT)).expect("it is free");
+            let (file, _listener) = posing(&root, std::process::id());
+
+            let sessions = hosted(&root);
+            let on_a_model = stored(&root, AGENT).with_model("fixture/other");
+            let mut thinking = stored(&root, AGENT);
+            thinking.open.effort = effort("high");
+            for opts in [on_a_model, thinking] {
+                let refused = sessions.resume(opts).await.unwrap_err();
+                assert!(matches!(refused, Error::Locked(_)), "{refused}");
+                let way = format!("servo session resume {STORED}");
+                assert!(refused.to_string().contains(&way), "{refused}");
+            }
+            file.remove().expect("removed");
+            drop(lock);
         },
     );
 }

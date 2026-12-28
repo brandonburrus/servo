@@ -637,9 +637,10 @@ impl Fold {
                     return;
                 };
                 let dir = cwd.as_deref().map(safe);
+                let now = self.now;
                 self.command(order, |block, it| {
                     it.dir = dir;
-                    ended(block, it, outcome);
+                    ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
             }
@@ -672,7 +673,8 @@ impl Fold {
             } => {
                 self.sequences.remove(shell_id);
                 if let Some(order) = self.calls.remove(shell_id) {
-                    self.command(order, |block, it| ended(block, it, outcome));
+                    let now = self.now;
+                    self.command(order, |block, it| ended(block, it, outcome, now));
                 }
             }
             EventPayload::CommandInvoked {
@@ -1662,8 +1664,8 @@ fn announced(call: &ToolCall) -> CommandBlock {
     it
 }
 
-/// How a command ended.
-fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome) {
+/// How a command ended, in the event `seq`.
+fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u32) {
     block.state = BlockState::Done;
     let ran = it.ran == CommandState::Running;
     it.exit_code = outcome.exit_code;
@@ -1681,7 +1683,7 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome) {
         CommandState::Ok
     };
     if ran {
-        it.output = output::of(outcome);
+        it.output = output::of(outcome, seq);
         return;
     }
     // One that never ran printed nothing: what stands there says why.
@@ -1722,6 +1724,8 @@ fn said_by_owner(
             file.lines,
             file.title.as_deref().map(safe),
         )
+        .with_kind(file.kind)
+        .with_state(file.state)
     });
     let skills = skill_turns(&text).into_iter().map(safe).collect();
     let message = typed.map_or(written.as_str(), |typed| typed);

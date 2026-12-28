@@ -54,6 +54,9 @@ pub struct Opened {
     /// Where the session works, when that is not the directory it was asked for: the
     /// worktree made for it. Nothing is wrong, so a frontend shows these plainly.
     pub notes: Vec<String>,
+    /// The agent that was asked for, when `session` is not its own but the one it runs
+    /// in: an agent at work is open there and nowhere else. A frontend shows it there.
+    pub agent: Option<SessionId>,
 }
 
 impl Opened {
@@ -64,12 +67,14 @@ impl Opened {
             session,
             warnings: Vec::new(),
             notes: Vec::new(),
+            agent: None,
         }
     }
 
     with_fields!(
         with_warnings => warnings: Vec<Warning>,
         with_notes => notes: Vec<String>,
+        with_agent => agent: Option<SessionId>,
     );
 }
 

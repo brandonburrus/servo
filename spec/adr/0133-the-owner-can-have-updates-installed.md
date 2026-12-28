@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0131: The owner can have updates installed without being asked"
+title: "ADR-0133: The owner can have updates installed without being asked"
 description: An opt-in setting lets the terminal's daily look install the newest release in the background, and /update does the same on request, both from the terminal's own process and with the checks of servo update.
 tags: [spec, adr, release, security]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0131: The owner can have updates installed without being asked
+# ADR-0133: The owner can have updates installed without being asked
 
 **Status**: Accepted
 **Date**: 2026-12-28

@@ -214,7 +214,24 @@ impl Sessions for Hosted {
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
-        let Found { id, dir, skipped } = stored(opts.target, opts.cwd).await?;
+        let Found {
+            mut id,
+            mut dir,
+            skipped,
+        } = stored(opts.target, opts.cwd).await?;
+        let mut agent = None;
+        if let Some(top) = self.hosts.runs_in(&id).await? {
+            // What is asked for with the agent is not meant for the session it runs in.
+            let first = self.manager.first();
+            let for_it = opts.model.is_some()
+                || opts.open.effort.is_some()
+                || first.is_some_and(|first| first.permissions.mode.is_some());
+            if for_it || self.shows(&top) {
+                return Err(self.hosts.held(&id).await?);
+            }
+            dir = None;
+            agent = Some(std::mem::replace(&mut id, top));
+        }
         // The host would end both when one of them is closed.
         if let Some(pid) = self.shows(&id).then(std::process::id) {
             let locked = StoreError::SessionLocked { id, pid: Some(pid) };
@@ -226,7 +243,7 @@ impl Sessions for Hosted {
             .reached(stored, dir.as_deref(), opts.open.effort)
             .await?;
         opened.warnings.splice(0..0, skipped);
-        Ok(opened)
+        Ok(opened.with_agent(agent))
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Listing> {

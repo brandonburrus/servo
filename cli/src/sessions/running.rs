@@ -59,10 +59,6 @@ impl Running {
         self.hosts.len() + self.unreadable.len()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.hosts.is_empty()
-    }
-
     /// What the process of `session` says, if the session runs and is not about to end.
     pub(crate) fn of(&self, session: &SessionId) -> Option<&HostRecord> {
         self.hosts.get(session)

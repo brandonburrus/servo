@@ -89,6 +89,7 @@ How later features map onto the API (validation of "zero loop changes"):
   config.json
   keybinds.json                   # TUI keymap overrides
   trust.json                      # project trust grants
+  workspaces.json                 # what the owner calls their projects
   history                         # TUI input history
   logs/servo.log                  # local diagnostic log (F104): daily rotation,
   logs/servo.log.YYYY-MM-DD       # active file plus up to six dated archives kept, 50 MiB in all

@@ -349,7 +349,11 @@ fn going(would: &TrimReport) -> String {
         .iter()
         .chain(freed.iter().take(NAMED).copied())
     {
-        let kinds: Vec<&str> = freed.kinds.iter().map(|(kind, _)| kind.as_str()).collect();
+        let kinds: Vec<&str> = freed
+            .kinds
+            .iter()
+            .map(|freed| freed.kind.as_str())
+            .collect();
         let title = freed.title.as_deref().map(plain);
         let _ = writeln!(
             text,
@@ -383,7 +387,7 @@ fn sessions(count: usize) -> String {
 }
 
 fn say_failed(services: &dyn FrontendServices, report: &TrimReport) -> Result<()> {
-    for (ids, why) in grouped(report.failed.iter().map(|(id, why)| (id, why))) {
+    for (ids, why) in grouped(report.failed.iter().map(|failed| (&failed.id, &failed.why))) {
         let (sessions, hint) = match ids.len() {
             1 => (
                 "session",
@@ -401,10 +405,15 @@ fn say_failed(services: &dyn FrontendServices, report: &TrimReport) -> Result<()
     }
     let said = match report.holding.as_slice() {
         [] => return Ok(()),
-        [(id, what)] => format!("session {id} was not deleted because it holds work: {what}"),
+        [held] => format!(
+            "session {} was not deleted because it holds work: {}",
+            held.id, held.why
+        ),
         many => {
             let named = many.iter().take(NAMED);
-            let mut named: Vec<String> = named.map(|(id, what)| format!("{id}: {what}")).collect();
+            let mut named: Vec<String> = named
+                .map(|held| format!("{}: {}", held.id, held.why))
+                .collect();
             if many.len() > NAMED {
                 named.push(format!("and {} more", many.len() - NAMED));
             }

@@ -31,9 +31,10 @@ use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
 use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
-    ApprovalDecision, ApprovalId, AskParams, AskResult, CallId, ContextUse, EmptyResult, ForkTake,
-    NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId, QuestionReply,
-    QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams, id_type,
+    ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
+    ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,
+    QuestionReply, QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams,
+    id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -90,6 +91,7 @@ pub trait Tell: Serialize + DeserializeOwned + Send + 'static {
 macro_rules! methods {
     (
         calls { $($params:ty => $method:literal -> $reply:ty,)+ }
+        asks { $($asked:ty => $question:literal -> $answer:ty,)+ }
         tells { $($told:ty => $name:literal,)+ }
         agents {
             calls { $($about:ty => $same:literal -> $other:ty,)+ }
@@ -99,6 +101,10 @@ macro_rules! methods {
         $(impl Call for $params {
             const METHOD: &'static str = $method;
             type Reply = $reply;
+        })+
+        $(impl Call for $asked {
+            const METHOD: &'static str = $question;
+            type Reply = $answer;
         })+
         $(impl Tell for $told {
             const METHOD: &'static str = $name;
@@ -111,20 +117,29 @@ macro_rules! methods {
             const METHOD: &'static str = $called;
         })+
 
-        /// Every method with the JSON Schema of what it carries, for the committed
-        /// contract snapshot.
+        /// Every method with the JSON Schema of what it carries and which side says it, for
+        /// the committed contract snapshot.
         #[cfg(feature = "schema")]
         #[must_use]
         pub fn schemas() -> serde_json::Value {
             let mut generator = schemars::SchemaGenerator::default();
             let mut methods = serde_json::Map::new();
             $(methods.insert($method.to_owned(), serde_json::json!({
+                "from": "client",
                 "params": generator.subschema_for::<$params>(),
                 "reply": generator.subschema_for::<$reply>(),
             }));)+
+            $(methods.insert($question.to_owned(), serde_json::json!({
+                "from": "host",
+                "params": generator.subschema_for::<$asked>(),
+                "reply": generator.subschema_for::<$answer>(),
+            }));)+
             $(methods.insert($name.to_owned(), serde_json::json!({
+                "from": "host",
                 "params": generator.subschema_for::<$told>(),
             }));)+
+            // Either side splits a long message.
+            methods[Piece::METHOD]["from"] = serde_json::json!("both");
             $(methods[$same]["for_agent"] = serde_json::json!({
                 "params": generator.subschema_for::<ForAgent<$about>>(),
                 "reply": generator.subschema_for::<$other>(),
@@ -180,8 +195,12 @@ methods! {
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
+        ReadOutput => "output.read" -> OutputPart,
+        ReadBlob => "blob.read" -> BlobPart,
         Leave => "leave" -> EmptyResult,
         Stop => "stop" -> EmptyResult,
+    }
+    asks {
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
         PickModel => "ui.model" -> ModelPicked,
@@ -560,6 +579,11 @@ pub struct SendInput {
     /// [`Input::typed`](crate::Input::typed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed: Option<String>,
+    /// A name of the client's own for this message: see
+    /// [`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the
+    /// same message again with the same name, and it is sent once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<QueueId>,
 }
 
 impl SendInput {
@@ -573,6 +597,7 @@ impl SendInput {
             front: false,
             from: None,
             typed: None,
+            send_id: None,
         }
     }
 
@@ -582,6 +607,7 @@ impl SendInput {
         with_front => front: bool,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
+        with_send_id => send_id: Option<QueueId>,
     );
 }
 
@@ -619,6 +645,9 @@ pub struct SteerInput {
     /// As for [`SendInput::typed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed: Option<String>,
+    /// As for [`SendInput::send_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<QueueId>,
 }
 
 impl SteerInput {
@@ -631,6 +660,7 @@ impl SteerInput {
             expand: Vec::new(),
             from: None,
             typed: None,
+            send_id: None,
         }
     }
 
@@ -639,6 +669,7 @@ impl SteerInput {
         with_expand => expand: Vec<Range<usize>>,
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
+        with_send_id => send_id: Option<QueueId>,
     );
 }
 
@@ -1301,6 +1332,126 @@ impl ReadFileChanges {
     #[must_use]
     pub fn new(set: ChangeSet) -> Self {
         Self { set }
+    }
+}
+
+/// The most bytes of an output that [`ReadOutput`] answers with.
+pub const OUTPUT_PART_MOST: usize = 256 * 1024;
+
+/// Read what a command printed, from the file that all of it was saved in, as
+/// [`SessionDriver::read_output`](crate::SessionDriver::read_output) does.
+///
+/// For a command of which a surface has only the beginning and the end. The answer goes up
+/// to the end of a line where it can, so [`OutputPart::next`] says where to go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadOutput {
+    /// The event that the command ended with:
+    /// [`CommandOutput::saved`](super::view::CommandOutput::saved).
+    pub seq: u64,
+    /// Where to start, in bytes.
+    #[serde(default)]
+    pub offset: u64,
+    /// The most bytes to read. There is a default and a most of 256 KiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl ReadOutput {
+    #[must_use]
+    pub fn new(seq: u64, offset: u64) -> Self {
+        Self {
+            seq,
+            offset,
+            limit: None,
+        }
+    }
+
+    with_fields!(with_limit => limit: Option<usize>);
+}
+
+/// A stretch of what a command printed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct OutputPart {
+    /// Without the control sequences, so it can have fewer bytes than were read.
+    pub text: String,
+    /// Where the rest starts. Absent at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    /// How many bytes the whole output has.
+    pub bytes: u64,
+}
+
+impl OutputPart {
+    #[must_use]
+    pub fn new(text: impl Into<String>, next: Option<u64>, bytes: u64) -> Self {
+        Self {
+            text: text.into(),
+            next,
+            bytes,
+        }
+    }
+}
+
+/// The most bytes of a file that [`ReadBlob`] answers with.
+pub const BLOB_PART_MOST: usize = 2 * 1024 * 1024;
+
+/// Read a file that was sent with a message, as
+/// [`SessionDriver::read_blob`](crate::SessionDriver::read_blob) does, a part of at most
+/// 2 MiB at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadBlob {
+    pub blob: BlobRef,
+    /// Where to start, in bytes.
+    #[serde(default)]
+    pub offset: u64,
+}
+
+impl ReadBlob {
+    #[must_use]
+    pub fn new(blob: BlobRef, offset: u64) -> Self {
+        Self { blob, offset }
+    }
+}
+
+/// A stretch of a file.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct BlobPart {
+    /// Base64 of this part alone.
+    pub data_b64: String,
+    /// Where the rest starts. Absent at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    /// How many bytes the whole file has.
+    pub bytes: u64,
+}
+
+impl BlobPart {
+    #[must_use]
+    pub fn new(data_b64: impl Into<String>, next: Option<u64>, bytes: u64) -> Self {
+        Self {
+            data_b64: data_b64.into(),
+            next,
+            bytes,
+        }
+    }
+}
+
+/// Prints the sizes, never the file.
+impl std::fmt::Debug for BlobPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlobPart")
+            .field("data_b64", &self.data_b64.len())
+            .field("next", &self.next)
+            .field("bytes", &self.bytes)
+            .finish()
     }
 }
 
