@@ -104,7 +104,7 @@ impl App {
         let prices = app::load_at(folder, policy, Load::Listing, given)
             .map(|(_, setup, _)| setup.pricing)
             .unwrap_or_default();
-        let names = app::names_at_policy(folder, policy, given, ProjectWalk::default());
+        let (names, _) = app::names_at_policy(folder, policy, given, ProjectWalk::default());
         Ok(servo_agent_plugin_commands::records(
             inspection, &prices, names,
         ))

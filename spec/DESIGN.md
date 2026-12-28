@@ -1566,7 +1566,11 @@ page's box and its rules hold here, with these of its own:
 - **What was typed before a question was drawn answers nothing.**
 - **An answer that is refused stays in the field**, with the reason in the `ALERT` tone under it until
   the next key.
-- **While the command is at work the page can still be read**, and takes no other action.
+- **While the command is at work the page can still be read**, and takes no other action. After
+  200 ms an answered question goes, and the status row has the turning wedge in the accent tone and
+  what is being done, from the action's own label: `◜ Turning off` for `Turn off`, or `Working`
+  where the label has no such verb. The row that is being changed has the wedge in place of its
+  mark, if it has one. Both are gone when the command says what came of it.
 
 ### Help screen
 

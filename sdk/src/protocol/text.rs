@@ -38,7 +38,20 @@ pub fn display_safe(text: &str) -> Cow<'_, str> {
     clean(text, true)
 }
 
+/// Whether `text` has only visible ASCII, spaces, tabs, and line feeds, which need no
+/// care anywhere. Most text does, and this tells many bytes at a time.
+#[must_use]
+pub fn is_plain(text: &str) -> bool {
+    text.as_bytes().chunks(4096).all(|bytes| {
+        let plain = |byte: u8| matches!(byte, b' '..=b'~' | b'\t' | b'\n');
+        bytes.iter().fold(true, |all, &byte| all & plain(byte))
+    })
+}
+
 fn clean(text: &str, strip_bidi: bool) -> Cow<'_, str> {
+    if is_plain(text) {
+        return Cow::Borrowed(text);
+    }
     let unsafe_char = |c: char| is_control(c) || (strip_bidi && is_bidi(c));
     if !text.contains(ESC) && !text.contains(unsafe_char) {
         return Cow::Borrowed(text);

@@ -1,6 +1,6 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use servo_agent_sdk::PageRow;
+use servo_agent_sdk::{PageAnswer, PageChoice, PageQuestion, PageRow};
 
 use super::*;
 
@@ -833,4 +833,49 @@ fn a_click_selects_a_row_of_a_table_then_opens_it() {
     assert!(matches!(clicks(&mut pager, "Role"), Control::Stay));
     assert_eq!(pager.cursor.picked, 1, "a heading is no row");
     assert!(matches!(clicks(&mut pager, "msg_2"), Control::Open(1, _)));
+}
+
+#[test]
+fn a_page_says_what_an_action_does_in_the_words_of_its_label() {
+    for (label, says) in [
+        ("Turn off", "Turning off"),
+        ("Remove", "Removing"),
+        ("See the changes", "Reading the changes"),
+        ("Stop and open", "Stopping"),
+        ("Log in again", "Logging in again"),
+        ("Use the default", "Working"),
+        ("", "Working"),
+    ] {
+        assert_eq!(doing(label), says, "{label}");
+    }
+}
+
+#[test]
+fn a_page_says_what_it_waits_for_once_that_takes_a_while() {
+    let mut pager = reading(3);
+    assert!(!pager.spin(0));
+    assert!(matches!(
+        pager.begin(PageAct::new("save", Vec::new())),
+        Control::Act(_)
+    ));
+    assert_eq!(pager.working(), None);
+    assert!(!pager.spin(0));
+    pager.waited(NOTICE);
+    assert_eq!(pager.working(), Some(WORKING));
+    assert!(pager.spin(0));
+
+    // A question is the person's, until it is answered and the wait for the command begins.
+    let (to, mut answer) = tokio::sync::oneshot::channel();
+    let choices = vec![PageChoice::new("Remove it")];
+    pager.ask(PageQuestion::new("Remove?").with_choices(choices), to);
+    pager.question_mut().expect("it is up").standing.stand();
+    assert_eq!(pager.working(), None);
+    assert!(!pager.spin(0));
+    press(&mut pager, KeyCode::Enter);
+    assert_eq!(answer.try_recv(), Ok(PageAnswer::Chosen(0)));
+    assert!(!pager.spin(0), "the wait begins anew");
+    assert!(pager.question.is_some());
+    pager.waited(NOTICE);
+    assert!(pager.spin(0));
+    assert!(pager.question.is_none(), "the page behind it can be used");
 }

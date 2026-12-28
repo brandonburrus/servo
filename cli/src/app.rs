@@ -615,22 +615,23 @@ pub(crate) fn tui_at_policy(
 
 /// What to call each model and provider that a config there can name. Nothing is named
 /// when it cannot be read, and then every ID is shown as it is. The project is looked at
-/// through `walk`.
+/// through `walk`, and what that came to is told as well.
 pub(crate) fn names_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
     walk: ProjectWalk,
-) -> ModelNames {
+) -> (ModelNames, ProjectWalk) {
     let loaded = sources_at(cwd, policy, overrides)
         .and_then(|sources| load_from(&sources.with_walk(walk), Load::Listing));
     let Ok((sources, _, plugins)) = loaded else {
-        return ModelNames::default();
+        return Default::default();
     };
-    servo_agent_core::load(&sources, None).map_or_else(
+    let names = servo_agent_core::load(&sources, None).map_or_else(
         |_| ModelNames::default(),
         |config| config.display_names(&sources.env, plugins.secret_store().as_deref()),
-    )
+    );
+    (names, sources.walk())
 }
 
 fn tui_of(sources: &Sources) -> TuiConfig {
