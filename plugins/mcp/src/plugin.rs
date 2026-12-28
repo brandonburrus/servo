@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
+use servo_agent_sdk::protocol::NoticeKind;
 use servo_agent_sdk::{
     HelpTopic, Manifest, Plugin, PluginConfig, Registry, Result, SecretsHandle, SessionCtx,
     SessionEndAnswer, SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook,
@@ -108,6 +109,8 @@ impl Plugin for Mcp {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let resolved = config::resolve(config)?;
         warn_left_out(registry, &resolved);
+        warn_project_file(registry, &resolved);
+        let ignored = resolved.project_file.ignored.clone();
         let secrets = config.host().secrets();
         let setup = self
             .hub
@@ -135,6 +138,7 @@ impl Plugin for Mcp {
         );
         let lifecycle = Arc::new(Lifecycle {
             connections: Arc::clone(&connections),
+            ignored,
         });
         registry.hook_session_start(lifecycle.clone());
         registry.hook_session_end(lifecycle);
@@ -166,9 +170,28 @@ fn warn_left_out(registry: &mut Registry, resolved: &Resolved) {
     );
 }
 
+/// Say what the project's `.mcp.json` has that is not used.
+fn warn_project_file(registry: &mut Registry, resolved: &Resolved) {
+    let report = &resolved.project_file;
+    for warning in &report.warnings {
+        registry.warning(warning.problem.clone(), warning.hint.clone());
+    }
+    if let Some(file) = &report.untrusted {
+        registry.warning(
+            format!(
+                "the MCP servers in {} were left out, because the project is not trusted",
+                file.display()
+            ),
+            "run servo trust grant in the project to use them",
+        );
+    }
+}
+
 /// Remembers the session directory and stops the servers when the session ends.
 struct Lifecycle {
     connections: Arc<Connections>,
+    /// What the project's `.mcp.json` has that Servo does not read.
+    ignored: Option<String>,
 }
 
 #[async_trait]
@@ -178,6 +201,9 @@ impl SessionStartHook for Lifecycle {
         _input: SessionStartInput,
         ctx: &SessionCtx,
     ) -> Result<SessionStartAnswer> {
+        if let Some(ignored) = &self.ignored {
+            ctx.notice(NoticeKind::Feedback, ignored);
+        }
         self.connections.reap_stale_pids().await;
         self.connections.set_cwd(ctx.cwd());
         // Started in the background: a hook that waits on a slow server would be

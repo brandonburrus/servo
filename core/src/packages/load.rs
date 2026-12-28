@@ -11,11 +11,11 @@ use servo_agent_sdk::packages::{
     PackageTransport, PackageValue, PackageWarning, Packages,
 };
 
-use super::claude::{Placeholder, placeholders};
 use super::contents::{self, BIN_DIR, CommandText, Contents, Format, Http, Stdio, Transport};
 use super::record::{self, Installed, Places};
 use super::settings::{Grant, PackagesConfig};
 use super::{files, standard};
+use servo_agent_sdk::packages::{Placeholder, placeholders};
 
 /// Whether an installed package loads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,6 +320,7 @@ impl<'a> Filling<'a> {
             default,
             from,
             to,
+            ..
         } in placeholders(text)
         {
             let folder = folders.iter().find(|(folder, _)| folder == name);

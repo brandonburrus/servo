@@ -327,11 +327,16 @@ pub fn forget_removed_login(
         .iter()
         .filter(|lost| lost.name == *name)
         .map(|lost| (lost.scope, &lost.file));
-    let remains = winner.into_iter().chain(losers).any(|(scope, file)| {
-        let removed =
-            scope == edit.scope && (scope == ConfigScope::User || edit.file.as_ref() == Some(file));
-        !removed
-    });
+    // The user has more than one file, and an edit of theirs is of only one of them.
+    let (of_the_user, of_projects): (Vec<_>, Vec<_>) = winner
+        .into_iter()
+        .chain(losers)
+        .partition(|(scope, _)| *scope == ConfigScope::User);
+    let own = usize::from(edit.scope == ConfigScope::User);
+    let remains = of_the_user.len() > own
+        || of_projects
+            .iter()
+            .any(|(scope, file)| *scope != edit.scope || edit.file.as_ref() != Some(*file));
     if remains {
         return Ok(false);
     }

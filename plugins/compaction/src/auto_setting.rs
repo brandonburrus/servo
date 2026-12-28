@@ -65,15 +65,13 @@ impl AutoSetting {
         match files.iter_mut().find(|said| said.file == file) {
             Some(said) => said.auto = Some(auto),
             None => {
-                // The user's file is under every project file, and the project root's,
-                // the only new one a command writes, is under the nearer ones.
-                let at = match scope {
-                    ConfigScope::User => 0,
-                    _ => files
-                        .iter()
-                        .position(|said| said.scope != ConfigScope::User)
-                        .unwrap_or(files.len()),
-                };
+                // The user's own file is over the shared one and under every project file,
+                // and the project root's, the only new one a command writes there, is under
+                // the nearer ones.
+                let at = files
+                    .iter()
+                    .position(|said| said.scope != ConfigScope::User)
+                    .unwrap_or(files.len());
                 files.insert(
                     at,
                     Said {

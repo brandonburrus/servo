@@ -1381,6 +1381,30 @@ fn plugin_state(root: &Path) -> (PathBuf, PathBuf) {
     (session, store)
 }
 
+/// It is a layer of the user's config, so it can name programs that run outside the
+/// sandbox, wherever `SERVO_HOME` and `SERVO_CONFIG` are.
+#[test]
+fn the_config_that_tools_share_is_protected_before_it_exists() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let shared = root.join("home/.agents/servo.json");
+    let layout = Layout::from_context(&ExecutorContext::new(
+        root.join("work"),
+        Some(root.join("home")),
+        Some(root.join("state")),
+        Some(root.join("state/other.json")),
+        root.join("tmp"),
+    ));
+    assert!(!shared.exists());
+    assert!(layout.protected.contains(&shared), "{:?}", layout.protected);
+    // Nor can what holds it be moved away and another put there.
+    assert!(
+        layout
+            .write_denied_entries
+            .contains(&root.join("home/.agents"))
+    );
+}
+
 /// The folder a plugin names for one of its own processes is open to that process, after
 /// everything that closes the state of plugins, and cannot be swapped for a link.
 #[test]
@@ -4971,7 +4995,11 @@ fn the_project_file_is_write_denied_where_the_repository_root_is_the_working_dir
     let file = workspace.join(".servo.json");
     assert!(!file.exists());
     assert_eq!(project_file_denies(&layout), vec![file.clone()]);
-    assert!(rendered(layout).contains(&project_file_rule(&file)));
+    let profile = rendered(layout);
+    // The MCP servers that another agent keeps there run outside the sandbox too.
+    for file in [file, workspace.join(".mcp.json")] {
+        assert!(profile.contains(&project_file_rule(&file)), "{profile}");
+    }
 }
 
 #[test]
@@ -5336,7 +5364,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 
     // The scratch directory's name starts with a dot, which the pattern escapes.
     let escaped = workspace.to_str().expect("path").replace('.', "\\.");
-    let pattern = format!("^{escaped}/(.*/)?\\.servo\\.json$");
+    let pattern = format!("^{escaped}/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$");
     assert!(
         layout.write_denied_patterns.contains(&pattern),
         "missing {pattern} in {:?}",
@@ -5353,7 +5381,7 @@ fn a_project_file_is_write_denied_at_any_depth_below_the_working_directory() {
 fn the_project_file_pattern_escapes_regex_metacharacters_in_the_workspace() {
     assert_eq!(
         project_file_pattern(Path::new("/work/pkg.v1+x/")),
-        Some("^/work/pkg\\.v1\\+x/(.*/)?\\.servo\\.json$".to_owned())
+        Some("^/work/pkg\\.v1\\+x/(.*/)?(\\.servo\\.json|\\.mcp\\.json)$".to_owned())
     );
 }
 

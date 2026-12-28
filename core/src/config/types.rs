@@ -2203,6 +2203,15 @@ impl Sources {
         files::servo_home(&self.env)
     }
 
+    /// The files that make up the user's own config, whether or not they exist, lowest
+    /// first: the one tools share, which Servo never writes, then `user_config`.
+    #[must_use]
+    pub fn user_files(&self) -> Vec<PathBuf> {
+        let shared = files::shared_config_path(&self.env)
+            .filter(|shared| Some(shared) != self.user_config.as_ref());
+        shared.into_iter().chain(self.user_config.clone()).collect()
+    }
+
     /// Use `path` as the user layer.
     pub fn with_user_config(mut self, path: impl Into<PathBuf>) -> Self {
         self.user_config = Some(path.into());

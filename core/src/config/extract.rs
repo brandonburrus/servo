@@ -2203,11 +2203,15 @@ pub(crate) const PLUGIN_LAYERS_KEY: &str = "$layers";
 fn plugin_layers(id: &str, layers: &[LayerSource]) -> Value {
     let found = layers.iter().filter_map(|layer| {
         let block = layer.value.get(id)?.as_object()?;
-        Some(serde_json::json!({
+        let mut said = serde_json::json!({
             "scope": layer.scope.as_str(),
             "file": layer.path.display().to_string(),
             "settings": block,
-        }))
+        });
+        if layer.shared {
+            said["shared"] = Value::Bool(true);
+        }
+        Some(said)
     });
     Value::Array(found.collect())
 }

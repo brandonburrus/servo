@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::claude::is_variable;
+use servo_agent_sdk::packages::is_variable;
 
 /// The `packages` settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

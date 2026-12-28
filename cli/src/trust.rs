@@ -14,7 +14,7 @@ use servo_agent_core::{
     project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::{StartupQuestion, Warning};
+use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
@@ -128,7 +128,10 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
     match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
             let setup = loaded.prompt_setup();
-            if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
+            if !in_repository(&sources.cwd)
+                && project_config_files(&sources.cwd).is_empty()
+                && !sources.cwd.join(PROJECT_MCP_FILE).is_file()
+            {
                 return Ok(Inspection {
                     question: None,
                     loaded,

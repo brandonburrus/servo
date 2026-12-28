@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::changes::git::{self as compare, Problem};
-use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILE};
+use servo_agent_sdk::{ChangedFile, FileDiff, PROJECT_FILES};
 
 use super::agent::{FORKS, Repo, Sandbox, Scratch, TAKEN, as_now, quoted, unfinished};
 use super::{Checkout, HEAD_COMMIT, Refusal, checkout_of, reason};
@@ -488,7 +488,9 @@ fn settled(checkout: &Checkout) -> Result<(), Refusal> {
 
 /// Whether no command of a session may write `path`.
 fn is_protected(path: &str) -> bool {
-    path.rsplit('/').next() == Some(PROJECT_FILE)
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| PROJECT_FILES.contains(&name))
         || path.split('/').any(|part| part.ends_with(".git"))
 }
 

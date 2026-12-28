@@ -432,6 +432,8 @@ pub struct SettingsLayer {
     pub file: PathBuf,
     /// The plugin's block in that file, minus the keys the host reserves.
     pub settings: Map<String, Value>,
+    /// Whether the file is the user config that tools share, which Servo never writes.
+    pub shared: bool,
 }
 
 impl SettingsLayer {
@@ -442,8 +444,11 @@ impl SettingsLayer {
             scope,
             file: file.into(),
             settings,
+            shared: false,
         }
     }
+
+    with_fields!(with_shared => shared: bool,);
 }
 
 impl PluginConfig {

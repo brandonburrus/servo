@@ -39,11 +39,12 @@ fn key(below: &[&str]) -> Vec<String> {
 ///
 /// The user config cannot be read, or one of these settings is wrong.
 pub fn load_packages_config(sources: &Sources) -> Result<PackagesConfig, ConfigError> {
-    let file = match &sources.user_config {
-        Some(path) => files::parse_file(path)?,
-        None => None,
-    };
-    let mut merged = settings_of(&file.unwrap_or(Value::Null));
+    let mut merged = settings_of(&Value::Null);
+    for path in sources.user_files() {
+        if let Some(file) = files::parse_file(&path)? {
+            files::merge(&mut merged, settings_of(&file));
+        }
+    }
     let mut given = Value::Object(Map::new());
     for overriding in &sources.overrides {
         insert_at(&mut given, &overriding.key, overriding.value.clone());
