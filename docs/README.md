@@ -88,9 +88,10 @@ served at `/v/<version>/`. Archived directories are immutable.
 
 Releases run through the repository `release` skill at
 `.claude/skills/release/SKILL.md`: its release PR performs the archive,
-changelog, metadata, and manifest steps below; after that PR merges, it tags the
-release commit, waits for CI to build the binaries into a draft GitHub Release,
-publishes the crates, and publishes the release, which deploys the docs. The manual commands below remain valid for recovery.
+changelog, metadata, and manifest steps below. After that PR merges, workflows tag the
+release commit, build the binaries into a draft GitHub Release, publish the crates
+once the owner approves, publish the release, and deploy the docs. The manual
+commands below remain valid for recovery.
 
 When starting the next release cycle:
 
@@ -125,7 +126,7 @@ When starting the next release cycle:
    target edition and falls back to that edition's home when the page is
    missing.
 
-The release skill passes `--crates-published` in the release PR because the
+`scripts/prepare-release.py` passes `--crates-published` in the release PR because the
 GitHub Release that deploys the docs is created only after the crates are
 published. To expose the pinned docs.rs link after a recovery publish, run:
 
@@ -138,6 +139,6 @@ task docs:release -- <version> --crates-published
 `.github/workflows/ci.yml` builds and verifies the current edition in the `Docs`
 job on every PR and push. `.github/workflows/docs-pages.yml` runs the full check
 and publishes `docs/dist` to GitHub Pages on the custom domain `getservo.dev`
-(configured by `public/CNAME`) when a GitHub release is published or when the
-workflow is started manually with a chosen ref. A weekly scheduled run verifies
+(configured by `public/CNAME`) when the release workflow starts it for a new tag, or
+when someone starts it with a chosen ref. A weekly scheduled run verifies
 every frozen archive without deploying.

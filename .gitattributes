@@ -1,2 +1,5 @@
 # Every branch adds entries at the top of the log, so keep both sides of a merge.
 spec/log.md merge=union
+
+# Frozen copies of pages that were reviewed before. GitHub folds them in a pull request.
+docs/content/versions/** linguist-generated=true
