@@ -1597,6 +1597,9 @@ pub(crate) struct App {
     /// What an empty prompt asks.
     pub(crate) nudges: crate::tips::Nudges,
     pub(crate) tips: crate::tips::Tips,
+    /// Whether an empty conversation has the mark behind it. A surface on a terminal
+    /// turns it on.
+    pub(crate) logo: bool,
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
     /// The live status a plugin reports, ready to show above the prompt.
@@ -1845,6 +1848,7 @@ impl App {
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
             tips: Default::default(),
+            logo: false,
             sessions_waiting: 0,
             plugin_status: None,
             dictation: None,
@@ -2049,6 +2053,7 @@ impl App {
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
+        self.logo = from.logo;
         self.sessions_waiting = from.sessions_waiting;
         // Whoever is asked whether to leave is asked still.
         self.leave = from.leave;
@@ -2350,6 +2355,7 @@ impl App {
         if self.adornment_ticks.is_multiple_of(WEDGE) {
             changed |= self.spin_page();
         }
+        changed |= self.shows_logo() && self.adornment_ticks.is_multiple_of(crate::logo::EVERY);
         if let Some(screen) = &mut self.agents {
             changed |= screen.spin(crate::agents::now_ms());
         }

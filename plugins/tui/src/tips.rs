@@ -425,6 +425,11 @@ impl App {
         self.blocks.start() == self.blocks.end() && self.older.is_none()
     }
 
+    /// Whether the mark is behind the conversation, which is while nothing was said.
+    pub(crate) fn shows_logo(&self) -> bool {
+        self.logo && self.is_empty() && crate::logo::shows(&self.palette)
+    }
+
     /// Choose the tip of a conversation that begins, right before it is drawn.
     ///
     /// One that the start chose before the commands were known makes way when it names one

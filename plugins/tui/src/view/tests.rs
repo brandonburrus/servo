@@ -198,6 +198,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         printed: &PRINTED,
         nudge: "What's next?",
         tip: None,
+        logo: false,
         sessions_waiting: 0,
         reviewing: false,
         reviewer_silent: false,
