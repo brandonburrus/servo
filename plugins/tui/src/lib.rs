@@ -72,6 +72,7 @@ mod upkeep;
 mod usage;
 mod view;
 mod words;
+mod written;
 
 pub use changelog::release_notes;
 pub use history::{add_prompt, forget, prompts};

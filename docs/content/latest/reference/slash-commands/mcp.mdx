@@ -87,8 +87,8 @@ definition:
 
     | Name | Type | Scope | Status | Tools | Source |
     | - | - | - | - | - | - |
-    | `github` | stdio | user | ready | 12 | `/Users/you/.servo/config.json` |
-    | `linear` | http | user | needs login | - | `/Users/you/.servo/config.json` |
+    | `github` | stdio | user | ready | 12 | `~/.servo/config.json` |
+    | `linear` | http | user | needs login | - | `~/.servo/config.json` |
 
   </TuiOutput>
 </TuiMock>
@@ -153,7 +153,7 @@ untrusted project it is refused with a hint to run
 success the command says which file changed and when the session uses the change:
 
 ```text
-Added MCP server linear to /Users/you/.servo/config.json
+Added MCP server linear to ~/.servo/config.json
 
 The model can use it from the next message
 ```

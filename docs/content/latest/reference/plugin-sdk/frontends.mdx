@@ -339,7 +339,7 @@ pub trait NameSource: Send + Sync + 'static {
     fn holds(&self, name: &str, quoted: bool) -> bool;
     async fn complete(&self, typed: &str) -> Completions;
     async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
-    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<String>;
+    async fn note(&self, line: &NamedLine, session: Arc<dyn SessionOps>) -> Option<NameNote>;
 }
 ```
 
@@ -356,7 +356,9 @@ pub trait NameSource: Send + Sync + 'static {
 - `resolve` reads the name when the turn that carries the message starts. `None` is for a name with
   nothing to read. An error leaves the name as typed and shows a warning.
 - `note` (default `None`) tells the model something about the names, right after the message, as Servo's
-  own words. Put no text in it that a person, a model, or a file wrote.
+  own words. Put no text in it that a person, a model, or a file wrote. `NameNote::new(text)` is the note.
+  `with_manual` adds what the model has to have read to act on it, such as a command's help. Servo sends that
+  as a message of its own, and again only when it has left the conversation.
 
 A `NamedLine` has the `text` and the `names` that this source holds in it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
 Servo writes them after the words of the message as one `<tag name="value">` block,
@@ -565,7 +567,7 @@ changes nothing.
 
 `Presentation` is how a surface shows a workspace's session: `commands`,
 `transcript`, `submit_while_running`, `editing_mode`, `diff_tint`, `notifications`, `thinking`,
-`max_width`, `tips`, `max_completions`, and `rows`. A frontend asks
+`max_width`, `tips`, `max_completions`, `key_names`, and `rows`. A frontend asks
 `SessionSurfaces::presentation` when it switches to a session in another
 workspace. `slash_commands` and `prompt_adornments` return what the plugins of an
 open session loaded, for the same switch; `None` leaves the frontend's own.
@@ -1314,7 +1316,6 @@ with `spawn` and an [agent](#agents) with `start_child`.
 | `label` | What listings call an agent. |
 | `definition` | The `AgentDefinition` (`name`, `sha256`) an agent is started from. |
 | `max_running` | How many agents may work at once below the top session. Only the top session's value counts. |
-| `awaited` | The caller takes the answer from `wait`, so nothing is delivered to the session. |
 
 `spawn` refuses a spec that sets a field marked agent only.
 

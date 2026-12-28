@@ -1693,6 +1693,8 @@ pub(crate) struct App {
     pub(crate) unlisted: bool,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    /// How the Markdown of the prompt looks, for the text it was last read in.
+    pub(crate) written: std::cell::RefCell<crate::written::Written>,
     /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
@@ -1813,6 +1815,7 @@ impl App {
             sessions: None,
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            written: std::cell::RefCell::default(),
             reading: Reading::default(),
             aim: None,
             recall: None,

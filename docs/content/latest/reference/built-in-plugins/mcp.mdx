@@ -146,20 +146,50 @@ block is checked on its own, before precedence is applied.
 
 ### Scopes and precedence
 
-A server is defined in user config or in project config:
+A server is defined in user config, in project config, or in the project's `.mcp.json`:
 
 - **User:** `SERVO_CONFIG`, else `$SERVO_HOME/config.json`, else
-  `~/.servo/config.json`.
+  `~/.servo/config.json`, over the shared `~/.agents/servo.json`.
 - **Project:** the `.servo.json` files from the project root down to the working
   directory.
+- **[`.mcp.json`](#a-projects-mcpjson):** the one in the project root, also with the scope
+  `project`.
 
 When the same name is defined in more than one file, the definition in the file
-nearest the working directory wins whole, and any project file beats the user
-config. Definitions are never merged field by field: Servo merges objects key by
+nearest the working directory wins whole. Any `.servo.json` beats the user config, and
+the user config beats `.mcp.json`.
+
+Definitions are never merged field by field: Servo merges objects key by
 key, which would build a server that neither file wrote, so the plugin reads
 each file's block on its own. Every losing definition is reported as
 `shadowed by <file>` by [`servo mcp ls`](/reference/commands/mcp/) and
 [`/mcp ls`](/reference/slash-commands/mcp/).
+
+### A project's `.mcp.json`
+
+Servo reads the `.mcp.json` that Claude Code uses, from the root of the Git repository, or
+from the working directory outside one. Its `mcpServers` object holds the servers:
+
+| Part | How it is read |
+|---|---|
+| `type` | `stdio`, `http`, `streamable-http` (the same as `http`), or `sse`. Without one, an entry with a `url` is `http` and any other is `stdio`. |
+| `timeout` | Milliseconds, rounded up to whole seconds as `timeout_s`. |
+| `oauth` | `clientId`, `callbackPort`, and `scopes` as one string with spaces between them. |
+| Other fields of [`mcp.servers`](#settings) | As there, secret references included. |
+| Any other field | Ignored, with a notice. |
+| The name | In lower case, with `-` for a dot or an underscore. Of two that become the same, the first stays. |
+
+A relative `command` or `cwd` starts at the project root. A server that Servo cannot run,
+such as one with `headersHelper`, is skipped with a warning that says why, and the rest load.
+A file that cannot be read as JSON gives a warning and no servers.
+
+`${NAME}` and `${NAME:-default}` in `command`, `args`, `env`, `url`, and `headers` are filled
+from the environment when the server starts. `CLAUDE_PROJECT_DIR` is the project root. A
+server with a variable that has no value and no default does not start, and the error names
+the variable. The page you approve on shows the text as written.
+
+A `servo run` in a project you do not trust goes on without these servers, and a warning
+names the file. Servo never writes the file: `add` and `rm` change only Servo's own config.
 
 ### Project trust
 
@@ -560,14 +590,14 @@ refused, because adding or approving a server can run code outside the sandbox a
 login is interactive. Config
 secret references cannot use the reserved `mcp/` login namespace.
 
-On macOS, the `macos` executor also write-protects every `.servo.json` under the
-working directory and from the project root down to it, so a sandboxed command
+On macOS, the `macos` executor also write-protects every `.servo.json` and `.mcp.json`
+under the working directory and from the project root down to it, so a sandboxed command
 cannot ordinarily plant a server in a trusted project and have it run
 unsandboxed after the next reload.
 
 The protection has a known limit: Seatbelt checks the path being created, so a
 command that builds a directory tree outside the workspace and renames it in can
-place a `.servo.json` inside it. The existing `.git` protections share the
+place either file inside it. The existing `.git` protections share the
 limit. A renamed-in definition still needs a person's exact-definition approval
 before it runs. Treat the write protection as defense in depth, not as the
 boundary.

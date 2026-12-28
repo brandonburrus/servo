@@ -183,7 +183,7 @@ impl Editor {
     ///
     /// Every word of the filter has to be found somewhere in a row, so `prompt
     /// newline` finds the one row and `ctrl` finds every row that runs on it. A
-    /// key is found by either spelling, `Ctrl+B` or `ctrl+b`.
+    /// key is found by each spelling, `Ctrl+B`, `ctrl+b` or `⌃B`, whichever is drawn.
     fn visible(&self) -> Vec<&'static Def> {
         let needle = self.filter.to_lowercase();
         let words: Vec<&str> = needle.split_whitespace().collect();
@@ -197,7 +197,8 @@ impl Editor {
                 ];
                 for key in self.keymap.keys(def.action) {
                     text.push(key.to_string());
-                    text.push(key.spelled().to_lowercase());
+                    text.push(key.in_words().join("+").to_lowercase());
+                    text.push(key.in_symbols().to_lowercase());
                 }
                 words
                     .iter()

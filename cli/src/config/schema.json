@@ -2235,6 +2235,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "key_names": {
+          "default": "auto",
+          "description": "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere.",
+          "enum": [
+            "auto",
+            "symbols",
+            "words"
+          ],
+          "type": "string"
+        },
         "max_completions": {
           "default": 8,
           "description": "The most options the list over the prompt shows at once while you type a command, a skill, or a file, up to 32. The rest scroll. `0` turns the list off.",

@@ -845,6 +845,9 @@ pub struct TuiConfig {
     pub tips: bool,
     /// The most options the completion list shows at once, or 0 for no list. User-only.
     pub max_completions: u8,
+    /// `auto`, `symbols` or `words`: how keys are named. User-only: it is how a person
+    /// reads.
+    pub key_names: KeyNames,
     /// What the title line and the status line show. A project may arrange them, and
     /// only the user names a program.
     pub components: Rows,
@@ -872,6 +875,7 @@ impl Default for TuiConfig {
             max_width: Some(DEFAULT_MAX_WIDTH),
             tips: true,
             max_completions: DEFAULT_MAX_COMPLETIONS,
+            key_names: KeyNames::default(),
             components: Rows::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),

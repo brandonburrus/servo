@@ -46,6 +46,8 @@ mod permissions;
 mod providers;
 #[path = "tui/references.rs"]
 mod references;
+#[path = "tui/teaching.rs"]
+mod teaching;
 #[path = "tui/usage.rs"]
 mod usage;
 #[cfg(target_os = "linux")]
@@ -1132,9 +1134,10 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
         "agents": { "max_running": 1, "allow_unenforced_read_only": true },
         "sandbox": { "mode": "none" },
     }));
-    // The lead waits on the digger and holds no slot, so the digger has the only one.
+    // The lead has ended its turn and holds no slot, so the digger has the only one.
     let mock = Mock::start(vec![
-        to("lead the way", asks("ask --name digger 'dig here'")),
+        to("lead the way", runs("agent start --name digger 'dig here'")),
+        to("lead the way", says("the digger is at it")),
         to("dig here", stays("digger")),
     ]);
     let mut surface = over(&workspace, &[], &mock);
@@ -1185,7 +1188,7 @@ fn the_list_shows_nesting_the_queue_a_branch_and_read_only() {
     surface.wait_for("Still running: 4 agents");
     assert_eq!(surface.stop_and_leave(), 0);
     assert!(!alive(&workspace, "digger"));
-    assert_eq!(mock.received(), 2, "what was queued never started");
+    assert_eq!(mock.received(), 3, "what was queued never started");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
 

@@ -233,11 +233,11 @@ pub use executor::{
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Completion, CompletionKind, Completions, EditingMode, Frontend,
-    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession,
-    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, KeyNames,
+    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use home::{home_dir, shown_path, tilde, tilde_said};

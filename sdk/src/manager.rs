@@ -24,7 +24,7 @@ use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, EditingMode, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
+    CommandLevel, EditingMode, KeyNames, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
     ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::library::Skipped;
@@ -537,6 +537,9 @@ pub struct Presentation {
     /// The most options a completion list shows at once, or 0 for no list.
     #[serde(default = "most_completions")]
     pub max_completions: u8,
+    /// How the keys that the surface teaches are named.
+    #[serde(default)]
+    pub key_names: KeyNames,
     /// What the title line and the status line show. It never leaves the process: it can
     /// name programs to run, and a surface runs only those of the config it read itself.
     #[serde(skip)]
@@ -576,6 +579,7 @@ impl Default for Presentation {
             max_width: widest(),
             tips: true,
             max_completions: most_completions(),
+            key_names: KeyNames::default(),
             rows: Rows::default(),
         }
     }
@@ -593,6 +597,7 @@ impl Presentation {
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
         with_max_completions => max_completions: u8,
+        with_key_names => key_names: KeyNames,
         with_rows => rows: Rows,
     );
 }

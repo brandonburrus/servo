@@ -784,6 +784,19 @@ const TUI: Node = Node::Object(&[
         Node::Bool,
     ),
     entry(
+        "key_names",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""auto""#),
+            "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. \
+             `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. \
+             `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` \
+             elsewhere.",
+        ),
+        Node::OneOf(&["auto", "symbols", "words"]),
+    ),
+    entry(
         "max_completions",
         UserOnly,
         Reload,

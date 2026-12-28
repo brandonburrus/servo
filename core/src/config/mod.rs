@@ -61,7 +61,7 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
-    FileRule, HostPort, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
+    FileRule, HostPort, KeyNames, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
     PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
     ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole, ThinkingVerbosity,
     TranscriptVerbosity, redacted_url,

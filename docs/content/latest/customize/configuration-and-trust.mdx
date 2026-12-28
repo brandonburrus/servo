@@ -15,15 +15,20 @@ Settings are applied from the broadest source to the most specific:
 
 | Order | Source | What it can set |
 |---|---|---|
-| 1 (lowest) | `~/.servo/config.json` | Every key, including user-only keys. |
-| 2 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
-| 3 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | The default model, provider endpoint, credential source, level of the local log, and theme. |
-| 4 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
-| 5 (highest) | `-m` or `--model`, `--effort` or `--thinking`, and `--permissions` on `servo`, `servo session resume`, and `servo run`; `--bash-verbosity` and `--approve` on `servo run` only | The default model, reasoning effort, or permission mode; how much of a command block shows, or whether a command the sandbox refused is rerun. |
+| 1 (lowest) | `~/.agents/servo.json`, if you have one | Every key, including user-only keys. |
+| 2 | `~/.servo/config.json` | Every key, including user-only keys. |
+| 3 | `.servo.json` from the repository root down to your working directory | Project-safe keys. A nearer file overrides a farther one. |
+| 4 | `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`, `SERVO_LOG_LEVEL`, `SERVO_THEME` | The default model, provider endpoint, credential source, level of the local log, and theme. |
+| 5 | `-c <key>=<value>` before the command | Any key, including user-only keys, for that run only. It beats an environment variable for the same key and is never written to a file. |
+| 6 (highest) | `-m` or `--model`, `--effort` or `--thinking`, and `--permissions` on `servo`, `servo session resume`, and `servo run`; `--bash-verbosity` and `--approve` on `servo run` only | The default model, reasoning effort, or permission mode; how much of a command block shows, or whether a command the sandbox refused is rerun. |
 
 Outside a git repository, Servo checks only the working directory for
 `.servo.json`. A resumed session reads project files from its stored working
 directory, not from where you ran the resume command.
+
+Use `~/.agents/servo.json` for settings you keep in a folder that other tools share, such
+as one you sync between computers. Servo never writes it. What you change with
+`servo config` or `/config` goes to `~/.servo/config.json`, which wins.
 
 `SERVO_CONFIG` replaces the user config path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, and the project trust store.

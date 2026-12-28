@@ -7839,6 +7839,26 @@ fn changed_lines_are_tinted_until_the_user_config_says_no() {
 }
 
 #[test]
+fn how_keys_are_named_is_the_owners_to_set() {
+    let read = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let names = |user: &str| read(user, "{}").expect("a setting").key_names;
+    assert_eq!(names("{}"), KeyNames::Auto);
+    assert_eq!(names(r#"{"tui": {"key_names": "words"}}"#), KeyNames::Words);
+    assert_eq!(
+        names(r#"{"tui": {"key_names": "symbols"}}"#),
+        KeyNames::Symbols
+    );
+    let error = read(r#"{"tui": {"key_names": "emoji"}}"#, "{}").expect_err("no such way");
+    assert!(error.problem().contains("tui.key_names is emoji"));
+    let error = read("{}", r#"{"tui": {"key_names": "words"}}"#).expect_err("a project's");
+    assert!(error.problem().contains("only user config may set"));
+}
+
+#[test]
 fn how_the_terminal_is_read_is_the_owners_to_set() {
     let read = |user: &str, project: &str| {
         let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
