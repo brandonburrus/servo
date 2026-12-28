@@ -96,6 +96,33 @@ test('settings tables label every cell with its column', () => {
   assert.equal(cells(settings)[0][1].properties['data-col'], 'user-only');
 });
 
+test('a table of four columns that opens with a key and has a meaning lists settings', () => {
+  const settings = table(['Field', 'Values', 'Default', 'Notes'], row(code('role'), code('"a"'), code('"a"'), 'Who speaks'));
+  const noMeaning = table(['Key', 'Type', 'Default', 'Set in'], row(code('role'), 'string', 'none', 'config'));
+  run([settings, noMeaning]);
+  assert.deepEqual([classes(settings), classes(noMeaning)], [['table--settings'], []]);
+  assert.deepEqual(
+    cells(settings)[0].map((cell) => cell.properties['data-col']),
+    ['key', 'values', 'default', 'meaning'],
+  );
+});
+
+test('long code in a wide table can wrap after its separators', () => {
+  const url = 'https://api.example.com/v1';
+  const wide = table(['Name', 'URL', 'Cache'], row(code('a'), code(url), 'yes'));
+  run([wide]);
+  const [name, address] = cells(wide)[0].map((cell) => cell.children[0].children);
+  assert.equal(name.length, 1);
+  assert.equal(address.map((node) => node.value ?? '|').join(''), 'https://|api.|example.|com/|v1');
+});
+
+test('a term cell with several names can wrap between them', () => {
+  const names = [code('duration_ms'), ', ', code('output_inline')];
+  const terms = table(['Field', 'Meaning'], row(code('id'), 'a'), row(names, 'b'));
+  run([terms]);
+  assert.deepEqual(cells(terms).map(([first]) => classes(first)), [['is-term'], ['is-term', 'is-list']]);
+});
+
 test('other wide tables, and tables without rows, keep their own layout', () => {
   const wide = table(['ID', 'Agent', 'State', 'Cost', 'Time'], row(code('1'), 'a', 'b', 'c', 'd'));
   const empty = table(['Key', 'Meaning']);
