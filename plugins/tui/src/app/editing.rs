@@ -29,7 +29,7 @@ pub(crate) struct Editing {
 enum Message {
     /// It is nowhere but here, and goes back to this end of the queue.
     Queued {
-        input: Input,
+        input: Box<Input>,
         typed: Draft,
         /// Those of its files that have no place in the prompt, and stay on it.
         bare: Vec<Attachment>,
@@ -48,7 +48,7 @@ pub(crate) enum Ask {
     Clear,
     /// Send this one again, which `line` is shown for.
     PutBack {
-        input: Input,
+        input: Box<Input>,
         line: Line,
         /// The files that were named in it since, to be read first.
         mentions: Vec<Mention>,
@@ -174,7 +174,7 @@ impl App {
         };
         let typed = typed.typed().led_by(input.attachments.clone());
         let message = Message::Queued {
-            input,
+            input: Box::new(input),
             typed: typed.clone(),
             bare: Vec::new(),
             end,
@@ -276,7 +276,7 @@ impl App {
                 }
             };
             Some(Ask::PutBack {
-                input: input.with_front(end == End::First),
+                input: Box::new(input.with_front(end == End::First)),
                 line,
                 mentions,
             })
@@ -377,7 +377,7 @@ impl App {
                 // other, they are read in the order they were typed.
                 editing.message = Message::Queued {
                     bare: input.attachments.clone(),
-                    input,
+                    input: Box::new(input),
                     typed,
                     end: End::Last,
                 };

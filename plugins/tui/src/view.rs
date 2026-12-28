@@ -6443,10 +6443,12 @@ fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> L
         MentionKind::PullRequest => return referenced(file, "PR", room, ink),
         kind => kind == MentionKind::Resource,
     };
-    let size = match file.lines {
-        0 if resource => "not read".to_owned(),
-        1 => "1 line".to_owned(),
-        lines => format!("{lines} lines"),
+    let size = match (file.lines, file.range) {
+        (_, Some(range)) if range.first == range.last => format!("line {range}"),
+        (_, Some(range)) => format!("lines {range}"),
+        (0, _) if resource => "not read".to_owned(),
+        (1, _) => "1 line".to_owned(),
+        (lines, _) => format!("{lines} lines"),
     };
     let what = if resource { "Resource" } else { "File" };
     // A long title gives way before the size does, and the address before the title.

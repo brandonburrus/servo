@@ -144,6 +144,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
 - **Session titles.** `session.auto_title` (boolean, default `true`; user and project layers may set it) sends the first message of a session that starts from nothing to the summarizer role for a title of a few words. The request goes to `model.summarizer`, which falls back to the default model, through `Config::resolve_role`: a summarizer on the provider of the owner's own default model is served from the overridden endpoint, and one on another provider keeps its own endpoint and key, because `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe that provider. With `false` no request is made. A resumed or forked session and a child session are never titled. See [sessions](sessions.md).
 - **A lost terminal.** `session.on_disconnect` (`detach`, the default, `finish_turn`, or `stop`; user layer only) says what a session in a process of its own does [when its last terminal is lost](detached-sessions.md#when-the-terminal-is-lost). It is read at that moment, so a session that runs follows a change to it.
 - **A question with nobody there.** `session.on_ask_detached` (`wait`, the default, `refuse`, or a time in `s`, `m`, or `h` such as `10m`; user layer only) says what such a session does with [a question while no terminal is attached](detached-sessions.md#while-nobody-is-attached). A time is a whole number above zero. It is read each time the last terminal goes.
+- **How to write a reply.** `session.output_instructions` (text; user layer only) takes the place of the system prompt's [closing line](agent-loop.md#system-prompt), for agents too. An empty text leaves the line out, and without the key the prompt has the default line. A session that runs takes a change with `/reload`. It is [unreleased](#experimental-settings).
 - **Environment overrides.**
   - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer`, `decision`, and `permissions` roles remain in effect.
   - `SERVO_BASE_URL` overrides `base_url` and `SERVO_API_KEY_ENV` the key source (`api_key_env` or `api_key_secret`) of one provider: that of the owner's own default model, which is `SERVO_MODEL`, else `model.default` from `-m`, `-c`, or the user config. A project file, a command, an agent definition, or `/model` choosing a model on another provider does not move them to it. An owner who names no default and defines no provider has only the environment to define one with, so they apply to the provider the session starts on.
@@ -299,6 +300,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `tui.diff_tint`: how a person reads changes is theirs alone
   - `tui.start`: where a person starts is theirs alone
   - `tui.notifications`: what appears on a person's screen is theirs alone
+  - `session.output_instructions`: how the model writes to a person is theirs to say, and a project has its `AGENTS.md`
   - `session.on_disconnect` and `session.on_ask_detached`: what becomes of a session and of its questions is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
 
@@ -894,8 +896,8 @@ Future domains, owned by existing roadmap slices, are:
   and `budgeting.predictive_stopping` (both ship with `F12`). `limits` takes `turns`,
   `requests`, and `tokens` as whole numbers of at least 1, and `cost` as a finite
   number above 0 in USD; a key left out is unbounded, and with none set the plugin
-  registers only the reply recorder, which never stops a turn or reads the log (a session
-  another one started has the gates all the same, for the limits above it). `requests`,
+  stops nothing. Its gates are registered all the same, for a budget that an app
+  [sets later](rpc.md#what-the-session-connection-gains) and for the limits of a session above. `requests`,
   `tokens`, and `cost` cover the session and everything below it
   ([subagents](subagents.md#budgets)), and `turns` the session alone: `turns` are Servo turns that
   sent at least one model request, `requests` are model rounds (a retry of one round

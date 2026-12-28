@@ -113,10 +113,15 @@ fn a_file_that_is_not_a_list_is_no_list() {
     // A newer build may state more about a model than this one reads.
     std::fs::write(
         &path,
-        r#"{"listed_at": 5, "new": 1, "models": [{"id": "one", "speed": 9}]}"#,
+        r#"{"listed_at": 5, "new": 1, "facts_version": 1, "models": [{"id": "one", "speed": 9}]}"#,
     )
     .expect("writes");
     assert_eq!(*lists.read(&endpoint).expect("a list"), listing("one", 5));
+    // An older one stated less, so its list is used until there is another.
+    std::fs::write(&path, r#"{"listed_at": 5, "models": [{"id": "older"}]}"#).expect("writes");
+    let older = lists.read(&endpoint).expect("a list");
+    assert!(older.model("older").is_some());
+    assert!(older.is_stale(at(5)));
 }
 
 #[test]

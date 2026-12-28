@@ -105,3 +105,23 @@ fn logs_and_traces_still_hide_a_whole_link() {
         "see [redacted]"
     );
 }
+
+#[test]
+fn the_secrets_of_given_servers_are_their_headers_and_named_variables() {
+    let servers = serde_json::json!([
+        {"name": "a", "transport": "stdio", "command": "a", "args": ["--plain"],
+         "env": {"API_TOKEN": "of-the-program", "LANG": "en"}},
+        {"name": "b", "transport": "http", "url": "https://b", "headers": {"Authorization": "Bearer of-the-site"}},
+        {"name": "c", "transport": "sse", "url": "https://c", "headers": {"X-Any": "of-the-stream"}},
+    ]);
+    let given: GivenServers = serde_json::from_value(servers).expect("they are servers");
+    assert_eq!(
+        given_server_secrets(&given),
+        [
+            "of-the-program",
+            "of-the-site",
+            "Bearer of-the-site",
+            "of-the-stream"
+        ]
+    );
+}

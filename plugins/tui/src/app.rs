@@ -20,8 +20,8 @@ use servo_agent_sdk::{
     Warning,
 };
 use servo_agent_sdk::{
-    CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
-    TranscriptVerbosity, TurnOutcome,
+    CHATS_DIR, CommandLevel, Delivery, MentionedFile, Notifications, StreamItem,
+    SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use servo_agent_sdk::{MemoryCounts, MemoryTouch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -4786,9 +4786,21 @@ fn cwd() -> String {
     }
 }
 
+/// Whether `folder` is the one that a chat has for itself.
+fn is_chat(folder: &Path) -> bool {
+    folder
+        .parent()
+        .is_some_and(|chats| chats.ends_with(CHATS_DIR))
+}
+
 /// A path as the title row shows it, with the home directory as `~`. A name in it may
 /// come from a repository, so nothing in it can reorder the row or drive the terminal.
+///
+/// The folder of a chat is named after its session, which says nothing.
 pub(crate) fn shorten(path: &Path) -> String {
+    if is_chat(path) {
+        return "Chat".to_owned();
+    }
     let home = servo_agent_sdk::home_dir();
     display_safe(&servo_agent_sdk::shown_path(path, home.as_deref())).into_owned()
 }
@@ -4806,6 +4818,9 @@ fn branch() -> Option<String> {
 /// The branch the working tree at `dir` is on, when it is a checkout. The repository
 /// names it, so it is cleaned as the directory beside it is.
 fn branch_at(dir: &Path) -> Option<String> {
+    if is_chat(dir) {
+        return None;
+    }
     for at in dir.ancestors() {
         let dot = at.join(".git");
         let head = if dot.is_dir() {

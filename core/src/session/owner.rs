@@ -630,7 +630,7 @@ impl OwnerRequests {
                     }
                     QuestionOutcome::Answered
                 }
-                QuestionReply::Declined => QuestionOutcome::Declined,
+                QuestionReply::Declined | QuestionReply::Unavailable => QuestionOutcome::Declined,
                 _ => {
                     return Err(Error::Invalid(
                         "the owner returned an unknown reply".to_owned(),

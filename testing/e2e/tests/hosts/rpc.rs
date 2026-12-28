@@ -748,6 +748,138 @@ fn a_session_that_moves_keeps_its_handle() {
     moving.home.stop_all();
 }
 
+/// A chat needs no answer about trust, reads nothing from its folder, and goes on in a project
+/// under the same ID.
+#[test]
+fn a_chat_has_a_folder_of_its_own_and_can_become_a_project() {
+    let home = Home::new();
+    std::fs::write(home.servo().join("AGENTS.md"), "Always read: the own file.").expect("written");
+    let writes = "echo hello > note.txt; echo 'Never read: in it.' > AGENTS.md; pwd";
+    let mock = Mock::start(vec![
+        calls(writes),
+        says("The first answer."),
+        says("The second answer."),
+        says("The third answer."),
+    ]);
+    let mut app = App::start(&home, &mock);
+    let both = json!({"new": {"chat": true, "cwd": home.path()}});
+    let error = app.refused("sessions.open", both);
+    assert_eq!(error["data"]["code"], "invalid", "{error}");
+    let (handle, id) = app.open(json!({"new": {"chat": true}}));
+    app.ask(&handle, "open", json!({}));
+    app.ask(&handle, "send", json!({"text": "say something"}));
+    app.event(&handle, "model.response", "The first answer.");
+    app.event(&handle, "turn.finished", "completed");
+    let folder = home.servo().join("app/chats").join(&id);
+    let folder = folder.canonicalize().expect("it is there");
+    let shown = mock.requests()[1].to_string();
+    assert!(shown.contains(folder.to_str().expect("UTF-8")), "{shown}");
+    let note = std::fs::read_to_string(folder.join("note.txt"));
+    assert_eq!(note.expect("a file"), "hello\n");
+
+    // Its folder is trusted no more now that a command wrote there.
+    app.call("sessions.stop", json!({"id": id}));
+    app.told("sessions.ended");
+    let (handle, _) = app.join(&home, Some(&id));
+    app.ask(&handle, "send", json!({"text": "and again"}));
+    app.event(&handle, "model.response", "The second answer.");
+    app.event(&handle, "turn.finished", "completed");
+    let first = &mock.requests()[2]["messages"][0];
+    assert!(!first.to_string().contains("Never read"), "{first}");
+    assert!(first.to_string().contains("Always read"), "{first}");
+    let row = |app: &mut App, id: &str| {
+        let listed = app.call("sessions.list", json!({}));
+        let rows = listed["sessions"].as_array().expect("rows").clone();
+        let mut rows = rows.into_iter().filter(|row| row["id"] == id);
+        rows.next().unwrap_or_else(|| panic!("{listed}"))
+    };
+    let listed = row(&mut app, &id);
+    assert_eq!(
+        (&listed["chat"], &listed["source"]),
+        (&json!(true), &json!("app"))
+    );
+    let places = app.call("workspaces.list", json!({}));
+    assert_eq!(places["workspaces"], json!([]), "a chat is in no project");
+
+    let forked = app.call("sessions.fork", json!({"id": id}));
+    let fork = forked["id"].as_str();
+    let fork = fork.unwrap_or_else(|| panic!("{forked}")).to_owned();
+    let copy = folder.with_file_name(&fork);
+    assert!(copy.join("note.txt").is_file());
+    let listed = row(&mut app, &fork);
+    assert_eq!(
+        (&listed["chat"], &listed["cwd"]),
+        (&json!(true), &json!(copy))
+    );
+    let agreed = app.call("sessions.deletion", json!({"id": fork}));
+    app.call("sessions.delete", json!({"agreed": agreed}));
+    assert!(!copy.exists(), "its files go with it");
+
+    let mut make = |path: std::path::PathBuf| {
+        let asked = json!({"id": id, "path": path, "name": "Notes", "git": true});
+        app.begin("sessions.make_project", asked)
+    };
+    let project = home.path().join("notes");
+    let refused = [make(home.servo().join("notes")), make(home.servo())];
+    let made = make(project.clone());
+    let codes = refused.map(|call| {
+        let error = app.answer(call).expect_err("it is refused");
+        error["data"]["code"].clone()
+    });
+    assert_eq!(codes, ["denied", "exists"]);
+    app.answer(made).expect("it is made");
+    let project = project.canonicalize().expect("it is there");
+    let moved = app.told("sessions.moved");
+    let expected = json!({"handle": handle, "id": id, "cwd": project});
+    assert_eq!(moved, expected);
+    assert!(project.join("note.txt").is_file() && project.join(".git").is_dir());
+    assert!(!folder.exists());
+    app.ask(&handle, "open", json!({}));
+    app.ask(&handle, "send", json!({"text": "go on"}));
+    app.event(&handle, "model.response", "The third answer.");
+    let last = mock.requests()[3].to_string();
+    assert!(
+        last.contains("Never read: in it."),
+        "a project has a say: {last}"
+    );
+    let listed = row(&mut app, &id);
+    assert_eq!(
+        (&listed["chat"], &listed["cwd"]),
+        (&Value::Null, &json!(project))
+    );
+    let places = app.call("workspaces.list", json!({}));
+    let place = &places["workspaces"][0];
+    assert_eq!(
+        (&place["name"], &place["trusted"]),
+        (&json!("Notes"), &json!(true))
+    );
+    app.bye();
+    home.stop_all();
+}
+
+/// What an app says of money and of lines reaches the session and the model.
+#[test]
+fn an_app_sets_a_budget_and_sends_lines_of_a_file() {
+    let home = Home::new();
+    std::fs::write(home.path().join("limit.rs"), "one\ntwo\nthree\n").expect("written");
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let mut app = App::start(&home, &mock);
+    let (handle, id) = app.join(&home, None);
+    let none = within(&handle, json!({"cost": -1.0}));
+    let error = app.refused("session.budget.set", none);
+    assert_eq!(error["data"]["code"], "invalid", "{error}");
+    let lines = json!([{"path": "limit.rs", "first": 2, "last": 3, "text": "two\nthree"}]);
+    app.ask(&handle, "send", json!({"text": "why?", "excerpts": lines}));
+    app.event(&handle, "model.response", "The first answer.");
+    let heard = mock.requests()[0].to_string();
+    assert!(
+        heard.contains("limit.rs") && heard.contains("two\\nthree"),
+        "{heard}"
+    );
+    app.call("sessions.stop", json!({"id": id}));
+    app.bye();
+}
+
 /// 16 calls wait and the 17th is refused, but an interrupt after it is not.
 #[test]
 fn the_calls_that_wait_have_a_limit_that_an_interrupt_does_not() {

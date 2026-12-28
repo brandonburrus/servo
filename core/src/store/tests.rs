@@ -8,6 +8,7 @@ use super::*;
 use crate::events::DiscardEvents;
 use crate::title::TITLE_CHARS;
 
+mod chats;
 mod deleting;
 mod ending;
 mod keeping;
@@ -173,6 +174,8 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         },
     )
 }
@@ -4300,6 +4303,7 @@ fn a_session_that_holds_only_a_waiting_message_is_listed_and_opens_with_it() {
         text: "first".to_owned(),
         attachments: Vec::new(),
         expand: Vec::new(),
+        excerpts: Vec::new(),
         steering: false,
         front: false,
         from: None,
@@ -5532,4 +5536,25 @@ fn a_long_log_is_read_in_order_up_to_its_first_wrong_line() {
     let wrong = parse_log(Path::new("log"), log.concat().as_bytes(), false);
     let wrong = wrong.err().expect("a corrupt log").to_string();
     assert!(wrong.contains("line 651: seq 3 follows 650"), "{wrong}");
+}
+
+/// What an agent spends is part of what the session above it may, so its copy of that
+/// session's log says nothing of a budget.
+#[test]
+fn a_persons_fork_has_the_budget_its_source_had_last() {
+    let (_home, store) = store();
+    let (source, dir) = forkable(&store);
+    let last = store.committed(&source).expect("the log").len() as u64;
+    let budget = |offset: u64, cost_micros| {
+        let payload = CommittedPayload::BudgetChanged { cost_micros };
+        Event::committed(last + offset, "2026-12-09T10:00:09.000Z", payload)
+    };
+    append(&dir, &jsonl(&[budget(1, Some(9)), budget(2, Some(4))]));
+
+    let once = store.fork(&source, Some(1)).expect("a fork");
+    let twice = store.fork(&once.id, None).expect("a fork of it");
+    for forked in [once.id, twice.id] {
+        let events = store.committed(&forked).expect("its log");
+        assert_eq!(crate::spending::chosen(&events), Some(Some(4)));
+    }
 }

@@ -10,4 +10,4 @@ Environment:
 - os: macos (aarch64)
 - cwd: /Users/u/src/repo
 
-You can reply in GFM markdown (with mermaid).
+Prefer plain language (ISO 24495-1:2023) in GFM markdown, with mermaid diagrams where they help. Mermaid is rendered automatically.

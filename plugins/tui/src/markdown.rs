@@ -14,11 +14,12 @@ use std::collections::VecDeque;
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
+use crate::diagram::Part;
 use crate::palette_style::PaletteStyle;
 
 /// How deeply an indent nests before a line has no room left to say anything.
@@ -41,6 +42,9 @@ pub(crate) struct Chrome {
     pub prose: Style,
     pub key: Style,
     pub shell: Style,
+    pub warn: Style,
+    pub agent: Style,
+    pub alert: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -63,6 +67,9 @@ impl Chrome {
             prose: palette.style(Role::Prose),
             key: palette.style(Role::Key),
             shell: palette.style(Role::Shell),
+            warn: palette.style(Role::Warn),
+            agent: palette.style(Role::Agent),
+            alert: palette.style(Role::Alert),
             code: Code::ALL.map(|group| palette.code_style(group)),
             unhighlighted: false,
         }
@@ -83,6 +90,9 @@ impl Chrome {
             prose: Style::new(),
             key: Style::new(),
             shell: Style::new(),
+            warn: Style::new(),
+            agent: Style::new(),
+            alert: Style::new(),
             code: [Style::new(); 14],
             unhighlighted: self.unhighlighted,
         }
@@ -848,7 +858,7 @@ fn render_blocks(
             ),
             Block::Rule => render_rule(width, chrome, ctx),
             Block::Code { lang, text, open } => (!open && lang == "mermaid")
-                .then(|| render_diagram(text, width, ctx))
+                .then(|| render_diagram(text, width, chrome, ctx))
                 .flatten()
                 .unwrap_or_else(|| render_code(lang, text, width, chrome, ctx)),
             Block::Quote(inner) => render_quote(inner, width, chrome, ctx),
@@ -1302,19 +1312,78 @@ fn join_parts(parts: Vec<Vec<Logical>>, separate: bool) -> Vec<Logical> {
 
 /// A diagram's rows at the block's indent, or `None` for [`render_code`] to
 /// show its source instead.
-fn render_diagram(source: &str, width: usize, ctx: RenderContext) -> Option<Vec<Logical>> {
+fn render_diagram(
+    source: &str,
+    width: usize,
+    chrome: Chrome,
+    ctx: RenderContext,
+) -> Option<Vec<Logical>> {
     let indent = clamp_indent(ctx.indent).min(width.saturating_sub(1));
     let rows = crate::diagram::draw(source, width - indent)?;
     Some(
         rows.into_iter()
             .map(|row| Logical {
                 indent,
-                spans: vec![Span::raw(row)],
+                spans: row
+                    .into_iter()
+                    .map(|piece| {
+                        let mut style =
+                            diagram_style(piece.part, chrome).add_modifier(piece.emphasis);
+                        // A bar that a line crosses goes on behind it.
+                        style.bg = piece.behind.and_then(|bar| diagram_style(bar, chrome).fg);
+                        Span::styled(piece.text, style)
+                    })
+                    .collect(),
                 literal: true,
                 hangs: None,
             })
             .collect(),
     )
+}
+
+/// The tone of one part of a diagram: a hue for each kind of node, quiet lines, and
+/// plain text beside them.
+fn diagram_style(part: Part, chrome: Chrome) -> Style {
+    match part {
+        Part::Text => Style::new(),
+        Part::Line => chrome.dim,
+        Part::Group | Part::Done => chrome.faint,
+        Part::GroupTitle => chrome.dim.add_modifier(Modifier::BOLD),
+        Part::Step => chrome.steer,
+        Part::Decision => chrome.warn,
+        Part::Terminal => chrome.heading,
+        Part::Store | Part::Active | Part::Code => chrome.accent,
+        Part::Other => chrome.agent,
+        Part::Critical => chrome.alert,
+        Part::Syntax(group) => chrome.code[group as usize],
+        Part::Good => chrome.heading,
+        Part::Bad => chrome.alert,
+        Part::Caution => chrome.warn,
+        Part::Info => chrome.steer,
+        Part::Series(index) => {
+            let tones = [
+                chrome.steer,
+                chrome.heading,
+                chrome.warn,
+                chrome.agent,
+                chrome.accent,
+                chrome.shell,
+            ];
+            tones[usize::from(index) % tones.len()]
+        }
+        Part::Shaded(index, step) => darker(diagram_style(Part::Series(index), chrome), step),
+    }
+}
+
+/// `style` a little darker for each step. Only an exact tone has a darker one: a terminal
+/// with sixteen colours shows the bars alike, and the numbers beside them tell them apart.
+fn darker(style: Style, step: u8) -> Style {
+    let Some(Color::Rgb(red, green, blue)) = style.fg else {
+        return style;
+    };
+    let share = 100 - 8 * u16::from(step.min(crate::diagram::kinds::SHADES));
+    let dim = |part: u8| u8::try_from(u16::from(part) * share / 100).unwrap_or(part);
+    style.fg(Color::Rgb(dim(red), dim(green), dim(blue)))
 }
 
 fn render_code(

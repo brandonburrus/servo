@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::attention::AttentionKind;
+use crate::protocol::Excerpt;
 use crate::protocol::{
     Allowance, AnswerResult, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell,
     AssistantBlock, AutomationRun, CacheTtl, ContentPart, Dialect, Escalation, FinishReason,
@@ -17,8 +18,8 @@ use crate::protocol::{
     OutputAnnotation, PermissionAccess, PermissionDecision, PermissionId, PermissionItem,
     PermissionKind, PermissionMode, ProviderOpaque, QuestionId, QuestionOutcome, QuestionPage,
     QueueId, QueuedInput, ReasoningEffort, ReasoningField, ReviewAnswer, ReviewContext,
-    ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
-    id_type,
+    ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
+    display_safe, id_type,
 };
 
 id_type! {
@@ -1443,6 +1444,13 @@ event_payload! {
         /// The automation that started this session. A fork of it was started by a person.
         @serde(default, skip_serializing_if = "Option::is_none")
         automation: Option<AutomationRun>,
+        /// What the person or program used that started it. Absent for one from before this
+        /// was recorded, and for an agent's.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        source: Option<SessionSource>,
+        /// Whether it began as a chat, in a folder of its own that is no project.
+        @serde(default, skip_serializing_if = "std::ops::Not::not")
+        chat: bool,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -1638,6 +1646,9 @@ event_payload! {
         /// `user.message` holds it.
         @serde(default, skip_serializing_if = "Vec::is_empty")
         expand: Vec<Range<usize>>,
+        /// Lines of files that the person selected, redacted.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        excerpts: Vec<Excerpt>,
         /// It was left for the turn that was running, which reads it at its next round,
         /// rather than for a turn of its own.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
@@ -2219,6 +2230,13 @@ event_payload! {
     /// The owner chose a permission mode for this session.
     PermissionModeChanged("permission.mode_changed") {
         mode: PermissionMode,
+    },
+    /// The owner set what this session and its agents may cost in all, in place of the
+    /// limit in the config.
+    BudgetChanged("budget.changed") {
+        /// Millionths of a US dollar. Absent for no limit.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        cost_micros: Option<u64>,
     },
     /// The owner is asked to grant something the sandbox keeps out of reach.
     GrantRequested("grant.requested") {

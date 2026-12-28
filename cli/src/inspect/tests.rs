@@ -529,7 +529,7 @@ fn the_human_report_names_each_block_between_two_lines() {
         .iter()
         .rposition(|line| *line == rule)
         .expect("a rule");
-    assert!(lines[close - 1].starts_with("You can reply in GFM markdown"));
+    assert!(lines[close - 1].starts_with("Prefer plain language"));
 }
 
 /// A first line with no room for the name is left as it is, and the name takes

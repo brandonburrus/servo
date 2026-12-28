@@ -68,6 +68,7 @@ impl Placing for Mover {
                 let published = published
                     .ok_or_else(|| Error::Other("the moved session is not served".to_owned()))?;
                 let server = published.server();
+                server.started_with(opened.warnings.clone());
                 let serving = self.host.serve(published);
                 *self.next.lock().unwrap_or_else(PoisonError::into_inner) = Some(serving);
                 Ok(Goes::To {
