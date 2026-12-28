@@ -46,7 +46,7 @@ Breaking one of these is a vulnerability.
 **On every platform:**
 
 - **A project's config cannot loosen the owner's limits**, trusted or not. It can only tighten them. It also cannot change a provider's address or key,
-  or telemetry. It can choose among the models of the providers that the owner set up.
+  or telemetry.
 - **A project's hooks, MCP servers, skills, and agent definitions do nothing before the owner trusts the project.** An MCP server also needs a yes
   for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
 - **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
@@ -60,7 +60,7 @@ Breaking one of these is a vulnerability.
 - **It writes only** in the project, its own temporary folder, and the git data that a linked worktree needs.
 - **It cannot read** the common credential stores, shell histories, Servo's own secrets and config, or the environment of other programs.
 - **It has no direct network** unless the owner opened it. Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
-- **More access is for one run**, and only after a yes from the owner, from a list they wrote in advance, or from a hook they approved.
+- **More access is for one run**, and only with the owner's approval, given then or in advance.
 
 **Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch
 mistakes there, but they do not stop a command that tries to get around them. Someone who needs containment there should run Servo in a container or a virtual machine.
@@ -124,7 +124,7 @@ A new one is added here, with what it protects:
 
 - **Code from the session that the owner runs.** A build script or a test that the model wrote is not contained once the owner runs it in their own terminal.
 - **Reading is broad.** Apart from the places listed above, a command can read the owner's files, and what it prints goes to the model provider.
-- **Hooks and MCP servers have the owner's full rights** once approved, network included. A hook can also approve a rerun in the owner's place.
+- **Hooks and MCP servers have the owner's full rights** once approved, network included.
 - **Choosing less protection.** `sandbox.mode: "none"`, an open network, and broad approval lists do what they say.
 
 ## What counts as a vulnerability
