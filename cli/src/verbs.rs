@@ -323,7 +323,7 @@ const PACKAGES: Needs = Needs {
     writes_config: true,
     ..NOTHING
 };
-const SKILL_COMMAND: Needs = Needs {
+const CATALOG: Needs = Needs {
     runtime: true,
     ..PLUGIN_ADMIN
 };
@@ -394,6 +394,10 @@ const SECRETS: Option<Owner> = Some(Owner {
 const SKILLS: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_skills::PLUGIN_ID,
     off: Some("the skills plugin is off, so there are no skills to list or load"),
+});
+const WORKFLOWS: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_workflows::ID,
+    off: Some("the workflows plugin is off, so there are no workflows to list or check"),
 });
 pub(crate) const BUDGETING: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_budgeting::PLUGIN_ID,
@@ -773,8 +777,20 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: |line| args::group(line, "ls", &["json"]),
         help: args::SKILL_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "workflow",
+        aliases: &[],
+        topic: HelpTopic::Workflow,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::WORKFLOW_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
         takes: ONLY_JSON,
     },
     Verb {
@@ -1547,7 +1563,7 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: |line| args::json_only(line, |json| Command::Skill(SkillArgs::Ls { json })),
         help: args::SKILL_LS_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
         takes: ONLY_JSON,
     },
@@ -1559,9 +1575,45 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: args::skill_load,
         help: args::SKILL_LOAD_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
         takes: takes(&[Value::Skill], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::WorkflowLs,
+        access: ALLOWED,
+        parse: args::workflow_ls,
+        help: args::WORKFLOW_LS_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "show",
+        aliases: &[],
+        topic: HelpTopic::WorkflowShow,
+        access: ALLOWED,
+        parse: args::workflow_show,
+        help: args::WORKFLOW_SHOW_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "check",
+        aliases: &[],
+        topic: HelpTopic::WorkflowCheck,
+        access: ALLOWED,
+        parse: args::workflow_check,
+        help: args::WORKFLOW_CHECK_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[JSON]),
     },
     Verb {
         parent: HelpTopic::Config,

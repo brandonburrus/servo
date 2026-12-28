@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::view::{
     AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
     CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
@@ -929,6 +930,11 @@ impl Fold {
                 let mut note = NoteBlock::new(NoteAbout::Other);
                 note.models.clone_from(models);
                 self.add(BlockKind::Note(note), safe(message));
+            }
+            EventPayload::PluginEvent { plugin, kind, data } => {
+                if let Some(news) = WorkflowNews::read(plugin, kind, data) {
+                    self.note(NoteAbout::Other, safe(&news.text()));
+                }
             }
             _ => {}
         }

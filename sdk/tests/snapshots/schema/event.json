@@ -167,7 +167,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 12,
+          "default": 13,
           "minimum": 0
         },
         "servo_version": {
@@ -3450,6 +3450,13 @@
             "type": "string"
           }
         },
+        "step": {
+          "description": "The step of a workflow that the agent does, as `Test#3`. Its endings go to the run,\nalso when this process no longer has that run.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "system_prompt": {
           "type": [
             "string",
@@ -4219,6 +4226,32 @@
           ]
         },
         {
+          "description": "The command begins work of its own, such as a workflow, which the owner is asked\nabout in every mode.",
+          "type": "object",
+          "properties": {
+            "about": {
+              "description": "What would begin, a line each.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "question": {
+              "description": "What they are asked.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "start"
+            }
+          },
+          "required": [
+            "type",
+            "question",
+            "about"
+          ]
+        },
+        {
           "description": "The mode is `auto`, and the reviewer did not let it run.",
           "type": "object",
           "properties": {
@@ -4645,6 +4678,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "workflow": {
+          "description": "The name of the workflow, when this is a run of one and not an agent. Then `id` is\nthe number of the run among the session's jobs.",
+          "type": [
+            "string",
+            "null"
           ]
         }
       },

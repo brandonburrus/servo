@@ -42,11 +42,15 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
   - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.
   - [ ] **S248** — Route `session.request_approval` through the normal approval mechanism without granting approval to the plugin (after `F36`).
-- [ ] **F58 — Dynamic workflows** (M20) (P3) (after `F5`, `F6`, `F36`, `F54`, `F38`) ([ADR-0098](../../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [spec](../../tech/workflows.md))
-  - [ ] **S802** — Read a workflow folder and check all of it, with `workflow list|check|guide`, `servo workflow ls|show|check`, the prompt block, and trust that covers every file in it.
-  - [ ] **S156** — Run agent and command steps in order, together, for each entry, and only if a condition holds, one run at a time in a session, with every start and end in the log.
-  - [ ] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
-  - [ ] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
+- [ ] **F58 — Workflows** (M20) (P3) (after `F5`, `F6`, `F36`, `F54`, `F38`) ([ADR-0098](../../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [spec](../../tech/workflows.md))
+  - [x] **S802** — Read a workflow folder and check all of it, with `workflow list|check|guide`, `servo workflow ls|show|check`, the prompt block, and trust by name.
+  - [x] **S156** — Run agent and command steps in order, in parallel, for each entry, and if a condition holds, one run at a time in a session, with every start and end in the log.
+  - [x] **S810** — Ask the owner before the model starts a workflow, in every permission mode, until an `allow` entry for `workflow start` turns it off.
+  - [x] **S803** — Hand typed results on with `workflow finish`, a fixed choice among them, checked when the agent runs it, and insert them as data in a task and as one argument in a command.
+  - [x] **S963** — Repeat a step several times, in parallel too, decide over many results, keep only some entries, stop early, and go on after a failure with `retry`.
+  - [x] **S964** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
+  - [x] **S965** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
+  - [x] **S966** — Draw a run or a workflow as a diagram on `/workflows` and with `/workflows visualize`, from left to right, scrolling both ways.
   - [ ] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
   - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
   - [ ] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
@@ -56,7 +60,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
-  - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
+  - [x] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
 - [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0122](../../adr/0122-servo-pushes-and-merges-for-the-owner.md), [spec](../../tech/auto-merge.md))
   - [ ] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin that only reads GitHub.
   - [ ] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.

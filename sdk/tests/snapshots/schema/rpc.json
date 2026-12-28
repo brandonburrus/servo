@@ -3433,6 +3433,32 @@
           "type": "object"
         },
         {
+          "description": "The command begins work of its own, such as a workflow, which the owner is asked\nabout in every mode.",
+          "properties": {
+            "about": {
+              "description": "What would begin, a line each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "description": "What they are asked.",
+              "type": "string"
+            },
+            "type": {
+              "const": "start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "question",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The mode is `auto`, and the reviewer did not let it run.",
           "properties": {
             "failed": {

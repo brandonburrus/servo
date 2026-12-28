@@ -1258,6 +1258,7 @@ impl Attended<'_> {
             commands: usize::from(shell) + usize::from(slash),
             agents: app.live_agents,
             jobs: app.background_jobs,
+            workflows: usize::from(app.workflow.is_some()),
         }
     }
 
@@ -1893,23 +1894,28 @@ pub(crate) struct Beside {
     /// The ones waiting for a slot included.
     agents: usize,
     surfaces: Option<usize>,
+    workflow: Option<String>,
 }
 
 impl Beside {
     pub(crate) fn of(session: &dyn SessionHandle) -> Self {
         let background = session.background();
         let load = session.agent_load();
+        let activity = session.activity();
         Self {
             jobs: background.map_or(0, |background| background.active_ids().len()),
             agents: load.running + load.queued,
-            surfaces: session.activity().surfaces,
+            surfaces: activity.surfaces,
+            workflow: activity.workflow,
         }
     }
 
     /// Have `app` show it. Says whether a count on screen changed.
     pub(crate) fn show(&self, app: &mut App) -> bool {
         app.surfaces = self.surfaces;
-        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents)
+        let workflow = app.workflow != self.workflow;
+        app.workflow.clone_from(&self.workflow);
+        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents) | workflow
     }
 }
 

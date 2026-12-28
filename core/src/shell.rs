@@ -715,6 +715,11 @@ impl Shell {
         (Arc::clone(&self.executor), self.env.clone())
     }
 
+    /// The `bash` its commands run in.
+    pub(crate) fn program(&self) -> &str {
+        &self.program
+    }
+
     /// Keep the variables `names` out of every command from here on.
     pub(crate) fn withhold(&mut self, names: Vec<String>) {
         // The environment is already built, so it is what has to lose them.

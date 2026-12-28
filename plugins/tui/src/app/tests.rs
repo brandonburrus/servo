@@ -3777,6 +3777,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
         Candidate {
             needs_more: false,
@@ -3786,6 +3787,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
     ];
     app.input.replace("please /rev");
@@ -4248,6 +4250,7 @@ fn skills() -> App {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
         Candidate {
             needs_more: false,
@@ -4257,6 +4260,7 @@ fn skills() -> App {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
     ];
     app
@@ -4537,6 +4541,7 @@ fn skill(name: &str) -> Candidate {
         kind: crate::menu::Kind::Skill,
         label: None,
         state: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -8578,6 +8583,7 @@ fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
 
     app.leaving = Some(Leaving::new(crate::leaving::Going {
         jobs: 1,
+        workflows: 0,
         ..Default::default()
     }));
     assert_eq!(app.key(ctrl_c), Action::None);
@@ -8596,6 +8602,7 @@ fn the_question_about_leaving_takes_the_keys_and_answers_with_enter() {
             turns: 1,
             agents: 2,
             jobs: 1,
+            workflows: 0,
             commands: 0,
         }));
         drawn(app, 80, 24);
@@ -9007,6 +9014,7 @@ fn the_wheel_over_the_question_about_leaving_moves_its_row() {
         commands: 0,
         agents: 0,
         jobs: 0,
+        workflows: 0,
     }));
     answering(&mut app);
     let pick = |app: &App| app.leaving.as_ref().expect("the question").pick;
@@ -10539,4 +10547,30 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
         assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
+}
+
+/// The line of the run says what happened, so neither the report the model reads nor the
+/// turn it starts says it again.
+#[test]
+fn news_of_a_workflow_is_said_once() {
+    use servo_agent_sdk::protocol::{RunState, WorkflowNews};
+    let mut app = app();
+    let news = WorkflowNews::ended("convert", 1, RunState::Finished, 120_000);
+    let (kind, data) = news.event();
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "workflows".into(),
+        kind,
+        data,
+    }));
+    let shown = drawn(&mut app, 80, 24);
+    assert!(
+        shown.contains("❯  Convert workflow finished in 2m"),
+        "{shown}"
+    );
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "somebody".into(),
+        kind: "else".into(),
+        data: serde_json::Value::Null,
+    }));
+    assert_eq!(drawn(&mut app, 80, 24), shown);
 }

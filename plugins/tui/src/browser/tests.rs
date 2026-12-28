@@ -892,6 +892,10 @@ fn each_part_has_its_shape() {
         PagePart::Output {
             text: "\u{1b}[31mred\u{1b}[0m \u{1b}[2J".to_owned(),
         },
+        PagePart::Preview {
+            title: "Output".to_owned(),
+            text: "\u{1b}[31mred\u{1b}[0m\nand a line that has no room for all of it".to_owned(),
+        },
         PagePart::heading_with("Time", "4.0s", Role::Prose),
         bar("Model", vec![(0, 500)], "2.0s"),
         bar("Commands", vec![(500, 0)], "10ms"),
@@ -907,6 +911,10 @@ fn each_part_has_its_shape() {
             "$ make",
             "  test",
             "red \\u{1b}[2J",
+            "╭─ Output ───────────────────╮",
+            "│ red                        │",
+            "│ and a line that has no ro… │",
+            "╰────────────────────────────╯",
             "",
             "Time  4.0s ───────────────────",
             "Model        █████        2.0s",

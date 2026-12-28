@@ -269,6 +269,7 @@ impl Layout {
                 PagePart::Output { text } => {
                     self.prose(&spell(&uncoloured(text)), width, ink(Role::Dim));
                 }
+                PagePart::Preview { title, text } => self.preview(title, text, width),
                 PagePart::Bar {
                     name,
                     fill,
@@ -382,6 +383,33 @@ impl Layout {
         for line in wrap(text, width) {
             self.push(vec![(line, ink)]);
         }
+    }
+
+    /// A box as wide as the page, with the lines of `text` cut to what fits.
+    fn preview(&mut self, title: &str, text: &str, width: usize) {
+        let edge = ink(Role::Faint);
+        let room = width.saturating_sub(4);
+        if room < 4 {
+            return self.prose(&spell(&uncoloured(text)), width, ink(Role::Dim));
+        }
+        let title = fit(&one_line(title), room.saturating_sub(2));
+        let line = "─".repeat(width.saturating_sub(cells(&title) + 5));
+        self.push(vec![
+            ("╭─ ".to_owned(), edge),
+            (title, ink(Role::Dim)),
+            (format!(" {line}╮"), edge),
+        ]);
+        for line in spell(&uncoloured(text)).lines() {
+            self.push(vec![
+                ("│ ".to_owned(), edge),
+                (pad(&fit(line, room), room), ink(Role::Dim)),
+                (" │".to_owned(), edge),
+            ]);
+        }
+        self.push(vec![(
+            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+            edge,
+        )]);
     }
 
     fn markdown(&mut self, text: &str, width: usize, chrome: Chrome) {
@@ -766,7 +794,7 @@ pub(super) fn copied(parts: &[PagePart]) -> String {
             PagePart::Record {
                 json: Some(json), ..
             } => lines.push(json.as_str()),
-            PagePart::Output { text } => lines.push(text),
+            PagePart::Output { text } | PagePart::Preview { text, .. } => lines.push(text),
             _ => {}
         }
     }

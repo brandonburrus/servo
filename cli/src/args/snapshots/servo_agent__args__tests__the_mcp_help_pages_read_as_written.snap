@@ -9,6 +9,7 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
   skill <cmd>            List the skills a session here can load, or print one
+  workflow <cmd>         List, show, or check the workflows a session here can start
   mcp <cmd>              List MCP servers and their tools
   usage [options]        Report the tokens and cost stored sessions used
   storage [options]      Show what stored sessions take on disk, or free some of it

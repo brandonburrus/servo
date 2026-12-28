@@ -1,0 +1,125 @@
+use std::fs;
+use std::path::Path;
+
+use serde_json::json;
+use servo_agent_core::PluginSettings;
+
+use super::*;
+use crate::app::host_context;
+
+fn write(at: &Path, text: &str) {
+    fs::create_dir_all(at.parent().expect("it is in a folder")).expect("a folder");
+    fs::write(at, text).expect("a file");
+}
+
+/// A project that has the workflow `fix` with a skill of its own, and a home with a skill
+/// and an agent for every project.
+fn tree() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a folder");
+    let at = dir.path();
+    write(&at.join("repo/.git/HEAD"), "");
+    let workflow = at.join("repo/.servo/workflows/fix");
+    write(&workflow.join("WORKFLOW.md"), "---\nname: fix\n---\n");
+    for (at, text) in [
+        (workflow.join("skills/count/SKILL.md"), "Count the lines."),
+        (at.join("servo/skills/tidy/SKILL.md"), "Leave no crumbs."),
+    ] {
+        let name = at.parent().and_then(Path::file_name).expect("a name");
+        let name = name.to_str().expect("UTF-8");
+        write(
+            &at,
+            &format!("---\nname: {name}\ndescription: What it does\n---\n{text}\n"),
+        );
+    }
+    write(
+        &at.join("servo/agents/judge.md"),
+        "---\nname: judge\ndescription: Judges\n---\nBe strict.\n",
+    );
+    dir
+}
+
+fn supported(dir: &Path, settings: serde_json::Value) -> WorkflowSupport {
+    let settings: PluginSettings = serde_json::from_value(settings).expect("settings");
+    let sources = Sources::new(dir.join("repo"))
+        .with_env("HOME", dir.join("home").to_str().expect("UTF-8"))
+        .with_env("SERVO_HOME", dir.join("servo").to_str().expect("UTF-8"));
+    support(&settings, &host_context(&sources), &sources)
+}
+
+fn step(dir: &Path, skills: &[&str]) -> StepAgent {
+    let mut step = StepAgent::new();
+    step.folder = Some(dir.join("repo/.servo/workflows/fix"));
+    step.skills = skills.iter().map(|&name| name.to_owned()).collect();
+    step
+}
+
+#[tokio::test]
+async fn a_skill_of_the_workflow_is_read_and_another_is_named() {
+    let dir = tree();
+    let host = supported(dir.path(), json!({}));
+    let mut wanted = step(dir.path(), &["count", "tidy"]);
+    wanted.definition = Some("judge".to_owned());
+    let spec = host.agent(&wanted).await.expect("a step");
+    assert_eq!(spec.skills, ["tidy"]);
+    let told = spec.instructions.expect("instructions");
+    assert!(told.contains("Count the lines."), "{told}");
+    assert!(told.contains("Be strict."), "{told}");
+    assert!(!told.contains("crumbs"), "{told}");
+}
+
+#[tokio::test]
+async fn a_skill_or_a_definition_that_there_is_none_of_is_named() {
+    let dir = tree();
+    let host = supported(dir.path(), json!({}));
+    let refused = host.agent(&step(dir.path(), &["sweep"])).await;
+    let refused = refused.expect_err("there is no such skill");
+    assert!(refused.message().contains("no skill is called sweep"));
+    let mut wanted = step(dir.path(), &[]);
+    wanted.definition = Some("nobody".to_owned());
+    let refused = host.agent(&wanted).await;
+    let refused = refused.expect_err("there is no such agent");
+    assert!(refused.message().contains("nobody"), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_plugin_that_is_off_is_named_only_when_a_step_needs_it() {
+    let dir = tree();
+    let host = supported(dir.path(), json!({"skills": {"disabled": true}}));
+    host.agent(&step(dir.path(), &[]))
+        .await
+        .expect("it needs no skill");
+    let refused = host.agent(&step(dir.path(), &["tidy"])).await;
+    let refused = refused.expect_err("skills are off");
+    assert!(refused.message().contains("the skills plugin is off"));
+
+    let host = supported(dir.path(), json!({"agents": {"disabled": true}}));
+    let refused = host.agent(&step(dir.path(), &[])).await;
+    let refused = refused.expect_err("agents are off");
+    assert!(refused.message().contains("the agents plugin is off"));
+    assert_eq!(host.at_once(), 1);
+}
+
+#[test]
+fn trust_in_one_is_kept_for_the_next_session() {
+    let dir = tree();
+    let sources = Sources::new(dir.path().join("repo")).with_env(
+        "SERVO_HOME",
+        dir.path().join("servo").to_str().expect("UTF-8"),
+    );
+    let store = TrustStore::for_env(&sources.env).expect("a store");
+    fs::remove_dir_all(dir.path().join("repo/.servo/workflows")).expect("it was there");
+    let empty = ProjectContent::resolve(&sources.cwd).expect("a project");
+    store.grant(&empty).expect("it is trusted");
+    write(
+        &dir.path().join("repo/.servo/workflows/fix/WORKFLOW.md"),
+        "---\nname: fix\n---\n",
+    );
+
+    let host = supported(dir.path(), json!({}));
+    assert!(!host.is_trusted("fix"));
+    let refused = host.trust("other").expect_err("there is no other");
+    assert!(refused.message().contains("other"), "{refused:?}");
+    host.trust("fix").expect("it is trusted");
+    assert!(host.is_trusted("fix"));
+    assert!(supported(dir.path(), json!({})).is_trusted("fix"));
+}

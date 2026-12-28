@@ -50,6 +50,9 @@ Agents: the `agent` command, `/agents`, and agent definition files.
   <Block title="servo-agent-plugin-btw" mono>
 Side questions: `/btw`, answered from the conversation and recorded nowhere.
   </Block>
+  <Block title="servo-agent-plugin-workflows" mono>
+Workflows: plans of agents and commands, the `workflow` command, and `/workflows`.
+  </Block>
   <Block title="servo-agent-plugin-voice" mono>
 Voice input: speech recognized on this machine and written in the prompt field.
   </Block>
@@ -112,7 +115,7 @@ else is FSL-1.1-MIT. The fixture plugin, testkit, and E2E crates stay
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core, the
 secrets, copilot, context, compaction, worktree, checkpoints, jobs, agents, btw, voice,
-commands, sandbox, context-files, skills, mcp, budgeting, and hooks plugins, and
+commands, sandbox, context-files, skills, workflows, mcp, budgeting, and hooks plugins, and
 the TUI frontend, plus any plugin its caller adds, which is why it is the
 composition root.
 
@@ -135,7 +138,7 @@ surface, OTLP trace export, and voice input; `servo run` and the session command
 Plugins are compiled into the binary, and the composition root lists them in
 load order: `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`,
 `checkpoints`, `jobs`, `agents`, `btw`, `voice` and `tui` when their features are on,
-`commands`, `sandbox`, `context_files`, `skills`, `mcp`, `budgeting`, then
+`commands`, `sandbox`, `context_files`, `skills`, `workflows`, `mcp`, `budgeting`, then
 `hooks`. Registration happens in that order. An error registering one plugin
 stops startup naming that plugin and its settings key.
 

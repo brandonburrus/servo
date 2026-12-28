@@ -57,6 +57,13 @@ impl Default for Policy {
     }
 }
 
+/// Whether `glob` has no wildcard in its command and first argument.
+fn spelled_out(glob: &CommandGlob) -> bool {
+    let mut written = glob.as_str().split(' ');
+    let mut next = || written.next().is_some_and(|word| !word.contains('*'));
+    next() && next()
+}
+
 impl Policy {
     /// The policy a config asks for, before the owner has answered anything.
     pub(crate) fn of(config: &PermissionsConfig) -> Self {
@@ -182,6 +189,32 @@ impl Policy {
                 .any(|rule| rule.verdict != PermissionVerdict::Allow)
     }
 
+    /// Whether the work that `argv` begins may begin. It is asked about unless an entry,
+    /// or an answer for the session, allows it and spells out its command and first
+    /// argument.
+    pub(crate) fn start(&self, argv: &[String]) -> PermissionVerdict {
+        let words: Vec<Option<String>> = argv.iter().cloned().map(Some).collect();
+        let says = |verdict| {
+            self.commands
+                .iter()
+                .any(|rule| rule.verdict == verdict && rule.glob.covers(&words))
+        };
+        if says(PermissionVerdict::Deny) {
+            return PermissionVerdict::Deny;
+        }
+        let answered = || {
+            self.answers.iter().any(|answer| match answer {
+                Allowed::Command(glob) => spelled_out(glob) && glob.covers(&words),
+                Allowed::File(..) => false,
+            })
+        };
+        if !says(PermissionVerdict::Ask) && self.allows_by_name(argv) || answered() {
+            PermissionVerdict::Allow
+        } else {
+            PermissionVerdict::Ask
+        }
+    }
+
     /// Whether an `allow` entry covers `argv` and spells out its command and first
     /// argument, with no wildcard in either.
     ///
@@ -191,11 +224,8 @@ impl Policy {
     pub(crate) fn allows_by_name(&self, argv: &[String]) -> bool {
         let words: Vec<Option<String>> = argv.iter().cloned().map(Some).collect();
         self.commands.iter().any(|rule| {
-            let mut written = rule.glob.as_str().split(' ');
-            let mut spelled_out = || written.next().is_some_and(|word| !word.contains('*'));
             rule.verdict == PermissionVerdict::Allow
-                && spelled_out()
-                && spelled_out()
+                && spelled_out(&rule.glob)
                 && rule.glob.covers(&words)
         })
     }

@@ -23,6 +23,8 @@ colors:
   alert-red-paper: "#b3261e"
   warn-amber: "#e0b050"
   warn-amber-paper: "#7d5c0a"
+  workflow: "#9d5cff"
+  workflow-paper: "#4c1d95"
   github-open: "#3fb950"
   github-open-paper: "#1a7f37"
   github-merged: "#a371f7"
@@ -212,6 +214,7 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Agent` | `#b58bff` | `#7d3fb5` | the name of an agent: a mention in the prompt and in the turn it became, its completion row, the note that says who got a line, the send arrow of a line for an agent, and its name on a page |
+| `Workflow` | `#9d5cff` | `#4c1d95` | everything that is a workflow: the `❯` of a line about it, its name in the conversation, over the prompt, and on a page, and a typed `/<name>` with the names of its inputs |
 | `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
 | `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
 | `GithubClosed` | `#f85149` | `#cf222e` | the same of a pull request that was closed and not merged |
@@ -224,19 +227,20 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, paste 9.66 / 5.20,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, workflow 4.66 / 10.16, paste 9.66 / 5.20,
 shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
 the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
 faint to 3:1. GitHub's three are held to 4:1 on the selected row (the lowest are 4.18 / 4.03): they are GitHub's own values, by owner
-decision, and the words at the right of the row say the same. The band holds a lower light than the page it sits beside by design:
+decision, and the words at the right of the row say the same. A workflow's violet is held to 4.1:1 on the band and 3.6:1 on the
+selected row (4.16 / 9.72 and 3.61 / 8.74): the owner chose it so that nothing else can be taken for it. The band holds a lower light than the page it sits beside by design:
 it is a grouping hint, so it is the page plus a step (1.12 / 1.05 against it), not a
 second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: nineteen role tones, fourteen code-group tones (see
+A theme is a complete table: twenty role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved.
 
@@ -254,7 +258,7 @@ the page, the band and the selected row (the lowest is 7.30 in `dark` and 7.06 i
 4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
 page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
 the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
-`#d9d9d9` on white. GitHub's hues are moved as the others are: open `#2bd853` / `#024c1a`, merged `#d3abff` / `#512598`, closed `#ffa19f` / `#86061d`.
+`#d9d9d9` on white. A workflow is `#cca8ff` / `#3b0f86`. GitHub's hues are moved as the others are: open `#2bd853` / `#024c1a`, merged `#d3abff` / `#512598`, closed `#ffa19f` / `#86061d`.
 
 **Code tones.** `light` clears 4.58:1 against its page
 for every code group. `dark` keeps the editor scheme's hues exactly and is not held
@@ -286,8 +290,8 @@ Green is your turn (the `$` of a `!` command among them), even headings, key cap
 and the `✓` of a command that exited 0. Blue is the send
 control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
-send and shell mode. Purple is an agent, and a gray
-lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
+send and shell mode. Purple is an agent, dark
+violet a workflow, and a gray lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. Only `/diff` has another, the tint of a changed line, which
@@ -305,7 +309,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Agent` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
+`Key` → `LightGreen`, `Agent` → `Magenta`, `Workflow` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -452,6 +456,8 @@ is a glyph.
 | `▰` | a compaction note: a neutral outcome in `DIM`, without a label or hint |
 | `🝔` | reserved for future agent/subagent messages, in a purple tone; not emitted yet |
 | `↵` | an activation note: the harness woke itself from a background event |
+| `❯` | in the workflow violet: a line about a workflow, such as its start, a step that failed, or its end |
+| `│` then `└→` | in `DIM`: rows that belong to a line about a workflow, joined to its `❯`. Their words, and those beside `❯`, stand one column further right than in other blocks |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
@@ -471,7 +477,7 @@ is a glyph.
 | `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, the seam it opens its list on, a code outline |
 | `┬ ┼ ┴ ─ │` | a table grid, with the code outline's rounded corners |
 
-`❯`, `▸` and `▌` are banned from the vocabulary: the field's own border is the
+`▸` and `▌` are banned from the vocabulary, and so is `❯` for anything but a workflow, above all for a prompt: the field's own border is the
 prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its own.
 
 ## Components
@@ -2025,7 +2031,7 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
 
 - **Don't** add a third fill, a border around a block, or a panel.
 - **Don't** reuse a role for a second job; add a role instead, or leave it alone.
-- **Don't** use `❯`, `▸` or `▌`, or any box drawing outside the field.
+- **Don't** use `▸` or `▌`, `❯` for anything but a workflow, or any box drawing outside the field and the line that joins rows about a workflow.
 - **Don't** colour a word. Hue on this surface belongs to marks — the turn's
   `◆`, the settled `●`, a command's `$`, the title line's `⤷` — and to
   states; never to the branch name, a state word, or a command's own text.

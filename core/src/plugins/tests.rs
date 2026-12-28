@@ -23,6 +23,7 @@ struct TestPlugin {
     slash: Vec<(&'static str, &'static [&'static str])>,
     /// Slash commands that give way to another plugin's spelling.
     yielding: Vec<&'static str>,
+    yielding_last: Vec<&'static str>,
     warnings: Vec<&'static str>,
     statuses: Vec<&'static str>,
     store: bool,
@@ -43,6 +44,7 @@ impl TestPlugin {
             frontends: Vec::new(),
             slash: Vec::new(),
             yielding: Vec::new(),
+            yielding_last: Vec::new(),
             warnings: Vec::new(),
             statuses: Vec::new(),
             store: false,
@@ -97,6 +99,11 @@ impl TestPlugin {
 
     fn with_yielding_slash(mut self, name: &'static str) -> Self {
         self.yielding.push(name);
+        self
+    }
+
+    fn with_slash_yielding_last(mut self, name: &'static str) -> Self {
+        self.yielding_last.push(name);
         self
     }
 
@@ -165,6 +172,12 @@ impl Plugin for TestPlugin {
             registry.slash_command_with(
                 Arc::new(Typed { name, aliases: &[] }),
                 servo_agent_sdk::SlashCommandOptions::default().yielding(),
+            );
+        }
+        for name in &self.yielding_last {
+            registry.slash_command_with(
+                Arc::new(Typed { name, aliases: &[] }),
+                servo_agent_sdk::SlashCommandOptions::default().yielding_last(),
             );
         }
         for message in &self.warnings {
@@ -2057,6 +2070,28 @@ fn a_yielding_command_does_not_win_when_it_registers_first() {
         ["help"],
         "the command the build owns is the one that stays, whatever the load order"
     );
+}
+
+/// A skill is only typed by its name, and a workflow can be started in another way.
+#[test]
+fn a_command_that_yields_last_gives_way_to_one_that_yields() {
+    let plugins = arced(vec![
+        TestPlugin::new("core").with_slash("help", &[]),
+        TestPlugin::new("workflows")
+            .with_slash_yielding_last("help")
+            .with_slash_yielding_last("review")
+            .with_slash_yielding_last("convert"),
+        TestPlugin::new("skills").with_yielding_slash("review"),
+    ]);
+    let set = drive(PluginSet::load(&plugins, &settings("{}"), &[], "servo")).unwrap();
+    assert_eq!(slash_names(&set), ["help", "convert", "review"]);
+    for said in [
+        "/help from the workflows plugin yields to the core plugin",
+        "/review from the workflows plugin yields to the skills plugin",
+    ] {
+        let mut warnings = set.warnings().iter();
+        assert!(warnings.any(|it| it.message.contains(said)), "{said}");
+    }
 }
 
 #[test]

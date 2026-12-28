@@ -451,3 +451,28 @@ fn a_question_about_a_named_shell_says_what_its_commands_changed() {
     assert!(screen.contains("Shell:   py"), "{screen}");
     assert!(!screen.contains("Earlier commands"), "{screen}");
 }
+
+/// A workflow the model starts is asked about as what it is: its steps and limits, and not
+/// the command that starts it.
+#[test]
+fn a_start_shows_what_would_begin() {
+    let about = [
+        "Rewrite each file in modern JavaScript",
+        "folder = src",
+        "",
+        "Find",
+        "Convert (for each file in Find, 4 at once)",
+        "  Rewrite",
+        "  Test",
+        "Limits: $5.00",
+    ];
+    let cause = PermissionCause::start(
+        "Start the workflow convert?",
+        about.map(str::to_owned).to_vec(),
+    );
+    let line = "workflow start convert";
+    let mut app = standing(Asking::about(line, vec![command(line, line, cause)]));
+    insta::assert_snapshot!(boxed(&drawn(&mut app, 80, 30)));
+    let narrow = drawn(&mut app, 24, 30);
+    assert!(narrow.contains("Start the workf"), "{narrow}");
+}

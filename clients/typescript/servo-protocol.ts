@@ -54,6 +54,8 @@ export interface ActivityState {
   standing?: Standing | null;
   /** When the turn that is running started, in milliseconds since the Unix epoch. */
   turn_started_at_ms?: number | null;
+  /** The name of the workflow that is running in it, when one is. */
+  workflow?: string | null;
 }
 
 /** Keep a prompt that the owner sent, so that every surface can bring it back. */
@@ -1028,6 +1030,11 @@ export interface ChildSpawnSpec {
   read_only?: boolean;
   /** The skills it has read when it starts, by name. */
   skills?: string[];
+  /**
+   * The step of a workflow that the agent does, as `Test#3`. Its endings go to the run,
+   * also when this process no longer has that run.
+   */
+  step?: string | null;
   system_prompt?: string | null;
   task?: string;
   /** Whether nothing held it to `read_only`: the owner allowed that. */
@@ -1086,6 +1093,8 @@ export interface CommandDoc {
   aliases?: string[];
   /** What it does in full, for `/help <name>`. */
   details?: string;
+  /** The names of the inputs it takes as `name=value`. */
+  inputs?: string[];
   /** What kind of command it is, when it is not an ordinary one. */
   kind?: string | null;
   /** The name, without the slash. */
@@ -1248,6 +1257,10 @@ export interface Completion {
 export type CompletionKind =
   /** An agent the session can start, by the name of its definition. */
   | "agent"
+  /** An input that the command takes as `name=value`. The row shows the name with its `=`. */
+  | "input"
+  /** A file that is the value of an input. The row shows it with an `@`. */
+  | "file"
   | NewerWord;
 
 /** The ways to finish what a person types, best first. */
@@ -1576,6 +1589,66 @@ export interface DetailText {
   parts?: PagePart[];
   /** What is behind a row of a table. */
   text?: string;
+}
+
+/** What a `PageContent::Diagram` draws. */
+export interface Diagram {
+  /** What can be done whatever box the person is on. */
+  actions?: PageAction[];
+  boxes: DiagramBox[];
+  groups?: DiagramGroup[];
+  links?: DiagramLink[];
+  /**
+   * The box the page opens on, by its place. When the page is shown anew, one other than
+   * the first takes the person there.
+   */
+  start?: number;
+}
+
+/** One box. */
+export interface DiagramBox {
+  /** What is said of it under the diagram while the person is on it. */
+  about?: BrowserCell;
+  /** What can be done to it, the most likely first. */
+  actions?: PageAction[];
+  /**
+   * What stays the same when the page is shown anew, and what
+   * `PageAct::rows` calls it.
+   */
+  id: string;
+  /** The group that it is in, by its place. */
+  inside?: number | null;
+  /** The line at its top. */
+  name: string;
+  /** The line under that, such as how it stands. A space goes between two cells. */
+  state?: BrowserCell[];
+}
+
+export interface DiagramEndBox {
+  box: number;
+}
+
+export interface DiagramEndGroup {
+  group: number;
+}
+
+/** What an arrow begins or ends at, by its place. */
+export type DiagramEnd =
+  | DiagramEndBox
+  | DiagramEndGroup;
+
+/** A frame around boxes that belong together. */
+export interface DiagramGroup {
+  /** The group that it is in, by its place, which is before its own. */
+  inside?: number | null;
+  /** What stands in its edge. */
+  title: string;
+}
+
+/** An arrow. */
+export interface DiagramLink {
+  from: DiagramEnd;
+  to: DiagramEnd;
 }
 
 /**
@@ -2973,11 +3046,27 @@ export interface FilesChanged {
 }
 
 /**
+ * Show a form that a slash command needs filled in, and answer with what the person made
+ * of it.
+ */
+export interface FillIn {
+  form: InputForm;
+}
+
+/**
  * Put `text` in the field the person types in, as if they had typed it, unless something is
  * in it. It comes once the command has succeeded.
  */
 export interface FillPrompt {
   text: string;
+}
+
+/** What the person made of an `InputForm`. */
+export interface FilledInputs {
+  /** Whether they sent it. They backed out otherwise, and `values` is how far they were. */
+  sent: boolean;
+  /** The values of each input that has any, by its name. */
+  values?: { [key: string]: string[] };
 }
 
 /** Find files and folders of a project by their names. */
@@ -3078,6 +3167,58 @@ export interface ForkedFrom {
    */
   workspace?: ForkWorkspace | null;
 }
+
+export interface FormInputText {
+  takes: "text";
+}
+
+export interface FormInputNumber {
+  takes: "number";
+}
+
+/** The path of a file, which may have an `@` before it. */
+export interface FormInputFile {
+  takes: "file";
+}
+
+/** One of these words. */
+export interface FormInputChoice {
+  takes: "choice";
+  choices: string[];
+}
+
+/** Any number of texts. */
+export interface FormInputSeveral {
+  takes: "several";
+}
+
+/** What every form of FormInput has. */
+export interface FormInputCommon {
+  /** One line on what it is. */
+  about?: string;
+  /** What it is when it is left empty, for the person to see. */
+  default?: string | null;
+  name: string;
+  /** Whether it can be left empty. */
+  optional?: boolean;
+  /** What it has already. Only one of [several](InputTakes::Several) has more than one. */
+  values?: string[];
+  /** What is wrong with `values`. */
+  wrong?: string | null;
+}
+
+/**
+ * One input of an `InputForm`.
+ *
+ * Every text of it may come from a file, so a frontend makes it safe to show.
+ */
+export type FormInput = FormInputCommon & (
+  | FormInputText
+  | FormInputNumber
+  | FormInputFile
+  | FormInputChoice
+  | FormInputSeveral
+);
 
 /** Paths, from the root of the project on, the best match first. */
 export interface FoundFiles {
@@ -3326,6 +3467,15 @@ export interface Hunk {
    * none.
    */
   under?: string;
+}
+
+/** What the person is asked to fill in, all of it at once. */
+export interface InputForm {
+  inputs: FormInput[];
+  /** What kind of thing takes the inputs, capitalised and plural: `Workflows`. */
+  kind: string;
+  /** Which of them it is, as a person reads it. */
+  title: string;
 }
 
 /** Stop the turn or command that is running. An idle session is unchanged. */
@@ -4091,6 +4241,13 @@ export interface PagePartOutput {
   text: string;
 }
 
+/** The end of something that goes on elsewhere, in a dim box that has `title` in its edge. */
+export interface PagePartPreview {
+  type: "preview";
+  text: string;
+  title: string;
+}
+
 /** How much of a whole something is, or when it was. */
 export interface PagePartBar {
   type: "bar";
@@ -4175,6 +4332,7 @@ export type PagePart =
   | PagePartField
   | PagePartCommand
   | PagePartOutput
+  | PagePartPreview
   | PagePartBar
   | PagePartLink
   | PagePartRecord
@@ -4283,6 +4441,18 @@ export interface PermissionCauseGuard {
   reason: string;
 }
 
+/**
+ * The command begins work of its own, such as a workflow, which the owner is asked
+ * about in every mode.
+ */
+export interface PermissionCauseStart {
+  type: "start";
+  /** What would begin, a line each. */
+  about: string[];
+  /** What they are asked. */
+  question: string;
+}
+
 /** The mode is `auto`, and the reviewer did not let it run. */
 export interface PermissionCauseReviewer {
   type: "reviewer";
@@ -4302,6 +4472,7 @@ export type PermissionCause =
   | PermissionCauseEntry
   | PermissionCauseMode
   | PermissionCauseGuard
+  | PermissionCauseStart
   | PermissionCauseReviewer;
 
 /** What a session would make of a line, which it is told without running it. */
@@ -5299,6 +5470,11 @@ export interface ReportedAgent {
   id: string;
   /** The turn that ended. Absent when none ran. */
   turn?: TurnId | null;
+  /**
+   * The name of the workflow, when this is a run of one and not an agent. Then `id` is
+   * the number of the run among the session's jobs.
+   */
+  workflow?: string | null;
 }
 
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
@@ -5407,6 +5583,8 @@ export type Role =
    * the reviewer, and on a page what another level sets.
    */
   | "agent"
+  /** Everything that is a workflow: its name, and the mark of each line about it. */
+  | "workflow"
   /** What is open on GitHub: the number of an issue or a pull request. */
   | "github_open"
   /** What is merged on GitHub, or closed because it is done. */
@@ -5864,6 +6042,12 @@ export interface ShellStarted {
   shell_id: CallId;
 }
 
+/** Show the conversation of an agent, and answer once the person has gone back. */
+export interface ShowAgent {
+  /** The agent's own session. */
+  agent: SessionId;
+}
+
 /** Show a page, and answer once the person has closed it. */
 export interface ShowPage {
   content: ShownContent;
@@ -5903,12 +6087,18 @@ export interface ShownContentBrowser {
   browser: Browser;
 }
 
+export interface ShownContentDiagram {
+  type: "diagram";
+  diagram: Diagram;
+}
+
 /** What a page holds, as `PageContent` does. */
 export type ShownContent =
   | ShownContentText
   | ShownContentParts
   | ShownContentTable
-  | ShownContentBrowser;
+  | ShownContentBrowser
+  | ShownContentDiagram;
 
 /** One row of a table page. */
 export interface ShownRow {
@@ -5954,6 +6144,8 @@ export interface SlashState {
   details?: string;
   /** Whether the typed line is shown in the conversation. */
   echoed: boolean;
+  /** The names of the inputs it takes as `name=value`. */
+  inputs?: string[];
   /** What kind of command it is, when it is not an ordinary one. */
   kind?: string | null;
   /** The name, without the slash. */
@@ -7059,7 +7251,9 @@ export interface AgentNotifications {
 
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
+  "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
+  "ui.form": { params: FillIn; reply: FilledInputs };
   "ui.model": { params: PickModel; reply: ModelPicked };
   "ui.page": { params: ShowPage; reply: EmptyResult };
   "ui.page.ask": { params: AskOnPage; reply: PageAnswered };

@@ -8,13 +8,14 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_agent_sdk::{BrowserSheets, PageAct, PageDetail};
 use tokio::sync::{mpsc, oneshot};
 
 use super::vim::Field;
 use super::{App, Standing, WHEEL, notch};
 use crate::browser::{Ask, Browser, Got};
+use crate::fill::{self, Fill};
 use crate::form::{Answer, Form};
 use crate::help;
 use crate::history::Walk;
@@ -86,6 +87,13 @@ pub(crate) enum Shown {
         typing: bool,
         heard: oneshot::Sender<Answer>,
     },
+    /// The inputs of something a command starts.
+    Inputs {
+        fill: Box<Fill>,
+        /// As the keybindings screen has it.
+        typing: bool,
+        heard: mpsc::UnboundedSender<fill::Outcome>,
+    },
 }
 
 /// What the keys came to in a list.
@@ -153,6 +161,7 @@ impl Shown {
             Self::Keybinds { heard, .. } | Self::Help { heard, .. } => heard.is_closed(),
             Self::Models { heard, .. } => heard.is_closed(),
             Self::Form { heard, .. } => heard.is_closed(),
+            Self::Inputs { heard, .. } => heard.is_closed(),
         }
     }
 }
@@ -306,7 +315,11 @@ impl App {
             Some(Shown::Keybinds { editor, .. }) => editor.resize(height),
             Some(Shown::Models { screen, .. }) => screen.resize(height),
             Some(
-                Shown::Ask { .. } | Shown::Page { .. } | Shown::Help { .. } | Shown::Form { .. },
+                Shown::Ask { .. }
+                | Shown::Page { .. }
+                | Shown::Help { .. }
+                | Shown::Form { .. }
+                | Shown::Inputs { .. },
             )
             | None => {}
         }
@@ -456,6 +469,42 @@ impl App {
                     let _ = heard.send(answer);
                 }
             }
+            Shown::Inputs {
+                fill,
+                typing,
+                heard,
+            } => {
+                let settled = up.standing.settled();
+                match keymap.startup(key) {
+                    None if *typing => return self.write_beneath(key),
+                    Some(KeyAction::ApprovalNext | KeyAction::ApprovalPrevious) if settled => {
+                        *typing = false;
+                    }
+                    Some(KeyAction::PickerCancel) => {}
+                    Some(_) if *typing => return,
+                    _ => {}
+                }
+                if !settled && Fill::answers(key) {
+                    return;
+                }
+                match fill.key(key) {
+                    fill::Outcome::Stay => {}
+                    wanted @ fill::Outcome::Files(_) => {
+                        let _ = heard.send(wanted);
+                    }
+                    done => {
+                        let _ = heard.send(done);
+                        self.close_modal();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Give the form for inputs, when it is up, the files that finish `typed`.
+    pub(crate) fn inputs_offered(&mut self, typed: &str, offered: servo_agent_sdk::Completions) {
+        if let Some(Shown::Inputs { fill, .. }) = self.modal.as_mut().map(|up| &mut up.shown) {
+            fill.offer(typed, offered);
         }
     }
 
@@ -568,7 +617,7 @@ impl App {
         else {
             return false;
         };
-        if pager.browser().is_none() && pager.question().is_none() {
+        if pager.browser().is_none() && pager.flow().is_none() && pager.question().is_none() {
             return false;
         }
         let control = pager.click(event.column, event.row);
@@ -621,12 +670,31 @@ impl App {
             Some(Shown::Models { screen, .. }) => screen.search(text),
             Some(Shown::Form { typing: true, .. }) => self.input.paste(text),
             Some(Shown::Form { form, .. }) => form.write(text),
+            Some(Shown::Inputs { typing: true, .. }) => self.input.paste(text),
+            Some(Shown::Inputs { fill, heard, .. }) => {
+                fill.write(text);
+                if let Some(typed) = fill.wanted() {
+                    let _ = heard.send(fill::Outcome::Files(typed));
+                }
+            }
             Some(Shown::List { .. }) | None => {}
         }
     }
 
     /// Give a notch to what is up, or `None` when it is the transcript's.
     pub(super) fn modal_wheel(&mut self, event: &MouseEvent) -> Option<bool> {
+        let sideways = match event.kind {
+            MouseEventKind::ScrollLeft => Some(false),
+            MouseEventKind::ScrollRight => Some(true),
+            _ => None,
+        };
+        if let Some(right) = sideways {
+            let Some(Shown::Page { pager, .. }) = self.modal.as_ref().map(|up| &up.shown) else {
+                return None;
+            };
+            pager.flow()?.across(right, 2 * WHEEL);
+            return Some(true);
+        }
         let down = notch(event)?;
         match self.modal.as_mut().map(|up| &mut up.shown)? {
             Shown::Ask { .. } => None,
@@ -647,6 +715,11 @@ impl App {
                 } else if let Some(browser) = pager.browser_mut() {
                     let asks = browser.wheel(down, WHEEL, event.column, event.row);
                     ask(heard, pager, asks);
+                } else if let Some(flow) = pager.flow() {
+                    match event.modifiers.contains(KeyModifiers::SHIFT) {
+                        true => flow.across(down, 2 * WHEEL),
+                        false => flow.scroll_by(down, WHEEL),
+                    }
                 } else {
                     pager.wheel(down, WHEEL);
                 }
@@ -666,6 +739,10 @@ impl App {
             }
             Shown::Form { form, .. } => {
                 form.wheel(down);
+                Some(true)
+            }
+            Shown::Inputs { fill, .. } => {
+                fill.wheel(down);
                 Some(true)
             }
         }

@@ -38,6 +38,9 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
             servo_agent_plugin_skills::PLUGIN_ID,
             servo_agent_plugin_skills::skills,
         )?),
+        Value::Workflow => described(read.plugin(servo_agent_plugin_workflows::ID, |config| {
+            Ok::<_, ()>(servo_agent_plugin_workflows::workflows(config.host()))
+        })?),
         Value::McpServer => {
             let resolved = read.plugin("mcp", servo_agent_plugin_mcp::resolve)?;
             described(

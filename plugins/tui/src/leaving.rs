@@ -25,6 +25,8 @@ pub(crate) struct Going {
     /// Agents queued or working, the ones agents started included.
     pub(crate) agents: usize,
     pub(crate) jobs: usize,
+    /// The run of a workflow, which is one at most.
+    pub(crate) workflows: usize,
 }
 
 impl Going {
@@ -72,6 +74,7 @@ impl Going {
         let counted: Vec<String> = [
             (self.turns, "turn"),
             (self.commands, "command"),
+            (self.workflows, "workflow"),
             (self.agents, "agent"),
             (self.jobs, "job"),
         ]

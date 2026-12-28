@@ -429,6 +429,10 @@ fn report(entries: &[BackgroundEntry], by_id: bool) -> Result<Vec<String>> {
             BackgroundEntryState::Agent(state) if by_id => {
                 ended.push(format!("agent {id} already ended ({state}); no wake armed"));
             }
+            BackgroundEntryState::Workflow(_) if by_id => ended.push(format!(
+                "workflow {id} tells you by itself when it needs you and when it ends; no wake \
+                 armed"
+            )),
             _ => {}
         }
     }

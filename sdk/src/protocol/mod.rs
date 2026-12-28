@@ -44,6 +44,7 @@ mod tool;
 pub(crate) mod transcript;
 #[cfg(feature = "plugin")]
 pub mod view;
+mod workflow;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use answer::{AnswerError, AnswerResult};
@@ -111,6 +112,10 @@ pub use transcript::{
     Change, FOLDER_MOVED_NOTE, MESSAGE_IDS_HASH_SEED, Transcript, TranscriptEntry, hash_message_id,
     message_ids_hash, neutralised, result_header, safe_string, shell_message_text,
     tool_result_text,
+};
+pub use workflow::{
+    RunState, WORKFLOW_STARTED, WorkflowInk, WorkflowNews, WorkflowRepair, time_taken,
+    workflow_title,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id

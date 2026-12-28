@@ -55,7 +55,28 @@ const SKILLS: &str = "skills";
 
 /// The kinds of trust files that are trusted by name. Another kind joins them here and in
 /// [`ProjectContent::named`].
-const TRUSTED_BY_NAME: &[&str] = &[SKILLS];
+const TRUSTED_BY_NAME: &[&str] = &[SKILLS, WORKFLOWS];
+
+/// The kind that a workflow is, in an approval of its name. A name that is new does not
+/// end the trust in the project: the owner is asked when it is first started.
+pub(crate) const WORKFLOWS: &str = "workflows";
+
+/// Whether something of `kind` that the project was not trusted with leaves the rest of it
+/// trusted.
+fn asks_for_itself((kind, _): &Name) -> bool {
+    *kind == WORKFLOWS
+}
+
+/// The file that makes a folder in `.servo/workflows` a workflow.
+const WORKFLOW_FILE: &str = "WORKFLOW.md";
+
+/// The workflow that the project's file at `relative` is part of. Workflows are read from
+/// one folder of the root.
+fn workflow_of(relative: &Path) -> Option<&str> {
+    let mut parts = relative.strip_prefix(".servo/workflows").ok()?.iter();
+    let name = parts.next()?.to_str()?;
+    parts.next().map(|_| name)
+}
 
 /// The maximum number of directories walked while fingerprinting a project.
 const MAX_PROJECT_DIRS: usize = 100_000;
@@ -290,6 +311,12 @@ impl ProjectContent {
             if is_config_or_agent(Path::new(file)) {
                 return None;
             }
+            // Its skills are trusted with it.
+            if let Some(name) = workflow_of(Path::new(file)) {
+                return validate_entry(name)
+                    .is_ok()
+                    .then(|| (WORKFLOWS, name.to_owned()));
+            }
             let mut folders = Path::new(file).ancestors().skip(1);
             let name = folders
                 .find(|folder| skills.contains(folder))?
@@ -335,7 +362,15 @@ impl ProjectContent {
         let known = trusted.names();
         self.digest == trusted.digest
             || (self.digest_beside_names() == trusted.digest_beside_names()
-                && self.names().keys().all(|name| known.contains_key(name)))
+                && self
+                    .names()
+                    .keys()
+                    .all(|name| known.contains_key(name) || asks_for_itself(name)))
+    }
+
+    /// The workflows of the project, by name.
+    fn workflows(&self) -> impl Iterator<Item = Name> {
+        self.names().into_keys().filter(asks_for_itself)
     }
 
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
@@ -809,9 +844,9 @@ fn difference(
     let files = worktree.files.iter().zip(worktree.named());
     files
         .filter(|(_, name)| {
-            !name
-                .as_ref()
-                .is_some_and(|name| names.contains_key(name) || is_known(name))
+            !name.as_ref().is_some_and(|name| {
+                asks_for_itself(name) || names.contains_key(name) || is_known(name)
+            })
         })
         .find_map(|((relative, bytes), _)| {
             match checkout
@@ -906,6 +941,7 @@ pub struct TrustReview {
     content: ProjectContent,
     standing: Standing,
     approvals: Vec<ProjectApproval>,
+    workflows: BTreeSet<String>,
     /// The main checkout, when trust was to be taken from it.
     checkout: Option<ProjectContent>,
 }
@@ -926,6 +962,12 @@ impl TrustReview {
 
     pub fn is_trusted(&self) -> bool {
         self.standing.is_trusted()
+    }
+
+    /// The workflows of the project whose names it was trusted with. None are when the
+    /// project is not trusted.
+    pub fn workflows(&self) -> &BTreeSet<String> {
+        &self.workflows
     }
 }
 
@@ -1132,6 +1174,10 @@ fn add_trust_files(
     files: &mut Vec<String>,
 ) -> Result<bool, TrustError> {
     add_file(root, &relative.join(PROJECT_FILE), files)?;
+    let workflow = relative.join(WORKFLOW_FILE);
+    if relative.components().count() == 3 && workflow_of(&workflow).is_some() {
+        add_file(root, &workflow, files)?;
+    }
     add_file(root, &relative.join(SKILL_FILE), files)
 }
 
@@ -1258,7 +1304,7 @@ impl StoreState {
                         && content
                             .names()
                             .keys()
-                            .all(|name| self.knows(&content.root, name)))
+                            .all(|name| asks_for_itself(name) || self.knows(&content.root, name)))
             })
     }
 
@@ -1339,6 +1385,13 @@ impl StoreState {
             Standing::Untrusted(_) if run.is_some() => Standing::ForThisRun,
             standing => standing,
         };
+        let mut workflows = BTreeSet::new();
+        for name in content.workflows() {
+            let is_known = roots.iter().any(|root| self.knows(root, &name));
+            if is_known || run.is_some_and(|run| run.0.names().contains_key(&name)) {
+                workflows.insert(name.1);
+            }
+        }
         let approvals = self
             .approvals
             .into_iter()
@@ -1357,6 +1410,7 @@ impl StoreState {
             content,
             standing,
             approvals,
+            workflows,
             checkout: walked,
         }
     }
@@ -1555,6 +1609,19 @@ impl TrustStore {
             // approval was already recorded.
             Ok(inherits || approved)
         })
+    }
+
+    /// Trust the workflow `name` of this project from here on. The project has to be trusted
+    /// as it is.
+    pub fn trust_workflow(&self, content: &ProjectContent, name: &str) -> Result<bool, TrustError> {
+        let hash = content.names().remove(&(WORKFLOWS, name.to_owned()));
+        let hash = hash.ok_or_else(|| {
+            TrustError::new(
+                format!("{} has no workflow called {name}", content.root),
+                "check the name of its folder in .servo/workflows",
+            )
+        })?;
+        self.approve(content, WORKFLOWS, name, &Sha256Hex::new(hash))
     }
 
     /// Remove a single entry approval for `root`. Returns whether the store

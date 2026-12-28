@@ -36,17 +36,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEventKind};
+use futures::FutureExt;
 use futures::future::{BoxFuture, OptionFuture};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
-    CommandDoc, CommandLevel, ConfigAdmin, Dictation, Error, FrontendHost, FrontendServices,
-    ListFilter, ModelOffers, ModelPick, NoticeKind, NotifyMethod, OpenPage, OwnerNotice, Page,
-    PickItem, PluginAdmin, PromptAdornment, ProviderAdmin, ProviderSetUp, Result, SessionControl,
-    SessionHandle, SessionLibrary, SessionSurfaces, Sessions, SlashCommandEntry, StartupStep,
-    StatusContribution, StorageAdmin, StreamItem, Warning, WorktreeAdmin,
+    CommandDoc, CommandLevel, Completions, ConfigAdmin, Dictation, Error, FilledInputs,
+    FrontendHost, FrontendServices, InputForm, ListFilter, ModelOffers, ModelPick, NoticeKind,
+    NotifyMethod, OpenPage, OwnerNotice, Page, PickItem, PluginAdmin, PromptAdornment,
+    ProviderAdmin, ProviderSetUp, Result, SessionControl, SessionHandle, SessionId, SessionLibrary,
+    SessionSurfaces, Sessions, SlashCommandEntry, StartupStep, StatusContribution, StorageAdmin,
+    StreamItem, Warning, WorktreeAdmin,
 };
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -54,6 +56,7 @@ use crate::app::modal::{PageId, Row, Shown};
 use crate::app::{App, Block, Compactor};
 use crate::clipboard::{self, Copied};
 use crate::editor::{self, Edited};
+use crate::fill::{self, Fill};
 use crate::frontend::here;
 use crate::history;
 use crate::keybinds::Editor;
@@ -1167,6 +1170,28 @@ impl Shared {
     }
 }
 
+/// How long to wait before a project that is still being read is asked again.
+const READING: Duration = Duration::from_millis(200);
+
+/// The files that finish `typed`. One that is asked `again` has a moment first.
+fn find_files(
+    session: Option<Arc<dyn SessionHandle>>,
+    typed: String,
+    again: bool,
+) -> BoxFuture<'static, Completions> {
+    async move {
+        if again {
+            tokio::time::sleep(READING).await;
+        }
+        match session {
+            // One that cannot say has none to offer.
+            Some(session) => session.complete(&typed).await.unwrap_or_default(),
+            None => Completions::default(),
+        }
+    }
+    .boxed()
+}
+
 /// Turns a command has asked the surface to send.
 ///
 /// They wait here until the command returns: a command that fails after asking
@@ -1287,6 +1312,58 @@ impl FrontendServices for Shared {
         Ok(self.choose(title, items, start, Some(preview)).await)
     }
 
+    /// Ask for the inputs in the prompt field's place, with the files of the project to choose
+    /// from.
+    async fn fill_in(&self, form: InputForm) -> Result<FilledInputs> {
+        seen::asked();
+        let (heard, mut keys) = mpsc::unbounded_channel();
+        let shown = {
+            let app = self.app();
+            let fill = Fill::open(Arc::clone(&app.keymap), form);
+            if let Some(typed) = fill.wanted() {
+                let _ = heard.send(fill::Outcome::Files(typed));
+            }
+            Shown::Inputs {
+                fill: Box::new(fill),
+                typing: app.released,
+                heard,
+            }
+        };
+        let session = seen::acts_on();
+        let answer = async move {
+            let mut looking = OptionFuture::default();
+            let mut typed = String::new();
+            loop {
+                tokio::select! {
+                    key = keys.recv() => match key? {
+                        fill::Outcome::Files(wanted) => {
+                            typed = wanted;
+                            looking = Some(find_files(session.clone(), typed.clone(), false)).into();
+                        }
+                        fill::Outcome::Done(filled) => return Some(filled),
+                        fill::Outcome::Stay => {}
+                    },
+                    Some(offered) = &mut looking => {
+                        looking = OptionFuture::default();
+                        // The project is still being read, so that there may be more.
+                        if offered.reading {
+                            looking = Some(find_files(session.clone(), typed.clone(), true)).into();
+                        }
+                        self.app().inputs_offered(&typed, offered);
+                        self.ask_for_frame();
+                    }
+                }
+            }
+        };
+        match self.wait_at(shown, answer).await {
+            Some(filled) => Ok(filled),
+            None => {
+                seen::refused();
+                Ok(FilledInputs::default())
+            }
+        }
+    }
+
     /// Show the models, and ask the session for newer offers as often as the person does.
     async fn pick_model(&self, offers: ModelOffers) -> Result<Option<ModelPick>> {
         seen::asked();
@@ -1365,6 +1442,25 @@ impl FrontendServices for Shared {
     ///
     /// Nothing is printed first and nothing is logged: a page is something looked at,
     /// and the transcript keeps the turn that asked for it.
+    async fn show_agent(&self, agent: &SessionId) -> Result<()> {
+        /// Takes the screen down when the command goes before the person does.
+        struct Leaves<'a>(&'a Shared);
+
+        impl Drop for Leaves<'_> {
+            fn drop(&mut self) {
+                self.0.app().leave_agent();
+                self.0.ask_for_frame();
+            }
+        }
+
+        let gone = self.app().open_agent(agent.clone());
+        let _leaves = Leaves(self);
+        self.ask_for_frame();
+        // It is dropped and never sent.
+        gone.await.ok();
+        Ok(())
+    }
+
     async fn page(&self, page: Page) -> Result<()> {
         let id = PageId::next();
         let tint = self.app().diff_tint;
@@ -1577,11 +1673,12 @@ pub(crate) fn candidates(commands: &[Arc<SlashCommandEntry>]) -> Vec<Candidate> 
                     .iter()
                     .map(|alias| (*alias).to_owned())
                     .collect(),
-                kind: if command.kind() == Some("Skill") {
-                    Kind::Skill
-                } else {
-                    Kind::Command
+                kind: match command.kind() {
+                    Some("Skill") => Kind::Skill,
+                    Some("Workflow") => Kind::Workflow,
+                    _ => Kind::Command,
                 },
+                inputs: command.command().inputs(),
                 // `<name>` is one it cannot go without, as `/help` writes them.
                 needs_more: command.command().usage().starts_with('<'),
                 label: None,

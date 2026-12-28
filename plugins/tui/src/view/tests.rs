@@ -224,6 +224,8 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         help: None,
         models: None,
         form: None,
+        inputs: None,
+        workflow: None,
         agents: None,
         cost: None,
         used: None,
@@ -8968,6 +8970,7 @@ fn leaving() -> App {
         commands: 0,
         agents: 2,
         jobs: 1,
+        workflows: 0,
     }));
     app
 }
@@ -9205,4 +9208,114 @@ fn a_call_that_became_a_job_names_the_job_and_how_long_it_ran() {
     let drawn = drawn_at(&screen, 60, 16);
     assert!(drawn.contains("→ Job 3"), "{drawn}");
     assert!(!drawn.contains("2m"), "{drawn}");
+}
+
+fn news_rows(news: WorkflowNews, width: usize) -> Vec<Line<'static>> {
+    let palette = Palette::default();
+    let mut lines = Vec::new();
+    workflow_lines(&mut lines, &news, width, Ink::new(&palette));
+    lines
+}
+
+fn plain_rows(lines: &[Line<'_>]) -> Vec<String> {
+    lines.iter().map(|line| line.to_string()).collect()
+}
+
+/// The line that starts a run and the two rows about it are one block: a line goes down the
+/// gutter from the mark and ends in an arrow at the last remark.
+#[test]
+fn a_started_workflow_is_joined_to_what_is_said_of_it() {
+    let steps = ["Find", "Convert", "Merge"].map(str::to_owned).to_vec();
+    let started = WorkflowNews::started("convert-files", 1, steps);
+    let lines = news_rows(started.clone(), 120);
+    let rows = plain_rows(&lines);
+    assert_eq!(
+        rows[0],
+        " ❯  Started Convert Files workflow: Find, Convert, Merge"
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1], format!(" │  {}", WORKFLOW_STARTED[0]));
+    assert_eq!(rows[2], format!(" └→ {}", WORKFLOW_STARTED[1]));
+    let palette = Palette::default();
+    let style = |row: usize, text: &str| {
+        let span = lines[row]
+            .spans
+            .iter()
+            .find(|span| span.content.trim() == text);
+        span.expect("it is a span of its own").style
+    };
+    assert_eq!(style(0, "❯"), palette.style(Role::Workflow));
+    assert_eq!(style(0, "Convert Files"), palette.style(Role::Workflow));
+    assert_eq!(style(2, "└→"), palette.style(Role::Dim));
+
+    // The line goes on beside each row a narrower terminal needs.
+    let rows = plain_rows(&news_rows(started, 40));
+    let arrow = rows
+        .iter()
+        .position(|row| row.contains("└→"))
+        .expect("one arrow");
+    assert!(
+        rows[1..arrow].iter().all(|row| row.starts_with(" │  ")),
+        "{rows:?}"
+    );
+    assert!(
+        rows[arrow + 1..].iter().all(|row| row.starts_with("    ")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn other_news_of_a_workflow_is_one_line_with_the_reason_in_its_own_color() {
+    let failed = WorkflowNews::step_failed(
+        "convert",
+        1,
+        "Test",
+        Some("src/x.js".to_owned()),
+        "It exited with 1",
+    );
+    let lines = news_rows(failed, 90);
+    assert_eq!(
+        plain_rows(&lines),
+        [" ❯  Convert workflow: Test failed for src/x.js. It exited with 1"]
+    );
+    let last = lines[0].spans.last().expect("words");
+    assert_eq!(last.style, Palette::default().style(Role::Warn));
+}
+
+#[test]
+fn the_inputs_of_a_typed_workflow_are_marked_up_to_its_text() {
+    let candidates = [Candidate {
+        name: "improve".to_owned(),
+        kind: crate::menu::Kind::Workflow,
+        inputs: vec!["file".to_owned(), "focus".to_owned()],
+        ..Candidate::default()
+    }];
+    let marks = |text: &str| -> Vec<(String, Role)> {
+        let draft = crate::input::Draft {
+            text: text.to_owned(),
+            ..crate::input::Draft::default()
+        };
+        let numbers = crate::numbers::Numbers::default();
+        let marks = prompt_marks(&draft, &candidates, &[], &numbers).into_iter();
+        marks
+            .map(|(at, role)| (text[at].to_owned(), role))
+            .collect()
+    };
+    let said = |text: &str, role| (text.to_owned(), role);
+    assert_eq!(
+        marks("/improve file=@src/a.rs focus=\"a b\" and file=b"),
+        [
+            said("/improve", Role::Workflow),
+            said("file", Role::Workflow),
+            said("=", Role::Dim),
+            said("@src/a.rs", Role::Steer),
+            said("focus", Role::Workflow),
+            said("=", Role::Dim),
+        ]
+    );
+    assert_eq!(
+        marks("/improve a=b file=c"),
+        [said("/improve", Role::Workflow)]
+    );
+    assert_eq!(marks("/workflows"), [said("/workflows", Role::Accent)]);
 }

@@ -24,9 +24,10 @@ use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
     BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
-    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, Input, ModelInfo,
-    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver,
-    SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing,
+    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
+    HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, SessionDriver, SessionError,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
     TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
@@ -681,6 +682,17 @@ impl fmt::Debug for Driven {
     }
 }
 
+impl Driven {
+    /// The name of the workflow that is running in it, when one is.
+    fn running_workflow(&self) -> Option<String> {
+        let entries = self.hosted.background()?.entries();
+        let mut runs = entries.into_iter().filter(|entry| {
+            entry.kind == servo_agent_sdk::BackgroundKind::Workflow && entry.is_running()
+        });
+        runs.next()?.label
+    }
+}
+
 #[async_trait]
 impl SessionRef for Driven {
     fn id(&self) -> SessionId {
@@ -722,6 +734,10 @@ impl SessionRef for Driven {
         self.hosted.background()
     }
 
+    fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        self.hosted.hosted_work(plugin)
+    }
+
     fn redact_text(&self, text: &str) -> String {
         self.hosted.redact_text(text)
     }
@@ -757,6 +773,7 @@ impl SessionRef for Driven {
             )
             .with_last(state.last.clone())
             .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
+            .with_workflow(self.running_workflow())
     }
 
     fn standing(&self) -> Standing {
@@ -982,6 +999,35 @@ impl SessionOps for Driven {
 
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
         self.hosted.start_child(spec).await
+    }
+
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        self.hosted.host_job(job).await
+    }
+
+    async fn stop_job(&self, id: &str) -> Result<bool> {
+        self.hosted.stop_job(id).await
+    }
+
+    fn leave_note(&self, line: &str) -> Result<()> {
+        self.hosted.leave_note(line)
+    }
+
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        self.hosted.run_line(line, cancel).await
+    }
+
+    async fn allow_start(
+        &self,
+        start: StartRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        self.hosted.allow_start(start, call_id, cancel).await
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {

@@ -1,0 +1,535 @@
+//! The `workflow` command: a part for the session that runs a workflow, and one for a step.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    Audience, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, Result, SessionOps,
+};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+
+use crate::folder::Found;
+use crate::live::{self, Live, Moment};
+use crate::run::Progress;
+use crate::start::{Who, Workflows, told};
+use crate::{ID, given, graph, show, store};
+
+/// Neutral on purpose: it says what the command does and never when to use a workflow.
+const SUMMARY: &str = "Run a workflow of agents and commands, watch it, and repair it while it \
+     runs. Use `workflow start`; the end is reported here by itself.";
+
+const USAGE: &str = "usage: workflow list
+       workflow guide
+       workflow check  <name | folder>
+       workflow start  <name | folder> [input=value]...
+       workflow show   [<step>] [--run <n>] [--json]
+       workflow redo   <step>
+       workflow finish <step> [name=value]...
+       workflow skip   <step>
+       workflow stop";
+
+const STEP_USAGE: &str = "usage: workflow finish <name>=<value>...";
+
+const GUIDE: &str = include_str!("guide.md");
+
+fn help() -> String {
+    format!(
+        "{USAGE}
+
+Run `workflow <subcommand> --help` for one of them.
+
+A workflow is a folder with a plan in Markdown: which agents and commands run, in what order,
+and what each hands to the next. `workflow list` shows the ones that are here, and
+`workflow guide` prints how to write one.
+
+`workflow start` checks the workflow and its inputs, asks the user, and returns. The run goes
+on behind it as a job, and this session is told by itself when a step needs a repair and when
+the run ends. So end your turn after a start, and never wait with `sleep` or poll
+`workflow show`. A session runs one workflow at a time.
+
+A step is named by its heading. `Test#2` is the second time that it was started, and a name
+with a space in it needs quotes. The steps are agents of this session: `agent send` tells one
+that works something, and `agent transcript` shows what it did.
+
+Exit codes: 0 on success, 2 when a command cannot be read or is refused, 1 for any other
+failure and for a check that found something."
+    )
+}
+
+fn pages(spec: CommandSpec) -> CommandSpec {
+    let page = |name, usage: &str, text: &str| (name, format!("usage: workflow {usage}\n\n{text}"));
+    let pages = [
+        page(
+            "list",
+            "list",
+            "List the workflows that can be started, the current run, and past ones.",
+        ),
+        page(
+            "guide",
+            "guide",
+            "Print how to write a workflow, with every setting.",
+        ),
+        page(
+            "check",
+            "check <name | folder>",
+            "Say everything that is wrong with a workflow. It runs nothing. A folder has to be in \
+             this session's\ntemporary folder.\n\nExit codes: 0 when nothing is wrong, 1 when \
+             something is, 2 when there is no such workflow.",
+        ),
+        page(
+            "start",
+            "start <name | folder> [input=value]...",
+            "Start a workflow and return at once. The user is asked first. A list is given by \
+             repeating its\nname, and `input=-` reads a value from standard input. The end \
+             reaches this session by itself, so\nend your turn.",
+        ),
+        page(
+            "show",
+            "show [<step>] [--run <n>] [--json]",
+            "Show the steps of the current or last run, or one step in full: its task, its \
+             results, and what it\nsaid.\n\nOptions:\n  --run <n>  show a past run by its \
+             number in `workflow list`\n  --json     print the run as JSON",
+        ),
+        page(
+            "redo",
+            "redo <step>",
+            "Run a failed step or group again, with a new agent.",
+        ),
+        page(
+            "finish",
+            "finish <step> [name=value]...",
+            "Give the results of a failed step by hand, and go on. A list is given by repeating \
+             its name, and\n`name=-` reads a value from standard input. A loop whose rounds ran \
+             out takes no results: its last\nround counts.\n\nIn a step of a workflow, \
+             `workflow finish <name>=<value>...` hands back its own results.",
+        ),
+        page(
+            "skip",
+            "skip <step>",
+            "Go on without a failed step. It gives no results.",
+        ),
+        page(
+            "stop",
+            "stop",
+            "End the current run and stop everything in it.",
+        ),
+    ];
+    pages
+        .into_iter()
+        .fold(spec, |spec, (name, help)| spec.with_subcommand(name, help))
+}
+
+/// The model-facing `workflow` command.
+pub(crate) struct WorkflowCommand {
+    workflows: Arc<Workflows>,
+}
+
+/// What a line asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Request {
+    List,
+    Guide,
+    Check(String),
+    Start(String, Vec<String>),
+    Show {
+        step: Option<String>,
+        run: Option<u32>,
+        json: bool,
+    },
+    Redo(String),
+    Finish(String, Vec<String>),
+    Skip(String),
+    Stop,
+}
+
+impl WorkflowCommand {
+    pub(crate) fn new(workflows: Arc<Workflows>) -> Self {
+        Self { workflows }
+    }
+
+    async fn answer(
+        &self,
+        request: Request,
+        session: &Arc<dyn SessionOps>,
+        invocation: &Invocation,
+    ) -> Result<(String, i32)> {
+        let said = match request {
+            Request::Guide => GUIDE.to_owned(),
+            Request::List => list(&self.workflows, session.as_ref()),
+            Request::Check(name) => {
+                let found = self.workflows.find(&name, Some(session.as_ref()))?;
+                return Ok(checked(&self.workflows, &found).await);
+            }
+            Request::Start(name, words) => {
+                let given = given::read(&words, invocation.stdin.as_deref())
+                    .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
+                let who = match invocation.by_person() {
+                    true => Who::Person,
+                    false => Who::Model {
+                        call: invocation.call_id.as_ref(),
+                        cancel: &invocation.cancel,
+                    },
+                };
+                // The question takes as long as its owner does.
+                let _paused = invocation.pause_timeout();
+                let session = Arc::clone(session);
+                let live = self.workflows.start(session, who, &name, &given).await?;
+                format!(
+                    "Started {}. You are told when a step needs you and when it ends, so end your \
+                     turn.",
+                    live.name
+                )
+            }
+            Request::Show { step, run, json } => {
+                let moment = moment(session.as_ref(), run)?;
+                match step {
+                    Some(step) => show::step(&moment, work_named(&moment, &step)?),
+                    None if json => graph::json(&moment).to_string(),
+                    None => show::table(&moment),
+                }
+            }
+            Request::Redo(step) => {
+                let live = current(session.as_ref())?;
+                live.change(|run| run.redo(&step)).map_err(Error::Invalid)?;
+                format!("{step} runs again.")
+            }
+            Request::Finish(step, words) => {
+                let live = current(session.as_ref())?;
+                let given = given::read(&words, invocation.stdin.as_deref())
+                    .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
+                live.change(|run| run.finish(&step, &given))
+                    .map_err(Error::Invalid)?;
+                format!("{step} is finished, and the run goes on.")
+            }
+            Request::Skip(step) => {
+                let live = current(session.as_ref())?;
+                live.change(|run| run.skip(&step)).map_err(Error::Invalid)?;
+                format!("The run goes on without {step}.")
+            }
+            Request::Stop => {
+                let live = current(session.as_ref())?;
+                live.stop("it was stopped").await;
+                format!("Stopped {}.", live.name)
+            }
+        };
+        Ok((said, 0))
+    }
+}
+
+/// The run of `session` that is not over.
+pub(crate) fn current(session: &dyn SessionOps) -> Result<Arc<Live>> {
+    live::of(session)
+        .filter(|live| !live.is_over())
+        .ok_or_else(|| Error::Invalid("no workflow is running in this session".to_owned()))
+}
+
+/// How the run with this number is, or the newest one.
+pub(crate) fn moment(session: &dyn SessionOps, number: Option<u32>) -> Result<Moment> {
+    if let Some(live) = live::of(session)
+        && number.is_none_or(|number| number == live.number)
+    {
+        return Ok(live.moment());
+    }
+    let runs = runs_of(session);
+    let runs = runs.ok_or_else(|| Error::Invalid("this session keeps no runs".to_owned()))?;
+    let numbers = store::numbers(&runs);
+    let number = match number {
+        Some(number) if numbers.contains(&number) => number,
+        Some(number) => {
+            return Err(Error::Invalid(format!(
+                "there is no run {number}; `workflow list` has the runs of this session"
+            )));
+        }
+        None => *numbers
+            .last()
+            .ok_or_else(|| Error::Invalid("no workflow has run in this session".to_owned()))?,
+    };
+    store::load(&runs, number)
+        .map_err(|error| Error::Other(format!("run {number} cannot be read: {error}")))
+}
+
+pub(crate) fn runs_of(session: &dyn SessionOps) -> Option<std::path::PathBuf> {
+    Some(store::runs(&session.plugin_dir(ID)?))
+}
+
+/// The work that somebody calls `name`: a heading, or one with its number.
+///
+/// # Errors
+///
+/// Says that nothing has this name, that it has not started, or that several have it.
+pub(crate) fn work_named(moment: &Moment, name: &str) -> Result<usize> {
+    let run = &moment.run;
+    let is = |other: &str| other.eq_ignore_ascii_case(name.trim());
+    let works = 0..run.record.works.len();
+    if let Some(work) = works.clone().find(|work| is(&run.name(*work))) {
+        return Ok(work);
+    }
+    let fits: Vec<usize> = works.filter(|work| is(&run.step(*work).name)).collect();
+    if let [one] = fits.as_slice() {
+        return Ok(*one);
+    }
+    if !fits.is_empty() {
+        let names: Vec<_> = fits
+            .iter()
+            .take(20)
+            .map(|work| show::titled_in_full(run, *work))
+            .collect();
+        let more = match fits.len().saturating_sub(20) {
+            0 => String::new(),
+            more => format!(", and {more} more"),
+        };
+        return Err(Error::Invalid(format!(
+            "{name} was started several times: {}{more}",
+            names.join(", ")
+        )));
+    }
+    let rows = show::rows(run);
+    Err(Error::Invalid(
+        match rows.iter().find(|row| is(&row.name)) {
+            Some(row) if row.state == Progress::Waiting => format!("{} has not started", row.name),
+            Some(row) => format!("{} did not run: it is {}", row.name, show::state(row.state)),
+            None => format!("no step is called {name}; `workflow show` has them all"),
+        },
+    ))
+}
+
+/// The workflows here, the current run, and past ones.
+pub(crate) fn list(workflows: &Workflows, session: &dyn SessionOps) -> String {
+    let listed = workflows.list();
+    let mut parts = Vec::new();
+    let mut cells = vec![["NAME", "SCOPE", "INPUTS", "DESCRIPTION"].map(str::to_owned)];
+    for found in &listed.found {
+        let (inputs, about) = match &found.read {
+            Ok(workflow) => (
+                show::inputs(workflow),
+                show::brief(&workflow.description, 80),
+            ),
+            Err(wrong) => (
+                String::new(),
+                format!("does not work: {}", show::brief(&wrong[0].text, 80)),
+            ),
+        };
+        let scope = found.scope.as_str().to_owned();
+        cells.push([found.name.clone(), scope, inputs, about]);
+    }
+    parts.push(match cells.len() {
+        1 => "no workflows here; `workflow guide` says how to write one".to_owned(),
+        _ => show::aligned(&cells),
+    });
+    let current = live::of(session);
+    let mut cells = vec![["RUN", "WORKFLOW", "STATE", "STEPS"].map(str::to_owned)];
+    let numbers = runs_of(session).map(|runs| (store::numbers(&runs), runs));
+    if let Some((numbers, runs)) = numbers {
+        for number in numbers.into_iter().rev() {
+            let live = current.as_ref().filter(|live| live.number == number);
+            let moment = match live {
+                Some(live) => live.moment(),
+                None => match store::load(&runs, number) {
+                    Ok(moment) => moment,
+                    Err(_) => continue,
+                },
+            };
+            cells.push([
+                number.to_string(),
+                moment.run.workflow().name.clone(),
+                live::standing(moment.run.state()).to_string(),
+                show::progress(&moment.run),
+            ]);
+        }
+    }
+    if cells.len() > 1 {
+        parts.push(show::aligned(&cells));
+    }
+    parts.join("\n\n")
+}
+
+/// What `workflow check` prints for `found`, and its exit code.
+pub(crate) async fn checked(workflows: &Workflows, found: &Found) -> (String, i32) {
+    let problems = match &found.read {
+        Ok(workflow) => workflows.problems(workflow, &found.at.path()).await,
+        Err(problems) => problems.clone(),
+    };
+    if problems.is_empty() {
+        return (format!("{} is right.", found.name), 0);
+    }
+    (told(&found.name, &problems), 1)
+}
+
+#[async_trait]
+impl Command for WorkflowCommand {
+    fn spec(&self) -> CommandSpec {
+        pages(CommandSpec::new("workflow", SUMMARY, help()))
+    }
+
+    /// Without write access nothing is started, and all else only reads.
+    fn honors_read_only(&self) -> bool {
+        true
+    }
+
+    fn audience(&self) -> Audience {
+        Audience::Coordinator
+    }
+
+    /// `start` asks by itself, in every mode. `redo` puts a model to work again.
+    async fn effect(&self, argv: &[String]) -> CommandEffect {
+        match argv.first().map(String::as_str) {
+            Some("redo")
+                if argv
+                    .get(1)
+                    .is_some_and(|word| word != "--help" && word != "-h") =>
+            {
+                CommandEffect::Acts
+            }
+            _ => CommandEffect::Session,
+        }
+    }
+
+    async fn help(&self, invocation: Invocation, mut io: CommandIo) -> Result<Option<i32>> {
+        let session = invocation.session.as_ref();
+        let is_step = session.is_some_and(|session| session.assignment().is_some());
+        // The host answers for a subcommand, whose page has the words for a step too.
+        if !is_step || invocation.argv.len() > 1 {
+            return Ok(None);
+        }
+        let text = format!(
+            "{STEP_USAGE}\n\nHand back the results of this step, all of them in one call. A list \
+             is given by repeating its name,\nand `name=-` reads a value from standard input.\n"
+        );
+        say(io.stdout(), &text).await;
+        Ok(Some(0))
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let Some(session) = invocation.session.clone() else {
+            say(io.stderr(), "error: no session is hosting this command\n").await;
+            return Ok(1);
+        };
+        if let Some(assignment) = session.assignment() {
+            let Some(("finish", words)) = invocation
+                .argv
+                .split_first()
+                .map(|(verb, words)| (verb.as_str(), words))
+            else {
+                say(
+                    io.stderr(),
+                    &format!("error: a step can only hand back its results\n{STEP_USAGE}\n"),
+                )
+                .await;
+                return Ok(2);
+            };
+            return match assignment.hand_back(words, invocation.stdin.as_deref()) {
+                Ok(said) => {
+                    say(io.stdout(), &format!("{said}\n")).await;
+                    Ok(0)
+                }
+                Err(refused) => {
+                    let mut text = String::new();
+                    for problem in &refused.problems {
+                        text.push_str(&format!("error: {}\n", session.redact_text(problem)));
+                    }
+                    text.push_str(&format!("hint: {}\n", refused.hint));
+                    say(io.stderr(), &text).await;
+                    Ok(2)
+                }
+            };
+        }
+        let answered = match parse_line(&invocation.argv) {
+            Ok(request) => self.answer(request, &session, &invocation).await,
+            Err(problem) => Err(Error::Invalid(format!("{problem}\n{USAGE}"))),
+        };
+        match answered {
+            Ok((said, code)) => {
+                say(
+                    io.stdout(),
+                    &format!("{}\n", session.redact_text(said.trim_end())),
+                )
+                .await;
+                Ok(code)
+            }
+            Err(error) => {
+                let message = session.redact_text(error.message());
+                say(io.stderr(), &format!("error: {message}\n")).await;
+                Ok(match error {
+                    Error::Invalid(_) => 2,
+                    _ => 1,
+                })
+            }
+        }
+    }
+}
+
+/// Nobody is left to hear of an output that cannot be written.
+async fn say(to: &mut (impl AsyncWrite + Unpin + ?Sized), text: &str) {
+    let _ = to.write_all(text.as_bytes()).await;
+    let _ = to.flush().await;
+}
+
+fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
+    let Some((verb, rest)) = argv.split_first() else {
+        return Err("a subcommand is missing".to_owned());
+    };
+    let none = |request: Request| match rest {
+        [] => Ok(request),
+        _ => Err(format!("workflow {verb} takes no arguments")),
+    };
+    let one = |what: &str| match rest {
+        [one] if !one.starts_with('-') => Ok(one.clone()),
+        _ => Err(format!("workflow {verb} takes {what}")),
+    };
+    let first = |what: &str| match rest.split_first() {
+        Some((first, rest)) if !first.starts_with('-') => Ok((first.clone(), rest.to_vec())),
+        _ => Err(format!("workflow {verb} needs {what}")),
+    };
+    match verb.as_str() {
+        "list" | "ls" => none(Request::List),
+        "guide" => none(Request::Guide),
+        "stop" => none(Request::Stop),
+        "check" => one("one workflow, by its name or folder").map(Request::Check),
+        "redo" => one("one step").map(Request::Redo),
+        "skip" => one("one step").map(Request::Skip),
+        "start" => first("the name of a workflow").map(|(name, words)| Request::Start(name, words)),
+        "finish" => first("a step").map(|(step, words)| Request::Finish(step, words)),
+        "show" => show_line(rest),
+        other => Err(format!("workflow has no subcommand {other}")),
+    }
+}
+
+fn show_line(rest: &[String]) -> std::result::Result<Request, String> {
+    let (mut step, mut run, mut json) = (None, None, false);
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        let number = match word.strip_prefix("--run") {
+            Some("") => Some(words.next().map(String::as_str).unwrap_or_default()),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        };
+        if let Some(number) = number {
+            let read = number.parse();
+            run = Some(read.map_err(|_| "--run takes the number of a run".to_owned())?);
+        } else if word == "--json" {
+            json = true;
+        } else if word.starts_with('-') {
+            return Err(format!("workflow show has no option {word}"));
+        } else if step.replace(word.clone()).is_some() {
+            return Err(
+                "workflow show takes one step; a name with a space needs quotes".to_owned(),
+            );
+        }
+    }
+    if json && step.is_some() {
+        return Err("--json prints the whole run, so it takes no step".to_owned());
+    }
+    Ok(Request::Show { step, run, json })
+}
+
+/// Whether the text of the guide has an example that works.
+#[cfg(test)]
+pub(crate) fn guides_example() -> crate::file::Workflow {
+    let from = GUIDE.find("```markdown\n").expect("an example") + "```markdown\n".len();
+    let text = &GUIDE[from..];
+    let text = &text[..text.find("\n```").expect("its end")];
+    crate::file::parse(text).expect("the example is right")
+}
+
+#[cfg(test)]
+mod tests;

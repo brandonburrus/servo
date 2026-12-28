@@ -1,0 +1,357 @@
+//! `/workflows` while it is up: it follows the run, and does what the person asks for.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::future::join_all;
+use serde_json::Value;
+use servo_agent_sdk::protocol::{WorkflowRepair, workflow_title};
+use servo_agent_sdk::{
+    ChildHandle, Diagram, Error, FrontendServices, Message, OpenPage, Page, PageAct, PageAnswer,
+    PageChoice, PagePart, PageQuestion, Result, SessionHandle, SessionOps, ToolCall, Transcript,
+};
+use tokio::time::{Interval, MissedTickBehavior};
+
+use super::chart::title;
+use super::{
+    DIAGRAM, FOLD, OPEN, PAST_MAX, PREVIEW_LINES, REDO, Redact, SKIP, STOP, Screen, end_of,
+};
+use crate::command::{current, runs_of};
+use crate::file::Workflow;
+use crate::live::{self, Moment};
+use crate::show;
+use crate::start::Workflows;
+use crate::store;
+
+/// How often the run is looked at while the page is up.
+const REFRESH: Duration = Duration::from_secs(1);
+
+/// How far back in an agent's log to look for its last lines.
+const EVENTS: usize = 40;
+
+/// What the pages are about, as it is now.
+struct Up<'a> {
+    workflows: &'a Workflows,
+    services: &'a dyn FrontendServices,
+    session: Arc<dyn SessionHandle>,
+    /// The runs that are over, which don't change.
+    past: Vec<Moment>,
+    screen: Screen,
+}
+
+/// What a diagram draws.
+enum Drawn {
+    /// The run with this number, folded or not once somebody has said so.
+    Run(u32, Option<bool>),
+    Workflow(Box<Workflow>),
+}
+
+/// Show the list until the person closes it. Says whether the surface has pages.
+pub(crate) async fn attend(
+    workflows: &Workflows,
+    services: &dyn FrontendServices,
+    session: Arc<dyn SessionHandle>,
+) -> bool {
+    let mut up = Up::new(workflows, services, session).await;
+    let Ok(page) = services.open_page(up.screen.opening()).await else {
+        return false;
+    };
+    let mut tick = ticks();
+    loop {
+        let act = tokio::select! {
+            act = page.next() => act,
+            _ = tick.tick() => {
+                if up.refresh().await {
+                    page.show(up.screen.page());
+                }
+                continue;
+            }
+        };
+        let Some(act) = act else {
+            return true;
+        };
+        match (act.action.as_str(), up.drawn(act.row().unwrap_or_default())) {
+            // A surface that has shown one page has room for another.
+            (DIAGRAM, Some(drawn)) => drop(up.diagram(drawn).await),
+            _ => up.does(&*page, &act).await,
+        }
+        up.refresh().await;
+        page.show(up.screen.page());
+    }
+}
+
+/// Show the diagram of the current run, or of the workflow called `name`. A surface without
+/// pages gets the Mermaid text.
+///
+/// # Errors
+///
+/// When nothing runs and no name is given, or no workflow has that name.
+pub(crate) async fn visualize(
+    workflows: &Workflows,
+    services: &dyn FrontendServices,
+    session: Arc<dyn SessionHandle>,
+    name: &str,
+) -> Result<()> {
+    let live = current(session.as_ref()).ok();
+    let live = live.filter(|live| name.is_empty() || live.name == name);
+    let drawn = match (live, name) {
+        (Some(live), _) => Drawn::Run(live.number, None),
+        (None, "") => {
+            return Err(Error::Invalid(
+                "no workflow is running; name one, as in /workflows visualize <name>".to_owned(),
+            ));
+        }
+        (None, name) => {
+            let found = workflows.find(name, Some(session.as_ref()))?;
+            Drawn::Workflow(found.read.map(Box::new).map_err(|_| {
+                Error::Invalid(format!("{name} cannot be read; /workflows says why"))
+            })?)
+        }
+    };
+    let mut up = Up::new(workflows, services, session).await;
+    if let Err(text) = up.diagram(drawn).await {
+        services.print(&format!("```mermaid\n{text}\n```"));
+    }
+    Ok(())
+}
+
+fn ticks() -> Interval {
+    let mut tick = tokio::time::interval(REFRESH);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // The first one comes at once, and the page is as new as that.
+    tick.reset();
+    tick
+}
+
+/// The newest runs of the session that it no longer holds.
+fn past(session: &dyn SessionOps) -> Vec<Moment> {
+    let held = live::of(session).map(|live| live.number);
+    let Some(runs) = runs_of(session) else {
+        return Vec::new();
+    };
+    let numbers = store::numbers(&runs).into_iter().rev();
+    let numbers = numbers.filter(|number| Some(*number) != held);
+    let moments = numbers.filter_map(|number| store::load(&runs, number).ok());
+    moments.take(PAST_MAX).collect()
+}
+
+/// The page as things are now.
+async fn look(workflows: &Workflows, session: &Arc<dyn SessionHandle>, past: &[Moment]) -> Screen {
+    let live = live::of(session.as_ref());
+    let mut runs = Vec::new();
+    let mut heard = BTreeMap::new();
+    if let Some(live) = live.filter(|live| past.iter().all(|it| it.stored.number != live.number)) {
+        let moment = live.moment();
+        let working = moment.run.working().into_iter();
+        let agents = working.filter_map(|work| Some((work, live.agent(work)?)));
+        let said = agents.map(|(work, agent)| async move { (work, last_lines(&*agent).await) });
+        heard = join_all(said).await.into_iter().collect();
+        runs.push(moment);
+    }
+    runs.extend(past.iter().cloned());
+    let session = Arc::clone(session);
+    let redact: Arc<Redact> = Arc::new(move |text: &str| session.redact_text(text));
+    Screen::new(runs, workflows.list().found, heard, redact)
+}
+
+/// What an agent did last, a line for each command and the lines that it said.
+async fn last_lines(agent: &dyn ChildHandle) -> String {
+    let Ok(page) = agent.history(u64::MAX, EVENTS).await else {
+        return String::new();
+    };
+    let mut transcript = Transcript::new();
+    for event in &page.events {
+        transcript.apply(&event.payload);
+    }
+    let mut lines = Vec::new();
+    for entry in transcript.entries() {
+        if matches!(entry.message, Message::Assistant { .. }) {
+            lines.extend(entry.message.text().lines().map(str::to_owned));
+            lines.extend(entry.message.tool_calls().iter().map(command));
+        }
+    }
+    let from = lines.len().saturating_sub(4 * PREVIEW_LINES);
+    end_of(&lines[from..].join("\n"))
+}
+
+fn command(call: &ToolCall) -> String {
+    let arguments = serde_json::from_str::<Value>(&call.arguments_raw).ok();
+    let line = arguments
+        .as_ref()
+        .and_then(|it| it.get("command")?.as_str());
+    match line {
+        Some(line) => format!("$ {}", show::brief(line, 200)),
+        None => call.name.clone(),
+    }
+}
+
+impl<'a> Up<'a> {
+    async fn new(
+        workflows: &'a Workflows,
+        services: &'a dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Self {
+        let past = past(session.as_ref());
+        let screen = look(workflows, &session, &past).await;
+        Self {
+            workflows,
+            services,
+            session,
+            past,
+            screen,
+        }
+    }
+
+    /// Look again. Says whether there is something new to show.
+    async fn refresh(&mut self) -> bool {
+        let screen = look(self.workflows, &self.session, &self.past).await;
+        let differs = self.screen.differs(&screen);
+        self.screen = screen;
+        differs
+    }
+
+    /// What to draw for the row that the person is on: its run or its workflow, or the
+    /// newest run.
+    fn drawn(&self, row: &str) -> Option<Drawn> {
+        if let Some(workflow) = self.screen.workflow_of(row) {
+            return Some(Drawn::Workflow(Box::new(workflow.clone())));
+        }
+        let (moment, _) = self.screen.run_of(row).or_else(|| {
+            let newest = self.screen.runs.first()?;
+            Some((newest, None))
+        })?;
+        Some(Drawn::Run(moment.stored.number, None))
+    }
+
+    /// The page of a diagram, and whether it is folded.
+    fn chart(&self, drawn: &Drawn) -> Option<(String, Diagram, bool)> {
+        match drawn {
+            Drawn::Workflow(workflow) => {
+                Some((title(workflow), self.screen.outline(workflow), true))
+            }
+            Drawn::Run(number, folds) => {
+                let mut runs = self.screen.runs.iter();
+                let moment = runs.find(|moment| moment.stored.number == *number)?;
+                let (diagram, folds) = self.screen.chart(moment, *folds);
+                Some((title(moment.run.workflow()), diagram, folds))
+            }
+        }
+    }
+
+    /// Show a diagram until the person closes it.
+    ///
+    /// # Errors
+    ///
+    /// The diagram as text, when the surface has no pages.
+    async fn diagram(&mut self, mut drawn: Drawn) -> std::result::Result<(), String> {
+        let Some((title, diagram, mut folded)) = self.chart(&drawn) else {
+            return Ok(());
+        };
+        let text = diagram.mermaid();
+        let opened = self.services.open_page(Page::diagram(title, diagram)).await;
+        let page = opened.map_err(|_| text)?;
+        let mut tick = ticks();
+        loop {
+            let act = tokio::select! {
+                act = page.next() => match act {
+                    Some(act) => Some(act),
+                    None => return Ok(()),
+                },
+                _ = tick.tick() => None,
+            };
+            let is_asked = act.is_some();
+            if let Some(act) = act {
+                match (act.action.as_str(), &mut drawn) {
+                    (FOLD, Drawn::Run(_, folds)) => *folds = Some(!folded),
+                    _ => self.does(&*page, &act).await,
+                }
+            }
+            if (self.refresh().await || is_asked)
+                && let Some((title, diagram, folds)) = self.chart(&drawn)
+            {
+                // Folded or not, it is another diagram, which opens where it matters.
+                let start = match folds == folded {
+                    true => 0,
+                    false => diagram.start,
+                };
+                folded = folds;
+                page.show(Page::diagram(title, diagram.with_start(start)));
+            }
+        }
+    }
+
+    async fn does(&mut self, page: &dyn OpenPage, act: &PageAct) {
+        let row = act.row().unwrap_or_default();
+        let done = match act.action.as_str() {
+            OPEN => self.open(row).await,
+            REDO => self.repair(row, WorkflowRepair::Redo),
+            SKIP => self.repair(row, WorkflowRepair::Skip),
+            STOP => self.stop(page).await,
+            _ => return,
+        };
+        let said = done.unwrap_or_else(|error| self.session.redact_text(error.message()));
+        if !said.is_empty() {
+            page.say(&said);
+        }
+    }
+
+    /// Show the conversation of the agent that worked on a step.
+    async fn open(&self, row: &str) -> Result<String> {
+        let Some((moment, work)) = self.screen.work_of(row) else {
+            return Ok(String::new());
+        };
+        let told = moment.stored.steps.get(&work);
+        let Some(agent) = told.and_then(|told| told.agent.as_deref()) else {
+            // A command. In a list its output is behind the row, and here it is a page.
+            let page = self.screen.output_page(moment, work);
+            self.services.page(page).await?;
+            return Ok(String::new());
+        };
+        let agent = match self.session.agent(agent).await? {
+            Some(agent) => agent.info().await.session_id,
+            None => return Ok("This agent is not in the session any more".to_owned()),
+        };
+        match agent {
+            Some(agent) => self.services.show_agent(&agent).await?,
+            None => return Ok("This agent has not begun yet".to_owned()),
+        }
+        Ok(String::new())
+    }
+
+    fn repair(&self, row: &str, how: WorkflowRepair) -> Result<String> {
+        let Some((moment, work)) = self.screen.work_of(row) else {
+            return Ok(String::new());
+        };
+        let step = moment.run.name(work);
+        let live = current(self.session.as_ref())?;
+        live.repair(&step, how)?;
+        Ok(match how {
+            WorkflowRepair::Redo => format!("{step} runs again"),
+            _ => format!("Skipped {step}"),
+        })
+    }
+
+    async fn stop(&self, page: &dyn OpenPage) -> Result<String> {
+        let live = current(self.session.as_ref())?;
+        let name = workflow_title(&live.name);
+        let question = PageQuestion::new(format!("Stop the {name} workflow?"))
+            .with_text(vec![PagePart::note(
+                "This stops the whole run, with every agent and command in it.",
+            )])
+            .with_choices(vec![
+                PageChoice::new("Keep it running"),
+                PageChoice::new("Stop the run"),
+            ]);
+        if page.ask(question).await != Some(PageAnswer::Chosen(1)) {
+            return Ok(String::new());
+        }
+        page.say(&format!("Stopping the {name} workflow"));
+        // It can have ended while the question was up, or another one can have started.
+        if live.is_over() {
+            return Ok(format!("The {name} workflow ended by itself"));
+        }
+        live.stop_for_owner().await;
+        Ok(format!("Stopped the {name} workflow"))
+    }
+}

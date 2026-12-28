@@ -1,6 +1,6 @@
 //! The built-in themes, as the tables the palette reads.
 //!
-//! Each table is complete: nineteen role tones, fourteen code tones, and the page
+//! Each table is complete: twenty role tones, fourteen code tones, and the page
 //! the theme paints, if it paints one. `dark` and `light` are the neonchalk
 //! scheme on the two backgrounds it was drawn for. The two high-contrast themes
 //! keep those hues and move each one until text holds 7:1 against the page, the
@@ -17,8 +17,9 @@ pub(super) struct Table {
     pub(super) slots_only: bool,
     pub(super) page: Option<Rgb>,
     /// Prose, Dim, Faint, Accent, User, Queued, Steer, Alert, Warn, Heading, Key,
-    /// Paste, Agent, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected, in that order.
-    pub(super) roles: [Rgb; 19],
+    /// Paste, Agent, Workflow, GithubOpen, GithubMerged, GithubClosed, Shell, Band, Selected,
+    /// in that order.
+    pub(super) roles: [Rgb; 20],
     /// Keyword, String, Function, Variable, Comment, Delimiter, Type, Constant,
     /// Regex, Special, PreProc, Error, Title, Normal, in that order.
     pub(super) code: [Rgb; 14],
@@ -48,6 +49,7 @@ pub(super) const DARK: Table = Table {
         rgb(0x7e_d9_57), // key
         rgb(0xc3_b8_dc), // paste
         rgb(0xb5_8b_ff), // agent
+        rgb(0x9d_5c_ff), // workflow
         rgb(0x3f_b9_50), // github open
         rgb(0xa3_71_f7), // github merged
         rgb(0xf8_51_49), // github closed
@@ -103,6 +105,7 @@ pub(super) const LIGHT: Table = Table {
         rgb(0x33_70_1c), // key
         rgb(0x6d_62_87), // paste
         rgb(0x7d_3f_b5), // agent
+        rgb(0x4c_1d_95), // workflow
         rgb(0x1a_7f_37), // github open
         rgb(0x82_50_df), // github merged
         rgb(0xcf_22_2e), // github closed
@@ -149,6 +152,7 @@ pub(super) const DARK_HIGH_CONTRAST: Table = Table {
         rgb(0x8c_f0_9e), // key
         rgb(0xd0_c6_e6), // paste
         rgb(0xd0_ad_ff), // agent
+        rgb(0xcc_a8_ff), // workflow
         rgb(0x2b_d8_53), // github open
         rgb(0xd3_ab_ff), // github merged
         rgb(0xff_a1_9f), // github closed
@@ -195,6 +199,7 @@ pub(super) const LIGHT_HIGH_CONTRAST: Table = Table {
         rgb(0x0f_4d_24), // key
         rgb(0x3f_3a_52), // paste
         rgb(0x45_18_6f), // agent
+        rgb(0x3b_0f_86), // workflow
         rgb(0x02_4c_1a), // github open
         rgb(0x51_25_98), // github merged
         rgb(0x86_06_1d), // github closed

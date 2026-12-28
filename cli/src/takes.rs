@@ -26,6 +26,7 @@ pub(crate) enum Value {
     /// An agent definition.
     Agent,
     Skill,
+    Workflow,
     McpServer,
     /// A plugin that can be turned off.
     Plugin,

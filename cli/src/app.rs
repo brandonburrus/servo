@@ -658,6 +658,15 @@ fn env_for(cwd: &str, index: &[IndexEntry]) -> PromptEnv {
         .with_commands(index.iter().map(|entry| entry.name.clone()).collect())
 }
 
+/// Who a prompt is for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reader {
+    /// Whether somebody is there to answer, for the commands that ask.
+    pub(crate) owner: bool,
+    /// Whether it is a step of a workflow that hands back results.
+    pub(crate) step: bool,
+}
+
 impl Prepared {
     /// The prompt, rendered for a workspace other than this process's.
     ///
@@ -679,13 +688,12 @@ impl Prepared {
     /// also the list of shims the child's dispatcher installs: a command the child
     /// cannot run is not one it should be told about.
     ///
-    /// `owner` is whether somebody is there to answer, for the commands that ask. `added` is
-    /// what the host says to a child besides, such as what an agent is.
+    /// `added` is what the host says to a child besides, such as what an agent is.
     pub(crate) fn child_prompt(
         &self,
         cwd: &str,
         hosted: &[String],
-        owner: bool,
+        reader: Reader,
         base: Option<&str>,
         added: &[HostBlock],
     ) -> Prompt {
@@ -694,13 +702,13 @@ impl Prepared {
         // an invitation to a failure the child cannot see coming.
         let index: Vec<IndexEntry> = self
             .plugins
-            .index_for(owner)
+            .index_for(reader.owner)
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();
         let index = with_program(index);
         block_on(render_with_blocks(
-            &env_for(cwd, &index),
+            &env_for(cwd, &index).with_step(reader.step),
             self.plugins.contributions(),
             &index,
             self.config.budgets.system_prompt_warn_limit,

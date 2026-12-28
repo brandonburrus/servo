@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+- [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
+  `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
+  message of the owner. A project's workflows are trusted by name.
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S963` to `S966`): the check, agent and command steps, groups and loops, `/workflows`
+  with its diagram, `/<name>` with a form, and `servo workflow`.
 - Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
   `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to

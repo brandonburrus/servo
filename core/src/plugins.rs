@@ -27,7 +27,7 @@ use servo_agent_sdk::{
     HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
     PluginConfig, Redactor, RegisteredCommand, RegisteredContextPolicy, RegisteredExternalCommand,
     RegisteredHook, RegisteredProvider, Registry, Result, SecretStore, SettingsLayer,
-    StreamRedaction, ToolCall, Warning,
+    SlashCommandOptions, StreamRedaction, ToolCall, Warning,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -1115,36 +1115,17 @@ fn check_frontends(contributions: &Contributions) -> std::result::Result<(), Plu
 /// A command that [yields](servo_agent_sdk::SlashCommandEntry::yields) takes its names
 /// from the workspace, so it cannot promise they are free. If a command that does
 /// not yield already holds one of its spellings, the yielding one is dropped here
-/// and reported, so [`check_slash_commands`] only sees real conflicts: two
-/// commands the build itself claimed the same name for, or two that both yield.
+/// and reported, and then each that [yields last](SlashCommandOptions::yields_last) and
+/// shares one with any other, so [`check_slash_commands`] only sees real conflicts: two
+/// commands the build itself claimed the same name for, or two that yield alike.
 fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<Warning> {
-    let mut held: Vec<(String, String)> = Vec::new();
-    for registered in contributions.slash_commands() {
-        let command = registered.item();
-        if command.yields() {
-            continue;
-        }
-        let spellings = std::iter::once(command.name()).chain(command.aliases());
-        for spelling in spellings {
-            held.push((spelling.to_owned(), registered.plugin().to_owned()));
-        }
-    }
     let mut yielded = Vec::new();
-    contributions.retain_slash_commands(|registered| {
-        let command = registered.item();
-        if !command.yields() {
-            return true;
-        }
-        let spellings = std::iter::once(command.name()).chain(command.aliases());
-        for spelling in spellings {
-            if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
-                let plugins = (registered.plugin().to_owned(), owner.clone());
-                yielded.push((format!("/{spelling}"), plugins));
-                return false;
-            }
-        }
-        true
-    });
+    drop_yielding(contributions, &mut yielded, SlashCommandOptions::yields);
+    drop_yielding(
+        contributions,
+        &mut yielded,
+        SlashCommandOptions::yields_last,
+    );
     grouped(yielded)
         .into_iter()
         .map(|(names, (plugin, owner))| {
@@ -1167,6 +1148,40 @@ fn drop_yielding_slash_commands(contributions: &mut Contributions) -> Vec<Warnin
             )
         })
         .collect()
+}
+
+/// Drop each command that `gives_way` and shares a spelling with one that does not.
+fn drop_yielding(
+    contributions: &mut Contributions,
+    yielded: &mut Vec<(String, (String, String))>,
+    gives_way: fn(&SlashCommandOptions) -> bool,
+) {
+    let mut held: Vec<(String, String)> = Vec::new();
+    for registered in contributions.slash_commands() {
+        let command = registered.item();
+        if gives_way(command.options()) {
+            continue;
+        }
+        let spellings = std::iter::once(command.name()).chain(command.aliases());
+        for spelling in spellings {
+            held.push((spelling.to_owned(), registered.plugin().to_owned()));
+        }
+    }
+    contributions.retain_slash_commands(|registered| {
+        let command = registered.item();
+        if !gives_way(command.options()) {
+            return true;
+        }
+        let spellings = std::iter::once(command.name()).chain(command.aliases());
+        for spelling in spellings {
+            if let Some((_, owner)) = held.iter().find(|(held, _)| held == spelling) {
+                let plugins = (registered.plugin().to_owned(), owner.clone());
+                yielded.push((format!("/{spelling}"), plugins));
+                return false;
+            }
+        }
+        true
+    });
 }
 
 fn check_slash_commands(contributions: &Contributions) -> std::result::Result<(), PluginError> {

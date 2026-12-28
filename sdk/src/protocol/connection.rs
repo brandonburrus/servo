@@ -22,10 +22,12 @@ use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
+use crate::diagram::Diagram;
 use crate::frontend::{
     CommandDoc, Completions, Page, PageContent, PagePart, PromptAdornmentSlot, PromptAdornmentSpan,
     SwitchTo, Switched,
 };
+use crate::inputs::{FilledInputs, InputForm};
 use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
@@ -204,6 +206,8 @@ methods! {
         AskParams => "ui.ask" -> AskResult,
         PickParams => "ui.pick" -> PickResult,
         PickModel => "ui.model" -> ModelPicked,
+        FillIn => "ui.form" -> FilledInputs,
+        ShowAgent => "ui.agent" -> EmptyResult,
         ShowPage => "ui.page" -> EmptyResult,
         AskOnPage => "ui.page.ask" -> PageAnswered,
         SwitchTo => "ui.switch" -> Switched,
@@ -1763,6 +1767,9 @@ pub struct ActivityState {
     /// not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing: Option<Standing>,
+    /// The name of the workflow that is running in it, when one is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 impl ActivityState {
@@ -1773,12 +1780,14 @@ impl ActivityState {
             turn_started_at_ms: None,
             last_turn,
             standing: None,
+            workflow: None,
         }
     }
 
     with_fields!(
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_standing => standing: Option<Standing>,
+        with_workflow => workflow: Option<String>,
     );
 }
 
@@ -2021,6 +2030,38 @@ impl ModelPicked {
     }
 }
 
+/// Show a form that a slash command needs filled in, and answer with what the person made
+/// of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FillIn {
+    pub form: InputForm,
+}
+
+impl FillIn {
+    #[must_use]
+    pub const fn new(form: InputForm) -> Self {
+        Self { form }
+    }
+}
+
+/// Show the conversation of an agent, and answer once the person has gone back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ShowAgent {
+    /// The agent's own session.
+    pub agent: SessionId,
+}
+
+impl ShowAgent {
+    #[must_use]
+    pub const fn new(agent: SessionId) -> Self {
+        Self { agent }
+    }
+}
+
 /// Show a page, and answer once the person has closed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2164,6 +2205,9 @@ pub enum ShownContent {
     Browser {
         browser: Browser,
     },
+    Diagram {
+        diagram: Diagram,
+    },
 }
 
 impl ShownContent {
@@ -2185,6 +2229,9 @@ impl ShownContent {
             },
             PageContent::Browser { browser, .. } => Self::Browser {
                 browser: browser.clone(),
+            },
+            PageContent::Diagram(diagram) => Self::Diagram {
+                diagram: diagram.clone(),
             },
         }
     }

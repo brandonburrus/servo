@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::protocol::AgentState;
+use crate::protocol::{AgentState, RunState};
 use crate::{ExitStatus, Result};
 
 /// The default largest log a background job keeps, in bytes.
@@ -187,6 +187,8 @@ pub enum BackgroundKind {
     Command,
     /// A child session that works for this one.
     Agent,
+    /// A run of a workflow.
+    Workflow,
 }
 
 impl BackgroundKind {
@@ -196,6 +198,7 @@ impl BackgroundKind {
         match self {
             Self::Command => "command",
             Self::Agent => "agent",
+            Self::Workflow => "workflow",
         }
     }
 }
@@ -206,6 +209,7 @@ impl BackgroundKind {
 pub enum BackgroundEntryState {
     Command(BackgroundStatus),
     Agent(AgentState),
+    Workflow(RunState),
 }
 
 /// One thing the service holds.
@@ -273,6 +277,29 @@ impl BackgroundEntry {
         }
     }
 
+    /// The run `id` of the workflow `name`.
+    #[must_use]
+    pub fn workflow(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        state: RunState,
+        started_at_ms: u64,
+        ended_at_ms: Option<u64>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind: BackgroundKind::Workflow,
+            label: Some(name.into()),
+            state: BackgroundEntryState::Workflow(state),
+            started_at_ms,
+            ended_at_ms,
+            note: None,
+            wake_armed: false,
+            excluded: false,
+            line: None,
+        }
+    }
+
     #[must_use]
     pub fn with_note(mut self, note: Option<String>) -> Self {
         self.note = note;
@@ -309,6 +336,7 @@ impl BackgroundEntry {
         match &self.state {
             BackgroundEntryState::Command(status) => status.is_running(),
             BackgroundEntryState::Agent(state) => state.is_live(),
+            BackgroundEntryState::Workflow(state) => state.is_live(),
         }
     }
 }

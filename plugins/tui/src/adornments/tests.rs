@@ -77,6 +77,26 @@ fn agents_are_counted_before_the_jobs() {
     assert_eq!(said(0, 0), []);
 }
 
+/// The workflow is first, by its name as people read it.
+#[test]
+fn a_workflow_is_named_before_its_agents() {
+    let background = &builtin_slice()[0];
+    let said = |env: PromptAdornmentEnv<'_>| -> Vec<(String, Role)> {
+        let spans = background.render(&env.with_workflow(Some("review-change")));
+        let spans = spans.expect("a workflow shows").into_iter().skip(2);
+        spans.map(|span| (span.text, span.role)).collect()
+    };
+    let name = [
+        ("Workflow: ".to_owned(), Role::Dim),
+        ("Review Change".to_owned(), Role::Workflow),
+    ];
+    assert_eq!(said(env(0, 0)), name);
+    let with_agents = said(env(0, 0).with_agents(2));
+    assert_eq!(with_agents[..2], name);
+    assert_eq!(with_agents[2], (" / ".to_owned(), Role::Faint));
+    assert_eq!(with_agents[3].0, "Agents: ");
+}
+
 #[test]
 fn merging_keeps_the_builtins_before_plugins() {
     let first: Arc<dyn PromptAdornment> = Arc::new(Marker("first"));

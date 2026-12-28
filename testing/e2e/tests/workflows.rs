@@ -1,0 +1,217 @@
+//! Workflows through the real program: the model starts one, its steps run as agents and
+//! commands, and its end reaches the session.
+
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use servo_agent_e2e::common::agents::{
+    Terminal, Workspace, messages, never, runs, says, stderr, text, to, tool_result,
+};
+use servo_agent_e2e::common::mock::Mock;
+
+const FIX: &str = "\
+---
+name: fix
+description: Fix one thing and check it
+inputs:
+  what (text): What to fix
+---
+
+# Plan
+- outputs: parts (list)
+
+Plan how to fix {{what}}.
+
+# Work
+- for each: part in Plan.parts
+
+Do the part {{part}}.
+
+# Check
+- run: printf 'checked %s' {{what}}
+";
+
+/// The user's own workflow, which needs no trusted project, and a session that may start it.
+fn workspace() -> Workspace {
+    let workspace = Workspace::new();
+    let folder = workspace.home.join("workflows/fix");
+    std::fs::create_dir_all(&folder).expect("a folder");
+    std::fs::write(folder.join("WORKFLOW.md"), FIX).expect("a workflow");
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"commands": {"workflow start fix": "allow"}},
+    }));
+    workspace
+}
+
+fn prompt(request: &Value) -> String {
+    text(&messages(request)[0])
+}
+
+#[test]
+fn a_model_starts_a_workflow_and_hears_of_its_end() {
+    let mock = Mock::start(vec![
+        to("make it work", runs("workflow start fix 'what=the cart'")),
+        to(
+            "Plan how to fix the cart.",
+            runs("workflow finish parts=one parts=two"),
+        ),
+        to("Plan how to fix the cart.", says("planned")),
+        to("Do the part one.", says("first done")),
+        to("Do the part two.", says("second done")),
+        to("make it work", says("it is running")),
+        to("make it work", says("all is fixed")),
+    ]);
+    let workspace = workspace();
+    let output = workspace.succeeds(&mock, &["run", "make it work"]);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "it is running\nall is fixed\n"
+    );
+
+    let coordinator = mock.requests_to("make it work");
+    assert!(prompt(&coordinator[0]).contains("- fix (what): Fix one thing and check it"));
+    let started = tool_result(&coordinator[1]);
+    assert!(started.contains("Started fix."), "{started}");
+    let last = messages(coordinator.last().expect("a request"));
+    let told = last.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(
+        told.contains("The workflow fix has finished after"),
+        "{told}"
+    );
+    assert!(told.contains("checked the cart"), "{told}");
+
+    let planner = mock.requests_to("Plan how to fix the cart.");
+    assert!(
+        !prompt(&planner[0]).contains("runs one of these"),
+        "a step starts none"
+    );
+    let task = prompt(&planner[0]);
+    assert!(
+        task.contains("workflow finish parts=<text> parts=<text>..."),
+        "{task}"
+    );
+    let handed = tool_result(&planner[1]);
+    assert!(handed.contains("Handed back."), "{handed}");
+}
+
+#[test]
+fn nobody_can_say_yes_without_a_terminal() {
+    let mock = Mock::start(vec![
+        runs("workflow start fix what=it; echo code $?"),
+        says("no"),
+    ]);
+    let workspace = workspace();
+    workspace.configure(&json!({"sandbox": {"mode": "none"}}));
+    workspace.servo(&mock, &["run", "make it work"]);
+    assert_eq!(mock.requests().len(), 2, "no step has run");
+    let refused = tool_result(&mock.requests()[1]);
+    assert!(!refused.contains("Started"), "{refused}");
+}
+
+#[test]
+fn the_shell_lists_shows_and_checks_workflows() {
+    let mock = Mock::start(Vec::new());
+    let workspace = workspace();
+    let said = |args: &[&str]| {
+        let output = workspace.succeeds(&mock, args);
+        String::from_utf8(output.stdout).expect("text")
+    };
+    let list = said(&["workflow"]);
+    assert!(list.starts_with("NAME") && list.contains("fix"), "{list}");
+    let listed: Value = serde_json::from_str(&said(&["workflow", "ls", "--json"])).expect("JSON");
+    assert_eq!(listed["workflows"][0]["inputs"][0]["name"], "what");
+    let shown = said(&["workflow", "show", "fix"]);
+    assert!(
+        shown.contains("  Work: for each part in Plan.parts"),
+        "{shown}"
+    );
+    assert_eq!(said(&["workflow", "check", "fix"]), "fix is right.\n");
+
+    let wrong = FIX.replace(
+        "- outputs: parts (list)",
+        "- outputs: parts (list)\n- agent: nobody",
+    );
+    workspace.write("drafts/fix/WORKFLOW.md", &wrong);
+    let output = workspace.servo(&mock, &["workflow", "check", "./drafts/fix"]);
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        said.starts_with("fix/WORKFLOW.md:") && said.contains("nobody"),
+        "{said}"
+    );
+    let output = workspace.servo(&mock, &["workflow", "show", "none"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("there is no workflow called none"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn nothing_is_left_of_them_without_the_plugin() {
+    let mock = Mock::start(vec![runs("workflow list; echo code $?"), says("no")]);
+    let workspace = workspace();
+    let off = "workflows.disabled=true";
+    workspace.succeeds(&mock, &["-c", off, "run", "make it work"]);
+    let requests = mock.requests();
+    assert!(
+        !prompt(&requests[0]).contains("workflow"),
+        "{}",
+        prompt(&requests[0])
+    );
+    let result = tool_result(&requests[1]);
+    assert!(result.contains("code 127"), "{result}");
+    let output = workspace.servo(&mock, &["-c", off, "workflow", "ls"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("servo plugin enable workflows"),
+        "{output:?}"
+    );
+}
+
+/// What a person at a terminal sees of a run: the form, the start, the page, the diagram, and
+/// the end.
+#[test]
+fn a_person_starts_one_and_watches_it() {
+    let mock = Mock::start(vec![
+        to(
+            "Plan how to fix the cart.",
+            runs("workflow finish parts=one parts=two"),
+        ),
+        to("Plan how to fix the cart.", says("planned")),
+        to("Do the part one.", says("first done")),
+        to("Do the part two.", never()),
+    ])
+    .answering_titles("Fixing");
+    let workspace = workspace();
+    let mut terminal = workspace.terminal(&mock, &[]);
+    let shown = |terminal: &Terminal, wanted: &str| {
+        terminal.wait_for(wanted);
+        if std::env::var_os("SHOW_SCREENS").is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            println!("=== {wanted}\n{}", terminal.text());
+        }
+    };
+    terminal.enter("/fix");
+    shown(&terminal, "What to fix");
+    terminal.press("the cart");
+    shown(&terminal, "the cart");
+    terminal.press("\r");
+    shown(&terminal, "Started Fix workflow");
+    shown(&terminal, "Workflow: Fix");
+    terminal.enter("/workflows");
+    shown(&terminal, "Work: two");
+    terminal.press("v");
+    shown(&terminal, "c Copy as Mermaid");
+    terminal.press("\u{1b}");
+    shown(&terminal, "Work: two");
+    terminal.press("x");
+    shown(&terminal, "Stop the Fix workflow?");
+    terminal.press("\u{1b}[B\r");
+    shown(&terminal, "Stopped");
+    terminal.press("\u{1b}");
+    shown(&terminal, "Past runs");
+    terminal.press("\u{1b}");
+    shown(&terminal, "Where to from here?");
+}

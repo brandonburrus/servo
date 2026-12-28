@@ -61,6 +61,8 @@ mod verbs;
 mod version;
 mod voice_cmd;
 mod waits;
+mod workflow_cmd;
+mod workflows;
 mod worktree;
 mod worktree_cmd;
 
@@ -363,6 +365,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Skill(skill_args) => match skills::run(skill_args, access, verb, &overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Workflow(args) => match workflow_cmd::run(&args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

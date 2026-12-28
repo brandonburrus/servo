@@ -1,0 +1,166 @@
+use std::os::unix::fs::symlink;
+
+use super::*;
+
+fn put(folder: &Path, file: &str, text: &str) {
+    let at = folder.join(file);
+    fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
+    fs::write(at, text).expect("a file");
+}
+
+fn workflow(shelf: &Path, name: &str, about: &str) {
+    let text = format!("---\nname: {name}\ndescription: {about}\n---\n# Go\nGo on.\n");
+    put(&shelf.join(name), FILE, &text);
+}
+
+fn shelves(root: &Path) -> Shelves {
+    let root = fs::canonicalize(root).expect("a folder");
+    Shelves {
+        project: Some(root.join("project")),
+        home: Some(root.join("home")),
+        untrusted: None,
+    }
+}
+
+#[test]
+fn the_project_comes_before_the_owner() {
+    let root = tempfile::tempdir().expect("a folder");
+    let shelves = shelves(root.path());
+    assert_eq!(shelves.list(), Listed::default());
+    let project = root.path().join("project/.servo/workflows");
+    let home = root.path().join("home/workflows");
+    workflow(&project, "review", "Ours");
+    workflow(&home, "review", "Mine");
+    workflow(&home, "convert", "Mine");
+    fs::create_dir(home.join("empty")).expect("a folder");
+    put(&home, "notes/readme.md", "none");
+    let listed = shelves.list();
+    let names: Vec<_> = listed
+        .found
+        .iter()
+        .map(|it| (&*it.name, it.scope))
+        .collect();
+    assert_eq!(
+        names,
+        [("convert", Scope::User), ("review", Scope::Project)]
+    );
+    assert_eq!(listed.shadowed.len(), 1);
+    let found = shelves.find("review").expect("a workflow");
+    assert_eq!(found.read.expect("it is right").description, "Ours");
+    for name in ["other", "..", "../workflows/review", "/etc", ""] {
+        assert_eq!(shelves.find(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_folder_has_the_name_of_its_workflow() {
+    let root = tempfile::tempdir().expect("a folder");
+    let home = root.path().join("home/workflows");
+    workflow(&home, "one", "Mine");
+    fs::rename(home.join("one"), home.join("two")).expect("a new name");
+    let found = shelves(root.path()).find("two").expect("a folder");
+    let problems = found.read.expect_err("another name");
+    assert!(problems[0].text.contains("both have to be the same"));
+}
+
+#[test]
+fn a_link_in_a_project_is_not_followed_and_the_owners_own_is() {
+    let root = tempfile::tempdir().expect("a folder");
+    let elsewhere = root.path().join("elsewhere");
+    workflow(&elsewhere, "linked", "Far");
+    for shelf in ["project/.servo/workflows", "home/workflows"] {
+        fs::create_dir_all(root.path().join(shelf)).expect("a shelf");
+        symlink(
+            elsewhere.join("linked"),
+            root.path().join(shelf).join("linked"),
+        )
+        .expect("a link");
+    }
+    let mut shelves = shelves(root.path());
+    let found = shelves.find("linked").expect("something is there");
+    let problems = found.read.expect_err("a link");
+    assert!(problems[0].text.contains("is a link"), "{problems:?}");
+    shelves.project = None;
+    assert!(shelves.find("linked").expect("the owner's").read.is_ok());
+}
+
+#[test]
+fn a_copy_has_every_file_and_nothing_that_tools_left() {
+    let root = tempfile::tempdir().expect("a folder");
+    let home = root.path().join("home/workflows");
+    workflow(&home, "one", "Mine");
+    put(&home, "one/scripts/run.py", "print(1)");
+    put(&home, "one/scripts/__pycache__/run.pyc", "x");
+    put(&home, "one/.DS_Store", "x");
+    let found = shelves(root.path()).find("one").expect("a workflow");
+    let to = root.path().join("copy");
+    copy(&found.at, &to, &[]).expect("a copy");
+    assert_eq!(
+        fs::read_to_string(to.join("scripts/run.py")).expect("a script"),
+        "print(1)"
+    );
+    assert!(to.join(FILE).is_file());
+    assert!(!to.join(".DS_Store").exists() && !to.join("scripts/__pycache__").exists());
+}
+
+#[test]
+fn a_copy_brings_in_nothing_that_the_session_could_not_read() {
+    let root = tempfile::tempdir().expect("a folder");
+    let home = root.path().join("home/workflows");
+    workflow(&home, "one", "Mine");
+    put(&home, "one/assets/key", "secret");
+    let found = shelves(root.path()).find("one").expect("a workflow");
+    let denied = [found.at.path().join("assets")];
+    let refused = copy(&found.at, &root.path().join("a"), &denied).expect_err("denied");
+    assert!(refused.contains("may not read"), "{refused}");
+    fs::remove_file(home.join("one/assets/key")).expect("gone");
+    symlink("/etc/passwd", home.join("one/assets/key")).expect("a link");
+    let refused = copy(&found.at, &root.path().join("b"), &[]).expect_err("a link");
+    assert!(refused.contains("key is a link"), "{refused}");
+}
+
+#[test]
+fn only_the_sessions_own_folder_is_named_by_a_path() {
+    let root = tempfile::tempdir().expect("a folder");
+    let tmp = root.path().join("tmp");
+    workflow(&tmp.join("plans"), "one", "New");
+    workflow(root.path(), "two", "Not here");
+    let found = Found::written(&tmp.join("plans/one"), &tmp).expect("a workflow");
+    assert_eq!((found.scope, &*found.name), (Scope::Session, "one"));
+    assert!(found.read.is_ok());
+    symlink(root.path().join("two"), tmp.join("two")).expect("a link");
+    for (at, why) in [
+        (
+            root.path().join("two"),
+            "is not in this session's temporary folder",
+        ),
+        (tmp.join("two"), "is not in this session's temporary folder"),
+        (tmp.clone(), "is not in this session's temporary folder"),
+        (tmp.join("plans"), "has no WORKFLOW.md"),
+        (tmp.join("none"), "cannot be read"),
+    ] {
+        let refused = Found::written(&at, &tmp).expect_err("no workflow");
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
+#[test]
+fn what_a_step_names_in_the_folder_has_to_be_there() {
+    let root = tempfile::tempdir().expect("a folder");
+    let text = "---\nname: a\ndescription: b\n---\n# All\n## Read\n[a](references/a.md) \
+                [b](assets/../b.md)\n## Measure\n- run: measure.py --fast\n## Test\n- run: ./b.py\n";
+    let workflow = parse(text).expect("a workflow");
+    let problems = missing(&workflow, root.path());
+    let texts: Vec<_> = problems.iter().map(|it| it.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "there is no `references/a.md` in its folder",
+            "there is no `assets/../b.md` in its folder",
+            "there is no `scripts/measure.py`"
+        ]
+    );
+    put(root.path(), "references/a.md", "a");
+    put(root.path(), "scripts/measure.py", "a");
+    assert_eq!(missing(&workflow, root.path()).len(), 1);
+}

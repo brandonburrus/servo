@@ -142,7 +142,7 @@ Every open feature, by priority, with deferred ones last:
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
-| [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
+| [F58](roadmap/open/e05-plugins.md) | Workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F131](roadmap/open/e05-plugins.md) | Memory | P4 | M19 | `F166`, `F184` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F175](roadmap/open/e05-plugins.md) | Goals (proposed) | P4 | M20 |  |

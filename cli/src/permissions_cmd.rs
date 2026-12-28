@@ -111,6 +111,7 @@ fn because(part: &ExplainedPart) -> String {
             format!("mode {}{}", mode.as_str(), within(source))
         }
         Some(PermissionCause::Guard { reason, .. }) => reason.clone(),
+        Some(PermissionCause::Start { .. }) => "it starts work of its own".to_owned(),
         _ => "it only reads, or only touches the session".to_owned(),
     }
 }

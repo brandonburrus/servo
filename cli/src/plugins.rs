@@ -157,6 +157,8 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
+    // After the skills, which keep a name that both have.
+    plugins.push(servo_agent_plugin_workflows::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
     plugins.push(servo_agent_plugin_mcp::plugin());
     plugins.push(servo_agent_plugin_budgeting::plugin());
@@ -532,6 +534,8 @@ pub(crate) fn register_from(
     load: Load,
 ) -> Result<PluginSet, PluginError> {
     let host = crate::app::host_context(sources).with_extension(pricing.clone());
+    let workflows = crate::workflows::support(settings, &host, sources);
+    let host = host.with_extension(workflows);
     match load {
         Load::Full => block_on(PluginSet::load_in(
             builtins,

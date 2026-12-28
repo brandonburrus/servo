@@ -1428,7 +1428,7 @@ fn spell_row(row: &mut BrowserRow) {
 }
 
 /// An action as it is shown, without a key that is the surface's own.
-fn spell_action(action: &mut PageAction) {
+pub(crate) fn spell_action(action: &mut PageAction) {
     action.label = one_line(&action.label);
     if let Some(PageKey::Ctrl(ch)) = &mut action.key {
         *ch = ch.to_ascii_lowercase();

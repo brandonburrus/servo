@@ -20,7 +20,7 @@ Servo is a personal AI coding agent harness that its owner controls end to end. 
 
 ## Problem Statement
 
-The owner daily-drives Claude Code and the GitHub Copilot app and values their extensibility and quality-of-life features: subagents, `/btw` side questions, voice, dynamic workflows, canvases (such as the browser canvas), extensions, and built-in PR merge workflows. Those harnesses also hard-code large prompts, dozens of tools, reminders, and automatic compaction, which the owner cannot strip out or reshape.
+The owner daily-drives Claude Code and the GitHub Copilot app and values their extensibility and quality-of-life features: subagents, `/btw` side questions, voice, workflows, canvases (such as the browser canvas), extensions, and built-in PR merge workflows. Those harnesses also hard-code large prompts, dozens of tools, reminders, and automatic compaction, which the owner cannot strip out or reshape.
 
 Microsoft's FreeHand shows the opposite approach wins with frontier models: one bash tool, a ~200-word prompt, and a model-managed context scored highest and cost least against first-party harnesses across five benchmarks. But FreeHand lacks the mature features above, is built in a language the owner does not want to own, and its agent loop is not designed to be reshaped by plugins.
 

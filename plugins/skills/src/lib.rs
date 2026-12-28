@@ -26,7 +26,7 @@ use servo_agent_sdk::{
 use crate::catalog::{Catalog, Skill, discover};
 pub use crate::command::{Audience, DrawTable};
 use crate::command::{Form, SkillCommand};
-pub use crate::preload::preload;
+pub use crate::preload::{preload, preload_from};
 use crate::prompt::SkillsIndex;
 use crate::settings::Dirs;
 use crate::slash::SkillSlash;

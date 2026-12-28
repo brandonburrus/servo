@@ -99,6 +99,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
     pub(crate) live_agents: usize,
+    /// The name of the workflow that is running.
+    pub(crate) workflow: Option<String>,
     /// The agents this session started, by id.
     pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running, and what a rollup counts of each.
@@ -261,6 +263,7 @@ impl Conversation {
             turn_ms: None,
             background_jobs: 0,
             live_agents: 0,
+            workflow: None,
             agents: HashMap::new(),
             nested: HashMap::new(),
             person: None,
@@ -938,9 +941,25 @@ impl Conversation {
                 self.agent(id, Step::Ended { state, at });
                 false
             }
+            // The line of the run says what happened, and the model says what came of it.
+            EventPayload::AgentReport { agents, .. }
+                if agents.iter().all(|agent| agent.workflow.is_some()) =>
+            {
+                false
+            }
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::PluginEvent { plugin, kind, data } => {
+                match WorkflowNews::read(&plugin, &kind, &data) {
+                    Some(news) => {
+                        self.reply = None;
+                        self.push_block(Block::Workflow(news));
+                        true
+                    }
+                    None => false,
+                }
+            }
             EventPayload::HookContext {
                 event,
                 name,
@@ -1335,6 +1354,10 @@ impl Conversation {
         // the model received. One that reached a turn already running
         // activated nothing, so it is a feedback message that says what happened.
         self.reply = None;
+        // What happened to the run has a line of its own just above.
+        if matches!(trigger, Some(WakeTrigger::Workflow { .. })) {
+            return false;
+        }
         let (kind, text) = match trigger {
             Some(trigger) if steered => match ended_caption(&trigger) {
                 Some(text) => (NoteKind::Feedback, text),

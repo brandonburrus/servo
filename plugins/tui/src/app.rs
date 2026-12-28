@@ -12,7 +12,7 @@ use crossterm::event::{
 use servo_agent_sdk::AgentState;
 use servo_agent_sdk::ModelNames;
 use servo_agent_sdk::display_safe;
-use servo_agent_sdk::protocol::{MsgId, Routed};
+use servo_agent_sdk::protocol::{MsgId, Routed, WorkflowNews};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, GrantDecision, GrantId, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer,
@@ -20,8 +20,8 @@ use servo_agent_sdk::{
     TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
-    CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
-    TranscriptVerbosity, TurnOutcome,
+    CommandLevel, Delivery, MentionedFile, Notifications, SessionId, StreamItem,
+    SubmitWhileRunning, TranscriptVerbosity, TurnOutcome,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
@@ -53,7 +53,7 @@ pub(crate) use blocks::{Blocks, BlocksRef};
 use conversation::Own;
 pub(crate) use conversation::{Compactor, Conversation};
 use editing::{Ask, Editing};
-use modal::Modal;
+pub(crate) use modal::Modal;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -384,6 +384,8 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note { kind: NoteKind, text: String },
+    /// What happened to a run of a workflow.
+    Workflow(WorkflowNews),
     /// A remark that names models, drawn as a [`Feedback`](NoteKind::Feedback) note.
     Models(ModelsNote),
     /// Something to look twice at, and the specific way to resolve it.
@@ -2241,8 +2243,8 @@ impl App {
         changed |= self.expire_dictation_note();
         changed |= self.turning_images;
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
-        if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
-        {
+        let runs = self.background_jobs + self.live_agents > 0 || self.workflow.is_some();
+        if runs && self.adornment_ticks.is_multiple_of(WEDGE) {
             changed = true;
         }
         // The list has a wedge of its own while GitHub is asked.
@@ -2522,12 +2524,37 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
+    /// Show the agent whose session is `agent` over what a command has up. What is given back
+    /// ends when the person leaves it.
+    pub(crate) fn open_agent(&mut self, agent: SessionId) -> oneshot::Receiver<()> {
+        let modal = self.modal.take();
+        let (screen, gone) = crate::agents::Screen::over(self, modal, agent);
+        self.agents = Some(screen);
+        gone
+    }
+
+    /// Close what [`open_agent`](Self::open_agent) opened, unless the person has.
+    pub(crate) fn leave_agent(&mut self) {
+        let screen = self.agents.as_ref();
+        if screen.is_some_and(crate::agents::Screen::is_over) {
+            self.leave_agents();
+        }
+    }
+
+    /// Close the `/agents` screen, and give its place back to what a command had up.
+    pub(crate) fn leave_agents(&mut self) {
+        let beneath = self.agents.take().and_then(crate::agents::Screen::beneath);
+        if beneath.is_some() && self.modal.is_none() {
+            self.modal = beneath;
+        }
+    }
+
     /// Do what a key or a click came to on the `/agents` screen.
     fn agents_said(&mut self, outcome: crate::agents::Outcome) -> Action {
         match outcome {
             crate::agents::Outcome::Stay => Action::None,
             crate::agents::Outcome::Close => {
-                self.agents = None;
+                self.leave_agents();
                 Action::None
             }
             crate::agents::Outcome::Ask(ask) => Action::Agents(ask),
@@ -2551,6 +2578,12 @@ impl App {
         if event.kind == MouseEventKind::Down(MouseButton::Left) && self.modal_seen() == Some(true)
         {
             return self.modal_click(event);
+        }
+        if matches!(
+            event.kind,
+            MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight
+        ) {
+            return self.modal_wheel(event).unwrap_or(false);
         }
         let Some(down) = notch(event) else {
             return false;

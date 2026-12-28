@@ -19,6 +19,7 @@ use crate::Result;
 use crate::attachment::Attachment;
 use crate::browser::{Browser, BrowserSheets, BrowserSource, Sheet};
 use crate::changes::{ChangeStatus, FileDiff, LineCounts};
+use crate::diagram::Diagram;
 use crate::dictation::Dictation;
 use crate::library::SessionLibrary;
 use crate::manager::{
@@ -501,6 +502,8 @@ pub struct PromptAdornmentEnv<'a> {
     pub background_jobs: usize,
     /// How many agents below this session are queued or working.
     pub agents: usize,
+    /// The name of the workflow that is running for this session, when one is.
+    pub workflow: Option<&'a str>,
     /// The surface's animation tick, advancing while a surface redraws.
     pub tick: u64,
 }
@@ -517,6 +520,7 @@ impl<'a> PromptAdornmentEnv<'a> {
             turn_ms: None,
             background_jobs: 0,
             agents: 0,
+            workflow: None,
             tick: 0,
         }
     }
@@ -527,6 +531,7 @@ impl<'a> PromptAdornmentEnv<'a> {
         with_turn_ms => turn_ms: Option<u64>,
         with_background_jobs => background_jobs: usize,
         with_agents => agents: usize,
+        with_workflow => workflow: Option<&'a str>,
         with_tick => tick: u64,
     );
 }
@@ -796,8 +801,8 @@ pub trait Frontend: Send + Sync + 'static {
 /// it reaches the model.
 ///
 /// A frontend builds none of its own; a command builds one with [`Page::text`],
-/// [`Page::parts`], [`Page::table`], or [`Page::browser`]. The struct is `#[non_exhaustive]` so that a field added later does
-/// not stop a frontend from compiling.
+/// [`Page::parts`], [`Page::table`], [`Page::browser`], or [`Page::diagram`]. The struct is
+/// `#[non_exhaustive]` so that a field added later does not stop a frontend from compiling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Page {
@@ -835,6 +840,15 @@ impl Page {
                 browser,
                 sheets: BrowserSheets::new(source),
             },
+        }
+    }
+
+    /// A page that draws `diagram`.
+    #[must_use]
+    pub fn diagram(title: impl Into<String>, diagram: Diagram) -> Self {
+        Self {
+            title: title.into(),
+            content: PageContent::Diagram(diagram),
         }
     }
 
@@ -880,6 +894,9 @@ pub enum PageContent {
         /// What is behind the rows.
         sheets: BrowserSheets,
     },
+    /// Boxes with arrows between them, from left to right. The person goes from box to box,
+    /// and the page scrolls in both directions.
+    Diagram(Diagram),
 }
 
 /// One part of a page of [`PageContent::Parts`], or of what is behind a row of a
@@ -926,6 +943,8 @@ pub enum PagePart {
     Command { text: String },
     /// What a command printed, dimmed so that it stands apart from what is said of it.
     Output { text: String },
+    /// The end of something that goes on elsewhere, in a dim box that has `title` in its edge.
+    Preview { title: String, text: String },
     /// How much of a whole something is, or when it was.
     Bar {
         name: String,
@@ -1201,6 +1220,10 @@ pub struct Completion {
 pub enum CompletionKind {
     /// An agent the session can start, by the name of its definition.
     Agent,
+    /// An input that the command takes as `name=value`. The row shows the name with its `=`.
+    Input,
+    /// A file that is the value of an input. The row shows it with an `@`.
+    File,
 }
 
 impl Completion {
@@ -1308,6 +1331,12 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// Empty when it takes no subcommands. Each entry is a [`CommandDoc`] with
     /// its own name, usage, summary, details, aliases, and subcommands.
     fn subcommands(&self) -> Vec<CommandDoc> {
+        Vec::new()
+    }
+
+    /// The names of the inputs it takes as `name=value`, for a frontend to tell them from
+    /// text in the line that is being typed.
+    fn inputs(&self) -> Vec<String> {
         Vec::new()
     }
 
@@ -1522,6 +1551,7 @@ impl HelpEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlashCommandOptions {
     yields: bool,
+    yields_last: bool,
     kind: Option<String>,
     topic: Option<HelpTopic>,
     for_surface: bool,
@@ -1546,6 +1576,15 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn yielding(mut self) -> Self {
         self.yields = true;
+        self
+    }
+
+    /// [Yield](Self::yielding), and to a command that yields as well: the one that a person
+    /// can start in another way gives its name up.
+    #[must_use]
+    pub fn yielding_last(mut self) -> Self {
+        self.yields = true;
+        self.yields_last = true;
         self
     }
 
@@ -1580,6 +1619,12 @@ impl SlashCommandOptions {
     #[must_use]
     pub fn yields(&self) -> bool {
         self.yields
+    }
+
+    /// Whether it gives way to one that [yields](Self::yields) too.
+    #[must_use]
+    pub fn yields_last(&self) -> bool {
+        self.yields_last
     }
 
     /// What kind of command this is, when it is not an ordinary one.
@@ -1666,6 +1711,7 @@ impl SlashCommandEntry {
             .with_details(self.command.details())
             .with_aliases(aliases.into_iter().map(ToOwned::to_owned).collect())
             .with_subcommands(self.command.subcommands())
+            .with_inputs(self.command.inputs())
             .with_section(self.command.help_section())
     }
 
@@ -1831,6 +1877,30 @@ pub trait FrontendServices: Send + Sync {
         let _ = offers;
         Err(crate::Error::Invalid(
             "this surface cannot show a list of models".to_owned(),
+        ))
+    }
+
+    /// Have the person fill in `form`, or back out of it.
+    ///
+    /// The surface holds each value against its [type](crate::InputTakes) before the form can
+    /// be sent. What else can be wrong with one is the command's to say, by asking again with
+    /// [`FormInput::wrong`](crate::FormInput::wrong). The default refuses, for a surface that
+    /// has no forms.
+    async fn fill_in(&self, form: crate::InputForm) -> Result<crate::FilledInputs> {
+        let _ = form;
+        Err(crate::Error::Invalid(
+            "this surface cannot show a form".to_owned(),
+        ))
+    }
+
+    /// Show the conversation of the agent whose session is `agent`, over what is up, until
+    /// the person goes back. They can send it messages there.
+    ///
+    /// The default refuses, for a surface that has no place for one.
+    async fn show_agent(&self, agent: &SessionId) -> Result<()> {
+        let _ = agent;
+        Err(crate::Error::Invalid(
+            "this surface cannot show an agent".to_owned(),
         ))
     }
 
@@ -2024,6 +2094,9 @@ pub struct CommandDoc {
     /// The subcommands it takes, each documented like a command of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<CommandDoc>,
+    /// The names of the inputs it takes as `name=value`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
     /// What it adds to `/help` besides itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<HelpSection>,
@@ -2043,6 +2116,7 @@ impl CommandDoc {
             details: String::new(),
             aliases: Vec::new(),
             subcommands: Vec::new(),
+            inputs: Vec::new(),
             section: None,
         }
     }
@@ -2086,6 +2160,13 @@ impl CommandDoc {
     #[must_use]
     pub fn with_subcommands(mut self, subcommands: Vec<CommandDoc>) -> Self {
         self.subcommands = subcommands;
+        self
+    }
+
+    /// The inputs it takes, as [`SlashCommand::inputs`] gives them.
+    #[must_use]
+    pub fn with_inputs(mut self, inputs: Vec<String>) -> Self {
+        self.inputs = inputs;
         self
     }
 

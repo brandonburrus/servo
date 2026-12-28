@@ -8,14 +8,15 @@ use async_trait::async_trait;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::connection::{
-    Aside, AskOnPage, Call, ChangePage, FillPrompt, PickModel, Print, Progress, SayOnPage,
-    ShowPage, SlashEnded, SlashOutcome,
+    Aside, AskOnPage, Call, ChangePage, FillIn, FillPrompt, PickModel, Print, Progress, SayOnPage,
+    ShowAgent, ShowPage, SlashEnded, SlashOutcome,
 };
 use servo_agent_sdk::{
-    AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, ModelOffers, ModelPick,
-    NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PickParams,
-    PluginAdmin, ProviderAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
-    SubmitParams, SwitchTo, Switched, UpdateAdmin, WarnParams, Warning, WorktreeAdmin,
+    AskParams, CommandDoc, ConfigAdmin, Error, FilledInputs, FrontendServices, InputForm,
+    ModelOffers, ModelPick, NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion,
+    PickItem, PickParams, PluginAdmin, ProviderAdmin, Result, SessionControl, SessionId,
+    SessionSurfaces, Sessions, StorageAdmin, SubmitParams, SwitchTo, Switched, UpdateAdmin,
+    WarnParams, Warning, WorktreeAdmin,
 };
 use tokio::sync::mpsc;
 
@@ -259,6 +260,22 @@ impl FrontendServices for Services {
         match self.ask_person(&PickModel::new(offers)).await {
             Ok(reply) => Ok(reply.pick),
             Err(Unanswered::Left) => Ok(None),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
+    }
+
+    /// A client that left has sent nothing.
+    async fn fill_in(&self, form: InputForm) -> Result<FilledInputs> {
+        match self.ask_person(&FillIn::new(form)).await {
+            Ok(filled) => Ok(filled),
+            Err(Unanswered::Left) => Ok(FilledInputs::default()),
+            Err(Unanswered::Refused(error)) => Err(error),
+        }
+    }
+
+    async fn show_agent(&self, agent: &SessionId) -> Result<()> {
+        match self.ask_person(&ShowAgent::new(agent.clone())).await {
+            Ok(_) | Err(Unanswered::Left) => Ok(()),
             Err(Unanswered::Refused(error)) => Err(error),
         }
     }

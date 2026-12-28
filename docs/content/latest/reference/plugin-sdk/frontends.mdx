@@ -139,6 +139,8 @@ written to the shell.
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
+| `fill_in` | Fill in an `InputForm`, a list of named inputs shown at once. Returns `FilledInputs`, whose `sent` is false when the person backed out. The default refuses. |
+| `show_agent` | Open the conversation of an agent of this session over the page that is up, and return when the person goes back. The default refuses. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made. See [A choice with a preview](#a-choice-with-a-preview). The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colors of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colors to change. |
@@ -194,10 +196,11 @@ command printed goes with it.
 | `Page::parts(title, parts)` | `PagePart` values drawn one under the other. |
 | `Page::table(title, columns, rows)` | A table whose `PageRow::new(cells)` rows open to a detail. |
 | `Page::browser(title, browser, source)` | A [page to look through](#a-page-to-look-through). |
+| `Page::diagram(title, diagram)` | A `Diagram` of boxes, groups, and arrows to move through, from left to right. |
 
 A `PagePart` is `Text { text, marker }` as given, its `marker` shown at the right and repeated
-while the part is scrolled through, `Note { text }` dimmed, or `Rule`, a line across the
-page.
+while the part is scrolled through, `Note { text }` dimmed, `Rule`, a line across the
+page, or `Preview`, the last lines of something that is still going, in a dim box.
 
 The detail of a row is given with `with_detail(text)` or built on open with
 `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the
@@ -303,8 +306,12 @@ alias. The default is empty.
 A command registered with `SlashCommandOptions::yielding` gives way when
 another plugin's command holds one of its names: it is dropped with a startup warning instead of
 stopping the build. Use it for names that come from files rather than from your
-code. `submit` queues the turn the way a typed line is queued, and a command
+code. `SlashCommandOptions::yielding_last` gives way to those commands too, so a skill
+keeps a name that a workflow also has. `submit` queues the turn the way a typed line is queued, and a command
 that returns an error sends nothing.
+
+`inputs` lists the names that the command takes as `name=value`. A surface colors them
+in the typed line and leaves the `=` dim. The default is empty.
 
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values

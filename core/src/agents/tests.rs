@@ -535,7 +535,11 @@ impl Top {
         &self.tree
     }
 
-    async fn new() -> Self {
+    pub(crate) fn agents(&self) -> AgentTable {
+        self.agents.clone()
+    }
+
+    pub(crate) async fn new() -> Self {
         Self::over(Arc::new(World::default())).await
     }
 
@@ -672,7 +676,7 @@ impl Top {
     }
 
     /// The last report message this session was given.
-    fn report(&self) -> String {
+    pub(crate) fn report(&self) -> String {
         self.events()
             .into_iter()
             .rev()
@@ -683,7 +687,7 @@ impl Top {
             .expect("a report")
     }
 
-    fn notices(&self) -> Vec<(String, Option<WakeTrigger>, bool)> {
+    pub(crate) fn notices(&self) -> Vec<(String, Option<WakeTrigger>, bool)> {
         self.events()
             .into_iter()
             .filter_map(|event| match event.payload {

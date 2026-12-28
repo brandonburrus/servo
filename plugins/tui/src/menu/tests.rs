@@ -94,6 +94,53 @@ fn command(name: &str) -> Candidate {
     }
 }
 
+fn drawn_roles(kind: Kind, name: &str, label: Option<&str>, typed: &str) -> Vec<(String, Role)> {
+    let palette = Palette::default();
+    let row = Candidate {
+        name: name.to_owned(),
+        label: label.map(str::to_owned),
+        kind,
+        ..Candidate::default()
+    };
+    let roles = [Role::Workflow, Role::Steer, Role::Accent];
+    let line = line(60, &row, typed, false, &palette);
+    let spans = line
+        .spans
+        .iter()
+        .filter(|span| !span.content.trim().is_empty());
+    spans
+        .filter_map(|span| {
+            let role = roles
+                .into_iter()
+                .find(|role| span.style.fg == palette.style(*role).fg)?;
+            Some((span.content.to_string(), role))
+        })
+        .collect()
+}
+
+#[test]
+fn a_workflow_its_inputs_and_their_files_have_their_own_colors() {
+    let said = |text: &str, role| vec![(text.to_owned(), role)];
+    assert_eq!(
+        drawn_roles(Kind::Workflow, "improve", None, "improve"),
+        [said("/", Role::Workflow), said("improve", Role::Workflow)].concat()
+    );
+    // The `=` is dim, so it is in none of them.
+    assert_eq!(
+        drawn_roles(Kind::Input, "file=", Some("file="), ""),
+        said("file", Role::Workflow)
+    );
+    assert_eq!(
+        drawn_roles(
+            Kind::InputFile,
+            "file=src/a.rs ",
+            Some("@src/a.rs"),
+            "file="
+        ),
+        said("@src/a.rs", Role::Steer)
+    );
+}
+
 fn skill(name: &str) -> Candidate {
     Candidate {
         name: name.to_owned(),
