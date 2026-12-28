@@ -12,6 +12,18 @@
   into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
   `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
   A number has GitHub's color for how it stands, from three new theme roles, and `Enter` takes one that is typed to its end before it sends, both by owner decision.
+- [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
+  (`F194`, [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
+  itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every
+  other change: to context files, in the kinds that hold most of a project's instructions, and also skills, permissions, hooks, workflows for work that the owner directs by hand, and agent definitions for
+  a helper that they keep describing. It can also offer to correct a ticket that the owner found wrong. One correction is enough,
+  also one that the model made itself, and what the owner declines is not suggested again. When not all memories fit in the list of a new session, the ones that earlier
+  sessions needed are listed, which reflection finds out and code puts in order.
+  `reflection.changes` limits it to some kinds of change, such as memory only.
+  `/reflect review` opens a session to talk a suggestion over, and `/reflect auto` turns the background passes on or off. It comes after workflows (`F58`). The owner approved both, with their screens. After a
+  second review only the model's own line can use `memory`, and code settles what reflection may save unasked.
+- [Usage records](tech/usage-records.md) are built, except for deleted sessions (`F188`, [ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)):
+  `/btw`, titles, and requests that were cut off count, and a cache write that lasts an hour costs twice the input. The event log is version 11.
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
   [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
   event log is version 11. The owner approved the feedback message that the terminal shows for each.

@@ -1358,6 +1358,9 @@ pub enum ModelDelta {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opaque: Option<ProviderOpaque>,
     },
+    /// What the request has used so far, from a provider that says it before the reply is
+    /// over. It is no part of the reply, and counts only when no `Finish` follows.
+    Usage(Usage),
     Finish {
         finish_reason: FinishReason,
         usage: Usage,

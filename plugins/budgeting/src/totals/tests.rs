@@ -21,6 +21,8 @@ fn record(turn: &str, req: &str, model: &str, used: Option<Usage>) -> RequestRec
         model: model.to_owned(),
         day: "2026-12-18".to_owned(),
         usage: used,
+        cache_ttl: None,
+        estimated: false,
     }
 }
 

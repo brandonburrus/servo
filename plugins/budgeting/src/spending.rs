@@ -14,8 +14,9 @@ use servo_agent_sdk::protocol::{
     ContentPart, EventPayload, MsgId, SessionId, SpendLimits, Usage, outside_words,
 };
 use servo_agent_sdk::{
-    Error, Result, SessionOps, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind,
-    SpendingMessage, SpendingReport, SpendingSession, SpendingSource,
+    Error, Estimated, Result, SessionOps, SpendingCost, SpendingEntry, SpendingLimit,
+    SpendingLimitKind, SpendingMessage, SpendingReport, SpendingSession, SpendingSource,
+    TITLE_PURPOSE,
 };
 
 use crate::cost;
@@ -176,6 +177,13 @@ impl Log {
             Ok(())
         })?;
         log.requests = ledger.requests.into_iter().zip(after).collect();
+        // A title is asked for with the first message, and can come after others.
+        let first = log.messages.first().map(|message| &message.id);
+        for (record, message) in &mut log.requests {
+            if record.purpose.as_deref() == Some(TITLE_PURPOSE) {
+                *message = first.cloned();
+            }
+        }
         Ok(log)
     }
 
@@ -397,7 +405,7 @@ fn entries(
         let charges = charging.contains(&(record.provider.as_str(), record.model.as_str()));
         let cost = match (charge(record), &price) {
             (Some(charged), _) => Some(SpendingCost::charged(charged)),
-            (None, Some(price)) => Some(price.spending_of(usage)),
+            (None, Some(price)) => Some(price.spending_of(usage, record.cache_ttl)),
             (None, None) => charges.then(SpendingCost::default),
         };
         let message = message(record.at.as_deref(), own);
@@ -414,7 +422,12 @@ fn entries(
             );
         }
         let entry = &mut entries[at];
-        entry.requests += 1;
+        if record.estimated {
+            let cost = cost.map(|cost| cost.total());
+            entry.estimated.add(&Estimated::new(1, cost));
+        } else {
+            entry.requests += 1;
+        }
         add(&mut entry.usage, usage);
         match (cost, &mut entry.cost) {
             (Some(cost), Some(sum)) => sum.add(&cost),
@@ -436,7 +449,7 @@ fn entries(
 fn charge(record: &RequestRecord) -> Option<u64> {
     let usage = record.usage?;
     usage.charged_nano_usd?;
-    let units = cost::of_usage(usage, None)?;
+    let units = cost::of_usage(usage, None, None)?;
     Some(u64::try_from(units).unwrap_or(u64::MAX))
 }
 

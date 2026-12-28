@@ -357,11 +357,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
-    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
-    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
-    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
-    WatchFrom, Watched,
+    Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
+    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport,
+    PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
+    TITLE_PURPOSE, TurnOutcome, WatchFrom, Watched, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -370,8 +370,8 @@ pub use spend::{
 };
 #[cfg(feature = "plugin")]
 pub use spending::{
-    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
-    SpendingSession, SpendingSource, SpendingTotals,
+    Estimated, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
+    SpendingReport, SpendingSession, SpendingSource, SpendingTotals,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;
@@ -383,4 +383,4 @@ pub use storage::{
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
-pub use tokens::estimate_tokens;
+pub use tokens::{calibration, estimate_tokens, scaled};

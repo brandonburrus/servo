@@ -416,7 +416,7 @@ worktree there, after the source prefix is resolved the way a resume resolves on
 ## Ephemeral forks
 
 An ephemeral fork is a session that exists only in memory, made for one question
-that must leave nothing behind (`F55`, [ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)).
+that leaves only [its token counts](usage-records.md#side-questions-and-titles) behind (`F55`, [ADR-0032](../adr/0032-btw-plugin-and-ephemeral-forks.md)).
 `SessionHandle::ephemeral_fork` makes one; `/btw` is its caller. It is not a
 [fork](#forks): it has no directory, no log, no lock, and no listing, and nothing
 about it is stored, resumed, or recovered.

@@ -98,7 +98,7 @@ async fn a_request_carries_the_apis_headers_and_its_reply_becomes_deltas() {
         .collect::<Result<_>>()
         .expect("no error");
     assert_eq!(
-        deltas[0],
+        deltas[1],
         ModelDelta::Text(TextDelta::new("hey").with_block(Some(0)))
     );
     assert!(

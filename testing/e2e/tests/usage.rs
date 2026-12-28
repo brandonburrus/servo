@@ -47,7 +47,8 @@ fn world_with(replies: Vec<Reply>) -> World {
     let mock = Mock::start(replies);
     let world = World { scratch, mock };
     for task in tasks {
-        let out = world.servo(&[], &["run", task], &[]);
+        // A title would add its own tokens to the figures.
+        let out = world.servo(&["session.auto_title=false"], &["run", task], &[]);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
     world

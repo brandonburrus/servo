@@ -1180,6 +1180,17 @@
     {
       "type": "object",
       "properties": {
+        "cache_ttl": {
+          "description": "How long the provider was asked to keep what the request wrote to its cache.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "finish_reason": {
           "$ref": "#/$defs/FinishReason"
         },
@@ -1218,6 +1229,53 @@
         "finish_reason",
         "usage",
         "latency_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "cache_ttl": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CacheTtl"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "purpose": {
+          "description": "As in `model.side_request`. Absent for a request of the conversation.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "req_id": {
+          "description": "That of the `model.request`, or a new one for a request beside the\nconversation.",
+          "$ref": "#/$defs/ReqId"
+        },
+        "type": {
+          "type": "string",
+          "const": "model.unfinished"
+        },
+        "usage": {
+          "description": "An estimate, except for what the provider had already said.",
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "type",
+        "req_id",
+        "provider",
+        "model",
+        "usage"
       ]
     },
     {

@@ -8484,6 +8484,11 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
         !logs.contains("you asked whether the build is green"),
         "the answer is in a log"
     );
+    assert_eq!(
+        logs.matches(r#""purpose":"btw""#).count(),
+        1,
+        "what the question used is recorded: {logs}"
+    );
     only_session(scratch.path());
 }
 

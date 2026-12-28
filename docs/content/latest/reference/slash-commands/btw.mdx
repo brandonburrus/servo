@@ -86,14 +86,18 @@ The model is told it is answering a side question and cannot run commands. If it
 tries anyway, the call is refused without running and it is asked to answer in
 text.
 
-## What is not recorded
+## What is recorded
 
 - The question and the answer are not in the transcript or the session log, and
   a resumed session does not show them.
-- The copy writes nothing to the session directory and starts no child session.
-- Its requests are not replayable and are not counted in the session's usage,
-  and a [budget](/docs/use/budgets/#limits-of-the-guardrail) neither counts
-  them nor stops them.
+- The session log gets the model, the tokens, and the time of each request, so
+  [`/cost`](/reference/slash-commands/cost/) and [`/usage`](/reference/slash-commands/usage/)
+  include it. A question you stop is recorded with
+  [an estimate](/reference/commands/usage/#requests-that-were-cut-off).
+- A [budget](/docs/use/budgets/#limits-of-the-guardrail) counts the tokens and the cost, and not
+  a request. It does not stop the question.
+- The copy writes nothing else to the session directory, starts no child session, and stops
+  when the session ends. Its requests cannot be replayed.
 - It runs no hooks, but the session's secret redaction applies to what it sends.
 
 ## Errors
