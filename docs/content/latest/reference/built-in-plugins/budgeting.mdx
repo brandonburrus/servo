@@ -23,19 +23,18 @@ hook, and message.
 
 ## Hooks
 
-The plugin always registers the `ModelResponse` reply recorder, so live usage
-and cache counts stay recorded. It registers the `TurnStart` and `ModelRequest`
-gates only when at least one limit is set, by config or by a
-[`servo run` flag](/reference/commands/run/#limit-what-a-run-spends), so an install with no limits stops
-nothing and never reads the session log. `servo plugin ls` shows what is
+The plugin always registers its three hooks, because an app can set a budget while the
+session runs. With no limit set, by config, by a
+[`servo run` flag](/reference/commands/run/#limit-what-a-run-spends), or by an app, it stops
+nothing. `servo plugin ls` shows what is
 registered, by wire
 name.
 
 | Point | Wire name | Phase | Does |
 |---|---|---|---|
-| `TurnStart` (limits only) | `turn_start` | `Normal` | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. [Stops the turn](#when-a-request-is-stopped), or counts the request, and the turn if it is the turn's first. |
-| `ModelResponse` (always) | `model_response` | `Normal` | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
+| `TurnStart` | `turn_start` | `Normal` | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
+| `ModelRequest` | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. [Stops the turn](#when-a-request-is-stopped), or counts the request, and the turn if it is the turn's first. |
+| `ModelResponse` | `model_response` | `Normal` | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
 reason `stopped` and the plugin, the reason, and what the stop was for in
@@ -158,6 +157,7 @@ it.
 | `budget reached: 20 of 20 requests, the limit on this run` | `--max-requests` of `servo run` is used up. `--max-tokens` and `--max-cost` end the same way. |
 | `budget cannot be checked: could not read <path>: <error>` | The session log could not be read. |
 | `budget cannot be checked: <provider>/<model> has no known price for budgeting.limits.cost` | A `cost` limit is set and the session model has no known price. |
+| `budget cannot be checked: <provider>/<model> has no known price for the budget set for this session` | An app set a budget and the session model has no known price. |
 | `budget cannot be checked: <provider>/<model> has no known price for --max-cost` | An agent of a run with `--max-cost` uses a model with no known price. |
 | `budget cannot be checked: <provider>/<model> has no known price for the cost limit the agent was started with` | An agent started with a cost limit of its own uses a model with no known price. |
 | `budget cannot be checked: no session model is known for budgeting.limits.cost` | A `cost` limit is set and no model is known. |

@@ -312,12 +312,17 @@ impl<'a> Observation<'a> {
                 queue_id,
                 text,
                 attachments,
+                excerpts,
                 steering,
                 ..
             } => new("message.queued", LogLevel::Info)
                 .log("queue_id", queue_id.as_str())
                 .log("chars", text.chars().count() as u64)
                 .log("files", attachments.len() as u64)
+                .log(
+                    "excerpts",
+                    (!excerpts.is_empty()).then_some(excerpts.len() as u64),
+                )
                 .log("steering", steering.then_some(true))
                 .content(Some("text"), None, || text.as_str()),
             EventPayload::MessageWithdrawn { queue_id, why } => {
@@ -828,6 +833,9 @@ impl<'a> Observation<'a> {
                 .content(Some("pattern"), None, || pattern.as_deref()),
             EventPayload::PermissionModeChanged { mode } => {
                 new("permission.mode_changed", LogLevel::Info).log("mode", mode.as_str())
+            }
+            EventPayload::BudgetChanged { cost_micros } => {
+                new("budget.changed", LogLevel::Info).log("cost_micros", *cost_micros)
             }
             EventPayload::QuestionRequested {
                 question_id,

@@ -625,3 +625,59 @@ fn the_limit_on_the_run_is_listed_first_for_the_session_it_is_on() {
     tree.limit_run(&top, FREE);
     assert!(tree.limits(&agent).iter().all(|limit| !limit.run));
 }
+
+fn cost(micros: u64) -> SpendCap {
+    SpendCap::cost_micros(Some(micros))
+}
+
+#[test]
+fn a_chosen_cost_takes_the_place_of_the_configs_and_leaves_its_other_limits() {
+    let (tree, top, agent, _) = line();
+    let configured = SpendCap::new(Some(7), None, cost(5).cost);
+    tree.configure(&top, configured, PriceTable::new());
+    assert!(tree.choose_cost(&top, Some(9)));
+
+    let limits = [
+        SpendLimit::new(None, false, requests(7)),
+        SpendLimit::chosen(None, cost(9)),
+    ];
+    assert_eq!(tree.limits(&top), limits);
+    assert_eq!(tree.limits(&agent)[1].above, Some(top.clone()));
+    // A reload reads the config again, which says nothing of what the person chose.
+    tree.configure(&top, configured, PriceTable::new());
+    assert_eq!(tree.limits(&top), limits);
+
+    assert!(tree.choose_cost(&top, None));
+    assert_eq!(
+        tree.limits(&top),
+        [SpendLimit::new(None, false, requests(7))]
+    );
+}
+
+#[test]
+fn a_chosen_cost_is_written_down_once_and_one_from_the_log_is_not_again() {
+    let (tree, top, agent, _) = line();
+    tree.configure(&top, FREE, PriceTable::new());
+    tree.configure(&agent, FREE, PriceTable::new());
+    assert_eq!(tree.take_unrecorded(&top), None);
+    assert!(tree.choose_cost(&top, Some(9)));
+    assert_eq!(tree.take_unrecorded(&top), Some(Some(9)));
+    assert!(tree.choose_cost(&top, Some(9)), "it is held to that");
+    assert_eq!(tree.take_unrecorded(&top), None);
+
+    let history = History {
+        chosen: Some(Some(4)),
+        ..History::default()
+    };
+    tree.restore(&agent, history);
+    assert_eq!(tree.limits(&agent)[0], SpendLimit::chosen(None, cost(4)));
+    assert_eq!(tree.take_unrecorded(&agent), None);
+}
+
+#[test]
+fn with_nothing_that_keeps_limits_no_cost_can_be_chosen() {
+    let (tree, top, _, _) = line();
+    tree.configure(&top, None, PriceTable::new());
+    assert!(!tree.choose_cost(&top, Some(9)));
+    assert!(tree.limits(&top).is_empty());
+}

@@ -1854,6 +1854,23 @@
           "type": "object"
         },
         {
+          "description": "The same for one turn, whatever started since. A source keeps it for the last few\nturns only, and offers it in no list.",
+          "properties": {
+            "kind": {
+              "const": "one_turn",
+              "type": "string"
+            },
+            "turn_id": {
+              "$ref": "#/$defs/TurnId"
+            }
+          },
+          "required": [
+            "kind",
+            "turn_id"
+          ],
+          "type": "object"
+        },
+        {
           "description": "From before the session's first turn until now.",
           "properties": {
             "kind": {
@@ -3213,6 +3230,10 @@
               ],
               "description": "The automation that started this session. A fork of it was started by a person."
             },
+            "chat": {
+              "description": "Whether it began as a chat, in a folder of its own that is no project.",
+              "type": "boolean"
+            },
             "cwd": {
               "type": "string"
             },
@@ -3282,6 +3303,17 @@
             },
             "session_id": {
               "$ref": "#/$defs/SessionId"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SessionSource"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What the person or program used that started it. Absent for one from before this\nwas recorded, and for an agent's."
             },
             "system_prompt_blob": {
               "$ref": "#/$defs/BlobRef"
@@ -3792,6 +3824,13 @@
               "description": "The files that came with it.",
               "items": {
                 "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "excerpts": {
+              "description": "Lines of files that the person selected, redacted.",
+              "items": {
+                "$ref": "#/$defs/Excerpt"
               },
               "type": "array"
             },
@@ -5611,6 +5650,27 @@
         },
         {
           "properties": {
+            "cost_micros": {
+              "description": "Millionths of a US dollar. Absent for no limit.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "budget.changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "agent": {
               "anyOf": [
                 {
@@ -6259,6 +6319,41 @@
       },
       "type": "object"
     },
+    "Excerpt": {
+      "description": "Lines of a text file, or of a change to one, that a person selected and sends with a\nmessage. The session puts them after the text of the message.",
+      "properties": {
+        "first": {
+          "description": "The number of the first line, from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old": {
+          "description": "Whether a change removed them, so that the file does not have them.",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "The file, inside the folder the session works in.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The lines as the person saw them. The session opens the file only to tell the model\nif it has other ones there by now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "first",
+        "last",
+        "text"
+      ],
+      "type": "object"
+    },
     "FailureBlock": {
       "description": "What to do about the failure that [`Block::text`] has.",
       "properties": {
@@ -6470,6 +6565,13 @@
           },
           "type": "array"
         },
+        "excerpts": {
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
         "expand": {
           "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
           "items": {
@@ -6527,6 +6629,13 @@
           "description": "As for [`SendInput::attachments`].",
           "items": {
             "$ref": "#/$defs/AttachmentId"
+          },
+          "type": "array"
+        },
+        "excerpts": {
+          "description": "As for [`SendInput::excerpts`].",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
           },
           "type": "array"
         },
@@ -6975,6 +7084,109 @@
           "type": "string"
         }
       ]
+    },
+    "GiveServers": {
+      "description": "Give the session `servers` in place of those that a client gave it before. They are in use\nonce no turn runs, and stay when the client leaves, except for those on this machine's\nloopback.",
+      "properties": {
+        "servers": {
+          "items": {
+            "$ref": "#/$defs/GivenServer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "type": "object"
+    },
+    "GivenServer": {
+      "description": "An MCP server that a client knows and the session has for as long as its host runs. It is\nthe owner's, and in no config.",
+      "oneOf": [
+        {
+          "description": "A program that speaks on its standard input and output.",
+          "properties": {
+            "args": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "stdio",
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "http",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "transport": {
+              "const": "sse",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "transport",
+            "url"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "name": {
+          "description": "What the client calls it. The session makes a name for its command from that.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "GlobCheck": {
       "description": "How a glob stands to one item of a permission question.",
@@ -7554,7 +7766,7 @@
         },
         {
           "const": "symbols",
-          "description": "Modifiers as Apple's symbols, such as `⌃⇧Up`.",
+          "description": "Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.",
           "type": "string"
         },
         {
@@ -7566,6 +7778,12 @@
     },
     "Leave": {
       "description": "Leave on purpose. A connection that ends without it is a lost terminal.",
+      "properties": {
+        "end": {
+          "description": "Stop the work too: end the session as [`Stop`] does when nobody else has it open,\nand otherwise only interrupt its turn.",
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "LineCounts": {
@@ -7585,6 +7803,35 @@
       "required": [
         "added",
         "removed"
+      ],
+      "type": "object"
+    },
+    "LineRange": {
+      "description": "Which lines of a file a message carried, when a person selected them.",
+      "properties": {
+        "changed": {
+          "description": "Whether the file no longer had them there when the message was sent.",
+          "type": "boolean"
+        },
+        "first": {
+          "description": "The number of the first line, from 1.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old": {
+          "description": "Whether a change removed them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "first",
+        "last"
       ],
       "type": "object"
     },
@@ -7724,7 +7971,7 @@
       "type": "object"
     },
     "MentionKind": {
-      "description": "What a [`MentionedFile`] is.",
+      "description": "What a [`NamedFile`] is.",
       "enum": [
         "file",
         "resource",
@@ -7919,6 +8166,13 @@
             "$ref": "#/$defs/Event"
           },
           "type": "array"
+        },
+        "warnings": {
+          "description": "What there was to say of how the session started, for a client that did not see it start.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -7975,6 +8229,17 @@
         "path": {
           "description": "Where it is, or the server and address of a resource, or the `#` and number of an\nissue or a pull request.",
           "type": "string"
+        },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which lines of a file they are, when a person selected them."
         },
         "state": {
           "anyOf": [
@@ -8122,6 +8387,11 @@
             "name",
             "compaction"
           ],
+          "type": "string"
+        },
+        {
+          "const": "budget",
+          "description": "What the session may cost.",
           "type": "string"
         },
         {
@@ -10985,6 +11255,11 @@
           "const": "declined",
           "description": "The owner declined to answer.",
           "type": "string"
+        },
+        {
+          "const": "unavailable",
+          "description": "This surface has no way to put the question to a person. It is not a no: the model is\ntold that it can ask in its reply instead.",
+          "type": "string"
         }
       ]
     },
@@ -11047,6 +11322,13 @@
           "description": "The names of the files attached to it.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "excerpts": {
+          "description": "Which lines of files go with it.",
+          "items": {
+            "$ref": "#/$defs/NamedFile"
           },
           "type": "array"
         },
@@ -12079,6 +12361,13 @@
           },
           "type": "array"
         },
+        "excerpts": {
+          "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
         "expand": {
           "description": "Where in `text` the person typed the name of a file or a skill, in bytes: see\n[`Input::expand`](crate::Input::expand). A client that has no person at it sends\nnone.",
           "items": {
@@ -12203,6 +12492,52 @@
       },
       "type": "object"
     },
+    "ServerOutcome": {
+      "description": "What came of one [`GivenServer`].",
+      "properties": {
+        "command": {
+          "description": "The command it is, or nothing for one that is left out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "description": "Its program or the address of its host, or why it is left out.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What the client calls it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "ServersGiven": {
+      "description": "What came of [`GiveServers`].",
+      "properties": {
+        "servers": {
+          "description": "What came of each, in the order they were given. The project's own servers that wait for\nan approval come after them.",
+          "items": {
+            "$ref": "#/$defs/ServerOutcome"
+          },
+          "type": "array"
+        },
+        "waits": {
+          "description": "Whether the turn that runs has to end first. Nothing is known of them until then.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "waits",
+        "servers"
+      ],
+      "type": "object"
+    },
     "ServoCommand": {
       "description": "A command that Servo itself has, which a command of the model ran.",
       "properties": {
@@ -12226,6 +12561,33 @@
     "SessionId": {
       "description": "Identifies a session; also its directory name.",
       "type": "string"
+    },
+    "SessionSource": {
+      "description": "Where a session was started.",
+      "oneOf": [
+        {
+          "enum": [
+            "terminal",
+            "automation"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "app",
+          "description": "An app, over `servo rpc`.",
+          "type": "string"
+        },
+        {
+          "const": "run",
+          "description": "`servo run`.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One that this version does not know.",
+          "type": "string"
+        }
+      ]
     },
     "SessionState": {
       "description": "Which session this is, and where it works.",
@@ -12327,6 +12689,20 @@
           "type": "object"
         }
       ]
+    },
+    "SetBudget": {
+      "description": "Set what this session and its agents may cost in all, in place of\n`budgeting.limits.cost`. The log keeps it for a resume, and [`ReadSpendingTotals`] says\nwhat it is.",
+      "properties": {
+        "cost": {
+          "description": "US dollars, above zero. Absent or `null` for no limit.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Settled": {
       "description": "Where the session goes on.",
@@ -12612,6 +12988,10 @@
         "name": {
           "description": "The name, without the slash.",
           "type": "string"
+        },
+        "opens": {
+          "description": "Whether it opens a page or a list, changes to another session, or acts on the terminal\nitself, so that a surface without these has no use for it.",
+          "type": "boolean"
         },
         "section": {
           "anyOf": [
@@ -13209,6 +13589,13 @@
           },
           "type": "array"
         },
+        "excerpts": {
+          "description": "As for [`SendInput::excerpts`].",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
         "expand": {
           "description": "As for [`SendInput::expand`].",
           "items": {
@@ -13576,6 +13963,13 @@
           },
           "type": "array"
         },
+        "excerpts": {
+          "description": "The lines of files that went with it.",
+          "items": {
+            "$ref": "#/$defs/Excerpt"
+          },
+          "type": "array"
+        },
         "expand": {
           "description": "Where in `text` its names are, as they were sent.",
           "items": {
@@ -13869,6 +14263,13 @@
           },
           "type": "array"
         },
+        "excerpts": {
+          "description": "Which lines of files go with it.",
+          "items": {
+            "$ref": "#/$defs/NamedFile"
+          },
+          "type": "array"
+        },
         "expand": {
           "description": "Where in `text` are the names that are read when it is sent, in bytes.",
           "items": {
@@ -14072,6 +14473,20 @@
             "$ref": "#/$defs/UnsentInput"
           },
           "type": "array"
+        },
+        "warnings": {
+          "description": "What there was to say of how the session started, for a client that did not see it start.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        },
+        "withdrawn": {
+          "description": "Those that were taken back or dropped since the last time this was told, so that no\nturn will read them. A reader that fell behind may not be told of one.",
+          "items": {
+            "$ref": "#/$defs/QueueId"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -14109,6 +14524,13 @@
           "description": "Those that wait for a person to send them.",
           "items": {
             "$ref": "#/$defs/UnsentInput"
+          },
+          "type": "array"
+        },
+        "withdrawn": {
+          "description": "Those that were taken back or dropped since the last time this was told, so that no\nturn will read them. A reader that fell behind may not be told of one.",
+          "items": {
+            "$ref": "#/$defs/QueueId"
           },
           "type": "array"
         }
@@ -14354,6 +14776,15 @@
       },
       "reply": {
         "$ref": "#/$defs/BlobPart"
+      }
+    },
+    "budget.set": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/SetBudget"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "changes": {
@@ -14628,6 +15059,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Sent"
+      }
+    },
+    "servers.give": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/GiveServers"
+      },
+      "reply": {
+        "$ref": "#/$defs/ServersGiven"
       }
     },
     "session.models": {

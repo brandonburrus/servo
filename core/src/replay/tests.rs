@@ -127,6 +127,8 @@ impl Seeded {
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         });
         open.write_blob(PROMPT.as_bytes()).expect("the prompt");
         Self {
@@ -1899,6 +1901,7 @@ fn driven(
         parent_id: None,
         depth: 0,
         automation: None,
+        source: None,
         cwd: dir.display().to_string(),
         model: MODEL.to_owned(),
         provider: "test".to_owned(),

@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use servo_agent_sdk::Redactor as _;
 use servo_agent_sdk::{PromptBlock, Registry};
 
+use super::changes::difference;
 use super::*;
 
 fn env() -> PromptEnv {
@@ -91,7 +92,7 @@ async fn the_environment_block_lists_one_field_per_line() {
     let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT).await;
     assert!(
         prompt.text().contains(
-            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nYou can reply in GFM"
+            "Environment:\n- os: macos (aarch64)\n- cwd: /Users/u/src/repo\n\nPrefer plain language"
         ),
         "{}",
         prompt.text()
@@ -281,6 +282,44 @@ async fn a_base_handed_in_reaches_a_set_with_no_base_block() {
         format!("You are a child agent.\n\n{CLOSING}"),
         "the base is the one block a prompt cannot do without"
     );
+}
+
+#[tokio::test]
+async fn output_instructions_of_the_users_own_take_the_place_of_the_closing_line() {
+    let contributions = with_base(registry("other", vec![Stub::text("block", 150)]));
+    let render = async |own| {
+        let limit = SYSTEM_PROMPT_WARN_LIMIT;
+        let said = Said {
+            output_instructions: own,
+            ..Said::default()
+        };
+        render_with_blocks(&env(), &contributions, &commands(), limit, said).await
+    };
+    let default = render(None).await;
+    let own = render(Some("Answer in rhymes.\n")).await;
+    let nothing = render(Some(" ")).await;
+
+    let rest = nothing.text();
+    assert_eq!(
+        blocks(&nothing).last().map(|(id, _)| *id),
+        Some("other.block")
+    );
+    assert_eq!(default.text(), format!("{rest}\n\n{CLOSING}"));
+    assert_eq!(own.text(), format!("{rest}\n\nAnswer in rhymes."));
+    assert_eq!(
+        blocks(&own).last(),
+        Some(&(CORE_OUTPUT_INSTRUCTIONS, "Answer in rhymes."))
+    );
+    assert_eq!(own.base_tokens(), nothing.base_tokens());
+    let known = own.layout().expect("rendered here").parts;
+    let gone = difference(&known, nothing.pieces().expect("rendered here"));
+    let gone = gone.expect("they no longer apply").text;
+    assert!(gone.contains("begins \"Answer in rhymes.\""), "{gone}");
+    assert_eq!(default.pieces(), nothing.pieces());
+    for prompt in [&default, &own, &nothing] {
+        let bytes: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
+        assert_eq!(bytes, prompt.text().len());
+    }
 }
 
 #[tokio::test]
@@ -491,8 +530,11 @@ async fn a_block_the_host_added_has_a_section() {
         &Contributions::default(),
         &[],
         SYSTEM_PROMPT_WARN_LIMIT,
-        Some("chosen"),
-        &[about],
+        Said {
+            base: Some("chosen"),
+            added: &[about],
+            ..Said::default()
+        },
     )
     .await;
 

@@ -74,6 +74,11 @@ fn deleted_beside(root: &Path) -> PathBuf {
 /// the session's lock.
 pub(super) fn remove_session(root: &Path, name: &OsStr) -> Result<(), StoreError> {
     let dir = root.join(name);
+    // First, so that a removal which fails leaves a session that says whose files they are.
+    if let (Some(home), Some(id)) = (root.parent(), name.to_str()) {
+        let chat = chats_folder(home).join(id);
+        remove_tree(&chat).map_err(|error| StoreError::io(&chat, error))?;
+    }
     let deleted = deleted_beside(root);
     ensure_private_dir(&deleted).map_err(|error| StoreError::io(&deleted, error))?;
     let target = deleted.join(name);

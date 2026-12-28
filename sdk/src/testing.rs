@@ -652,6 +652,8 @@ impl FakeSession {
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
+                source: None,
+                chat: false,
             },
         );
         events.push(event.clone());

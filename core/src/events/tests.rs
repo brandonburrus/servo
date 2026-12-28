@@ -1851,6 +1851,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
                 text: "later".to_owned(),
                 attachments: Vec::new(),
                 expand: Vec::new(),
+                excerpts: Vec::new(),
                 steering: false,
                 front: false,
                 from: None,

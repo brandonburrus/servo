@@ -349,6 +349,8 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
                 reasoning_effort: None,
                 forked_from: None,
                 automation: None,
+                source: None,
+                chat: false,
             });
             for (msg, text) in [("msg_1", "the plan is to split"), ("msg_2", "go on then")] {
                 emitter.commit(CommittedPayload::UserMessage {
@@ -605,6 +607,8 @@ fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> Committed
         reasoning_effort: None,
         forked_from: None,
         automation: None,
+        source: None,
+        chat: false,
     }
 }
 
@@ -1068,7 +1072,8 @@ fn a_child_brings_its_configs_limits_and_prices_to_the_tree() {
                     })
                     .count()
             };
-            assert_eq!((gates(false), gates(true)), (0, 2));
+            // Both have them with no limit set: a session can be given a budget later.
+            assert_eq!((gates(false), gates(true)), (2, 2));
 
             let config = root.join("home/.servo/config.json");
             let limited =

@@ -743,6 +743,8 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
             reasoning_effort: None,
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         },
     );
     let text = read_log(&log);
@@ -778,6 +780,8 @@ fn reasoning_events_record_the_effort_they_use() {
             reasoning_effort: Some(high.clone()),
             forked_from: None,
             automation: None,
+            source: None,
+            chat: false,
         },
     );
     handle.observe(

@@ -226,6 +226,7 @@ pub fn add_edit(
     let existing = resolved
         .servers
         .get(&def.name)
+        .filter(|entry| entry.given.is_none())
         .map(|entry| (entry.scope, &entry.file, entry.fixed))
         .into_iter()
         .chain(

@@ -40,7 +40,7 @@ call these:
 | `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
 | `session.*` | Passes a message to an open session, named by its handle |
 | `sessions.present` | Says whether you are at a session and have it in view |
-| `sessions.close` | Leaves a session, which goes on running |
+| `sessions.close` | Leaves a session, which goes on running. With `end`, stops it unless something else has it open |
 | `sessions.stop` | Stops a session |
 
 For a stored session, an app can also call these:
@@ -64,6 +64,10 @@ For a stored session, an app can also call these:
 When a project is not trusted or no model is set up, `sessions.open` opens nothing
 and says what it needs. The app asks you, then opens the session again with your
 answer.
+
+An app can give a session MCP servers that no config file has, with `mcp_servers` in
+`sessions.open` or with `session.servers.give`. Each becomes an `mcp-<server>` command of
+that session.
 
 ## The conversation
 

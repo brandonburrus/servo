@@ -5742,6 +5742,8 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
         reasoning_effort: None,
         forked_from: None,
         automation: None,
+        source: None,
+        chat: false,
     }));
     assert!(
         app.committed(),
@@ -10865,4 +10867,84 @@ fn a_question_that_came_with_its_page_takes_the_keys() {
     pressed(&mut app, KeyCode::Down);
     pressed(&mut app, KeyCode::Enter);
     assert_eq!(answer.try_recv(), Ok(PageAnswer::Chosen(1)));
+}
+
+/// The status row says what a page's command is at, with a mark that turns until it is over.
+#[test]
+fn a_page_shows_that_its_command_is_at_work() {
+    use servo_agent_sdk::{
+        Browser, BrowserCell, BrowserRow, BrowserView, Page, PageAct, PageAction, PageKey,
+        palette::Role,
+    };
+
+    use crate::app::modal::{PageId, Shown};
+
+    let view = vec![BrowserView::new("All", Vec::new())];
+    let row = |id: &str| {
+        BrowserRow::new(id, BrowserCell::new("✓", Role::Dim), vec![0])
+            .with_id(id.to_owned())
+            .with_actions(vec![PageAction::new(
+                "off",
+                Some(PageKey::Enter),
+                "Turn off",
+            )])
+    };
+    let rows = vec![row("btw"), row("jobs")];
+    let action = PageAction::new("add", Some(PageKey::Letter('a')), "Add a plugin");
+    let browser = Browser::new(view, Vec::new(), rows).with_actions(vec![action]);
+    let page = Page::browser("Plugins", browser, Nothing);
+    let mut pager = Box::new(crate::pager::Pager::new(page, 24));
+    pager.begin(PageAct::new("off", vec!["jobs".to_owned()]));
+    let (heard, _read) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = app();
+    let id = PageId::next();
+    app.show_modal(Shown::Page { id, pager, heard });
+    assert!(!drawn(&mut app, 100, 24).contains("Turning off"));
+
+    app.with_page(id, |pager| pager.waited(crate::frontend::NOTICE));
+    // The row joins in with the next turn of the mark.
+    for _ in 0..WEDGE {
+        app.spin();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..4 * WEDGE {
+        app.spin();
+        let screen = drawn(&mut app, 100, 24);
+        let status = screen.trim_end().lines().last().expect("the status row");
+        let (before, _) = status.split_once(" Turning off").expect("it says so");
+        let mark = before.chars().last().expect("a mark");
+        assert!(screen.contains("✓ btw"), "{screen}");
+        assert!(screen.contains(&format!("{mark} jobs")), "{screen}");
+        seen.insert(mark);
+    }
+    assert_eq!(seen, ['◜', '◝', '◞', '◟'].into());
+
+    app.with_page(id, |pager| pager.done());
+    let screen = drawn(&mut app, 100, 24);
+    assert!(!screen.contains("Turning off"), "{screen}");
+    assert!(screen.contains("✓ jobs"), "{screen}");
+
+    // What the page offers by itself is not done to the row the person is on.
+    app.with_page(id, |pager| {
+        pager.begin(PageAct::new("add", vec!["btw".to_owned()]));
+        pager.waited(crate::frontend::NOTICE);
+    });
+    for _ in 0..WEDGE {
+        app.spin();
+    }
+    let screen = drawn(&mut app, 100, 24);
+    assert!(screen.contains("Adding a plugin") && screen.contains("✓ btw"));
+}
+
+/// A page of rows that have nothing to read.
+struct Nothing;
+
+impl servo_agent_sdk::BrowserSource for Nothing {
+    fn read(&self, _row: usize, _sheet: servo_agent_sdk::Sheet) -> Vec<servo_agent_sdk::PagePart> {
+        Vec::new()
+    }
+
+    fn find(&self, _text: &str) -> Vec<usize> {
+        Vec::new()
+    }
 }

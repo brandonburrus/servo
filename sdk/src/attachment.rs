@@ -284,6 +284,10 @@ pub struct Input {
     /// pasted text, or in a message that a program wrote, stays the words it is. A range
     /// that holds no name is refused.
     pub expand: Vec<Range<usize>>,
+    /// Lines of files that the person selected, which are put after the text. At most 20,
+    /// each of at most 256 KiB and all of them with the files that `expand` names of at most
+    /// 1 MiB. Text from somewhere else has none.
+    pub excerpts: Vec<crate::Excerpt>,
     /// Where the text came from, when it is not the sender's own: an issue, say, or an
     /// email. At most 40 letters, digits, and `-_./#:`.
     ///
@@ -313,6 +317,7 @@ impl Input {
             attachments: Vec::new(),
             front: false,
             expand: Vec::new(),
+            excerpts: Vec::new(),
             from: None,
             typed: None,
             send_id: None,
@@ -337,6 +342,13 @@ impl Input {
     #[must_use]
     pub fn with_expand(mut self, expand: Vec<Range<usize>>) -> Self {
         self.expand = expand;
+        self
+    }
+
+    /// The same message with lines that the person selected. See [`Input::excerpts`].
+    #[must_use]
+    pub fn with_excerpts(mut self, excerpts: Vec<crate::Excerpt>) -> Self {
+        self.excerpts = excerpts;
         self
     }
 

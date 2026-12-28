@@ -450,7 +450,7 @@ pub trait ChangeSource: Send + Sync {
     async fn causes(&self, session: &dyn SessionOps, paths: &[String])       // oldest first
         -> Option<Vec<Option<Vec<ChangeCause>>>>;                            // None: not known
 }
-pub enum ChangeView { Turn, Session, Uncommitted, Branch, Agent { id: String } }
+pub enum ChangeView { Turn, OneTurn { turn_id: TurnId }, Session, Uncommitted, Branch, Agent { id: String } } // OneTurn: the last two turns, in no list
 pub struct ChangeSet { pub view: ChangeView, pub about: String, pub files: Vec<ChangedFile>, pub notes: Vec<String> }
 pub struct ChangedFile {
     pub path: String, pub renamed_from: Option<String>,

@@ -170,7 +170,13 @@ impl Index {
     }
 
     /// What the session `id` in `dir` takes, measured when its log has changed.
-    pub(super) fn sizes(&mut self, kinds: &Kinds, id: &SessionId, dir: &Path) -> io::Result<Sizes> {
+    pub(super) fn sizes(
+        &mut self,
+        store: &SessionStore,
+        kinds: &Kinds,
+        id: &SessionId,
+        dir: &Path,
+    ) -> io::Result<Sizes> {
         let log = Log::of(dir);
         if let Some(known) = self.sessions.get(id)
             && known.log == log
@@ -190,7 +196,7 @@ impl Index {
         }
         sizes.temporary = temporary(dir)?;
         // An open session changes while it is measured.
-        sizes.other = space(dir)?.saturating_sub(sizes.total());
+        sizes.other = space(dir)?.saturating_sub(sizes.total()) + store.chat_space(id)?;
         let measured = Measured {
             log,
             names: kinds.names().map(str::to_owned).collect(),

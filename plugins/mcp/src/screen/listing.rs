@@ -450,7 +450,7 @@ impl Shown {
     fn actions(&self) -> Vec<PageAction> {
         let enter = |id, label| PageAction::new(id, Some(PageKey::Enter), label);
         let more = |id, label| PageAction::new(id, None, label);
-        // One of an Agent Plugin, of `.mcp.json`, or of the config that tools share has no
+        // One of an Agent Plugin, of an editor, of `.mcp.json`, or of the config that tools share has no
         // entry that Servo may change.
         let own = self.entry.def.packaged.is_none() && !self.entry.fixed;
         let mut actions = Vec::new();
@@ -580,6 +580,7 @@ impl Shown {
             parts.push(field("Reads", said, Role::Prose));
         }
         let used = match self.entry.scope {
+            _ if self.entry.given.is_some() => "this session, from your editor",
             ConfigScope::User => "all your projects",
             _ => "this project",
         };

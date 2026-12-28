@@ -553,7 +553,10 @@ impl<'a> Page<'a> {
             split_mentions(whole)
                 .into_iter()
                 .flat_map(|(_, files)| files)
-                .map(|file| file.path),
+                .map(|file| match file.range {
+                    Some(range) => format!("{}:{range}", file.path),
+                    None => file.path,
+                }),
         );
         if names.is_empty() {
             return;

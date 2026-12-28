@@ -21,7 +21,7 @@ use servo_agent_core::{
 use servo_agent_sdk::{
     ApprovalPolicy, ApprovalReport, AutomationRun, CommandFilter, ContextPolicy, Error, FileRule,
     Provider, ReasoningEffort, ReasoningInfo, RegisteredCommand, RegisteredHook,
-    Result as PluginResult, SessionId, SessionOps, Warning,
+    Result as PluginResult, SessionId, SessionOps, SessionSource, Warning,
 };
 
 use crate::agent::{AgentPrompt, RunAs, RunSandbox, Withheld};
@@ -209,6 +209,7 @@ pub(crate) struct PlanInput<'a> {
     pub(crate) depth: u8,
     /// The automation that starts the session, when one does.
     pub(crate) automation: Option<AutomationRun>,
+    pub(crate) source: Option<SessionSource>,
     pub(crate) approval: Option<ApprovalReport>,
     pub(crate) parent_redaction: Option<RedactionBoundary>,
     pub(crate) asks: bool,
@@ -370,6 +371,7 @@ impl SessionPlan {
             parent_id,
             depth,
             automation,
+            source,
             approval,
             parent_redaction,
             asks,
@@ -485,7 +487,7 @@ impl SessionPlan {
         place.tree.stores(hosting.id());
         place.tree.configure(
             hosting.id(),
-            prepared.plugins.spend_cap().unwrap_or_default(),
+            prepared.plugins.spend_cap(),
             prepared.config.price_table(),
         );
         let handle: Arc<dyn SessionOps> = CurrentSession::handle(
@@ -533,6 +535,7 @@ impl SessionPlan {
             parent_id,
             depth,
             automation,
+            source,
             cwd: workspace.clone(),
             model: prepared.config.model.id.clone(),
             provider: prepared.config.model.provider.clone(),
