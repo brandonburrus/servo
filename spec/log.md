@@ -9,11 +9,59 @@
 - [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
   `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
   through the `github` plugin. What an app needs (`S915`) is still open.
+- [Automations](tech/automations.md#what-is-built) that start at a time are built (`S337` to `S340`, `S734`): one file each, shown whole before it is on,
+  with limits for a run and a day, `servo automation`, `/automation`, and a service that is there only while one is on. It takes 15 MB on Linux.
+  By owner decision the model can ask to turn one on, a run by hand can go past a limit of the day after a question, and the next start of
+  `servo` says what ran, in place of a note in every open terminal.
+  Checks, `continue`, `dispatch`, and `auto` follow in two more parts.
+- [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
+  [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
+  turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
+  the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
+  agent is given. Only `/plugin` (`S846`) is left.
+- The settings `packages`, `update.auto`, `sandbox.network.listen`, and `sandbox.network.connect` left [`experimental`](tech/config.md#experimental-settings), because 0.22.0 releases them.
+- Jobs can listen on [ports the owner allows](tech/executors.md#listening-on-this-computer) (`F166`, [ADR-0087](adr/0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)):
+  `job start --port N` is model-only, asks in every mode unless `sandbox.network.listen` or a grant allows it, keeps
+  project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
+  `sandbox.network.connect`.
+
+- `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
+- [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
+  [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),
+  both by owner decision. The setting is off by default.
+- [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
+  Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
+  quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
+- Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
+  owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- A trusted project's skills are [trusted by name](tech/config.md) (`F204`, [ADR-0131](adr/0131-skills-are-trusted-by-name.md)), by owner decision: changing one does not ask
+  again, and a new name, `.servo.json`, or an agent definition does. Tuning a skill asked each time, and so did worktrees whose branch had another version of one.
+- `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
+  opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md)). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
+- `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.
+- An app can [read and change settings](tech/rpc.md#about-servo) over `servo rpc`, the owner's and a trusted project's, which then stays trusted
+  ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)). It also reads the prompt history, usage, storage, the checks of `servo doctor`, and
+  the changelog. `config.get` is dropped, because `config.list` says the same.
+- An app can [list, write, and delete agent definitions](tech/rpc.md#about-agents). What the file says beyond the fields an app knows stays.
+- An app can [list, name, hide, and make projects](tech/rpc.md#about-workspaces) over `servo rpc`, and [read the files](tech/rpc.md#about-files) of one
+  without a session. Every folder on the way is opened by itself and through no link, and what the sandbox keeps from commands is `denied` here
+  too. The rows of sessions have `root`, the project that they are part of.
+- A session's connection can [read a command's full output and a sent file](tech/rpc.md#what-the-session-connection-gains), and a message with a
+  `send_id` is sent once, however often a client repeats it. `message.queued` keeps the turn that it was for as `reader`.
+- An app can [set up providers and choose the default model](tech/rpc.md#about-servo) over `servo rpc`. `providers.check` and `models.set_default` are new,
+  and an answer never repeats a key.
+- [Swift and TypeScript types](tech/rpc.md#messages) of `servo rpc` (`S721`) are generated from the schema into `clients/`, and CI compiles them and reads a
+  sample of each. Swift reads a page of 200 blocks in 5 ms, which settles that the protocol stays JSON.
+- A start of the terminal walks the project [once](tech/config.md) again, also for what it asks of the config before and just after the first
+  session opens. The [shadow repository](tech/plugin-system.md) of checkpoints is configured in one write, so the first message waits less.
 - [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
   `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.
+- Only a `permission_request` hook in the user's config can [allow a sandbox rerun](tech/executors.md#escalation-on-denial), as for a command. A
+  project's hook can still refuse one. By owner decision.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
   counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
   owner is to be trusted by its name, so that an edit does not ask again.
@@ -35,6 +83,7 @@
 
 ## 2026-12-27
 
+- In kitty and Ghostty the [spinner](DESIGN.md) is a smooth drawn arc (`S939`), by owner decision. Other terminals keep `◜◝◞◟`.
 - [Web search](tech/web-search.md) (`F56`, planned) is designed: one `search` command with keyless Exa as a trial. When its limit is reached, the session halts until the
   owner sets up a service with a key or continues without search, which the model is told as an error ([ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)),
   by owner decision.

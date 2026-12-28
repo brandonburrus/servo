@@ -1,6 +1,7 @@
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::Theme;
+use servo_agent_sdk::protocol::{QuestionLine, QuestionPage, QuestionSection};
 use servo_agent_sdk::{PageField, PagePreview};
 
 use servo_agent_sdk::palette::Role;
@@ -499,4 +500,43 @@ fn every_size_draws() {
             }
         }
     }
+}
+
+/// A question with a page to read is that page, which is answered once it was read.
+#[test]
+fn a_page_is_read_before_it_is_answered() {
+    let lines = (0..40).map(|n| QuestionLine::Text {
+        text: format!("line {n}"),
+    });
+    let sections = vec![QuestionSection::new("Task", lines.collect())];
+    let path = vec!["Proposed change".to_owned(), "news".to_owned()];
+    let page = QuestionPage::new(path, "Say what needs me", sections);
+    let choices = ["Save and turn on", "No"].map(PageChoice::new);
+    let question = PageQuestion::new("Turn it on?")
+        .with_choices(choices.to_vec())
+        .with_page(Some(Box::new(page)));
+
+    let mut desk = Desk::of(question.clone());
+    desk.place("Read to the end first");
+    let hints = desk.question.hints();
+    assert!(
+        hints.contains(&("Esc".to_owned(), "No".to_owned())),
+        "{hints:?}"
+    );
+    let (x, y) = desk.place("Save and turn on");
+    assert!(matches!(desk.question.click(x, y), Said::Stay));
+    desk.press(KeyCode::Left);
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(1)));
+
+    let mut desk = Desk::of(question.clone());
+    desk.press(KeyCode::End);
+    desk.place("line 39");
+    desk.press(KeyCode::Left);
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(0)));
+
+    let desk = Desk::of(question);
+    desk.question.scroll_by(true, 100);
+    desk.place("line 39");
 }

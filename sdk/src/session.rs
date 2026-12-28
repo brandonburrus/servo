@@ -23,8 +23,8 @@ use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
-    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, ModelRole, PermissionId,
-    PermissionMode, QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput,
+    ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
+    PermissionId, PermissionMode, QuestionId, QuestionReply, QuestionRequest, QueueId, QueuedInput,
     ReasoningEffort, SessionId, SessionSnapshot, SpendLimits, StoppedBy, TurnId, TurnReason,
     UnsentInput,
 };
@@ -363,6 +363,11 @@ pub trait SessionRef: Send + Sync {
     fn reasoning(&self) -> ReasoningInfo {
         ReasoningInfo::default()
     }
+    /// The automation whose run this session is, when it is one and the handle can say.
+    /// Nobody is there then, until the owner comes to see it.
+    fn automation(&self) -> Option<crate::AutomationRun> {
+        None
+    }
     /// What a listing calls the session: the name a person gave it, else a generated
     /// one, else the first line of its first message. A handle that cannot say, and a
     /// session with nothing in it, answers `None`.
@@ -406,6 +411,24 @@ pub trait SessionOps: SessionRef {
     /// plugin hook without going through the session mailbox.
     async fn elicit(&self, _request: ElicitationRequest) -> ElicitationOutcome {
         ElicitationOutcome::declined("policy", Some("no_owner".to_owned()))
+    }
+
+    /// Ask the owner to let one background job listen on `ports` of this
+    /// computer, and answer the ports it may use.
+    ///
+    /// The ports are validated, checked against `sandbox.network.listen` and the
+    /// owner's earlier answers, and the owner is asked for the rest. A session
+    /// that cannot grant ports refuses.
+    async fn grant_listen(
+        &self,
+        _ports: &[u16],
+        _command: &str,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        Err(crate::Error::Invalid(
+            "this session cannot allow a local port".to_owned(),
+        ))
     }
 
     /// Start a child, run its task, and hand back the handle that drives it.
@@ -776,6 +799,13 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot forget a permission".to_owned(),
         ))
     }
+    /// Answer the pending grant request named `grant_id`. One that is not pending
+    /// is refused, so a late or repeated answer grants nothing.
+    async fn resolve_grant(&self, grant_id: &GrantId, _decision: GrantDecision) -> Result<()> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot resolve grant {grant_id}"
+        )))
+    }
     /// Answer the pending permission question named `permission_id`. One that is
     /// not pending is refused, so a late or repeated answer allows nothing.
     async fn resolve_permission(
@@ -1025,6 +1055,27 @@ pub trait SessionDriver: SessionOps {
     /// shown all the time. It answers while a turn runs.
     async fn context_use(&self) -> Result<ContextUse> {
         Ok(self.context().await?.in_use())
+    }
+
+    /// What the command that ended with the event `seq` printed, from byte `offset` on and
+    /// at most `limit` bytes, from the file that all of it was saved in. It answers while a
+    /// turn runs. An error when none was saved, or storage limits have removed it.
+    async fn read_output(
+        &self,
+        _seq: u64,
+        _offset: u64,
+        _limit: Option<usize>,
+    ) -> Result<crate::protocol::connection::OutputPart> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a saved output".to_owned(),
+        ))
+    }
+
+    /// The bytes of a file that was sent with a message. It answers while a turn runs.
+    async fn read_blob(&self, _blob: &crate::BlobRef) -> Result<Vec<u8>> {
+        Err(crate::Error::Other(
+            "this session handle cannot read a stored file".to_owned(),
+        ))
     }
 
     /// How the file at index `file` of `set` differs, as it was when the set was made.

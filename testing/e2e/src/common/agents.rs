@@ -130,6 +130,25 @@ impl Terminal {
     /// If it does not start.
     #[must_use]
     pub fn start(command: &Command) -> Self {
+        let build = Path::new(command.get_program()).file_name();
+        let build = build.and_then(OsStr::to_str).expect("a build of servo");
+        let (program, set) = harness::in_a_terminal(build);
+        Self::running(&program, set, command)
+    }
+
+    /// The same with the very program that `command` names, for a test in which the terminal
+    /// puts another one in its place. It has to be a build of `servo-fixture`.
+    ///
+    /// # Panics
+    ///
+    /// If it does not start.
+    #[must_use]
+    pub fn start_installed(command: &Command) -> Self {
+        let program = Path::new(command.get_program());
+        Self::running(program, ("FIXTURE_PLAIN", "1"), command)
+    }
+
+    fn running(program: &Path, (name, value): (&str, &str), command: &Command) -> Self {
         let (rows, cols) = (40, 120);
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -139,9 +158,6 @@ impl Terminal {
                 pixel_height: 0,
             })
             .expect("a terminal");
-        let build = Path::new(command.get_program()).file_name();
-        let build = build.and_then(OsStr::to_str).expect("a build of servo");
-        let (program, (name, value)) = harness::in_a_terminal(build);
         let mut inside = CommandBuilder::new(program);
         inside.args(command.get_args());
         inside.cwd(command.get_current_dir().expect("a directory"));

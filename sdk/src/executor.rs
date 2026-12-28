@@ -52,6 +52,9 @@ pub struct SpawnSpec {
     /// spawn may write to. [`SessionCtx::spawn`](crate::SessionCtx::spawn) checks that it
     /// is, and no other spawn has one.
     pub own_state: Option<PathBuf>,
+    /// Local ports this spawn may listen on, approved for one background job.
+    /// Ordinary commands never have one.
+    pub listen: Vec<u16>,
 }
 
 impl SpawnSpec {
@@ -68,6 +71,7 @@ impl SpawnSpec {
             grant: None,
             files: FileAccess::default(),
             own_state: None,
+            listen: Vec::new(),
         }
     }
 
@@ -79,6 +83,7 @@ impl SpawnSpec {
         with_grant => grant: Option<Grant>,
         with_files => files: FileAccess,
         with_own_state => own_state: Option<PathBuf>,
+        with_listen => listen: Vec<u16>,
     );
 }
 
@@ -190,6 +195,42 @@ pub trait ProcessSignal: Send + Sync {
     fn signal_group(&self, sig: Signal) -> Result<()>;
 }
 
+/// A listener an executor found on a port a job was allowed to use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Listener {
+    /// The port listened on.
+    pub port: u16,
+    /// The address as the system reports it, such as `127.0.0.1`, `[::1]`, or `*`.
+    pub address: String,
+    /// Whether the address is loopback only.
+    pub loopback: bool,
+    /// The process holding it, when the system reports one.
+    pub pid: Option<u32>,
+    /// The program holding it, when the system reports one.
+    pub program: Option<String>,
+}
+
+impl Listener {
+    /// A listener on `port` at `address`.
+    #[must_use]
+    pub fn new(
+        port: u16,
+        address: impl Into<String>,
+        loopback: bool,
+        pid: Option<u32>,
+        program: Option<String>,
+    ) -> Self {
+        Self {
+            port,
+            address: address.into(),
+            loopback,
+            pid,
+            program,
+        }
+    }
+}
+
 /// What an executor says about itself, for `servo session inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -244,6 +285,8 @@ pub trait Executor: Send + Sync {
                 mode: crate::NetworkMode::Open,
                 allow: Vec::new(),
                 deny: Vec::new(),
+                listen: Vec::new(),
+                connect: Vec::new(),
             },
             egress_broker: None,
             hosted_boundary_outside_containment: info.sandboxed,
@@ -293,6 +336,15 @@ pub trait Executor: Send + Sync {
     fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
         let _ = denials;
         None
+    }
+
+    /// Every listener found on `ports`, for the monitor that ends a server
+    /// others could reach. An executor that cannot observe listeners reports an
+    /// error, so the monitor does not mistake not knowing for a clean port.
+    fn listening(&self, _ports: &[u16]) -> Result<Vec<Listener>> {
+        Err(crate::Error::Other(
+            "this executor cannot observe local listeners".to_owned(),
+        ))
     }
 }
 

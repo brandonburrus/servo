@@ -564,12 +564,12 @@ fn an_agent_of_a_worktree_trusted_by_itself_is_trusted_for_all_its_files_or_not_
             assert!(world.trusted(&world.place("parser")));
             assert!(!world.trusted(&world.project));
 
-            put(&source, ".local/a/SKILL.md", "a\n");
+            put(&source, ".local/a/.servo.json", "{}\n");
             grant();
             assert_eq!(
                 start("lexer"),
                 [
-                    "The agent will run without \".local/a/SKILL.md\", which is not in git, so \
+                    "The agent will run without \".local/a/.servo.json\", which is not in git, so \
                      not in its worktree. It may also run as if this project were not trusted."
                 ]
             );

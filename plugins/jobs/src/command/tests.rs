@@ -230,6 +230,7 @@ fn start_keeps_the_exact_argv_after_the_separator() {
         request,
         Request::Start {
             name: Some("build".to_owned()),
+            ports: Vec::new(),
             argv: vec!["sh".to_owned(), "-c".to_owned(), "echo --name".to_owned()],
             waits: Waits::default(),
         }
@@ -242,6 +243,7 @@ fn start_accepts_the_equals_form_and_rejects_bad_names_and_missing_parts() {
         parse(&["start", "--name=job", "--", "echo"]).unwrap(),
         Request::Start {
             name: Some("job".to_owned()),
+            ports: Vec::new(),
             argv: vec!["echo".to_owned()],
             waits: Waits::default(),
         }
@@ -561,4 +563,67 @@ fn start_takes_a_wake_or_leaves_the_job_out_and_not_both() {
     assert_eq!(waits(&["start", "--", "make", "--wake"]), (false, false));
     let refused = parse(&["start", "--wake", "--exclude", "--", "serve"]).unwrap_err();
     assert!(refused.contains("takes no --wake"), "{refused}");
+}
+
+#[test]
+fn start_takes_up_to_four_distinct_ports() {
+    let request = parse(&[
+        "start",
+        "--port",
+        "5173",
+        "--wake",
+        "--port=3000",
+        "--",
+        "npm",
+        "run",
+        "dev",
+    ])
+    .unwrap();
+    assert_eq!(
+        request,
+        Request::Start {
+            name: None,
+            ports: vec![5173, 3000],
+            argv: vec!["npm".to_owned(), "run".to_owned(), "dev".to_owned()],
+            waits: Waits {
+                wake: true,
+                ..Waits::default()
+            },
+        }
+    );
+    for bad in [
+        vec!["start", "--port", "0", "--", "echo"],
+        vec!["start", "--port", "65536", "--", "echo"],
+        vec!["start", "--port", "abc", "--", "echo"],
+        vec!["start", "--port", "80", "--port", "80", "--", "echo"],
+        vec![
+            "start", "--port", "1024", "--port", "1025", "--port", "1026", "--port", "1027",
+            "--port", "1028", "--", "echo",
+        ],
+    ] {
+        assert!(parse(&bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn only_job_start_with_a_port_is_model_only() {
+    let command = JobCommand::new(Settings {
+        max_log_bytes: 1024,
+    });
+    let words = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| Some((*word).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert!(command.model_only(&words(&["start", "--port", "5173", "--", "npm"])));
+    assert!(command.model_only(&words(&["start", "--port=5173", "--", "npm"])));
+    assert!(command.model_only(&words(&["start", "--port"])));
+    assert!(command.model_only(&words(&["start", "--unknown", "--port", "5173"])));
+    assert!(!command.model_only(&words(&[
+        "start", "--name", "x", "--", "npm", "--port", "5173"
+    ])));
+    assert!(!command.model_only(&words(&["list"])));
+    assert!(command.model_only(&[Some("start".to_owned()), None]));
+    assert!(!command.model_only(&words(&["start", "--name"])));
 }

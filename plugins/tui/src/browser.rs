@@ -26,6 +26,7 @@ mod draw;
 mod form;
 mod lay;
 mod question;
+pub(crate) mod reading;
 mod typing;
 
 pub(crate) use draw::draw;
@@ -175,7 +176,7 @@ pub(crate) struct Browser {
     /// The parts that open whose state the person changed.
     turned: HashSet<Vec<usize>>,
     /// The link or part that opens that the next `Enter` takes.
-    focus: Option<usize>,
+    focus: Cell<Option<usize>>,
     scroll: Cell<usize>,
     /// Whether the next frame scrolls to the first place that says `find`.
     seek: Cell<bool>,
@@ -215,6 +216,12 @@ impl Browser {
         if page.empty.is_empty() {
             page.empty = vec![PagePart::note("There is nothing here")];
         }
+        for view in &mut page.views {
+            view.table = view.table.as_deref().map(one_line);
+        }
+        for fact in &mut page.facts {
+            fact.text = one_line(&fact.text);
+        }
         let empty = Read::of(std::mem::take(&mut page.empty));
         page.actions.iter_mut().for_each(spell_action);
         for row in &mut page.rows {
@@ -251,7 +258,7 @@ impl Browser {
             raw: Raw::No,
             all: false,
             turned: HashSet::new(),
-            focus: None,
+            focus: Cell::new(None),
             scroll: Cell::new(0),
             seek: Cell::new(false),
             told: None,
@@ -378,7 +385,7 @@ impl Browser {
                 self.raw = old.raw;
                 self.all = old.all;
                 self.turned = old.turned.clone();
-                self.focus = old.focus;
+                self.focus.set(old.focus.get());
                 self.scroll = Cell::new(old.scroll.get());
             }
             None => {
@@ -579,7 +586,7 @@ impl Browser {
     /// Have `width` columns, which decides what `Enter` does and is taught to do. Says
     /// whether the rows have all of them.
     pub(crate) fn at_width(&self, width: u16) -> bool {
-        let narrow = usize::from(width) < BESIDE;
+        let narrow = usize::from(width) < BESIDE || self.view().table.is_some();
         self.shape.set(Shape {
             narrow,
             ..self.shape.get()
@@ -669,7 +676,7 @@ impl Browser {
     /// What is behind the row is another thing now.
     fn turned(&mut self) {
         self.scroll.set(self.start_of_sheet());
-        self.focus = None;
+        self.focus.set(None);
         self.all = false;
         self.turned.clear();
         self.seek.set(self.finding());
@@ -846,7 +853,7 @@ impl Browser {
             'e' if self.sent.is_some() && self.raw == Raw::No => {
                 self.all = !self.all;
                 self.turned.clear();
-                self.focus = None;
+                self.focus.set(None);
                 self.laid.borrow_mut().take();
             }
             'r' if self.raw != Raw::No || self.has(self.raw_sheet()) => {
@@ -939,7 +946,9 @@ impl Browser {
     /// Go one row up or down, or scroll what is open.
     fn move_by(&mut self, down: bool) {
         if self.open {
-            self.scroll_by(down, 1);
+            if !self.next_entry(down) {
+                self.scroll_by(down, 1);
+            }
             return;
         }
         self.step(down, true);
@@ -1043,7 +1052,7 @@ impl Browser {
     /// Open the row, or go into what is within it.
     fn enter(&mut self) {
         if self.open {
-            match self.focus {
+            match self.focus.get() {
                 Some(target) => self.follow(target),
                 None => drop(self.act(PageKey::Enter)),
             }
@@ -1157,7 +1166,7 @@ impl Browser {
     fn back(&mut self) -> Control {
         if self.open {
             self.open = false;
-            self.focus = None;
+            self.focus.set(None);
             self.turn_whole();
         } else if self.sent.is_some() || self.raw != Raw::No {
             self.sent = None;
@@ -1227,6 +1236,55 @@ impl Browser {
         self.settle();
     }
 
+    /// Go to the entry after or before the one the person is on, unless there is none that way
+    /// or the one they are on is out of sight there. They then read on.
+    fn next_entry(&mut self, on: bool) -> bool {
+        let shape = self.shape.get();
+        let first = self.scroll.get().min(shape.furthest);
+        let (next, line) = {
+            let laid = self.laid.borrow();
+            let Some((_, layout)) = &*laid else {
+                return false;
+            };
+            let entries = layout.targets.iter().enumerate();
+            let entries = entries.filter(|(_, target)| matches!(target.act, Act::Tell(..)));
+            let entries: Vec<(usize, usize)> =
+                entries.map(|(at, target)| (at, target.line)).collect();
+            let place = entries
+                .iter()
+                .position(|(at, _)| Some(*at) == self.focus.get());
+            let next = match (place, on) {
+                (Some(place), true) if entries[place].1 < first + shape.rows => place + 1,
+                (Some(place), false) if place > 0 && entries[place].1 >= first => place - 1,
+                (None, true) => 0,
+                _ => return false,
+            };
+            match entries.get(next) {
+                Some(entry) => *entry,
+                None => return false,
+            }
+        };
+        self.focus.set(Some(next));
+        self.reveal_line(line);
+        true
+    }
+
+    /// What taking the entry that the person is on does.
+    fn takes(&self) -> Option<String> {
+        let laid = self.laid.borrow();
+        let (_, layout) = laid.as_ref()?;
+        match &layout.targets.get(self.focus.get()?)?.act {
+            Act::Tell(_, label) => Some(label.clone()),
+            _ => None,
+        }
+    }
+
+    fn has_entries(&self) -> bool {
+        let laid = self.laid.borrow();
+        let mut targets = laid.iter().flat_map(|(_, layout)| &layout.targets);
+        targets.any(|target| matches!(target.act, Act::Tell(..)))
+    }
+
     /// The next thing that `Enter` takes in what is open, and into view.
     fn next_target(&mut self, on: bool) {
         let shape = self.shape.get();
@@ -1238,7 +1296,7 @@ impl Browser {
         if count == 0 {
             return;
         }
-        let next = match (self.focus, on) {
+        let next = match (self.focus.get(), on) {
             (Some(now), true) => (now + 1) % count,
             (Some(now), false) => (now + count - 1) % count,
             // The first one on the screen, or below it.
@@ -1250,7 +1308,14 @@ impl Browser {
             (None, false) => count - 1,
         };
         let line = layout.targets[next].line;
-        self.focus = Some(next);
+        drop(laid);
+        self.focus.set(Some(next));
+        self.reveal_line(line);
+    }
+
+    /// Scroll what is open until `line` of it is on the screen.
+    fn reveal_line(&self, line: usize) {
+        let shape = self.shape.get();
         let first = self.scroll.get().min(shape.furthest);
         if line < first {
             self.scroll.set(line);
@@ -1274,6 +1339,10 @@ impl Browser {
                     self.turned.insert(path);
                 }
                 self.laid.borrow_mut().take();
+            }
+            Some(Act::Tell(act, _)) => {
+                self.focus.set(Some(target));
+                self.act = Some(act);
             }
             Some(Act::Into) => {
                 let level = self.row(self.at).and_then(|row| row.within);
@@ -1334,8 +1403,10 @@ impl Browser {
             _ => "Readable",
         };
         let mut hints = Vec::new();
+        let takes = self.takes().filter(|_| self.open);
         if self.open {
-            hints.push(hint("↑↓", "Scroll"));
+            let entries = self.has_entries();
+            hints.push(hint("↑↓", if entries { "Choose" } else { "Scroll" }));
             if self.stops().len() > 1 {
                 hints.push(hint("←→", "Step"));
             }
@@ -1346,7 +1417,9 @@ impl Browser {
         let enter = actions
             .iter()
             .find(|action| action.key == Some(PageKey::Enter));
-        if !self.open && self.goes_in() {
+        if let Some(takes) = takes {
+            hints.push(hint("Enter", &takes));
+        } else if !self.open && self.goes_in() {
             hints.push(hint("Enter", "Go in"));
         } else if self.opens() {
             hints.push(hint("Enter", "Open"));

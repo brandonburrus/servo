@@ -5,18 +5,18 @@ use std::sync::Arc;
 
 use servo_agent_sdk::view::{
     AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
-    CommandOutput, CommandState, Counts, FailureBlock, HookBlock, NamedFile, NoteAbout, NoteBlock,
-    OutsideBlock, PermissionBlock, Problem, QuestionBlock, ReplyBlock, SandboxBlock, ServoCommand,
-    SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
+    CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
+    NoteBlock, OutsideBlock, PermissionBlock, Problem, QuestionBlock, ReplyBlock, SandboxBlock,
+    ServoCommand, SkillBlock, ThoughtBlock, TurnEndBlock, UserBlock, WarningBlock,
 };
 use servo_agent_sdk::{
     AgentState, ApprovalId, AssistantBlock, CallId, Composing, ContentPart, Event, EventPayload,
-    ExecOutcome, FinishReason, InvocationId, ModelNames, MsgId, NoticeKind, PERMISSIONS_ID,
-    PermissionAccess, PermissionId, PermissionMode, QuestionId, QuestionOutcome, ReapOutcome,
-    ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall, ToolCallDelta, TransientPayload,
-    TurnId, TurnReason, Usage, WakeTrigger, agent_answers, display_safe, ended_caption,
-    hook_caption, hook_words, is_skill_name, model_error_hint, outside_words, skill_turns,
-    split_mentions, wake_caption,
+    ExecOutcome, FinishReason, GrantId, InvocationId, ModelNames, MsgId, NoticeKind,
+    PERMISSIONS_ID, PermissionAccess, PermissionId, PermissionMode, QuestionId, QuestionOutcome,
+    ReapOutcome, ReportedAgent, ReqId, ReviewResult, StoppedBy, ToolCall, ToolCallDelta,
+    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, agent_answers, display_safe,
+    ended_caption, hook_caption, hook_words, is_skill_name, model_error_hint, outside_words,
+    skill_turns, split_mentions, wake_caption,
 };
 
 use super::{Entry, output};
@@ -83,6 +83,8 @@ pub(crate) struct Fold {
     questions: HashMap<QuestionId, u64>,
     permissions: HashMap<PermissionId, (u64, bool)>,
     approvals: HashMap<ApprovalId, u64>,
+    /// The same for the questions about ports.
+    grants: HashMap<GrantId, (u64, bool)>,
     agents: HashMap<String, Agent>,
     /// The owner's last message.
     user: Option<u64>,
@@ -638,9 +640,10 @@ impl Fold {
                     return;
                 };
                 let dir = cwd.as_deref().map(safe);
+                let now = self.now;
                 self.command(order, |block, it| {
                     it.dir = dir;
-                    ended(block, it, outcome);
+                    ended(block, it, outcome, now);
                 });
                 self.loaded_skill(order);
             }
@@ -673,7 +676,8 @@ impl Fold {
             } => {
                 self.sequences.remove(shell_id);
                 if let Some(order) = self.calls.remove(shell_id) {
-                    self.command(order, |block, it| ended(block, it, outcome));
+                    let now = self.now;
+                    self.command(order, |block, it| ended(block, it, outcome, now));
                 }
             }
             EventPayload::CommandInvoked {
@@ -711,6 +715,7 @@ impl Fold {
                 multiple,
                 allow_blank,
                 look,
+                page,
             } => {
                 if let Some(order) = self.calls.get(call_id).copied() {
                     self.facts.entry(order).or_default().inside.questions += 1;
@@ -724,6 +729,8 @@ impl Fold {
                 asked.allow_blank = *allow_blank;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
+                // As it is written: a surface has to show what would mislead the owner.
+                asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);
                 let order = self.ask(BlockKind::Question(asked), text);
                 self.questions.insert(question_id.clone(), order);
@@ -804,6 +811,34 @@ impl Fold {
                     self.change(order, |block| {
                         block.state = BlockState::Done;
                         if let BlockKind::Sandbox(asked) = &mut block.kind {
+                            asked.answer = Some(*decision);
+                            asked.by = Some(*by);
+                        }
+                    });
+                }
+            }
+            EventPayload::GrantRequested {
+                grant_id,
+                call_id,
+                request,
+                agent,
+            } => {
+                let mut asked = GrantBlock::new(grant_id.clone(), request.clone());
+                asked.call_id.clone_from(call_id);
+                asked.agent.clone_from(agent);
+                let order = self.ask(BlockKind::Grant(asked), request.question());
+                self.grants
+                    .insert(grant_id.clone(), (order, call_id.is_some()));
+            }
+            EventPayload::GrantResolved {
+                grant_id,
+                decision,
+                by,
+            } => {
+                if let Some((order, _)) = self.grants.remove(grant_id) {
+                    self.change(order, |block| {
+                        block.state = BlockState::Done;
+                        if let BlockKind::Grant(asked) = &mut block.kind {
                             asked.answer = Some(*decision);
                             asked.by = Some(*by);
                         }
@@ -1084,6 +1119,7 @@ impl Fold {
         let waits: Vec<u64> = self
             .permissions
             .values()
+            .chain(self.grants.values())
             .filter(|it| !it.1)
             .map(|it| it.0)
             .collect();
@@ -1108,8 +1144,8 @@ impl Fold {
                     }
                 }),
                 // One about a background job outlives the turn.
-                BlockKind::Permission(_) if waits.contains(&order) => {}
-                BlockKind::Permission(_) | BlockKind::Sandbox(_) => {
+                BlockKind::Permission(_) | BlockKind::Grant(_) if waits.contains(&order) => {}
+                BlockKind::Permission(_) | BlockKind::Grant(_) | BlockKind::Sandbox(_) => {
                     self.change(order, |block| block.state = BlockState::Done);
                 }
                 _ => {}
@@ -1118,6 +1154,7 @@ impl Fold {
         self.questions.clear();
         self.approvals.clear();
         self.permissions.retain(|_, (_, of_turn)| !*of_turn);
+        self.grants.retain(|_, (_, of_turn)| !*of_turn);
         self.sequences.clear();
     }
 
@@ -1671,8 +1708,8 @@ fn announced(call: &ToolCall) -> CommandBlock {
     it
 }
 
-/// How a command ended.
-fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome) {
+/// How a command ended, in the event `seq`.
+fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome, seq: u32) {
     block.state = BlockState::Done;
     let ran = it.ran == CommandState::Running;
     it.exit_code = outcome.exit_code;
@@ -1690,7 +1727,7 @@ fn ended(block: &mut Block, it: &mut CommandBlock, outcome: &ExecOutcome) {
         CommandState::Ok
     };
     if ran {
-        it.output = output::of(outcome);
+        it.output = output::of(outcome, seq);
         return;
     }
     // One that never ran printed nothing: what stands there says why.
@@ -1731,6 +1768,8 @@ fn said_by_owner(
             file.lines,
             file.title.as_deref().map(safe),
         )
+        .with_kind(file.kind)
+        .with_state(file.state)
     });
     let skills = skill_turns(&text).into_iter().map(safe).collect();
     let message = typed.map_or(written.as_str(), |typed| typed);

@@ -135,7 +135,9 @@ fn an_ending_empties_the_list_once() {
 fn a_recorded_message_holds_no_secret() {
     let (board, heard) = board();
     let message = board.describe(&said("use hunter2"));
-    board.record(&message, false).expect("it is written");
+    board
+        .record(&message, false, &turn(1))
+        .expect("it is written");
     let log = serde_json::to_string(&*heard.1.lock().unwrap()).unwrap();
     assert!(log.contains("use [redacted]"), "{log}");
     assert!(!log.contains("hunter2"), "{log}");
@@ -155,7 +157,9 @@ fn a_name_that_held_a_secret_stays_one_line() {
     let input = Input::new("it crashes").with_from(Some("hunter2/app#7".to_owned()));
     let message = board.describe(&Accepted::plain(input));
     assert_eq!(message.from.as_deref(), Some("[redacted]/app#7"));
-    board.record(&message, false).expect("it is written");
+    board
+        .record(&message, false, &turn(1))
+        .expect("it is written");
     let log = serde_json::to_string(&*heard.1.lock().unwrap()).unwrap();
     assert!(log.contains("\"from\":\"[redacted]/app#7\""), "{log}");
     assert!(!log.contains("hunter2"), "{log}");
@@ -168,7 +172,9 @@ async fn a_message_that_waits_keeps_what_its_owner_typed() {
     let (board, heard) = board_by(|text| text.replace("hunter2", "[redacted]"));
     let input = Input::new("Run the release steps.").typed_as("/ship with hunter2");
     let message = board.describe(&Accepted::plain(input));
-    board.record(&message, false).expect("it is written");
+    board
+        .record(&message, false, &turn(1))
+        .expect("it is written");
     let log = heard.1.lock().unwrap().clone();
     let left = Left::by(&log).messages.remove(0);
     let again = left.reread(None).await.expect("it can be sent");
@@ -187,8 +193,12 @@ fn a_message_that_waits_says_where_its_names_are() {
         board.describe(&Accepted::plain(input))
     };
     let (plain, secret) = (sent("see @a.rs"), sent("hunter2 @a.rs"));
-    board.record(&plain, false).expect("it is written");
-    board.record(&secret, false).expect("it is written");
+    board
+        .record(&plain, false, &turn(1))
+        .expect("it is written");
+    board
+        .record(&secret, false, &turn(2))
+        .expect("it is written");
     board.queued(plain, turn(2));
     board.queued(secret, turn(3));
     let told = heard.0.lock().unwrap().last().unwrap().clone();
@@ -230,6 +240,7 @@ fn log(records: &[&str]) -> Vec<Event> {
             };
         };
         CommittedPayload::MessageQueued {
+            reader: None,
             typed: None,
             queue_id: QueueId::new(id),
             text: text.trim_start_matches(['>', '^']).to_owned(),

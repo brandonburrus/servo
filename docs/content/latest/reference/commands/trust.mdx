@@ -8,7 +8,8 @@ order: 41
 identity is the canonical local project root (symlinks resolved, nearest
 ancestor with `.git`, or the canonical working directory outside a repository)
 plus a SHA-256 digest of the [files that trust covers](#what-trust-covers), so
-editing the project's config, skills, or agent definitions requires a new grant.
+editing the project's config or agent definitions requires a new grant. Skills are
+trusted [by name](#skills-are-trusted-by-name).
 It is stored outside config in `$SERVO_HOME/trust.json` (`~/.servo/trust.json`
 when `SERVO_HOME` is unset).
 
@@ -31,12 +32,26 @@ Below the project root, outside `.git`:
 | A skill in a folder named `skills`, such as `.agents/skills/review/` | Every file in it, at any depth, hidden ones too |
 | Any other folder with a `SKILL.md` | The `SKILL.md`, and every file in `scripts/`, `references/`, and `assets/` beside it |
 
-Adding, changing, renaming, or removing one of these ends the grant. In a skill,
-`.DS_Store` files and folders named `__pycache__` or `node_modules` do not count,
-because running a script can change them. A skill inside such a folder still counts.
+Adding, changing, renaming, or removing a config file or an agent definition ends
+the grant. In a skill, `.DS_Store` files and folders named `__pycache__` or
+`node_modules` do not count, because running a script can change them. A skill inside
+such a folder still counts.
 
 Links are followed, except one that leads back to a folder that holds it. A file
 that cannot be read leaves the project untrusted.
+
+### Skills are trusted by name
+
+A grant trusts each skill of the project by the name of its folder. Adding, changing,
+or removing files of a trusted skill keeps the grant. These end it:
+
+- a skill with a name the project was not trusted with;
+- a `.servo.json` or an agent definition inside a skill's folder that is added, changed,
+  or removed;
+- a change to a skill whose `SKILL.md` is in the project root, which has no folder name.
+
+A trusted name stays trusted until you revoke the project, also when a branch does not
+have the skill. It counts wherever in the project a skill of that name is.
 
 ## `servo trust status [--json]`
 
@@ -58,8 +73,8 @@ Trusted: no (it is a worktree of /path/to/project, but .servo.json differs there
 
 ## `servo trust grant`
 
-Records the current project root and its current content digest in the trust
-store and prints `Trusted /path/to/project.`; granting an already trusted root
+Records the current project root, its current content digest, and the names of its
+skills in the trust store and prints `Trusted /path/to/project.`; granting an already trusted root
 with the same content says so and still exits 0. Trusting a project lets its
 `.servo.json` set plugin/built-in entries. Security-owned keys (provider
 endpoints and credentials, sandbox, telemetry, logging, `bash.env_strip`,
@@ -74,7 +89,7 @@ The store is versioned JSON, written atomically with owner-only permissions:
 |---|---|
 | `version` | `version: 2`. A version 1 store is read without error but grants nothing until each project is granted again. |
 | `trusted` | Sorted entries of `root` and `content_sha256`. |
-| `approvals` | An optional sorted array of `{root, plugin, entry, definition_sha256}`, omitted when empty. |
+| `approvals` | An optional sorted array of `{root, plugin, entry, definition_sha256}`, omitted when empty. A trusted skill is an entry here whose `plugin` is `skills`. |
 
 Each approval's root must be in `trusted`, its digest is 64 lowercase hex, and it applies
 only while the root is trusted for its current content. Granting trust retains existing
@@ -111,8 +126,8 @@ trusted  /path/to/project
 
 | Status | Meaning |
 |---|---|
-| `trusted` | The files are those that were trusted. |
-| `changed` | A trusted file was added, edited, or removed. Run `servo trust grant` there to trust it again. |
+| `trusted` | The project is as it was trusted. Files of its trusted skills may differ. |
+| `changed` | Config or an agent definition was added, edited, or removed, or a skill has a new name. Run `servo trust grant` there to trust it again. |
 | `missing` | The folder is gone. |
 
 A worktree that inherits trust has no row. With nothing trusted it prints
@@ -128,8 +143,9 @@ A worktree that inherits trust has no row. With nothing trusted it prints
 A linked worktree with no grant of its own is trusted when:
 
 - its repository's main checkout is trusted for its current files;
-- every [file that trust covers](#what-trust-covers) in the worktree is at the
-  same path in that checkout, with the same contents.
+- every `.servo.json` and agent definition in the worktree is at the same path in
+  that checkout, with the same contents;
+- every skill in the worktree has a name that the checkout has or was trusted with.
 
 Files only the main checkout has, such as a skill inside an ignored dependency,
 do not matter. Settings that exist only there do not apply in the worktree.

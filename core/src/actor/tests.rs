@@ -421,6 +421,7 @@ async fn a_command_that_raced_the_end_of_the_one_before_is_run_not_refused() {
             session_id: "sess_1".into(),
             parent_id: None,
             depth: 0,
+            automation: None,
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
             provider: "test".to_owned(),
@@ -1680,6 +1681,7 @@ mod through_a_driver {
             session_id: "sess_1".into(),
             parent_id: None,
             depth: 0,
+            automation: None,
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
             provider: "test".to_owned(),
@@ -3239,4 +3241,24 @@ fn steered_input_the_model_no_longer_takes_is_refused_rather_than_queued() {
     let refused = answered.try_recv().expect("answered at once");
     assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
     assert_eq!(idle.busy(), 1, "the refused steer is not left counted");
+}
+
+#[test]
+fn a_part_of_an_output_ends_where_a_line_or_a_character_does() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("out.txt");
+    let read = |text: &str, offset, limit| {
+        std::fs::write(&path, text).expect("written");
+        let file = std::fs::File::open(&path).expect("it is there");
+        let part = super::part_of(file, offset, limit).expect("it is read");
+        (part.text, part.next)
+    };
+    let part = |text: &str, next| (text.to_owned(), next);
+    assert_eq!(read("one\ntwo\nthree", 0, 9), part("one\ntwo\n", Some(8)));
+    assert_eq!(read("one\ntwo\nthree", 8, 9), part("three", None));
+    assert_eq!(read("one\ntwo", 0, 7), part("one\ntwo", None));
+    assert_eq!(read("aéé", 0, 4), part("aé", Some(3)));
+    assert_eq!(read("aéé", 3, 4), part("é", None));
+    assert_eq!(read("aéé", 0, 3), part("aé", Some(3)));
+    assert_eq!(read("one", 9, 4), part("", None));
 }

@@ -130,6 +130,8 @@ pub(super) enum Node {
     Number,
     /// A JSON boolean.
     Bool,
+    /// An array of non-negative whole numbers.
+    Integers,
     /// An array of strings.
     Strings,
     /// An array of strings, each one of these. It is walked as any array of strings
@@ -1084,6 +1086,30 @@ const SANDBOX: Node = Node::Object(&[
                 ),
                 Node::Strings,
             ),
+            entry(
+                "listen",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Ports on this computer that a job may listen on without asking. Each is \
+                     a whole number from 1 to 65535; ports under 1024 and Servo's own port \
+                     stay refused when a job asks. User configuration only.",
+                ),
+                Node::Integers,
+            ),
+            entry(
+                "connect",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("[]"),
+                    "Ports on this computer that commands may connect to. Each is a whole \
+                     number from 1 to 65535; Servo's own port stays refused when it is listed. \
+                     User configuration only.",
+                ),
+                Node::Integers,
+            ),
         ]),
     ),
 ]);
@@ -1214,49 +1240,109 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const UPDATE: Node = Node::Object(&[entry(
-    "check",
-    UserOnly,
-    Restart,
-    doc(
-        Json("true"),
-        "Look for a newer Servo when a terminal starts, at most once a day, and say so in one \
-         line. It is one request to GitHub, which sends nothing about you or your version. A \
-         Servo built from source never looks.",
+const UPDATE: Node = Node::Object(&[
+    entry(
+        "check",
+        UserOnly,
+        Restart,
+        doc(
+            Json("true"),
+            "Look for a newer Servo when a terminal starts, at most once a day, and say so in \
+             one line. It is one request to GitHub, which sends nothing about you or your \
+             version. A Servo built from source never looks.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "auto",
+        UserOnly,
+        Restart,
+        doc(
+            Json("false"),
+            "Install the newer Servo that the daily look finds, also when `check` is off. Only \
+             a Servo that came from a release can replace itself.",
+        ),
+        Node::Bool,
+    ),
+]);
 
-const PACKAGES: Node = Node::Object(&[entry(
-    "overrides",
+const AUTO_UPDATE: Entry = entry(
+    "auto_update",
     UserOnly,
     Reload,
-    doc(Unset, "Settings of single Agent Plugins, by name."),
-    Node::Map(&Node::Object(&[
-        entry(
-            "disabled",
-            UserOnly,
-            Reload,
-            doc(
-                Json("false"),
-                "Turns the Agent Plugin off, and keeps it installed.",
+    doc(
+        Json("false"),
+        "Looks for updates once a day when a terminal starts, and installs those that change \
+         nothing about what runs outside the sandbox. The others wait for you.",
+    ),
+    Node::Bool,
+);
+const MIN_AGE_DAYS: Entry = entry(
+    "min_age_days",
+    UserOnly,
+    Reload,
+    doc(
+        Json("7"),
+        "How many days Servo has to have known a version before an update takes it, from 0 to \
+         365. `servo plugin update --latest` does not wait.",
+    ),
+    Node::Integer,
+);
+
+const PACKAGES: Node = Node::Object(&[
+    AUTO_UPDATE,
+    MIN_AGE_DAYS,
+    entry(
+        "overrides",
+        UserOnly,
+        Reload,
+        doc(Unset, "Settings of single Agent Plugins, by name."),
+        Node::Map(&Node::Object(&[
+            entry(
+                "disabled",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("false"),
+                    "Turns the Agent Plugin off, and keeps it installed.",
+                ),
+                Node::Bool,
             ),
-            Node::Bool,
-        ),
-        entry(
-            "env",
-            UserOnly,
-            Reload,
-            doc(
-                Unset,
-                "Variables that its programs get besides the few that every program does. Each is \
+            entry(
+                "auto_update",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "What counts for it instead of `packages.auto_update`.",
+                ),
+                Node::Bool,
+            ),
+            entry(
+                "min_age_days",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "What counts for it instead of `packages.min_age_days`.",
+                ),
+                Node::Integer,
+            ),
+            entry(
+                "env",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "Variables that its programs get besides the few that every program does. Each is \
                  text, `{ \"secret\": \"name\" }` for a stored secret, or `{ \"env\": \"NAME\" }` for \
                  a variable of the environment that Servo runs in.",
+                ),
+                Node::Map(&Node::Any(Form::Grant)),
             ),
-            Node::Map(&Node::Any(Form::Grant)),
-        ),
-    ])),
-)]);
+        ])),
+    ),
+]);
 
 /// What a storage pass does over the limit, held to
 /// [`OverLimit`](super::OverLimit) by a test.
@@ -1837,6 +1923,7 @@ fn locate_in(
         | Node::Integer
         | Node::Number
         | Node::Bool
+        | Node::Integers
         | Node::Strings
         | Node::StringsOf(_)
         | Node::Any(_) => {
@@ -2156,6 +2243,11 @@ fn walk(
             value
                 .as_f64()
                 .is_some_and(|number| number.is_finite() && number >= 0.0)
+        }),
+        Node::Integers => expect(value, path, source, "an array of whole numbers", |value| {
+            value
+                .as_array()
+                .is_some_and(|items| items.iter().all(|item| item.as_u64().is_some()))
         }),
         Node::Strings | Node::StringsOf(_) => {
             expect(value, path, source, "an array of strings", |value| {

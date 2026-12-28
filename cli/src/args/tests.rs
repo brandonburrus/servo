@@ -1333,7 +1333,7 @@ fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
     assert_eq!(error.problem, "plugin install is not a sub-command");
     assert_eq!(
         error.hint,
-        "the sub-commands are ls, enable, disable, add, and rm"
+        "the sub-commands are ls, enable, disable, add, update, and rm"
     );
     assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
 }
@@ -3675,8 +3675,8 @@ fn a_bash_call_may_narrow_a_run_and_not_widen_it() {
             failure.contains(&format!("{flag} is not available from a bash tool call")),
             "{failure}"
         );
-        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!("      {flag}")));
-        assert!(help(HelpTopic::Run, Access::Human).contains(&format!("      {flag}")));
+        assert!(!help(HelpTopic::Run, Access::AgentBash).contains(&format!(" {flag}")));
+        assert!(help(HelpTopic::Run, Access::Human).contains(&format!(" {flag}")));
     }
     for argv in [
         &["run", "--deny", "git push", "go"][..],

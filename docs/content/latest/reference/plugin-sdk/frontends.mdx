@@ -421,6 +421,7 @@ than it uses. Slash commands reach the same capabilities through
 | `PluginAdmin` | `with_plugins` | `plugins()` | Listing, enabling, disabling, and editing plugin settings |
 | `WorktreeAdmin` | `with_worktrees` | `worktrees()` | Removing a worktree |
 | `StorageAdmin` | `with_storage` | `storage()` | What stored sessions take on disk, trimming them, and keeping one |
+| `UpdateAdmin` | `with_updates` | `updates()` | Installing a newer version of the program, and whether that happens without being asked |
 | `ProviderAdmin` | `with_providers` | `providers()` | Listing, checking, adding, testing, and removing the providers in the user config |
 
 ```rust
@@ -614,6 +615,9 @@ it is. `OfferedModel::called` and `ProviderOffers::called` do the same for a lis
   takes a `TrimRequest`, whose default is what the host does by itself. With `preview`
   it removes nothing and answers what would go. Show that to the person and ask before
   you call it without, because what is removed cannot be brought back.
+- `UpdateAdmin::check` answers an `UpdateCheck`: `Newer` with both versions, or why there
+  is nothing to install here. `install` takes the version it named. `auto` says whether
+  updates are installed without being asked for and, in `cannot`, why they cannot be here.
 
   A session that is open or kept is left alone, and refused when it is the one the
   request names. `keep` protects a session and its agents, or stops, and answers whether

@@ -662,6 +662,28 @@ fn a_command_counts_what_the_commands_inside_it_did() {
 }
 
 #[test]
+fn what_has_to_be_read_before_an_answer_comes_with_the_question() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "automation")]));
+    script.starts("c", "automation");
+    let page = json!({
+        "path": ["Proposed automation", "news"], "about": "Tell the news",
+        "sections": [{"title": "Task", "lines": [{"type": "text", "text": "a \u{202e}b"}]}],
+    });
+    script.log(json!({
+        "type": "question.requested", "question_id": "q1", "call_id": "c",
+        "question": "Turn it on?", "choices": ["Save", "No"], "page": page,
+    }));
+    let blocks = script.blocks();
+    let BlockKind::Question(asked) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(serde_json::to_value(&asked.page).unwrap(), page);
+}
+
+#[test]
 fn a_question_ends_with_its_answer_or_with_the_turn() {
     let mut script = Script::new();
     script.turn("t");
@@ -1150,4 +1172,123 @@ fn what_became_of_the_goal_is_a_note() {
         json!({"type": "session.notice", "kind": "goal_met", "message": "Goal met in 1 turn"}),
     );
     assert_eq!(script.lines(), ["note: Goal met in 1 turn"]);
+}
+
+#[test]
+fn a_port_a_job_wants_is_asked_about_and_answered() {
+    let mut script = Script::new();
+    script.turn("t");
+    script.asks();
+    script.answers(json!([call("c", "job start --port 5173 -- npm run dev")]));
+    script.starts("c", "job start --port 5173 -- npm run dev");
+    let wants = |id: &str, call: Option<&str>| {
+        json!({
+            "type": "grant.requested", "grant_id": id, "call_id": call,
+            "request": {"type": "listen", "ports": [5173], "command": "npm run dev"},
+        })
+    };
+    let answered = script.log(wants("g1", Some("c")));
+    let block = script.block(BlockId::new(answered, 0));
+    assert_eq!(block.state, BlockState::Live);
+    assert_eq!(block.text, "Let this job listen on port 5173?");
+    script.log(json!({
+        "type": "grant.resolved", "grant_id": "g1", "decision": "session", "by": "user",
+    }));
+    let block = script.block(BlockId::new(answered, 0));
+    assert_eq!(block.state, BlockState::Done);
+    assert!(matches!(
+        &block.kind,
+        BlockKind::Grant(it) if it.request.ports() == [5173]
+            && it.answer == Some(servo_agent_sdk::GrantDecision::Session)
+            && it.by.is_some()
+    ));
+
+    // One that the turn left open ends with it, and one from outside the turn still waits.
+    let left = script.log(wants("g2", Some("c")));
+    let waits = script.log(wants("g3", None));
+    script.over("t");
+    assert_eq!(script.block(BlockId::new(left, 0)).state, BlockState::Done);
+    assert_eq!(script.block(BlockId::new(waits, 0)).state, BlockState::Live);
+}
+
+/// What `servo rpc` writes to an app that has a session open, which the tests of the Swift
+/// and TypeScript types read. Run with `UPDATE_RECORDED=1` to write it again.
+#[test]
+fn what_an_app_is_sent_is_as_recorded() {
+    use servo_agent_sdk::StreamItem;
+    use servo_agent_sdk::protocol::connection::Tell;
+    use servo_agent_sdk::protocol::rpc::IN_SESSION;
+    use servo_agent_sdk::view::{ViewRemoved, ViewText};
+
+    fn told<T: Tell>(lines: &mut Vec<Value>, told: &T) {
+        lines.push(json!({
+            "jsonrpc": "2.0", "method": format!("{IN_SESSION}{}", T::METHOD),
+            "params": {"handle": "s1", "params": told},
+        }));
+    }
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let released = std::fs::read_to_string(folder.join("logs/0.20.0.jsonl")).expect("read");
+    let released: Vec<Event> = released
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an event"))
+        .collect();
+    let mut lines = Vec::new();
+    for events in [released, a_session().events] {
+        let mut fold = Fold::default();
+        let mut log = Vec::new();
+        for event in &events {
+            if event.seq().is_some() {
+                log.push(event.clone());
+            }
+            let item = StreamItem::Event {
+                event: Box::new(event.clone()),
+                queued_at_unix_us: event.seq(),
+            };
+            told(&mut lines, &item);
+            for said in fold.watched(event) {
+                match said {
+                    Said::Block(block) => told(&mut lines, &*block),
+                    Said::Again(id) => told(&mut lines, &read(fold.one(id), &log).blocks[0]),
+                    Said::Text { id, part, add } => {
+                        told(&mut lines, &ViewText::new(id, part, add));
+                    }
+                    Said::Removed(id) => told(&mut lines, &ViewRemoved::new(id)),
+                }
+            }
+        }
+        let page = read(fold.page(BlocksFrom::Newest, 200), &log);
+        let id = lines.len();
+        lines.push(json!({"jsonrpc": "2.0", "id": id, "result": page}));
+    }
+    let recorded: String = lines.iter().map(|line| format!("{line}\n")).collect();
+
+    let path = folder.join("app/conversation.jsonl");
+    if std::env::var_os("UPDATE_RECORDED").is_some() {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+        std::fs::write(&path, &recorded).expect("written");
+    }
+    let committed = std::fs::read_to_string(&path).expect("read");
+    assert!(recorded == committed, "an app is sent something else now");
+}
+
+#[test]
+fn an_issue_that_a_message_names_is_no_file() {
+    let mut script = Script::new();
+    let number = "<github-reference number=\"12\" kind=\"pull_request\" title=\"Fix it\" state=\"merged\">\nIt was broken.\n</github-reference>";
+    let user = script.says(&format!(
+        "Look at #12 and a.rs\n\n{number}\n\n<file path=\"a.rs\">\none\n</file>"
+    ));
+    let block = script.block(BlockId::new(user, 0));
+    let BlockKind::User(user) = &block.kind else {
+        panic!("{block:?}");
+    };
+    assert_eq!(user.message, "Look at #12 and a.rs");
+    assert_eq!(
+        json!(user.files),
+        json!([
+            {"kind": "pull_request", "path": "#12", "lines": 1, "title": "Fix it", "state": "merged"},
+            {"path": "a.rs", "lines": 1},
+        ])
+    );
 }

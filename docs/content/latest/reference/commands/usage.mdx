@@ -21,10 +21,10 @@ servo usage [--session <id> | --here] [--since <date>] [--json]
 
 | Option | Meaning |
 |---|---|
-| `--session <id>` | Report one session, named by a unique prefix of its id. |
-| `--here` | Report the sessions of this project. Not with `--session`. |
-| `--since <date>` | Count only requests sent on this UTC day or later, written `YYYY-MM-DD`. |
-| `--json` | Print one JSON object instead of a table. |
+| `-s`, `--session <id>` | Report one session, named by a unique prefix of its id. |
+| `-H`, `--here` | Report the sessions of this project. Not with `--session`. |
+| `-D`, `--since <date>` | Count only requests sent on this UTC day or later, written `YYYY-MM-DD`. |
+| `-j`, `--json` | Print one JSON object instead of a table. |
 
 `--session` and `--since` may each be given once. `-c <key>=<value>` goes before
 the command, as for every `servo` command, so

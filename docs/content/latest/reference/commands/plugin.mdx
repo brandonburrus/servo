@@ -1,15 +1,15 @@
 ---
 title: servo plugin
-description: "List the plugins, enable or disable one, install and remove Agent Plugins, and see every contribution each makes."
+description: "List the plugins, enable or disable one, install, update, and remove Agent Plugins, and see every contribution each makes."
 order: 33
 ---
 
 `servo plugin` shows what this build of Servo installs and lets you turn
 optional plugins on or off in your user config. Use it to confirm which plugins
 are compiled in, which ones your settings turned off, and what each one adds to
-a session. It also installs and removes
+a session. It also installs, updates, and removes
 [Agent Plugins](/docs/customize/agent-plugins/): folders of skills, commands,
-agents, and MCP servers that somebody published.
+agents, hooks, and MCP servers that somebody published.
 
 ## Synopsis
 
@@ -18,6 +18,7 @@ servo plugin [ls]
 servo plugin enable <name> [--json]
 servo plugin disable <name> [--json]
 servo plugin add <source> [<name>] [--yes] [--install-packages]
+servo plugin update [<name>] [--latest] [--yes] [--install-packages]
 servo plugin rm <name> [--yes]
 ```
 
@@ -64,8 +65,9 @@ the `STATUSES` column as `<id>@<priority>`.
 | `external_commands` | External executable command names. |
 
 Installed Agent Plugins follow in a table of their own, with the version, the
-state, and the source. The state is `on`, `off`, or the reason one does not
-load, and names variables and npm packages that it lacks.
+state, the day of the last look for an update, and the source. The state is `on`, `off`, or the reason one does not
+load. It names variables and npm packages that the plugin lacks, and an update that
+waits for your yes.
 
 In `--json` every line has a `kind`. It is `builtin` for the plugins above, and
 `package` for an Agent Plugin, whose line has these fields:
@@ -75,7 +77,8 @@ In `--json` every line has a `kind`. It is `builtin` for the plugins above, and
 | `id`, `version`, `format` | The version is null when the plugin has none. The format is `claude` or `agent-plugins`. |
 | `enabled`, `state` | Whether the config leaves it on, and what the table shows. |
 | `source`, `commit` | Where it came from. The commit is null for a folder. |
-| `installed_at` | In RFC 3339. |
+| `installed_at`, `updated_at`, `checked_at` | In RFC 3339. The last is when Servo last looked for an update. The last two are null when that never happened. |
+| `update_waits` | True when the daily look found an update that needs your yes. |
 | `missing_variables` | Names that its servers need and that have no value. |
 | `npm_packages_installed` | Null when it needs none. |
 
@@ -101,9 +104,9 @@ Concurrent edits take turns on a `.lock` file beside the config, so neither
 drops the other's change. Enabling a plugin that is not mentioned in the file
 leaves the file absent rather than creating one.
 
-For an Agent Plugin the setting is `packages.overrides.<name>.disabled` under
-[`experimental`](/reference/configuration/config-json/#packages), and the change
-applies after `/reload`.
+For an Agent Plugin the setting is
+[`packages.overrides.<name>.disabled`](/reference/configuration/config-json/#packages),
+and the change applies after `/reload`.
 
 Both are hidden from agent help and refused inside bash tool calls
 (`SERVO_BASH`), so only a person changes which plugins load. `servo plugin ls`
@@ -167,6 +170,33 @@ Without it, the command prints the names and exits with status `2`.
 - A failure to fetch installs nothing and exits with status `1`.
 - A name that is already installed, or that a built-in plugin has, is refused.
 
+## `servo plugin update [<name>]`
+
+Brings one Agent Plugin, or all of them, to a newer version. It prints what differs
+from the installed version and asks before it changes anything: first what runs
+outside the sandbox, then what is new and gone, new variables, and the files.
+
+| Option | Effect |
+|---|---|
+| `--latest` | Take the newest version, however young it is. |
+| `-y`, `--yes` | Update without asking. It gives the plugin no variable of your environment and fetches no npm packages. |
+| `--install-packages` | Fetch the npm packages the plugin needs without asking. |
+
+- A version is taken once Servo has known it for
+  [`min_age_days`](/reference/configuration/config-json/#packages), counted from
+  when it first saw it. Unless automatic updates are on, Servo looks only when you
+  run this command, so the first run often names a day instead.
+- A version that is no longer on the branch is not taken.
+- A plugin added at a tag or a commit stays there, and one from a folder is copied
+  from the folder again.
+- When the files of an installed plugin are not the ones you approved, this puts
+  the approved ones back first.
+- npm packages that are there are kept when the new version pins the same ones.
+- Running sessions keep the version they have until `/reload`.
+- Without a terminal and without `--yes`, nothing changes and the status is `2`. A
+  plugin that could not be fetched makes the status `1`, and the others are still
+  updated.
+
 ## `servo plugin rm <name>`
 
 Aliases: `remove`, `delete`. Removes an Agent Plugin and its settings. When its
@@ -174,8 +204,8 @@ programs saved files, Servo asks whether to delete those too, and `--yes`
 deletes them without asking. It is refused while a running session uses the
 plugin.
 
-`add` and `rm` are refused inside bash tool calls, as `enable` and `disable`
-are.
+`add`, `update`, and `rm` are refused inside bash tool calls, as `enable` and
+`disable` are.
 
 Inside a session, use
 [`/plugin`](/reference/slash-commands/plugin/).

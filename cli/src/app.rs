@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use servo_agent_core::{
     CORE_BASE, Config, ConfigError, ConfigOverride, ConfiguredProviders, DEFAULT_SANDBOX_MODE,
     Emitter, HostBlock, IndexEntry, KeySource, LoadedConfig, LocalExecutor, PermissionsConfig,
-    PluginError, PluginSet, ProjectConfigPolicy, Prompt, PromptSetup, RedactionBoundary,
-    ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig, load_permissions_config,
-    load_tui_config, render, render_with_blocks,
+    PluginError, PluginSet, ProjectConfigPolicy, ProjectWalk, Prompt, PromptSetup,
+    RedactionBoundary, ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig,
+    load_permissions_config, load_tui_config, render, render_with_blocks,
 };
 use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
@@ -499,6 +499,19 @@ pub(crate) fn narrow_from(
     Ok(())
 }
 
+/// The paths that a file may not be read from for the owner of `env`, under a config that
+/// has `read_deny`.
+pub(crate) fn read_denied(
+    env: &BTreeMap<String, String>,
+    servo_home: Option<&Path>,
+    user_config: Option<&Path>,
+    read_deny: &[String],
+) -> Vec<PathBuf> {
+    let home = user_home(env);
+    let read_deny = servo_agent_sdk::resolve_read_deny(home.as_deref(), read_deny);
+    servo_agent_sdk::attachment_read_denied(home.as_deref(), servo_home, user_config, &read_deny)
+}
+
 /// Where a verb's config comes from, under the trust policy its needs name.
 pub(crate) fn sources_for(needs: Needs, overrides: &[ConfigOverride]) -> Result<Sources, Fail> {
     sources_at(None, needs.policy()?, &overrides.into())
@@ -582,13 +595,17 @@ pub(crate) fn tui_at_policy(
 }
 
 /// What to call each model and provider that a config there can name. Nothing is named
-/// when it cannot be read, and then every ID is shown as it is.
+/// when it cannot be read, and then every ID is shown as it is. The project is looked at
+/// through `walk`.
 pub(crate) fn names_at_policy(
     cwd: Option<&Path>,
     policy: ProjectConfigPolicy,
     overrides: &Given,
+    walk: ProjectWalk,
 ) -> ModelNames {
-    let Ok((sources, _, plugins)) = load_at(cwd, policy, Load::Listing, overrides) else {
+    let loaded = sources_at(cwd, policy, overrides)
+        .and_then(|sources| load_from(&sources.with_walk(walk), Load::Listing));
+    let Ok((sources, _, plugins)) = loaded else {
         return ModelNames::default();
     };
     servo_agent_core::load(&sources, None).map_or_else(
@@ -948,14 +965,11 @@ impl Prepared {
     /// The paths a file a person attaches may not be read from, whatever confines the
     /// session's commands.
     pub(crate) fn attachment_read_denied(&self) -> Vec<PathBuf> {
-        let home = user_home(&self.env);
-        let read_deny =
-            servo_agent_sdk::resolve_read_deny(home.as_deref(), &self.config.sandbox.read_deny);
-        servo_agent_sdk::attachment_read_denied(
-            home.as_deref(),
+        read_denied(
+            &self.env,
             self.home.as_deref(),
             self.user_config.as_deref(),
-            &read_deny,
+            &self.config.sandbox.read_deny,
         )
     }
 

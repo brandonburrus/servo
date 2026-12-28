@@ -143,7 +143,9 @@ fn only_what_needs_the_terminal_is_for_the_surface() {
             "quit",
             // These two draw what only the terminal can.
             "model",
-            "provider"
+            "provider",
+            // This one replaces the program that the terminal runs.
+            "update"
         ]
     );
     for name in [
@@ -860,5 +862,15 @@ fn the_build_links_the_github_plugin() {
         ids().contains(&servo_agent_plugin_github::ID),
         "{:?}",
         ids()
+    );
+}
+
+/// The `automations` plugin is linked in every build, because its service is the program itself.
+#[test]
+fn the_build_links_the_automations_plugin() {
+    let linked = ids();
+    assert!(
+        linked.contains(&servo_agent_plugin_automations::PLUGIN_ID),
+        "{linked:?}"
     );
 }

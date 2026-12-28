@@ -63,6 +63,8 @@ pub struct BackgroundStatus {
     pub ended_at_ms: Option<u64>,
     /// Why a guard left by a killed host could not be verified or settled.
     pub unverified: Option<String>,
+    /// Why Servo ended the job itself, when it did so for a reason of its own.
+    pub reason: Option<String>,
 }
 
 impl BackgroundStatus {
@@ -82,6 +84,7 @@ impl BackgroundStatus {
             started_at_ms,
             ended_at_ms: None,
             unverified: None,
+            reason: None,
         }
     }
 
@@ -89,6 +92,7 @@ impl BackgroundStatus {
         with_truncated => truncated: bool,
         with_ended_at_ms => ended_at_ms: Option<u64>,
         with_unverified => unverified: Option<String>,
+        with_reason => reason: Option<String>,
     );
 }
 
@@ -434,6 +438,8 @@ pub struct BackgroundStart {
     /// Arm a wake for it as it starts, before anything can see it end. The start is
     /// refused when nobody listens for wakes.
     pub wake: bool,
+    /// Local ports this job was allowed to listen on.
+    pub listen: Vec<u16>,
 }
 
 impl BackgroundStart {
@@ -448,6 +454,7 @@ impl BackgroundStart {
             label: None,
             excluded: false,
             wake: false,
+            listen: Vec::new(),
         }
     }
 
@@ -456,6 +463,7 @@ impl BackgroundStart {
         with_label => label: Option<String>,
         with_excluded => excluded: bool,
         with_wake => wake: bool,
+        with_listen => listen: Vec<u16>,
     );
 }
 

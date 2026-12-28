@@ -87,7 +87,7 @@ pub(crate) fn at_home<F: Future<Output = ()>>(test: &str, body: impl FnOnce(Path
 }
 
 /// [`at_home`] with `env` set beside what it sets itself.
-pub(super) fn at_home_with<F: Future<Output = ()>>(
+pub(crate) fn at_home_with<F: Future<Output = ()>>(
     test: &str,
     env: &[(&str, &str)],
     body: impl FnOnce(PathBuf) -> F,
@@ -99,6 +99,20 @@ pub(super) fn at_home_with<F: Future<Output = ()>>(
             .expect("a runtime")
             .block_on(body(root.to_path_buf()));
     });
+}
+
+/// Store the session `id`, which the session `parent` started as an agent.
+pub(super) fn store_agent(root: &Path, id: &str, parent: &str) {
+    crate::tests::store_session(root, id, &root.join("project").to_string_lossy());
+    let log = root
+        .join("home/.servo/sessions")
+        .join(id)
+        .join("events.jsonl");
+    let text = std::fs::read_to_string(&log).expect("a log");
+    let agent = format!("\"depth\":1,\"parent_id\":\"{parent}\"");
+    let changed = text.replacen("\"depth\":0", &agent, 1);
+    assert_ne!(changed, text);
+    std::fs::write(&log, changed).expect("written");
 }
 
 /// Start a host for a new session in `cwd`, and let it go on by itself.
@@ -452,7 +466,7 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
 
             // It is read as it is now, and one that changed is not what was trusted.
             let walk = walked(&checkouts.main());
-            checkouts.edit_skill();
+            checkouts.add_skill();
             let start = Start {
                 walk,
                 ..asked(new_in(checkouts.main()))
@@ -526,4 +540,21 @@ fn a_plugin_that_panics_hides_no_other_that_waits() {
     let keychain = waits(|| Some(OwnerNeed::Keychain));
     assert_eq!(need_of(&[waits(|| None), Arc::clone(&broken)]), None);
     assert_eq!(need_of(&[broken, keychain]), Some(OwnerNeed::Keychain));
+}
+
+/// A package manager puts each version in a folder of its own and links to it.
+#[test]
+fn a_program_is_known_by_the_link_that_stays() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let (bin, cellar) = (folder.path().join("bin"), folder.path().join("cellar/1.0"));
+    std::fs::create_dir_all(&bin).expect("made");
+    std::fs::create_dir_all(&cellar).expect("made");
+    let program = cellar.join("servo");
+    std::fs::write(&program, "").expect("written");
+    let path = std::env::join_paths([Path::new("relative"), &bin, &cellar]).expect("a path");
+    assert_eq!(linked(&program, &path).as_deref(), Some(&*program));
+    std::os::unix::fs::symlink(&program, bin.join("servo")).expect("linked");
+    assert_eq!(linked(&program, &path), Some(bin.join("servo")));
+    assert_eq!(linked(&program, "".as_ref()), None);
+    assert_eq!(linked(&cellar.join("other"), &path), None);
 }

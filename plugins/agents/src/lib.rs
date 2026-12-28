@@ -23,6 +23,7 @@ mod start;
 #[cfg(test)]
 mod testing;
 mod transcript;
+mod writing;
 
 use std::sync::Arc;
 
@@ -38,6 +39,8 @@ use crate::prompt::DefinitionIndex;
 use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING};
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
+
+pub use writing::{defined, defined_at, file_of, hash_of, written};
 
 /// The manifest id, which is also the top-level config key.
 pub const PLUGIN_ID: &str = "agents";

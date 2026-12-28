@@ -174,6 +174,44 @@ pub fn add_provider<E: From<ConfigError>>(
     })
 }
 
+/// Have new sessions start on `model`, which is `provider/model`, in one write, when `check`
+/// accepts the whole file that makes. Without an `effort` that is left to the model.
+///
+/// # Errors
+///
+/// `model` names no provider, the file cannot be read or written, or `check` refused.
+pub fn set_default_model<E: From<ConfigError>>(
+    sources: &Sources,
+    model: &str,
+    effort: Option<&str>,
+    check: impl FnOnce(&Value) -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    let Some((provider, id)) = model
+        .split_once('/')
+        .filter(|(provider, id)| !provider.is_empty() && !id.is_empty())
+    else {
+        let problem = format!("{model:?} does not say which provider's model it is");
+        return Err(ConfigError::global(problem, "write it as provider/model").into());
+    };
+    let path = [
+        "providers",
+        provider,
+        "models",
+        id,
+        "default_reasoning_effort",
+    ];
+    let path: Vec<String> = path.map(str::to_owned).to_vec();
+    let mut edits = vec![(
+        vec!["model".to_owned(), "default".to_owned()],
+        Some(json!(model)),
+    )];
+    // Taking out what is not there would leave empty blocks behind.
+    if effort.is_some() || read_user_config(sources)?.get(&path).is_some() {
+        edits.push((path, effort.map(|effort| json!(effort))));
+    }
+    write::edit_keys_if(user_file(sources)?, &edits, |_, after| check(after))
+}
+
 /// Take the provider called `name` out of the user config, with everything set under
 /// it, when `check` accepts the whole file that makes.
 ///

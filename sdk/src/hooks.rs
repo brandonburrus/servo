@@ -458,6 +458,11 @@ impl SessionCtx {
     /// The host has no executor to give, `own_state` is not a folder of this plugin's state,
     /// or the process could not start.
     pub async fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        if !spec.listen.is_empty() {
+            return Err(Error::Invalid(
+                "a plugin's own process cannot be given local ports to listen on".to_owned(),
+            ));
+        }
         if let Some(own) = &spec.own_state {
             let plugin = self.plugin_dir().and_then(|dir| dir.canonicalize().ok());
             // Through no link, which could lead to a folder that is not the plugin's.

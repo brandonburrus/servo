@@ -11,6 +11,8 @@
 //! text. The decision is per stream: stderr for failures and feedback, stdout for
 //! values and help a command prints.
 
+mod page;
+
 use std::ffi::OsStr;
 use std::fmt::Display;
 use std::io::{IsTerminal, Write as _};
@@ -58,6 +60,11 @@ pub(crate) fn stdout(text: impl Display) -> String {
     words(stdout_color_on()).values(text)
 }
 
+/// A help page written to stdout, coloured for its terminal.
+pub(crate) fn help(page: &str) -> String {
+    words(stdout_color_on()).page(page)
+}
+
 /// Feedback written to stderr, kept plain for stderr's terminal.
 pub(crate) fn stderr(text: impl Display) -> String {
     words(color_on()).plain(None, text)
@@ -88,6 +95,11 @@ impl Ink {
     /// palette's to honour.
     pub(crate) fn new(theme: &Theme, colour: bool) -> Self {
         Self::of(Palette::for_terminal(theme.clone()).with_colour(colour))
+    }
+
+    /// No colour at all, for text that something else paints.
+    pub(crate) fn plain_text() -> Self {
+        Self::of(Palette::none())
     }
 
     pub(crate) fn of(palette: Palette) -> Self {

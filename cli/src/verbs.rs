@@ -12,8 +12,8 @@ use std::ffi::OsString;
 use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
-    self, Access, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs, ProviderArgs,
-    SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
+    self, Access, AutomationArgs, Command, ConfigArgs, Fail, HelpTopic, McpArgs, PluginArgs,
+    ProviderArgs, SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs, WorktreeArgs,
 };
 use crate::completions;
 use crate::takes::{
@@ -43,6 +43,7 @@ pub(crate) enum Denial {
     Secret,
     Trust,
     WorktreeRm,
+    Automation,
     PermissionsCheck,
     Provider,
     SessionFork,
@@ -108,6 +109,14 @@ impl Denial {
             Self::WorktreeRm => Fail::new(
                 "servo worktree rm is not available from a bash tool call",
                 "ask a person to remove worktrees; servo worktree ls lists them",
+            ),
+            Self::Automation => Fail::new(
+                format!(
+                    "servo automation {} is not available from a bash tool call",
+                    self.verbs().collect::<Vec<_>>().join("|")
+                ),
+                "run automation propose or automation enable to ask the person; servo automation ls \
+                 lists what there is",
             ),
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",
@@ -351,6 +360,8 @@ const USER_CONFIG: Needs = Needs {
 };
 /// A worktree is the person's own, so an untrusted project's settings are left out.
 const WORKTREE_ADMIN: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
+/// Automations are the person's own, and no project has a say in them.
+const AUTOMATIONS_ADMIN: Needs = under(ProjectConfigPolicy::UserOnly, Load::Listing);
 /// A check reads config as a session in this folder would, an untrusted project's
 /// restrictions included, and may have to resolve files.
 const PERMISSION_CHECK: Needs = Needs {
@@ -407,6 +418,10 @@ const MCP: Option<Owner> = Some(Owner {
 const WORKTREE: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_worktree::ID,
     off: Some("the worktree plugin is off, so servo lists and removes no worktrees"),
+});
+pub(crate) const AUTOMATIONS: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_automations::PLUGIN_ID,
+    off: Some("the automations plugin is off, so none of your automations runs"),
 });
 const SANDBOX: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_sandbox::PLUGIN_ID,
@@ -512,14 +527,14 @@ pub(crate) const VERBS: &[Verb] = &[
                 CWD,
                 JSON,
                 ATTACH,
-                switch(&["--no-stream"]),
-                always(&["--output-schema"], Value::File),
+                switch(&["--no-stream", "-N"]),
+                always(&["--output-schema", "-O"], Value::File),
                 always(&["--max-requests"], Value::Text),
                 always(&["--max-tokens"], Value::Text),
                 always(&["--max-cost"], Value::Text),
-                always(&["--max-time"], Value::Text),
+                always(&["--max-time", "-t"], Value::Text),
                 always(
-                    &["--bash-verbosity"],
+                    &["--bash-verbosity", "-v"],
                     Value::OneOf(&["description", "command", "output"]),
                 ),
                 switch(&["--quiet", "-q"]),
@@ -616,7 +631,134 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::WORKTREE_RM_HELP,
         needs: WORKTREE_ADMIN,
         plugin: WORKTREE,
-        takes: takes(&[Value::Worktree], &[switch(&["--yes"])]),
+        takes: takes(&[Value::Worktree], &[switch(&["--yes", "-y"])]),
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "automation",
+        aliases: &[],
+        topic: HelpTopic::Automation,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::AUTOMATION_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::AutomationLs,
+        access: ALLOWED,
+        parse: |line| {
+            args::json_only(line, |json| {
+                Command::Automation(AutomationArgs::Ls { json })
+            })
+        },
+        help: args::AUTOMATION_LS_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "show",
+        aliases: &[],
+        topic: HelpTopic::AutomationShow,
+        access: ALLOWED,
+        parse: args::automation_show,
+        help: args::AUTOMATION_SHOW_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "add",
+        aliases: &[],
+        topic: HelpTopic::AutomationAdd,
+        access: denied(Denial::Automation),
+        parse: |line| args::automation_named(line, |name| AutomationArgs::Add { name }),
+        help: args::AUTOMATION_ADD_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Text], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "enable",
+        aliases: &[],
+        topic: HelpTopic::AutomationEnable,
+        access: denied(Denial::Automation),
+        parse: |line| args::automation_named(line, |name| AutomationArgs::Enable { name }),
+        help: args::AUTOMATION_ENABLE_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "disable",
+        aliases: &[],
+        topic: HelpTopic::AutomationDisable,
+        access: denied(Denial::Automation),
+        parse: |line| args::automation_named(line, |name| AutomationArgs::Disable { name }),
+        help: args::AUTOMATION_DISABLE_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "run",
+        aliases: &[],
+        topic: HelpTopic::AutomationRun,
+        access: denied(Denial::Automation),
+        parse: |line| args::automation_named(line, |name| AutomationArgs::Run { name }),
+        help: args::AUTOMATION_RUN_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "log",
+        aliases: &[],
+        topic: HelpTopic::AutomationLog,
+        access: denied(Denial::Automation),
+        parse: args::automation_log,
+        help: args::AUTOMATION_LOG_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(
+            &[Value::Automation],
+            &[always(&["--limit", "-l"], Value::Text), JSON],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::AutomationRm,
+        access: denied(Denial::Automation),
+        parse: args::automation_rm,
+        help: args::AUTOMATION_RM_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: takes(&[Value::Automation], &[switch(&["--yes", "-y"])]),
+    },
+    Verb {
+        parent: HelpTopic::Automation,
+        name: "serve",
+        aliases: &[],
+        topic: HelpTopic::AutomationServe,
+        access: denied(Denial::Automation),
+        parse: |line| args::no_arguments(line, Command::Automation(AutomationArgs::Serve)),
+        help: args::AUTOMATION_SERVE_HELP,
+        needs: AUTOMATIONS_ADMIN,
+        plugin: AUTOMATIONS,
+        takes: NO_WORDS,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -642,7 +784,7 @@ pub(crate) const VERBS: &[Verb] = &[
         plugin: None,
         takes: takes(
             &[Value::Text],
-            &[always(&["--mode"], PERMISSION_MODE), JSON],
+            &[always(&["--mode", "-P"], PERMISSION_MODE), JSON],
         ),
     },
     Verb {
@@ -699,7 +841,7 @@ pub(crate) const VERBS: &[Verb] = &[
                 always(&["--model", "-m"], Value::Text),
                 switch(&["--default"]),
                 switch(&["--reviewer"]),
-                always(&["--key-env"], Value::Text),
+                always(&["--key-env", "-k"], Value::Text),
                 switch(&["--key-stdin"]),
                 switch(&["--no-check"]),
             ],
@@ -790,9 +932,9 @@ pub(crate) const VERBS: &[Verb] = &[
         takes: takes(
             &[],
             &[
-                always(&["--session"], Value::Session),
-                switch(&["--here"]),
-                always(&["--since"], Value::Text),
+                always(&["--session", "-s"], Value::Session),
+                switch(&["--here", "-H"]),
+                always(&["--since", "-D"], Value::Text),
                 JSON,
             ],
         ),
@@ -823,9 +965,9 @@ pub(crate) const VERBS: &[Verb] = &[
             &[Value::OneOf(crate::storage::KINDS)],
             &[
                 switch(&["--dry-run"]),
-                switch(&["--yes"]),
+                switch(&["--yes", "-y"]),
                 always(&["--older-than"], Value::Text),
-                always(&["--session"], Value::Session),
+                always(&["--session", "-s"], Value::Session),
             ],
         ),
     },
@@ -887,7 +1029,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::DOCS_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[Value::Page], &[always(&["--grep"], Value::Text)]),
+        takes: takes(&[Value::Page], &[always(&["--grep", "-g"], Value::Text)]),
     },
     Verb {
         parent: HelpTopic::Root,
@@ -930,8 +1072,8 @@ pub(crate) const VERBS: &[Verb] = &[
             &[],
             &[
                 switch(&["--check"]),
-                always(&["--version"], Value::Text),
-                switch(&["--yes"]),
+                always(&["--version", "-V"], Value::Text),
+                switch(&["--yes", "-y"]),
                 JSON,
             ],
         ),
@@ -951,7 +1093,7 @@ pub(crate) const VERBS: &[Verb] = &[
             &[
                 switch(&["--data"]),
                 switch(&["--dry-run"]),
-                switch(&["--yes"]),
+                switch(&["--yes", "-y"]),
             ],
         ),
     },
@@ -992,9 +1134,9 @@ pub(crate) const VERBS: &[Verb] = &[
         takes: takes(
             &[Value::Text],
             &[
-                switch(&["--here"]),
-                always(&["--since"], Value::Text),
-                always(&["--limit"], Value::Text),
+                switch(&["--here", "-H"]),
+                always(&["--since", "-D"], Value::Text),
+                always(&["--limit", "-l"], Value::Text),
                 JSON,
             ],
         ),
@@ -1034,7 +1176,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_STOP_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[Value::Session], &[switch(&["--all"])]),
+        takes: takes(&[Value::Session], &[switch(&["--all", "-a"])]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -1064,7 +1206,7 @@ pub(crate) const VERBS: &[Verb] = &[
         takes: takes(
             &[Value::Session],
             &[
-                always(&["--timeout"], Value::Text),
+                always(&["--timeout", "-t"], Value::Text),
                 switch(&["--progress"]),
                 JSON,
             ],
@@ -1084,7 +1226,7 @@ pub(crate) const VERBS: &[Verb] = &[
             &[Value::Session],
             &[
                 always(&["--at"], Value::Text),
-                switch(&["--here"]),
+                switch(&["--here", "-H"]),
                 always(&["--files"], Value::OneOf(&["turn", "now"])),
             ],
         ),
@@ -1101,7 +1243,7 @@ pub(crate) const VERBS: &[Verb] = &[
         plugin: None,
         takes: takes(
             &[Value::Session],
-            &[switch(&["--yes"]), switch(&["--undo"])],
+            &[switch(&["--yes", "-y"]), switch(&["--undo"])],
         ),
     },
     Verb {
@@ -1129,7 +1271,7 @@ pub(crate) const VERBS: &[Verb] = &[
         takes: takes(
             &[Value::Session],
             &[
-                always(&["--out"], Value::File),
+                always(&["--out", "-o"], Value::File),
                 JSON,
                 switch(&["--thinking"]),
             ],
@@ -1181,7 +1323,7 @@ pub(crate) const VERBS: &[Verb] = &[
         help: args::SESSION_RM_HELP,
         needs: NOTHING,
         plugin: None,
-        takes: takes(&[Value::Session], &[switch(&["--yes"])]),
+        takes: takes(&[Value::Session], &[switch(&["--yes", "-y"])]),
     },
     Verb {
         parent: HelpTopic::Session,
@@ -1380,6 +1522,25 @@ pub(crate) const VERBS: &[Verb] = &[
     },
     Verb {
         parent: HelpTopic::Plugin,
+        name: "update",
+        aliases: &[],
+        topic: HelpTopic::PluginUpdate,
+        access: denied(Denial::PluginToggle),
+        parse: args::plugin_update,
+        help: args::PLUGIN_UPDATE_HELP,
+        needs: PACKAGES,
+        plugin: None,
+        takes: takes(
+            &[Value::Package],
+            &[
+                switch(&["--latest"]),
+                switch(&["--yes", "-y"]),
+                switch(&["--install-packages"]),
+            ],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
         name: "rm",
         aliases: REMOVE,
         topic: HelpTopic::PluginRm,
@@ -1441,12 +1602,12 @@ pub(crate) const VERBS: &[Verb] = &[
             &[
                 SCOPE,
                 always(&["--description"], Value::Text),
-                always(&["--env"], Value::Text),
+                always(&["--env", "-e"], Value::Text),
                 always(&["--env-secret"], Value::Text),
-                always(&["--type"], Value::OneOf(&["stdio", "http", "sse"])),
-                always(&["--url"], Value::Text),
+                always(&["--type", "-t"], Value::OneOf(&["stdio", "http", "sse"])),
+                always(&["--url", "-u"], Value::Text),
                 switch(&["--insecure"]),
-                always(&["--header"], Value::Text),
+                always(&["--header", "-H"], Value::Text),
                 always(&["--header-secret"], Value::Text),
                 always(&["--oauth-client-id"], Value::Text),
                 always(&["--oauth-client-secret"], Value::Secret),

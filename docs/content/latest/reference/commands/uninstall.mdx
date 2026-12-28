@@ -19,7 +19,7 @@ servo uninstall [--data] [--dry-run] [--yes]
 |---|---|
 | `--data` | Also delete [what Servo made](#remove-your-data-too) in its home, and the secrets it keeps in the OS keychain. |
 | `--dry-run` | Print the list, and remove nothing. |
-| `--yes` | Remove it without asking, and stop [open sessions](#open-sessions) without asking too. |
+| `-y`, `--yes` | Remove it without asking, and stop [open sessions](#open-sessions) without asking too. |
 
 ## Remove the program
 
@@ -35,6 +35,9 @@ Servo is removed. Your config and sessions are still in ~/.servo.
 ```
 
 If you install Servo again, it finds them there.
+
+When an [automation](/docs/use/automations/) is on, the list also has the file of the
+background service, and removing Servo stops that service. The automations themselves stay.
 
 A `servo` that Cargo installed or that you built from source is left where it is,
 and the last line says how to remove it. For Cargo that is `cargo uninstall

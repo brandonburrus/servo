@@ -105,7 +105,7 @@ impl Hosts {
         }
     }
 
-    pub(super) fn home(&self) -> &Path {
+    pub(crate) fn home(&self) -> &Path {
         &self.home
     }
 
@@ -274,11 +274,22 @@ impl Hosts {
         }
     }
 
-    /// Start a host, and wait up to `limit` for what it answers.
-    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+    /// The copy that hosts are started from, made when there is none yet.
+    async fn kept(&self) -> std::result::Result<&Runs, Fail> {
         let what = "the program of the session's process could not be prepared";
         let runs = || Runs::from(&self.home, self.program.clone(), what);
-        let mut host = Command::new(&self.runs.get_or_try_init(runs).await?.program);
+        self.runs.get_or_try_init(runs).await
+    }
+
+    /// Have every host that is started from here run the program that is there now, whatever
+    /// takes its place later.
+    pub(crate) async fn keep_program(&self) -> std::result::Result<(), Fail> {
+        self.kept().await.map(drop)
+    }
+
+    /// Start a host, and wait up to `limit` for what it answers.
+    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        let mut host = Command::new(&self.kept().await?.program);
         host.arg0(NAME);
         // It moves to the folder of its session, and these must not move with it.
         for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
@@ -397,13 +408,63 @@ impl Hosts {
     }
 
     /// Why the session `id` cannot be opened while another process has it.
-    async fn held(&self, id: &SessionId) -> Result<Error> {
+    pub(super) async fn held(&self, id: &SessionId) -> Result<Error> {
         let pid = self.holder(id).await?;
+        if let Some(pid) = pid
+            && let Some(top) = self.above(id, pid).await?
+        {
+            let agent = Fail::new(
+                format!("session {id} is an agent that runs in session {top} (pid {pid})"),
+                format!(
+                    "servo session resume {top} opens that session, and /agents there shows it"
+                ),
+            );
+            return Ok(Error::Locked(agent.message()));
+        }
         let locked = StoreError::SessionLocked {
             id: id.clone(),
             pid,
         };
         Ok(Error::Locked(sessions::fail(locked).message().to_owned()))
+    }
+
+    /// The session that the agent `id` runs in, or nothing when it is no agent, when no
+    /// process has it, and when it is open by itself.
+    pub(super) async fn runs_in(&self, id: &SessionId) -> Result<Option<SessionId>> {
+        let (store, of) = (SessionStore::new(&self.home), id.clone());
+        let is_agent = move || Ok::<_, StoreError>(store.parent_of(&of).is_some());
+        // Only an agent is looked at: that takes its lock for a moment.
+        let is_agent = blocking("the session could not be looked for", is_agent).await;
+        if !is_agent.map_err(failed)? {
+            return Ok(None);
+        }
+        match self.holder(id).await? {
+            Some(pid) => self.above(id, pid).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The session above the agent `id` whose host is the process `pid`, which has the agent
+    /// too. An agent has no host of its own, and somebody can also have opened it by itself.
+    async fn above(&self, id: &SessionId, pid: u32) -> Result<Option<SessionId>> {
+        let (store, hosts) = (SessionStore::new(&self.home), HostFiles::new(&self.home));
+        let id = id.clone();
+        let above = move || {
+            let mut passed = vec![id];
+            // A log that was tampered with can name its parents in a circle.
+            while let Some(parent) = passed.last().and_then(|id| store.parent_of(id))
+                && !passed.contains(&parent)
+            {
+                let host = hosts.find(&parent).ok().flatten();
+                if host.is_some_and(|host| host.pid == pid && host.state != HostState::Ending) {
+                    return Ok(Some(parent));
+                }
+                passed.push(parent);
+            }
+            Ok::<_, StoreError>(None)
+        };
+        let what = "the session that runs the agent could not be looked for";
+        blocking(what, above).await.map_err(failed)
     }
 }
 

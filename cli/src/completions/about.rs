@@ -70,7 +70,7 @@ fn indent(line: &str) -> usize {
 
 /// Whether a word after a row's name still says how it is written: another spelling,
 /// `<model>`, `[options]`, or `LEVEL`.
-fn is_usage(word: &str) -> bool {
+pub(crate) fn is_usage(word: &str) -> bool {
     word.starts_with(['-', '<', '['])
         || (word.len() > 1
             && word

@@ -130,3 +130,60 @@ fn a_line_says_the_most_of_what_let_it_run() {
         assert_eq!(allowance.source.as_deref(), Some("config.json"));
     }
 }
+
+struct ModelOnly;
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::Command for ModelOnly {
+    fn spec(&self) -> servo_agent_sdk::CommandSpec {
+        servo_agent_sdk::CommandSpec::new("only", "only", "only")
+    }
+
+    fn model_only(&self, argv: &[Option<String>]) -> bool {
+        argv.first().and_then(Option::as_deref) == Some("port")
+    }
+
+    fn has_model_only(&self) -> bool {
+        true
+    }
+
+    async fn invoke(
+        &self,
+        _invocation: servo_agent_sdk::Invocation,
+        _io: servo_agent_sdk::CommandIo,
+    ) -> servo_agent_sdk::Result<i32> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_line_records_each_model_only_place_with_its_known_words() {
+    let mut hosted = std::collections::BTreeMap::new();
+    hosted.insert(
+        "only".to_owned(),
+        std::sync::Arc::new(ModelOnly) as std::sync::Arc<dyn servo_agent_sdk::Command>,
+    );
+    let around = Surroundings {
+        hosted: std::sync::Arc::new(hosted),
+        ..around()
+    };
+    let exam = examine(
+        "only port 5173 && only list && only port $X",
+        &Policy::default(),
+        &around,
+    );
+    assert_eq!(exam.model_only.len(), 2);
+    assert_eq!(exam.model_only[0].name, "only");
+    assert!(exam.model_only[0].all_known);
+    assert_eq!(
+        exam.model_only[0].argv,
+        [Some("port".to_owned()), Some("5173".to_owned())]
+    );
+    assert!(!exam.model_only[1].all_known);
+    assert_eq!(exam.model_only[1].argv[0], Some("port".to_owned()));
+    assert!(
+        examine("only list", &Policy::default(), &around)
+            .model_only
+            .is_empty()
+    );
+}

@@ -8126,7 +8126,7 @@ fn the_files_of_the_prompt_that_moves_a_session_are_the_ones_the_person_sees() {
 }
 
 /// An automatic worktree that does not come out trusted says which file differs,
-/// as the one `/worktree new` makes does: here the checkout's skill has an edit
+/// as the one `/worktree new` makes does: here a custom agent has an edit
 /// that was trusted but never committed.
 #[test]
 fn an_automatic_worktree_that_is_not_trusted_says_why() {
@@ -8134,8 +8134,8 @@ fn an_automatic_worktree_that_is_not_trusted_says_why() {
     let base = scratch.path().canonicalize().expect("a canonical scratch");
     let home = base.join("home");
     let repo = base.join("proj");
-    let skill = repo.join(".agents/skills/hello");
-    for directory in [&home.join(".servo"), &skill] {
+    let agents = repo.join(".agents/agents");
+    for directory in [&home.join(".servo"), &agents] {
         std::fs::create_dir_all(directory).expect("a directory");
     }
     std::fs::write(
@@ -8144,8 +8144,8 @@ fn an_automatic_worktree_that_is_not_trusted_says_why() {
     )
     .expect("a user config");
     let write = |body: &str| {
-        let skill_file = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
-        std::fs::write(skill.join("SKILL.md"), skill_file).expect("a skill");
+        let agent = format!("---\nname: hello\ndescription: Say hello.\n---\n{body}\n");
+        std::fs::write(agents.join("hello.md"), agent).expect("an agent");
     };
     write("Say hello.");
     git_in(&repo, &["init", "--quiet", "--initial-branch=main"]);

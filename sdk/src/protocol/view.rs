@@ -10,11 +10,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::mention::{GithubState, MentionKind};
 use crate::protocol::{
     AgentState, ApprovalBy, ApprovalDecision, ApprovalId, AskingAgent, AskingShell, BlobRef,
-    CallId, ContentPart, Escalation, HookPoint, MsgId, PermissionDecision, PermissionId,
-    PermissionItem, QuestionId, QuestionLook, QuestionOutcome, QueueId, QueuedInput, SessionId,
-    StoppedBy, TurnId, TurnReason, UnsentInput,
+    CallId, ContentPart, Escalation, GrantDecision, GrantId, GrantRequest, HookPoint, MsgId,
+    PermissionDecision, PermissionId, PermissionItem, QuestionId, QuestionLook, QuestionOutcome,
+    QuestionPage, QueueId, QueuedInput, SessionId, StoppedBy, TurnId, TurnReason, UnsentInput,
 };
 
 /// How many blocks a page has when nobody says.
@@ -267,6 +268,8 @@ pub enum BlockKind {
     Permission(PermissionBlock),
     /// A question about a command that the sandbox stopped.
     Sandbox(SandboxBlock),
+    /// A question whether a job may listen on a port of this computer.
+    Grant(GrantBlock),
     Note(NoteBlock),
     Warning(WarningBlock),
     Failure(FailureBlock),
@@ -303,17 +306,28 @@ pub struct UserBlock {
     pub queue_id: Option<QueueId>,
 }
 
-/// A file that a message names.
+/// Something that a message names and that was sent with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct NamedFile {
+    #[serde(default, skip_serializing_if = "is_file")]
+    pub kind: MentionKind,
+    /// Where it is, or the server and address of a resource, or the `#` and number of an
+    /// issue or a pull request.
     pub path: String,
     /// How many lines of it were sent. 0 when only its name was.
     #[serde(default, skip_serializing_if = "is_none")]
     pub lines: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// How an issue or a pull request stood when the message was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<GithubState>,
+}
+
+fn is_file(kind: &MentionKind) -> bool {
+    *kind == MentionKind::File
 }
 
 fn is_none(count: &usize) -> bool {
@@ -324,11 +338,18 @@ impl NamedFile {
     #[must_use]
     pub fn new(path: impl Into<String>, lines: usize, title: Option<String>) -> Self {
         Self {
+            kind: MentionKind::File,
             path: path.into(),
             lines,
             title,
+            state: None,
         }
     }
+
+    with_fields!(
+        with_kind => kind: MentionKind,
+        with_state => state: Option<GithubState>,
+    );
 }
 
 /// A file that was sent with a message.
@@ -503,6 +524,10 @@ pub struct CommandOutput {
     pub lines: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// The event to give `output.read`, which has all of it. Absent while the command runs,
+    /// and when none of it was left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<u64>,
 }
 
 /// What went wrong, and what to do about it.
@@ -609,6 +634,10 @@ pub struct QuestionBlock {
     pub allow_blank: bool,
     #[serde(flatten)]
     pub look: QuestionLook,
+    /// What has to be read before it can be answered. The last of `choices` then changes
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<QuestionPage>,
     /// Absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<QuestionOutcome>,
@@ -627,6 +656,7 @@ impl QuestionBlock {
             multiple: false,
             allow_blank: false,
             look: QuestionLook::default(),
+            page: None,
             outcome: None,
         }
     }
@@ -705,6 +735,39 @@ impl SandboxBlock {
             approval_id,
             call_id,
             detail,
+            answer: None,
+            by: None,
+        }
+    }
+}
+
+/// What a [`BlockKind::Grant`] asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GrantBlock {
+    pub grant_id: GrantId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<CallId>,
+    pub request: GrantRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AskingAgent>,
+    /// Absent while it waits, and when it was dropped with its turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<GrantDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ApprovalBy>,
+}
+
+impl GrantBlock {
+    /// A question about `request` that nobody has answered.
+    #[must_use]
+    pub fn new(grant_id: GrantId, request: GrantRequest) -> Self {
+        Self {
+            grant_id,
+            call_id: None,
+            request,
+            agent: None,
             answer: None,
             by: None,
         }

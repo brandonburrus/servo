@@ -33,6 +33,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ansi;
 use crate::app::editing::Open;
+use crate::app::grant::Grant;
 use crate::app::modal::Shown;
 use crate::app::recall::Recall;
 use crate::app::{
@@ -42,6 +43,7 @@ use crate::app::{
 };
 use crate::aside::Aside;
 use crate::browser::Browser;
+use crate::browser::reading::ReadFirst;
 use crate::input::Draft;
 use crate::keymap::{KeyAction, Keymap};
 use crate::list;
@@ -63,7 +65,7 @@ use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
-use servo_agent_sdk::{GithubState, MentionKind, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
 use cache::{Changed, Settings, range};
@@ -131,6 +133,8 @@ pub(crate) struct View<'a> {
     pub(crate) dictating: bool,
     /// What stays on screen about how the surface was started.
     pub(crate) notice: Option<&'a str>,
+    /// What happened since the last start.
+    pub(crate) news: &'a [BrowserCell],
     /// The reasoning effort the next turn asks for, when one is in effect.
     pub(crate) effort: Option<&'a str>,
     /// How many agents wait for permission.
@@ -244,6 +248,8 @@ pub(crate) struct View<'a> {
     pub(crate) approving: bool,
     /// Whether that question is the one asked before leaving, where `Esc` stays.
     pub(crate) leaving: bool,
+    /// The grant request on screen, when one is.
+    pub(crate) grant: Option<&'a Grant>,
     /// The owner question from the model, while one is waiting for an answer.
     /// Approval and startup take precedence and hide it without discarding its draft.
     pub(crate) question: Option<&'a Question>,
@@ -386,6 +392,7 @@ impl<'a> From<&'a App> for View<'a> {
         let front = app.front();
         let approval = app.approval.as_ref().filter(|_| front == Front::Approval);
         let leaving = app.leaving.as_ref().filter(|_| front == Front::Leaving);
+        let grant = app.grants.front().filter(|_| front == Front::Grant);
         let permission = app
             .permissions
             .front()
@@ -431,6 +438,7 @@ impl<'a> From<&'a App> for View<'a> {
             dictation: app.dictation_sign(),
             dictating: app.dictation.is_some(),
             notice: app.notice.as_deref(),
+            news: &app.news,
             effort: app.effort.as_deref(),
             agents_asking: app.agents_asking(),
             agents_held: !app.agent_asks.is_empty(),
@@ -511,17 +519,21 @@ impl<'a> From<&'a App> for View<'a> {
                 .startup
                 .as_ref()
                 .or_else(|| approval.map(|approval| &approval.question))
-                .or_else(|| leaving.map(|leaving| &leaving.question)),
-            startup_pick: match (approval, leaving) {
-                (Some(approval), _) => Some(approval.pick),
-                (None, Some(leaving)) => Some(leaving.pick),
-                (None, None) => app.startup_pick,
+                .or_else(|| leaving.map(|leaving| &leaving.question))
+                .or_else(|| grant.map(|grant| &grant.question)),
+            startup_pick: match (approval, leaving, grant) {
+                (Some(approval), _, _) => Some(approval.pick),
+                (None, Some(leaving), _) => Some(leaving.pick),
+                (None, None, Some(grant)) => Some(grant.pick),
+                (None, None, None) => app.startup_pick,
             },
             startup_ready: approval.is_some()
                 || leaving.is_some()
+                || grant.is_some_and(|grant| grant.standing.settled())
                 || app.startup_standing.settled(),
-            approving: approval.is_some(),
+            approving: approval.is_some() || grant.is_some(),
             leaving: leaving.is_some(),
+            grant,
             question,
             permission,
             permissions: app.permissions.len() + app.agent_asks.len(),
@@ -912,6 +924,22 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
             ..band
         };
         crate::pager::draw(frame, band, open, view.palette);
+    }
+    if let Some(question) = view.question.filter(|_| questioning)
+        && view.permission.is_none()
+        && let Some(reading) = &question.reading
+    {
+        let band = Rect {
+            height: layout[7].y.saturating_sub(layout[1].y),
+            ..band
+        };
+        crate::browser::reading::draw(
+            frame,
+            band,
+            reading,
+            question.standing.settled(),
+            view.palette,
+        );
     }
     settled
 }
@@ -1554,6 +1582,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     if let Some(question) = view.question
         && view.startup.is_none()
     {
+        if question.reading.is_some() {
+            let moves = ReadFirst::KEYS.map(|(keys, verb)| Hint {
+                keys: vec![keys.to_owned()],
+                verb: verb.into(),
+            });
+            let answers = [
+                hint(KeyAction::QuestionSubmit, "Answer"),
+                hint(KeyAction::QuestionDecline, "No"),
+            ];
+            return moves
+                .into_iter()
+                .chain(answers.into_iter().flatten())
+                .collect();
+        }
         if question.is_choice() {
             let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
@@ -2835,6 +2877,10 @@ fn draw_attention(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         left.push(vec![Span::styled(said, palette.style(Role::Dim))]);
     }
     left.extend(notice);
+    if !view.news.is_empty() {
+        let piece = |cell: &BrowserCell| Span::styled(cell.text.clone(), palette.style(cell.tone));
+        left.push(view.news.iter().map(piece).collect());
+    }
     left.extend(adorned(PromptAdornmentSlot::BelowLeft));
     let gap = if left.is_empty() { 0 } else { GAP };
     let room = (area.width as usize).saturating_sub(pieces_width(&left, GAP) + gap);
@@ -3400,7 +3446,10 @@ pub(crate) fn draw_preview(
         layout.visible == choices && layout.approval.as_ref().is_none_or(whole)
     } else {
         let whole = |ask| permission::fits(&view, ask, width, most);
-        view.permission.is_none_or(whole)
+        let paged = view
+            .question
+            .is_some_and(|question| question.reading.is_some());
+        view.permission.map_or(!paged, whole)
     };
     let rows = if !fits {
         2.min(most)
@@ -3810,6 +3859,86 @@ fn approval_startup(
     }
 }
 
+/// Lay out a grant request: the agent when one asks, what is asked, then the
+/// command when there is one, and the fixed choices below. The question and
+/// choices stay on screen while the agent and command give up rows first.
+fn grant_startup(
+    view: &View<'_>,
+    grant: &Grant,
+    question: &StartupQuestion,
+    inner: usize,
+    rows: usize,
+) -> StartupLayout {
+    let question_rows: Vec<(String, Role)> = wrap(&question.question, inner)
+        .into_iter()
+        .map(|line| (line, Role::Prose))
+        .collect();
+    let command_rows: Vec<(String, Role)> = match question.detail.is_empty() {
+        true => Vec::new(),
+        false => wrap(&question.detail, inner)
+            .into_iter()
+            .map(|line| (line, Role::Dim))
+            .collect(),
+    };
+    let agent_rows: Vec<(String, Role)> = grant.agent().map_or_else(Vec::new, |agent| {
+        wrap(&format!("Agent: {agent}"), inner)
+            .into_iter()
+            .map(|line| (line, Role::Dim))
+            .collect()
+    });
+    let mut choice_rows = Vec::new();
+    let mut choice_ends = Vec::with_capacity(question.choices.len());
+    for (index, choice) in question.choices.iter().enumerate() {
+        let selected = view.startup_pick == Some(index);
+        let text = format!("{} {choice}", if selected { "\u{203a}" } else { " " });
+        let tone = match (selected, view.startup_ready) {
+            (true, _) => Role::Accent,
+            (false, true) => Role::Prose,
+            (false, false) => Role::Dim,
+        };
+        for part in wrap(&text, inner) {
+            choice_rows.push((part, tone));
+        }
+        choice_ends.push(choice_rows.len());
+    }
+    let mut room = rows.saturating_sub(question_rows.len() + choice_rows.len());
+    let mut kept_agent = agent_rows;
+    if kept_agent.len() > room {
+        kept_agent.truncate(room);
+        room = 0;
+    } else {
+        room -= kept_agent.len();
+    }
+    let mut kept_command = command_rows;
+    if kept_command.len() > room {
+        kept_command.truncate(room);
+        if let Some(last) = kept_command.last_mut() {
+            last.0 = clip(&format!("{} \u{2026}", last.0.trim_end()), inner);
+        }
+        room = 0;
+    } else {
+        room -= kept_command.len();
+    }
+    let mut lines = Vec::new();
+    lines.extend(kept_agent);
+    lines.extend(question_rows);
+    lines.extend(kept_command);
+    if room >= 1 {
+        lines.push((String::new(), Role::Dim));
+    }
+    let base = lines.len();
+    lines.extend(choice_rows);
+    let visible = choice_ends
+        .iter()
+        .take_while(|end| base + **end <= rows)
+        .count();
+    StartupLayout {
+        content: lines,
+        visible,
+        approval: None,
+    }
+}
+
 fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
     let Some(question) = view.startup else {
         return StartupLayout {
@@ -3819,9 +3948,10 @@ fn startup_layout(view: &View<'_>, width: usize, rows: usize) -> StartupLayout {
         };
     };
     let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
-    match view.approval {
-        Some(approval) => approval_startup(view, approval, question, inner, rows),
-        None => plain_startup(view, question, inner, rows),
+    match (view.approval, view.grant) {
+        (Some(approval), _) => approval_startup(view, approval, question, inner, rows),
+        (_, Some(grant)) => grant_startup(view, grant, question, inner, rows),
+        _ => plain_startup(view, question, inner, rows),
     }
 }
 
@@ -4007,6 +4137,10 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
     } else {
         question_input(&question.answer, inner).lines.len().max(1)
     };
+    // Its page covers it.
+    if question.reading.is_some() {
+        return 1;
+    }
     let desired = q_rows.max(1) + 1 + body;
     desired.min(most.max(1)).max(1)
 }
@@ -5858,8 +5992,8 @@ fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
 /// The frames the running mark steps through: a wedge turning a quarter at a
 /// time, so what a running command shows is one object rotating rather than four
 /// pictures. Beside `running` it says which state the block is in; the word says
-/// what it is.
-const SPINNER: [char; 4] = ['◜', '◝', '◞', '◟'];
+/// what it is. kitty and Ghostty show a smooth arc instead (`pictures::spinner`).
+const SPINNER: [char; 4] = crate::pictures::spinner::WEDGES;
 
 /// Whether `row` is the row a turn's mark is on: the one whose second cell is a
 /// wedge or the dot it settles into. The mark's cell is the same for every turn, so
@@ -5874,7 +6008,9 @@ fn turning(row: &Line<'_>) -> bool {
                 .next()
                 .filter(|_| span.content.chars().count() == 1)
         })
-        .is_some_and(|mark| SPINNER.contains(&mark) || mark == FINISHED)
+        .is_some_and(|mark| {
+            SPINNER.contains(&mark) || mark == pictures::spinner::MARK || mark == FINISHED
+        })
 }
 
 /// The spinner's frame for a phase counter.
@@ -5882,6 +6018,9 @@ fn turning(row: &Line<'_>) -> bool {
 /// The counter is the surface's, not the view's: a tick every other frame is
 /// what makes one turn of the wedge take half a second.
 pub(crate) fn spinner(phase: u8) -> char {
+    if pictures::spinner::shown() {
+        return pictures::spinner::MARK;
+    }
     SPINNER[usize::from(phase) % SPINNER.len()]
 }
 

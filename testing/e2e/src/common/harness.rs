@@ -231,25 +231,36 @@ pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
     command
 }
 
+#[cfg(unix)]
+const NOTIFIED: &str = "#!/bin/sh\nfor argument; do title=$line; line=$argument; done\n\
+                        printf '%s: %s\\n' \"$title\" \"$line\" >> \"$HOME/.notified\"\n";
+#[cfg(unix)]
+const SERVED: &str = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/.services\"\n\
+                      case $1 in print) echo 'state = running' ;; *) echo active ;; esac\n";
+
 /// A folder with the programs that show a notification of the system, which only write it
-/// down in [`notified`]. It comes first on the `PATH` of everything a test starts, or a
+/// down in [`notified`], and those that run services, which only write down in [`services`]
+/// what they are asked. It comes first on the `PATH` of everything a test starts, or a
 /// session that nobody shows would put something on the screen of whoever runs the tests.
 pub fn notifiers() -> PathBuf {
     let this = std::env::current_exe().expect("this program");
     let folder = this.with_file_name("notifiers");
     std::fs::create_dir_all(&folder).expect("a folder");
     #[cfg(unix)]
-    for name in ["osascript", "notify-send"] {
+    for (name, record) in [
+        ("osascript", NOTIFIED),
+        ("notify-send", NOTIFIED),
+        ("systemctl", SERVED),
+        ("launchctl", SERVED),
+    ] {
         use std::os::unix::fs::PermissionsExt;
-        const RECORD: &str = "#!/bin/sh\nfor argument; do title=$line; line=$argument; done\n\
-                              printf '%s: %s\\n' \"$title\" \"$line\" >> \"$HOME/.notified\"\n";
         let program = folder.join(name);
-        if std::fs::read_to_string(&program).is_ok_and(|content| content == RECORD) {
+        if std::fs::read_to_string(&program).is_ok_and(|content| content == record) {
             continue;
         }
         // Another test may be about to run it, so it is there whole or not at all.
         let new = folder.join(format!("{name}.{}", std::process::id()));
-        std::fs::write(&new, RECORD).expect("write");
+        std::fs::write(&new, record).expect("write");
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("a mode");
         std::fs::rename(&new, &program).expect("rename");
     }
@@ -260,6 +271,12 @@ pub fn notifiers() -> PathBuf {
 pub fn notified(home: &Path) -> Vec<String> {
     let shown = std::fs::read_to_string(home.join(".notified")).unwrap_or_default();
     shown.lines().map(str::to_owned).collect()
+}
+
+/// What the system was asked about the services of the owner of `home`, one line each.
+pub fn services(home: &Path) -> Vec<String> {
+    let asked = std::fs::read_to_string(home.join(".services")).unwrap_or_default();
+    asked.lines().map(str::to_owned).collect()
 }
 
 /// Make `servo_home` one that `program` was used in before, with a host.

@@ -42,35 +42,35 @@ gh issue view 7 | servo run --from acme/app#7 -
 | Flag | Meaning |
 |---|---|
 | `--cwd <dir>` | Run as if Servo had been started in `<dir>`. Refused from a `bash` call in a session. Paths given to `--attach` and `--output-schema` stay relative to the folder you are in. See [Run in another folder](/reference/commands/#run-in-another-folder). |
-| `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
-| `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
-| `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
+| `-j`, `--json` | Write every event to stdout as one JSON line per event. The first event names the stream's `schema_version`: `session.created` for a new or forked run, `session.resumed` for a resumed run. |
+| `-N`, `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
+| `-v`, `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
-| `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
-| `--from <name>` | Say where the task came from when it is not your own words, such as an issue or an email: `acme/app#7`, `mail`. The model is told that it is not from you. At most 40 letters, digits, and `-_./#:`. See [Text from somewhere else](/reference/commands/session/#text-from-somewhere-else). |
+| `-i`, `--attach <path>` | Send a file with the task: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeat the flag for more than one; the model reads them in the order given, ahead of the task. See [Attach files](#attach-files). |
+| `-F`, `--from <name>` | Say where the task came from when it is not your own words, such as an issue or an email: `acme/app#7`, `mail`. The model is told that it is not from you. At most 40 letters, digits, and `-_./#:`. See [Text from somewhere else](/reference/commands/session/#text-from-somewhere-else). |
 | `-d`, `--detach` | Start the task, print the session's id, and exit. See [Leave it running](#leave-it-running). |
-| `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. The name is cut to 60 characters. One that is blank or has a control character, a second `--name`, and `--no-session` are refused with exit `2`. |
-| `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
+| `-n`, `--name <title>` | Name the session, as [`servo session rename`](/reference/commands/session/#servo-session-rename-id-name) does. With `--resume` it renames the session. The name is cut to 60 characters. One that is blank or has a control character, a second `--name`, and `--no-session` are refused with exit `2`. |
+| `-A`, `--agent <name>` | Run as an [agent definition](#run-as-an-agent). |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
-| `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
+| `-e`, `--effort LEVEL`, `--thinking LEVEL` | Ask the resolved model for a reasoning effort level. `--thinking` is an alias. Overrides `default_reasoning_effort` and, on resume, the session's stored override. A value with whitespace or conflicting spellings fail before the session is built. |
 | `-r`, `--resume [<id>]` | Continue a session: the id after a space or `=`, or the latest session a person started in this [checkout](/reference/commands/session/#which-sessions-are-here), never one a plugin spawned. See [Continue a session](#continue-a-session). |
-| `--fork` | With `-r`, continue in a copy with a worktree of its own and leave the original as it is. See [Continue a copy](#continue-a-copy). |
+| `-f`, `--fork` | With `-r`, continue in a copy with a worktree of its own and leave the original as it is. See [Continue a copy](#continue-a-copy). |
 | `--no-session` | Delete the session when the run ends. See [Run without keeping a session](#run-without-keeping-a-session). |
-| `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
-| `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. |
-| `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
-| `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
+| `-w`, `--worktree[=<name>]` | Run in a new git worktree on its own branch. See [Worktrees](#worktrees). |
+| `-b`, `--base <ref>` | With `--worktree`, start the branch at this branch, tag, or commit instead of `HEAD`. |
+| `-W`, `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
+| `-R`, `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
-| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `-P`, `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
 | `--trust` | Trust this project for this run and save nothing. See [Trust a project for one run](#trust-a-project-for-one-run). |
-| `--simple` | Run without what you or the project added to Servo. See [Start without your setup](/reference/commands/#start-without-your-setup). |
+| `-S`, `--simple` | Run without what you or the project added to Servo. See [Start without your setup](/reference/commands/#start-without-your-setup). |
 | `--max-requests <n>` | Stop after this many model requests. See [Limit what a run spends](#limit-what-a-run-spends). |
 | `--max-tokens <n>` | Stop after this many input and output tokens. |
 | `--max-cost <usd>` | Stop after this many US dollars, such as `0.50`. |
-| `--max-time <time>` | Stop after this long on the clock, such as `30m`. See [Limit how long a run takes](#limit-how-long-a-run-takes). |
-| `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
+| `-t`, `--max-time <time>` | Stop after this long on the clock, such as `30m`. See [Limit how long a run takes](#limit-how-long-a-run-takes). |
+| `-O`, `--output-schema <file\|->` | Get the answer as JSON that fits the JSON Schema in this file. `-` reads the schema from standard input. See [Get the answer as JSON](#get-the-answer-as-json). |
 
 ## Continue a session
 
@@ -640,7 +640,7 @@ Without `--json`, the answer goes to stdout and progress (command blocks, warnin
 retries) goes to stderr. With `--json`, stdout is an event log and the plain answer
 stream stays empty. The first event is `session.created` for a new or forked run and
 `session.resumed` for a resumed run, and both carry the stream's `schema_version`
-(currently `11`).
+(currently `12`).
 
 `model.error` and `command.reaped` also print a human line on stderr in JSON mode so a
 failure or a reaped command is not hidden inside the log, while stdout remains parseable

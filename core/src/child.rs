@@ -1272,6 +1272,10 @@ impl SessionRef for CurrentSession {
     fn reasoning(&self) -> ReasoningInfo {
         self.lineage.hosting.reasoning().get()
     }
+
+    fn automation(&self) -> Option<servo_agent_sdk::AutomationRun> {
+        self.lineage.hosting.identity.automation()
+    }
 }
 
 #[async_trait]
@@ -1340,6 +1344,29 @@ impl SessionOps for CurrentSession {
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         let permissions = &self.lineage.hosting.permissions;
         permissions.policy().allows_by_name(argv)
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        let posture = self.lineage.hosting.posture();
+        let agent = self.lineage.hosting.place().agent.clone();
+        self.lineage
+            .hosting
+            .permissions
+            .grant_listen(
+                ports,
+                command,
+                call_id,
+                agent.as_ref(),
+                posture.as_ref(),
+                cancel,
+            )
+            .await
     }
 
     // Reading and editing the context are not driving the session: a command
@@ -1631,6 +1658,29 @@ impl SessionOps for ChildSession {
     fn allowed_by_name(&self, argv: &[String]) -> bool {
         let permissions = &self.lineage.hosting.permissions;
         permissions.policy().allows_by_name(argv)
+    }
+
+    async fn grant_listen(
+        &self,
+        ports: &[u16],
+        command: &str,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<Vec<u16>> {
+        let posture = self.lineage.hosting.posture();
+        let agent = self.lineage.hosting.place().agent.clone();
+        self.lineage
+            .hosting
+            .permissions
+            .grant_listen(
+                ports,
+                command,
+                call_id,
+                agent.as_ref(),
+                posture.as_ref(),
+                cancel,
+            )
+            .await
     }
 }
 

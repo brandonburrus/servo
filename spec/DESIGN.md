@@ -179,12 +179,14 @@ the row under the completion cursor.
 
 **Key Characteristics:**
 
-- Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.
+- Terminal-native: monospace, one-cell grid, no fonts, no shadows. The one image the surface draws of its own is the
+  spinner's arc.
 - One role table for every surface, including `servo run`, read from the active theme.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Motion is one wedge that turns every 132 ms, four 33 ms ticks, and nothing else moves.
+- Motion is one spinner that turns, and nothing else moves: an arc in kitty and Ghostty, and elsewhere a wedge that
+  turns every 132 ms, four 33 ms ticks.
 
 ## Colors
 
@@ -809,6 +811,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   blank row separates it from the body so the two never read as one paragraph.
   A heading that is still running takes no blank row: the heading and the rows
   beneath it are one thing that has not finished arriving.
+- **In kitty and Ghostty the wedge is a drawn arc**, wherever the surface shows a spinner: a third of a circle in the
+  color the wedge would have, about as wide as the `●` and centred on its column, turning once in 693 ms over 21
+  frames. It takes the mark's cell and the blank after it, so no text moves. The `●` it rests as stays a character.
+  Where the terminal cannot show it (another terminal, tmux, screen, Zellij, `NO_COLOR`, a palette without 24-bit
+  color) the mark is the wedge `◜◝◞◟`. This file says wedge for either.
 - **It is the turn's state, not a command's.** A command block keeps its own
   narrow `◜` and its own clock, because a command's time is the command's and a
   turn's time is the readout's.
@@ -1785,6 +1792,7 @@ on a narrow terminal. By default:
 One row between the field and the status line, blank as a rule, for what needs the person and is not in this conversation:
 
 - `1 agent needs permission` or `2 sessions need you` in `WARN`, with the key that answers and `Answer` after it.
+- What [automations](tech/automations.md#commands) ran since the last start, in `DIM` with what did not finish in `WARN`, until a line is sent.
 - The notice of a start, and that a backup model answers in place of the main one.
 - The adornments that a plugin puts below the field.
 

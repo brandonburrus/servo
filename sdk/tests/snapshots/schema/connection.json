@@ -593,6 +593,22 @@
             "answer"
           ],
           "type": "object"
+        },
+        {
+          "description": "The owner's answer to a grant request.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            }
+          },
+          "required": [
+            "grant_id",
+            "decision"
+          ],
+          "type": "object"
         }
       ],
       "description": "Answer the one request it names. A request that is not pending is refused."
@@ -946,6 +962,54 @@
       "description": "Names a file a client uploaded and has not sent yet.",
       "type": "string"
     },
+    "AutomationRun": {
+      "description": "What a session is a run of, when an automation started it.",
+      "properties": {
+        "item": {
+          "description": "The `id` of the item that started it. Absent for one that a time or a person started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "BlobPart": {
+      "description": "A stretch of a file.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole file has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Base64 of this part alone.",
+          "type": "string"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data_b64",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
@@ -1109,6 +1173,20 @@
           "properties": {
             "kind": {
               "const": "sandbox",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/GrantBlock",
+          "description": "A question whether a job may listen on a port of this computer.",
+          "properties": {
+            "kind": {
+              "const": "grant",
               "type": "string"
             }
           },
@@ -1334,6 +1412,13 @@
           },
           "type": "array"
         },
+        "facts": {
+          "description": "What the top edge says at its right while no row is open.",
+          "items": {
+            "$ref": "#/$defs/BrowserCell"
+          },
+          "type": "array"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/BrowserRow"
@@ -1397,6 +1482,10 @@
       "properties": {
         "name": {
           "type": "string"
+        },
+        "optional": {
+          "description": "Whether a table goes without it when there is no room for all of them.",
+          "type": "boolean"
         },
         "sorted": {
           "description": "What the rows are said to be when the person puts the highest\n[`BrowserCell::value`] of this column first, such as `Slowest`. They cannot when\nthere is none.",
@@ -1579,6 +1668,13 @@
         "other": {
           "description": "Whether a row says its [`BrowserRow::other`] text here.",
           "type": "boolean"
+        },
+        "table": {
+          "description": "What the text of the rows is under, when they are a table that has the whole page.\nThe cells then begin where their headings do, and what is behind a row takes the place\nof the table when the row is opened.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "within": {
           "description": "Whether it also lists the rows within other rows.",
@@ -2398,6 +2494,15 @@
           "description": "Whether anything is missing between the two, or before `end`.",
           "type": "boolean"
         },
+        "saved": {
+          "description": "The event to give `output.read`, which has all of it. Absent while the command runs,\nand when none of it was left out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "start": {
           "description": "How it began. Absent when `end` has all of it.",
           "type": [
@@ -3063,6 +3168,17 @@
               "description": "The encoder implementation serving `provider`.",
               "type": "string"
             },
+            "automation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AutomationRun"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The automation that started this session. A fork of it was started by a person."
+            },
             "cwd": {
               "type": "string"
             },
@@ -3199,7 +3315,7 @@
               "type": "integer"
             },
             "schema_version": {
-              "default": 11,
+              "default": 12,
               "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
               "format": "uint32",
               "minimum": 0,
@@ -3608,6 +3724,17 @@
             },
             "queue_id": {
               "$ref": "#/$defs/QueueId"
+            },
+            "reader": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The turn that was to read it, when its sender chose the `queue_id`. A sender that\nheard no answer asks again with the same one, also after the session was closed."
             },
             "steering": {
               "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
@@ -5385,6 +5512,94 @@
           "type": "object"
         },
         {
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AskingAgent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The agent that asks, when it comes from one below the session that\nrecords it."
+            },
+            "call_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CallId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The call that asked, when a live model call did."
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "request": {
+              "$ref": "#/$defs/GrantRequest"
+            },
+            "type": {
+              "const": "grant.requested",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "grant_id",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            "decision": {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            "grant_id": {
+              "$ref": "#/$defs/GrantId"
+            },
+            "type": {
+              "const": "grant.resolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "grant_id",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "port": {
+              "description": "Absent when every session grant was taken back.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "grant.forgotten",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "description": "What a surface shows of a question beside its words.",
           "properties": {
             "allow_blank": {
@@ -5407,6 +5622,16 @@
             "only_choices": {
               "description": "Whether the choices are all there is to answer, so that no field offers more.",
               "type": "boolean"
+            },
+            "page": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/QuestionPage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "question": {
               "type": "string"
@@ -5563,6 +5788,15 @@
               ],
               "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so."
             },
+            "ask_timeout_ms": {
+              "description": "How long a question waits before it is refused, also while somebody is there.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "from": {
               "description": "What started the run, in the words of whoever did.",
               "type": [
@@ -5573,6 +5807,15 @@
             "limits": {
               "$ref": "#/$defs/SpendLimits",
               "description": "What the session and everything below it may spend."
+            },
+            "max_active_ms": {
+              "description": "How long the run may work, without the time in which a question of it\nwaits for the owner. After a crash it starts over with the session.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "max_time_ms": {
               "description": "How long the run may take, counted from when it began.",
@@ -6119,6 +6362,17 @@
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
         },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
         "text": {
           "type": "string"
         },
@@ -6163,6 +6417,17 @@
             "string",
             "null"
           ]
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As for [`SendInput::send_id`]."
         },
         "text": {
           "type": "string"
@@ -6582,6 +6847,126 @@
           "const": "not_planned",
           "description": "An issue that was closed for another reason.",
           "type": "string"
+        }
+      ]
+    },
+    "GrantBlock": {
+      "description": "What a [`BlockKind::Grant`] asks for.",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GrantDecision"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while it waits, and when it was dropped with its turn."
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "request": {
+          "$ref": "#/$defs/GrantRequest"
+        }
+      },
+      "required": [
+        "grant_id",
+        "request"
+      ],
+      "type": "object"
+    },
+    "GrantDecision": {
+      "description": "What the owner answered about a grant request.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "No.",
+          "type": "string"
+        },
+        {
+          "const": "once",
+          "description": "Yes, for this one use.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Yes, for this session.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "Yes, and kept for this project.",
+          "type": "string"
+        }
+      ]
+    },
+    "GrantId": {
+      "description": "Identifies one grant request, so an answer applies to that request and no\nother.",
+      "type": "string"
+    },
+    "GrantRequest": {
+      "description": "What the owner is asked to grant.",
+      "oneOf": [
+        {
+          "description": "This job may listen on these ports of this computer.",
+          "properties": {
+            "command": {
+              "description": "The job's command, as it is shown to the owner, already redacted.",
+              "type": "string"
+            },
+            "ports": {
+              "description": "The ports the job named, in order.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "listen",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "ports",
+            "command"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7057,6 +7442,42 @@
         }
       ]
     },
+    "LocalPortGrants": {
+      "description": "Local ports the owner allowed jobs to listen on.",
+      "properties": {
+        "project": {
+          "description": "Ports allowed for this project, from `grants.json`.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "session": {
+          "description": "Ports allowed for this session, in the order they were given.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "MentionKind": {
+      "description": "What a [`MentionedFile`] is.",
+      "enum": [
+        "file",
+        "resource",
+        "issue",
+        "pull_request"
+      ],
+      "type": "string"
+    },
     "ModelChangeReason": {
       "description": "Why a session asks another model than before.",
       "oneOf": [
@@ -7285,8 +7706,11 @@
       "type": "string"
     },
     "NamedFile": {
-      "description": "A file that a message names.",
+      "description": "Something that a message names and that was sent with it.",
       "properties": {
+        "kind": {
+          "$ref": "#/$defs/MentionKind"
+        },
         "lines": {
           "description": "How many lines of it were sent. 0 when only its name was.",
           "format": "uint",
@@ -7294,7 +7718,19 @@
           "type": "integer"
         },
         "path": {
+          "description": "Where it is, or the server and address of a resource, or the `#` and number of an\nissue or a pull request.",
           "type": "string"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How an issue or a pull request stood when the message was sent."
         },
         "title": {
           "type": [
@@ -7365,11 +7801,33 @@
           },
           "type": "array"
         },
+        "connect": {
+          "default": [],
+          "description": "Ports on this computer that commands may connect to. User configuration\nonly.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "deny": {
           "default": [],
           "description": "Hosts denied before the allowlist is consulted.",
           "items": {
             "$ref": "#/$defs/HostPort"
+          },
+          "type": "array"
+        },
+        "listen": {
+          "default": [],
+          "description": "Ports on this computer that jobs may listen on without asking. User\nconfiguration only.",
+          "items": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
           },
           "type": "array"
         },
@@ -7779,6 +8237,35 @@
         "plugin",
         "kind",
         "data"
+      ],
+      "type": "object"
+    },
+    "OutputPart": {
+      "description": "A stretch of what a command printed.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole output has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Without the control sequences, so it can have fewer bytes than were read.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "bytes"
       ],
       "type": "object"
     },
@@ -8343,6 +8830,50 @@
           "type": "object"
         },
         {
+          "description": "One of several things on a line, which the person goes through and takes. The command\nis told of it with a [`PageAct`](crate::PageAct) of `action` and `id`.",
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "description": "What taking it does, in a word or two.",
+              "type": "string"
+            },
+            "mark": {
+              "$ref": "#/$defs/BrowserCell"
+            },
+            "name": {
+              "description": "What it is called, in a column of its own, such as when it was.",
+              "type": "string"
+            },
+            "text": {
+              "description": "What there is to say of it. This gives way when there is no room.",
+              "type": "string"
+            },
+            "type": {
+              "const": "entry",
+              "type": "string"
+            },
+            "value": {
+              "description": "What is said at the right of the line, such as what it cost.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mark",
+            "name",
+            "text",
+            "action",
+            "id",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One record of the log, for a surface to lay out or to show as it is stored.",
           "properties": {
             "clock": {
@@ -8514,6 +9045,17 @@
             }
           ],
           "description": "Several things to set at once, which [`PageAnswer::Filled`] answers. It has the whole\npage, so the question has a [`path`](Self::path)."
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What has to be read first. The question is then this with its choices, the last of\nwhich changes nothing, and it uses none of the other fields."
         },
         "path": {
           "description": "The way to this step, such as `Permissions`, `Rules`, `Add a rule`.",
@@ -9110,6 +9652,10 @@
         "files_enforced": {
           "description": "Whether the sandbox also holds the file rules while a command runs.\nWithout it they are checked only where a command names a path.",
           "type": "boolean"
+        },
+        "local_ports": {
+          "$ref": "#/$defs/LocalPortGrants",
+          "description": "Local ports the owner allowed for this session or for this project."
         },
         "mode": {
           "$ref": "#/$defs/PermissionMode"
@@ -9788,6 +10334,17 @@
           ],
           "description": "Absent while it waits."
         },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What has to be read before it can be answered. The last of `choices` then changes\nnothing."
+        },
         "question": {
           "type": "string"
         },
@@ -9819,6 +10376,117 @@
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
     },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "note",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change adds.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "added",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A line that a change takes away.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "removed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Something that this version does not know.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
       "oneOf": [
@@ -9838,6 +10506,34 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ],
+      "type": "object"
     },
     "QuestionReply": {
       "description": "The owner's reply to a pending question.\n\nCancellation and unavailability are errors to the waiting command, not an\nowner reply.",
@@ -9891,6 +10587,25 @@
           "type": "string"
         }
       ]
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
+      ],
+      "type": "object"
     },
     "QueueId": {
       "description": "Names one queued message, so it can be taken back.",
@@ -9989,6 +10704,25 @@
       "required": [
         "start",
         "end"
+      ],
+      "type": "object"
+    },
+    "ReadBlob": {
+      "description": "Read a file that was sent with a message, as\n[`SessionDriver::read_blob`](crate::SessionDriver::read_blob) does, a part of at most\n2 MiB at a time.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "blob"
       ],
       "type": "object"
     },
@@ -10150,6 +10884,37 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "ReadOutput": {
+      "description": "Read what a command printed, from the file that all of it was saved in, as\n[`SessionDriver::read_output`](crate::SessionDriver::read_output) does.\n\nFor a command of which a surface has only the beginning and the end. The answer goes up\nto the end of a line where it can, so [`OutputPart::next`] says where to go on.",
+      "properties": {
+        "limit": {
+          "description": "The most bytes to read. There is a default and a most of 256 KiB.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seq": {
+          "description": "The event that the command ended with:\n[`CommandOutput::saved`](super::view::CommandOutput::saved).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq"
+      ],
       "type": "object"
     },
     "ReadSpending": {
@@ -10927,6 +11692,17 @@
         "front": {
           "description": "Whether it goes ahead of the messages that already wait, as in\n[`Input::front`](crate::Input::front): a person who edits the one that is next\ngets it back where it was. An agent reads its messages in the order they come,\nand takes no notice of it.",
           "type": "boolean"
+        },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
         },
         "text": {
           "type": "string"
@@ -12043,6 +12819,17 @@
             "null"
           ]
         },
+        "send_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QueueId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As for [`SendInput::send_id`]."
+        },
         "text": {
           "type": "string"
         },
@@ -13106,11 +13893,13 @@
   },
   "methods": {
     "agent.closed": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AgentClosed"
       }
     },
     "answer": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Answer"
       },
@@ -13119,6 +13908,7 @@
       }
     },
     "apply": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Apply"
       },
@@ -13127,6 +13917,7 @@
       }
     },
     "aside.close": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CloseAside"
       },
@@ -13135,6 +13926,7 @@
       }
     },
     "attachment": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Attach"
       },
@@ -13143,6 +13935,7 @@
       }
     },
     "attachment.release": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReleaseAttachment"
       },
@@ -13150,7 +13943,17 @@
         "$ref": "#/$defs/EmptyResult"
       }
     },
+    "blob.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadBlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
+      }
+    },
     "changes": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadChanges"
       },
@@ -13159,6 +13962,7 @@
       }
     },
     "changes.file": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadFileChanges"
       },
@@ -13167,6 +13971,7 @@
       }
     },
     "changes.views": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadChangeViews"
       },
@@ -13175,6 +13980,7 @@
       }
     },
     "complete": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Complete"
       },
@@ -13183,6 +13989,7 @@
       }
     },
     "context.use": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadContextUse"
       },
@@ -13191,6 +13998,7 @@
       }
     },
     "data": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadData"
       },
@@ -13204,11 +14012,13 @@
           "$ref": "#/$defs/ForAgent6"
         }
       },
+      "from": "host",
       "params": {
         "$ref": "#/$defs/StreamItem"
       }
     },
     "hello": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Hello"
       },
@@ -13225,6 +14035,7 @@
           "$ref": "#/$defs/HistoryPage"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/History"
       },
@@ -13241,6 +14052,7 @@
           "$ref": "#/$defs/AgentInfo"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Interrupt"
       },
@@ -13249,6 +14061,7 @@
       }
     },
     "leave": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Leave"
       },
@@ -13265,6 +14078,7 @@
           "$ref": "#/$defs/Moment"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Open"
       },
@@ -13272,7 +14086,17 @@
         "$ref": "#/$defs/Moment"
       }
     },
+    "output.read": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/ReadOutput"
+      },
+      "reply": {
+        "$ref": "#/$defs/OutputPart"
+      }
+    },
     "page.act": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ActOnPage"
       },
@@ -13281,6 +14105,7 @@
       }
     },
     "page.detail": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadDetail"
       },
@@ -13289,6 +14114,7 @@
       }
     },
     "page.find": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/FindInPage"
       },
@@ -13297,6 +14123,7 @@
       }
     },
     "page.preview": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/PreviewAnswer"
       },
@@ -13305,6 +14132,7 @@
       }
     },
     "permissions.check": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CheckPermissions"
       },
@@ -13313,11 +14141,13 @@
       }
     },
     "piece": {
+      "from": "both",
       "params": {
         "$ref": "#/$defs/Piece"
       }
     },
     "place": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Place"
       },
@@ -13326,6 +14156,7 @@
       }
     },
     "queue.drop": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/DropQueued"
       },
@@ -13334,6 +14165,7 @@
       }
     },
     "queue.send": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SendUnsent"
       },
@@ -13342,6 +14174,7 @@
       }
     },
     "queue.take": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/TakeQueued"
       },
@@ -13350,6 +14183,7 @@
       }
     },
     "reload": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Reload"
       },
@@ -13366,6 +14200,7 @@
           "$ref": "#/$defs/AgentTold"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SendInput"
       },
@@ -13374,6 +14209,7 @@
       }
     },
     "session.models": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadModels"
       },
@@ -13382,6 +14218,7 @@
       }
     },
     "session.take": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ForkTake"
       },
@@ -13390,6 +14227,7 @@
       }
     },
     "set": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Set"
       },
@@ -13398,6 +14236,7 @@
       }
     },
     "shell": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/RunShell"
       },
@@ -13406,6 +14245,7 @@
       }
     },
     "slash.cancel": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/CancelSlash"
       },
@@ -13414,6 +14254,7 @@
       }
     },
     "slash.run": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/RunSlash"
       },
@@ -13422,6 +14263,7 @@
       }
     },
     "spending": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadSpending"
       },
@@ -13430,6 +14272,7 @@
       }
     },
     "spending.totals": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadSpendingTotals"
       },
@@ -13438,6 +14281,7 @@
       }
     },
     "state": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/State"
       }
@@ -13451,6 +14295,7 @@
           "$ref": "#/$defs/AgentTold"
         }
       },
+      "from": "client",
       "params": {
         "$ref": "#/$defs/SteerInput"
       },
@@ -13459,6 +14304,7 @@
       }
     },
     "stop": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/Stop"
       },
@@ -13467,11 +14313,13 @@
       }
     },
     "ui.aside": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Aside"
       }
     },
     "ui.ask": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AskParams"
       },
@@ -13480,11 +14328,13 @@
       }
     },
     "ui.fill": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/FillPrompt"
       }
     },
     "ui.model": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/PickModel"
       },
@@ -13493,6 +14343,7 @@
       }
     },
     "ui.page": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ShowPage"
       },
@@ -13501,6 +14352,7 @@
       }
     },
     "ui.page.ask": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/AskOnPage"
       },
@@ -13509,16 +14361,19 @@
       }
     },
     "ui.page.say": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SayOnPage"
       }
     },
     "ui.page.show": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ChangePage"
       }
     },
     "ui.pick": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/PickParams"
       },
@@ -13527,21 +14382,25 @@
       }
     },
     "ui.print": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Print"
       }
     },
     "ui.progress": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Progress"
       }
     },
     "ui.submit": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SubmitParams"
       }
     },
     "ui.switch": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/SwitchTo"
       },
@@ -13550,16 +14409,19 @@
       }
     },
     "ui.warn": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/WarnParams"
       }
     },
     "view.block": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/Block"
       }
     },
     "view.history": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ReadBlocks"
       },
@@ -13568,6 +14430,7 @@
       }
     },
     "view.open": {
+      "from": "client",
       "params": {
         "$ref": "#/$defs/ViewOpen"
       },
@@ -13576,20 +14439,23 @@
       }
     },
     "view.queue": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewQueue"
       }
     },
     "view.removed": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewRemoved"
       }
     },
     "view.text": {
+      "from": "host",
       "params": {
         "$ref": "#/$defs/ViewText"
       }
     }
   },
-  "protocol": 2
+  "protocol": 3
 }

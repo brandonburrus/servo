@@ -84,8 +84,8 @@ servo session stop <id>... | --all
   removes the folder and says so in the session it opened.
 - **`servo session resume`**, or `servo -r` for short, joins a session that is running and opens one that is
   saved, so nobody has to know which state it is in. Without an ID it takes the running session of this
-  [checkout](starting-sessions.md#which-session-is-taken-without-an-id), asks when there are several, and falls
-  back to the latest saved one.
+  [checkout](starting-sessions.md#which-session-is-taken-without-an-id), or else of another worktree of the
+  repository, asks when there are several, and falls back to the latest saved one.
 - **It asks before the terminal draws**, with a numbered list on standard output and the answer from
   standard input. No answer opens nothing and exits `2`. So does a start whose input or output is no
   terminal, and that one prints the list. An agent's session is opened by its ID alone.
@@ -238,6 +238,7 @@ fixed wording of [notifications](visibility.md#notifications):
   `~/.servo/run/`, and hosts then send none.
 - **By any other open Servo terminal**, as a line that names the session and how to open it:
   `Update dependencies · Needs you: permission · servo session resume 01JFQ3M8K2T5V7W9XACDEFGHJK`.
+  A run of an [automation](automations.md#commands) gets none.
   Each terminal looks at the [host files](#finding-and-starting-a-host) every 5 seconds, and tells only
   what came after its first look.
 - **By hooks**, as always.
@@ -506,8 +507,16 @@ session's lock.
    again when the lock is free. In trials all 35 pairs of clients that opened one session together
    reached the same host.
 
-**A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo.
-`resume`, `send`, `wait`, and `stop` say which process holds it, and change nothing.
+**A session that stays locked without a host file** belongs to a plain `servo run` or an older Servo, or
+is an agent, which runs in the host of the session at the top. `resume`, `send`, `wait`, and `stop` say
+which process holds it, and change nothing. For an agent that runs, `send` and `wait` name the session whose
+host has it, and how to open that one.
+
+**A terminal that resumes an agent that runs** joins the session whose host has it, with the agent's
+conversation from `/agents` in front (`Opened::agent`). What was meant for the agent never reaches the
+session around it: a line sent ahead comes back to the draft, and a resume that also asks for a model, an
+effort, or a permission mode is refused, as is one from the terminal that shows that session already. The
+refusal names the session to open.
 
 **Before a session exists**, the client does what needs answers first: trusting the project and setting
 up a provider. The terminal draws, settles both beside its loop, and only then starts a host. A key that

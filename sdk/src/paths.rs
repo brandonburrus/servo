@@ -7,6 +7,8 @@
 pub const PROJECT_FILE: &str = ".servo.json";
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
+/// What the owner calls their projects.
+pub const WORKSPACES_FILE: &str = "workspaces.json";
 /// User configuration file in the servo home.
 pub const CONFIG_FILE: &str = "config.json";
 /// User keybind file in the servo home.
@@ -15,6 +17,8 @@ pub const KEYBINDS_FILE: &str = "keybinds.json";
 pub const SECRETS_FILE: &str = "secrets.json";
 /// User provider credentials in the servo home.
 pub const CREDENTIALS_FILE: &str = "credentials.json";
+/// Project grants the owner gave from a question, in the servo home.
+pub const GRANTS_FILE: &str = "grants.json";
 
 /// Default directory name for the servo home under the user's home.
 pub const SERVO_HOME_DIR: &str = ".servo";
@@ -41,6 +45,8 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Automations under the servo home: their files, and what the owner approved of them.
+pub const AUTOMATIONS_DIR: &str = "automations";
 /// Installed Agent Plugins under the servo home, with the record of them.
 pub const PACKAGES_DIR: &str = "packages";
 /// What the programs of Agent Plugins write, under the servo home.
@@ -102,6 +108,8 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     SECRETS_FILE,
     CREDENTIALS_FILE,
     TRUST_FILE,
+    GRANTS_FILE,
+    WORKSPACES_FILE,
     SESSIONS_DIR,
     DELETED_DIR,
     USAGE_DIR,
@@ -109,6 +117,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    AUTOMATIONS_DIR,
     PACKAGES_DATA_DIR,
 ];
 
@@ -180,6 +189,10 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
 /// Relative paths under the user's home that hold keys. The sandbox always refuses
 /// them, and no configuration removes one.
 pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+
+/// Relative paths under the user's home that say what the system starts for them, outside
+/// of any sandbox. The sandbox lets nothing write there, whatever else it is given.
+pub const HOME_WRITE_PROTECTED: &[&str] = &["Library/LaunchAgents"];
 
 /// The paths that a file a person attaches in a terminal may not be read from: what the
 /// sandbox always protects, then `read_deny`, which is resolved already.

@@ -4,7 +4,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{ApprovalId, OnAsk, OwnerNeed, PermissionId, QuestionId};
+use servo_agent_sdk::{ApprovalId, GrantId, OnAsk, OwnerNeed, PermissionId, QuestionId};
 use tokio::sync::oneshot::error::RecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -24,10 +24,82 @@ pub(super) struct Watched {
 pub(crate) enum Waiting<'a> {
     Approval(&'a ApprovalId),
     Permission(&'a PermissionId),
+    Grant(&'a GrantId),
     Question(&'a QuestionId),
 }
 
+/// How long questions have waited for the owner, for a run whose time stands still meanwhile.
+#[derive(Debug, Default)]
+pub(crate) struct Waited(watch::Sender<Waits>);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Waits {
+    /// How many wait now, and since when there has been one.
+    open: usize,
+    since: Option<Instant>,
+    /// How long there was one before that.
+    before: Duration,
+}
+
+impl Waited {
+    /// Count a question until the guard is dropped.
+    fn one(self: &Arc<Self>) -> WaitingOne {
+        self.0.send_modify(|waits| {
+            waits.open += 1;
+            waits.since.get_or_insert_with(Instant::now);
+        });
+        WaitingOne(Arc::clone(self))
+    }
+
+    /// How long there was a question by now.
+    pub(crate) fn so_far(&self) -> Duration {
+        let waits = *self.0.borrow();
+        waits.before + waits.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
+
+    /// Wait until it is `at`, moved on by the time that questions have waited since that was
+    /// `before`.
+    pub(crate) async fn passed(&self, at: Instant, before: Duration) {
+        let mut changes = self.0.subscribe();
+        loop {
+            let waits = *changes.borrow_and_update();
+            let more = waits.before.saturating_sub(before);
+            let up = async {
+                match (waits.since, at.checked_add(more)) {
+                    (None, Some(at)) => tokio::time::sleep_until(at).await,
+                    _ => pending().await,
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = changes.changed() => {}
+                () = up => return,
+            }
+        }
+    }
+}
+
+struct WaitingOne(Arc<Waited>);
+
+impl Drop for WaitingOne {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|waits| {
+            waits.open -= 1;
+            if waits.open == 0
+                && let Some(since) = waits.since.take()
+            {
+                waits.before += since.elapsed();
+            }
+        });
+    }
+}
+
 impl OwnerRequests {
+    /// Says how long questions have waited here.
+    pub(crate) fn waited(&self) -> Arc<Waited> {
+        Arc::clone(&self.waited)
+    }
+
     /// Have `attendance` say when nobody is there, and `on_ask_detached` what becomes of a
     /// question then. It may read a file. Until this is called, somebody always is.
     pub(crate) fn attended_by(
@@ -51,10 +123,18 @@ impl OwnerRequests {
         request: Waiting<'_>,
         answer: &mut oneshot::Receiver<Answer<T>>,
     ) -> Result<Answer<T>, RecvError> {
+        let _waiting = self.waited.one();
+        let limit = self.run_says().ask_timeout;
         tokio::select! {
             biased;
             given = &mut *answer => return given,
             () = self.nobody_comes(request) => {}
+            () = async {
+                match limit {
+                    Some(limit) => tokio::time::sleep(limit).await,
+                    None => pending().await,
+                }
+            } => {}
         }
         self.refuse(request);
         answer.await
@@ -106,7 +186,8 @@ impl OwnerRequests {
     /// How long a question may wait while nobody is there, if there is an end to that. This
     /// decides it for every kind of question, once each time the last terminal goes.
     async fn patience(&self, watched: &Watched) -> Option<Duration> {
-        if self.run_says().on_ask == Some(OnAsk::Wait) {
+        let run = self.run_says();
+        if run.on_ask == Some(OnAsk::Wait) || run.ask_timeout.is_some() {
             return None;
         }
         let wanted = Arc::clone(&watched.on_ask_detached);
@@ -122,6 +203,7 @@ impl OwnerRequests {
         match request {
             Waiting::Approval(id) => self.waits(id, OwnerNeed::Permission),
             Waiting::Permission(id) => self.waits(id, OwnerNeed::Permission),
+            Waiting::Grant(id) => self.waits(id, OwnerNeed::Permission),
             Waiting::Question(id) => self.waits(id, OwnerNeed::Question),
         }
     }
@@ -136,6 +218,11 @@ impl OwnerRequests {
             }
             Waiting::Permission(id) => {
                 if let Some(request) = self.permissions().remove(id) {
+                    request.refuse();
+                }
+            }
+            Waiting::Grant(id) => {
+                if let Some(request) = self.grants().remove(id) {
                     request.refuse();
                 }
             }

@@ -17,13 +17,14 @@ use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
     CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
     ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadSpending,
+    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
+    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
     ReadSpendingTotals, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
     SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile,
     State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen,
     Welcome,
 };
+use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
 use servo_agent_sdk::{
     Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
@@ -953,6 +954,7 @@ impl Served {
                         .with_front(sent.front)
                         .with_from(sent.from);
                     input.typed = sent.typed;
+                    input.send_id = sent.send_id;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -969,6 +971,7 @@ impl Served {
                         .with_expand(sent.expand)
                         .with_from(sent.from);
                     input.typed = sent.typed;
+                    input.send_id = sent.send_id;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let delivery = REMOTE.scope(remote, session.steer(input)).await?;
                     shared.place.begun();
@@ -1097,6 +1100,9 @@ impl Served {
                             permission_id,
                             answer,
                         } => permission::answer(shared, link, permission_id, answer).await?,
+                        Answer::Grant { grant_id, decision } => {
+                            session.resolve_grant(&grant_id, decision).await?
+                        }
                         _ => return Err(Error::Invalid("that answers nothing".to_owned())),
                     }
                     Ok(EmptyResult::new())
@@ -1168,6 +1174,20 @@ impl Served {
             ReadFileChanges::METHOD => self.run(id, params, |asked: ReadFileChanges| async move {
                 session.file_changes(&asked.set, 0).await
             }),
+            ReadOutput::METHOD => self.run(id, params, |asked: ReadOutput| async move {
+                session
+                    .read_output(asked.seq, asked.offset, asked.limit)
+                    .await
+            }),
+            ReadBlob::METHOD => self.run(id, params, |asked: ReadBlob| async move {
+                let bytes = session.read_blob(&asked.blob).await?;
+                let start = usize::try_from(asked.offset).unwrap_or(usize::MAX);
+                let start = start.min(bytes.len());
+                let end = bytes.len().min(start.saturating_add(BLOB_PART_MOST));
+                let next = (end < bytes.len()).then_some(end as u64);
+                let part = STANDARD.encode(&bytes[start..end]);
+                Ok(BlobPart::new(part, next, bytes.len() as u64))
+            }),
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
             }),
@@ -1220,9 +1240,13 @@ impl Served {
                     attachments,
                     expand,
                     from,
+                    send_id,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
+                let alone = attachments.is_empty()
+                    && expand.is_empty()
+                    && from.is_none()
+                    && send_id.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {
@@ -1231,9 +1255,13 @@ impl Served {
                     attachments,
                     expand,
                     from,
+                    send_id,
                     ..
                 } = asked.call;
-                let alone = attachments.is_empty() && expand.is_empty() && from.is_none();
+                let alone = attachments.is_empty()
+                    && expand.is_empty()
+                    && from.is_none()
+                    && send_id.is_none();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             Interrupt::METHOD => self.run(id, params, |_: ForAgent<Interrupt>| {

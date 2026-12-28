@@ -28,6 +28,17 @@
           "description": "The encoder implementation serving `provider`.",
           "type": "string"
         },
+        "automation": {
+          "description": "The automation that started this session. A fork of it was started by a person.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "cwd": {
           "type": "string"
         },
@@ -167,7 +178,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 11,
+          "default": 12,
           "minimum": 0
         },
         "servo_version": {
@@ -573,6 +584,17 @@
         },
         "queue_id": {
           "$ref": "#/$defs/QueueId"
+        },
+        "reader": {
+          "description": "The turn that was to read it, when its sender chose the `queue_id`. A sender that\nheard no answer asks again with the same one, also after the session was closed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "steering": {
           "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
@@ -2349,6 +2371,94 @@
       ]
     },
     {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The agent that asks, when it comes from one below the session that\nrecords it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskingAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "description": "The call that asked, when a live model call did.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "request": {
+          "$ref": "#/$defs/GrantRequest"
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.requested"
+        }
+      },
+      "required": [
+        "type",
+        "grant_id",
+        "request"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/ApprovalBy"
+        },
+        "decision": {
+          "$ref": "#/$defs/GrantDecision"
+        },
+        "grant_id": {
+          "$ref": "#/$defs/GrantId"
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.resolved"
+        }
+      },
+      "required": [
+        "type",
+        "grant_id",
+        "decision",
+        "by"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "port": {
+          "description": "Absent when every session grant was taken back.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "type": {
+          "type": "string",
+          "const": "grant.forgotten"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    {
       "description": "What a surface shows of a question beside its words.",
       "type": "object",
       "properties": {
@@ -2372,6 +2482,16 @@
         "only_choices": {
           "description": "Whether the choices are all there is to answer, so that no field offers more.",
           "type": "boolean"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionPage"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "question": {
           "type": "string"
@@ -2528,6 +2648,15 @@
             }
           ]
         },
+        "ask_timeout_ms": {
+          "description": "How long a question waits before it is refused, also while somebody is there.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "from": {
           "description": "What started the run, in the words of whoever did.",
           "type": [
@@ -2538,6 +2667,15 @@
         "limits": {
           "description": "What the session and everything below it may spend.",
           "$ref": "#/$defs/SpendLimits"
+        },
+        "max_active_ms": {
+          "description": "How long the run may work, without the time in which a question of it\nwaits for the owner. After a crash it starts over with the session.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "max_time_ms": {
           "description": "How long the run may take, counted from when it began.",
@@ -3211,6 +3349,25 @@
         }
       ]
     },
+    "AutomationRun": {
+      "description": "What a session is a run of, when an automation started it.",
+      "type": "object",
+      "properties": {
+        "item": {
+          "description": "The `id` of the item that started it. Absent for one that a time or a person started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "BlobRef": {
       "description": "Content address of a blob. The store writes each blob once, under its own\nhash, so a reference resolves for as long as the session directory exists.",
       "type": "string"
@@ -3759,6 +3916,69 @@
         "seq"
       ]
     },
+    "GrantDecision": {
+      "description": "What the owner answered about a grant request.",
+      "oneOf": [
+        {
+          "description": "No.",
+          "type": "string",
+          "const": "deny"
+        },
+        {
+          "description": "Yes, for this one use.",
+          "type": "string",
+          "const": "once"
+        },
+        {
+          "description": "Yes, for this session.",
+          "type": "string",
+          "const": "session"
+        },
+        {
+          "description": "Yes, and kept for this project.",
+          "type": "string",
+          "const": "project"
+        }
+      ]
+    },
+    "GrantId": {
+      "description": "Identifies one grant request, so an answer applies to that request and no\nother.",
+      "type": "string"
+    },
+    "GrantRequest": {
+      "description": "What the owner is asked to grant.",
+      "oneOf": [
+        {
+          "description": "This job may listen on these ports of this computer.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "description": "The job's command, as it is shown to the owner, already redacted.",
+              "type": "string"
+            },
+            "ports": {
+              "description": "The ports the job named, in order.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "listen"
+            }
+          },
+          "required": [
+            "type",
+            "ports",
+            "command"
+          ]
+        }
+      ]
+    },
     "HookPoint": {
       "description": "The points a session offers a plugin a hook at.\n\nThe order is the order a session reaches them in: session boundaries first\nand last, turn and tool points inside a turn, and the operation points where\nthe operation happens. `SessionStart` and `SessionEnd` happen once per\nsession; every other point happens when its operation does, which can be once\nper session, once per turn, or once per call.",
       "oneOf": [
@@ -4264,6 +4484,117 @@
       "description": "Identifies one question from the model, separate from an approval.",
       "type": "string"
     },
+    "QuestionLine": {
+      "description": "What a [`QuestionSection`] says.",
+      "oneOf": [
+        {
+          "description": "One thing and what it is.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "field"
+            },
+            "value": {
+              "type": "string"
+            },
+            "warns": {
+              "description": "Whether it deserves a second look.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "value"
+          ]
+        },
+        {
+          "description": "Text exactly as it is, of any number of lines.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "Words of Servo's own about the rest.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "note"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A line that a change adds.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "added"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "A line that a change takes away.",
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "removed"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        },
+        {
+          "description": "Something that this version does not know.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "unknown"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
     "QuestionOutcome": {
       "description": "How the owner answered a question.",
       "oneOf": [
@@ -4282,6 +4613,53 @@
           "type": "string",
           "const": "cancelled"
         }
+      ]
+    },
+    "QuestionPage": {
+      "description": "The page of a question whose choices are only taken once it was read.\n\nThe last choice is the one that changes nothing. It is selected when the page opens, and\nit can be taken at once. A surface takes the others only after the end of the page was on\nscreen.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "What it is about, on one line.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The way to it, such as `Proposed automation` and then its name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionSection"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "about",
+        "sections"
+      ]
+    },
+    "QuestionSection": {
+      "description": "A part of a [`QuestionPage`] under a title of its own.",
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionLine"
+          }
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "lines"
       ]
     },
     "QueueId": {

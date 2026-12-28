@@ -1517,6 +1517,7 @@ async fn a_fanout_goes_on_from_a_moment_of_another() {
         multiple: false,
         allow_blank: false,
         look: servo_agent_sdk::QuestionLook::default(),
+        page: None,
     });
     let moment = theirs.watch(WatchFrom::Newest(9)).unwrap().moment;
     assert!(!moment.live.is_empty() && !moment.waiting.is_empty());
@@ -1842,6 +1843,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::MessageQueued {
+                reader: None,
                 typed: None,
                 queue_id: "queue_1".into(),
                 text: "later".to_owned(),

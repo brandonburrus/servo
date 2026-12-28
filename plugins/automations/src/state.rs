@@ -1,0 +1,470 @@
+//! What Servo keeps of the automations: which are on, what was approved, what waits, what
+//! runs, and what the day came to.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::{self, File, TryLockError};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
+use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, SessionId, Sha256Hex};
+
+use crate::limits::Limits;
+
+const STATE_FILE: &str = "state.json";
+
+/// How many runs of an automation wait in line.
+pub(crate) const LINE_MAX: usize = 10;
+
+/// How many runs of an automation may wait for the owner before no other starts.
+pub(crate) const WAITING_MAX: usize = 5;
+
+/// How long a change waits for the one before it. Each reads and writes one small file.
+const PATIENCE: Duration = Duration::from_secs(10);
+const NEXT_LOOK: Duration = Duration::from_millis(5);
+
+const VERSION: u32 = 1;
+
+/// Everything that is kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct State {
+    version: u32,
+    pub(crate) automations: BTreeMap<String, Entry>,
+    /// What all of them came to today.
+    pub(crate) day: Day,
+    /// The day on which the owner was told that the limit of all of them is reached.
+    pub(crate) told: Option<Date>,
+    /// When the owner last started Servo, and was told what ran before that.
+    #[serde(default)]
+    pub(crate) greeted: Option<Timestamp>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            automations: BTreeMap::new(),
+            day: Day::default(),
+            told: None,
+            greeted: None,
+        }
+    }
+}
+
+/// What is kept of one automation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Entry {
+    pub(crate) on: bool,
+    /// Why Servo turned it off, when it did.
+    pub(crate) off_why: Option<String>,
+    pub(crate) approved: Option<Approved>,
+    /// When it was turned on, which `every` counts from.
+    pub(crate) since: Timestamp,
+    /// The times up to here were looked at.
+    pub(crate) seen: Timestamp,
+    pub(crate) line: VecDeque<Waiting>,
+    pub(crate) runs: Vec<Run>,
+    pub(crate) day: Day,
+    /// The day on which the owner was told that its limit is reached.
+    pub(crate) told: Option<Date>,
+    /// What kept its last run from starting, which the owner is told once.
+    pub(crate) problem: Option<String>,
+    /// What its last run answered.
+    pub(crate) answer: Option<String>,
+}
+
+/// What the owner agreed to: the file as it was, and what else it depends on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Approved {
+    pub(crate) text: String,
+    /// The digest of the agent definition that it names.
+    #[serde(default)]
+    pub(crate) agent_sha256: Option<Sha256Hex>,
+}
+
+/// A run that has yet to start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Waiting {
+    pub(crate) due: Timestamp,
+    /// Whether the machine was off or asleep at that time.
+    #[serde(default)]
+    pub(crate) late: bool,
+}
+
+/// A run that has not ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Run {
+    /// The time it is for. Absent for one that a person started.
+    pub(crate) due: Option<Timestamp>,
+    pub(crate) started: Timestamp,
+    /// Absent until its session is there.
+    pub(crate) session: Option<SessionId>,
+    /// What it may spend, and how much of that is counted already.
+    pub(crate) most: Spent,
+    pub(crate) counted: Spent,
+    /// Whether all that is left of it waits for the owner.
+    #[serde(default)]
+    pub(crate) needs_you: bool,
+    /// When it was last looked at how it stands.
+    #[serde(default)]
+    pub(crate) looked: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Spent {
+    pub(crate) cost_micros: u64,
+    pub(crate) tokens: u64,
+}
+
+impl Spent {
+    fn add(&mut self, more: Self) {
+        self.cost_micros = self.cost_micros.saturating_add(more.cost_micros);
+        self.tokens = self.tokens.saturating_add(more.tokens);
+    }
+
+    fn less(self, other: Self) -> Self {
+        Self {
+            cost_micros: self.cost_micros.saturating_sub(other.cost_micros),
+            tokens: self.tokens.saturating_sub(other.tokens),
+        }
+    }
+}
+
+/// What a day came to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Day {
+    pub(crate) date: Option<Date>,
+    pub(crate) spent: Spent,
+    pub(crate) runs: u64,
+}
+
+impl Day {
+    /// The same day, or a new one with nothing in it.
+    pub(crate) fn on(self, date: Date) -> Self {
+        match self.date == Some(date) {
+            true => self,
+            false => Self {
+                date: Some(date),
+                ..Self::default()
+            },
+        }
+    }
+}
+
+/// Why no run starts for the rest of a day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Full {
+    /// The automation has come to its own limit.
+    Own(&'static str),
+    /// All of them have come to theirs.
+    All,
+}
+
+impl Entry {
+    /// What the runs that have not ended may still spend.
+    fn aside(&self) -> Spent {
+        let mut aside = Spent::default();
+        for run in &self.runs {
+            aside.add(run.most.less(run.counted));
+        }
+        aside
+    }
+
+    /// What it spent today, and what its runs that have not ended may still.
+    pub(crate) fn taken(&self) -> Spent {
+        let mut taken = self.day.spent;
+        taken.add(self.aside());
+        taken
+    }
+
+    /// Whether a run of it works now, and not only waits for the owner.
+    pub(crate) fn works(&self) -> bool {
+        self.runs.iter().any(|run| !run.needs_you)
+    }
+
+    pub(crate) fn is_full_of_waiting(&self) -> bool {
+        self.runs.len() >= WAITING_MAX
+    }
+}
+
+impl State {
+    pub(crate) fn turn_to(&mut self, today: Date) {
+        self.day = self.day.on(today);
+        for entry in self.automations.values_mut() {
+            entry.day = entry.day.on(today);
+        }
+    }
+
+    /// Whether the limits of today leave room for a run of `name` that may spend `most`.
+    /// `all` is what all automations may cost in a day.
+    pub(crate) fn has_room(
+        &self,
+        name: &str,
+        most: Spent,
+        limits: &Limits,
+        all: u64,
+    ) -> Result<(), Full> {
+        let entry = self.automations.get(name);
+        if entry.is_some_and(|entry| entry.day.runs >= limits.day_runs) {
+            return Err(Full::Own("day_runs"));
+        }
+        let mut own = entry.map(Entry::taken).unwrap_or_default();
+        own.add(most);
+        if own.cost_micros > limits.day_cost_micros {
+            return Err(Full::Own("day_cost"));
+        }
+        if limits.day_tokens.is_some_and(|day| own.tokens > day) {
+            return Err(Full::Own("day_tokens"));
+        }
+        let mut every = self.taken();
+        every.add(most);
+        if every.cost_micros > all {
+            return Err(Full::All);
+        }
+        Ok(())
+    }
+
+    /// What all automations spent today, and what their runs that have not ended may still.
+    pub(crate) fn taken(&self) -> Spent {
+        let mut taken = self.day.spent;
+        for entry in self.automations.values() {
+            taken.add(entry.aside());
+        }
+        taken
+    }
+
+    /// Set the share of a run of `name` aside, from now on.
+    pub(crate) fn begin(&mut self, name: &str, run: Run) {
+        let entry = self.automations.entry(name.to_owned()).or_default();
+        entry.day.runs += 1;
+        self.day.runs += 1;
+        entry.runs.push(run);
+    }
+
+    /// Take in what the run of `name` that `is` the one has spent by now.
+    pub(crate) fn count(&mut self, name: &str, is: impl Fn(&Run) -> bool, spent: Spent) {
+        let Some(entry) = self.automations.get_mut(name) else {
+            return;
+        };
+        let Some(run) = entry.runs.iter_mut().find(|run| is(run)) else {
+            return;
+        };
+        let more = spent.less(run.counted);
+        run.counted.add(more);
+        entry.day.spent.add(more);
+        self.day.spent.add(more);
+    }
+}
+
+/// Where the state and the files of the automations are.
+#[derive(Clone, Debug)]
+pub(crate) struct Store {
+    home: PathBuf,
+}
+
+/// Why the state cannot be used.
+#[derive(Debug)]
+pub(crate) enum StateError {
+    Io(PathBuf, io::Error),
+    /// Its file is broken, or a later version of Servo wrote it.
+    Unreadable(PathBuf),
+}
+
+impl std::fmt::Display for StateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(path, error) => write!(f, "{} could not be used: {error}", path.display()),
+            Self::Unreadable(path) => write!(
+                f,
+                "{} could not be read, so every automation is off until it is enabled again",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl Store {
+    pub(crate) fn new(home: impl Into<PathBuf>) -> Self {
+        Self { home: home.into() }
+    }
+
+    /// Servo's own folder.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub(crate) fn dir(&self) -> PathBuf {
+        self.home.join(AUTOMATIONS_DIR)
+    }
+
+    /// The file of the automation `name`.
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.dir().join(format!("{name}.md"))
+    }
+
+    /// A change to it that was saved and not turned on.
+    pub(crate) fn draft(&self, name: &str) -> PathBuf {
+        self.dir().join(format!("{name}.new.md"))
+    }
+
+    pub(crate) fn state_file(&self) -> PathBuf {
+        self.dir().join(STATE_FILE)
+    }
+
+    /// What is kept. Nothing is, before the first automation is saved.
+    pub(crate) fn read(&self) -> Result<State, StateError> {
+        let path = self.state_file();
+        let text = match fs::read(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
+            Err(error) => return Err(StateError::Io(path, error)),
+        };
+        match serde_json::from_slice::<State>(&text) {
+            Ok(state) if state.version == VERSION => Ok(state),
+            _ => Err(StateError::Unreadable(path)),
+        }
+    }
+
+    /// Change what is kept, with no other process in between. A state that is broken is
+    /// begun anew, with every automation off.
+    pub(crate) fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> Result<T, StateError> {
+        let _lock = self.lock("automations")?;
+        let (mut state, broken) = match self.read() {
+            Ok(state) => (state, false),
+            Err(StateError::Unreadable(_)) => (State::default(), true),
+            Err(error) => return Err(error),
+        };
+        let before = state.clone();
+        let made = change(&mut state);
+        if broken || state != before {
+            let text = serde_json::to_vec(&state).unwrap_or_default();
+            self.write(&self.state_file(), &text)?;
+        }
+        Ok(made)
+    }
+
+    /// Hold the lock `name` until what is returned is dropped.
+    pub(crate) fn lock(&self, name: &str) -> Result<File, StateError> {
+        let started = Instant::now();
+        loop {
+            if let Some(lock) = self.try_lock(name)? {
+                return Ok(lock);
+            }
+            if started.elapsed() > PATIENCE {
+                let held = io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "another process does not let go of it",
+                );
+                return Err(StateError::Io(self.lock_file(name), held));
+            }
+            std::thread::sleep(NEXT_LOOK);
+        }
+    }
+
+    /// Hold the lock `name`, unless another process does.
+    pub(crate) fn try_lock(&self, name: &str) -> Result<Option<File>, StateError> {
+        let path = self.lock_file(name);
+        let failed = |error| StateError::Io(path.clone(), error);
+        fs::create_dir_all(self.home.join(LOCKS_DIR)).map_err(failed)?;
+        let file = private(File::options().write(true).create(true).truncate(false))
+            .open(&path)
+            .map_err(failed)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(failed(error)),
+        }
+    }
+
+    fn lock_file(&self, name: &str) -> PathBuf {
+        self.home
+            .join(LOCKS_DIR)
+            .join(format!("{name}{LOCK_SUFFIX}"))
+    }
+
+    /// Put `bytes` in place of `path` in one step. Only the holder of the state's lock and a
+    /// person who saves an automation write here, so one name for the new file is enough.
+    pub(crate) fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), StateError> {
+        let failed = |error| StateError::Io(path.to_path_buf(), error);
+        let dir = path.parent().unwrap_or(&self.home);
+        fs::create_dir_all(dir).map_err(failed)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let new = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        let written = private(File::options().write(true).create(true).truncate(true))
+            .open(&new)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                file.sync_all()
+            })
+            .and_then(|()| fs::rename(&new, path));
+        if written.is_err() {
+            let _ = fs::remove_file(&new);
+        }
+        written.map_err(failed)
+    }
+
+    /// The names of the automations that have a file, in order.
+    pub(crate) fn names(&self) -> Result<Vec<String>, StateError> {
+        let dir = self.dir();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(StateError::Io(dir, error)),
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let file = entry.file_name().into_string().ok()?;
+                let name = file.strip_suffix(".md")?;
+                crate::file::check_name(name).ok().map(|()| name.to_owned())
+            })
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// The text of the file at `path`, or `None` when it is not there. A link is refused, as
+    /// is a file too large to be an automation, which is said in words.
+    pub(crate) fn text(&self, path: &Path) -> Result<Option<String>, String> {
+        read_text(path)
+    }
+}
+
+/// See [`Store::text`].
+pub(crate) fn read_text(path: &Path) -> Result<Option<String>, String> {
+    let cannot = |why: &dyn std::fmt::Display| format!("{} {why}", path.display());
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(cannot(&format_args!("could not be read: {error}"))),
+    };
+    if !meta.is_file() {
+        return Err(cannot(&"is not a file, or is a link to one"));
+    }
+    if meta.len() > crate::file::FILE_MAX as u64 {
+        let most = crate::file::FILE_MAX / 1024;
+        return Err(cannot(&format_args!("is larger than {most} KiB")));
+    }
+    let text =
+        fs::read(path).map_err(|error| cannot(&format_args!("could not be read: {error}")))?;
+    String::from_utf8(text)
+        .map(Some)
+        .map_err(|_| cannot(&"is not text"))
+}
+
+/// Have what is created be the owner's alone.
+fn private(options: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options
+}
+
+#[cfg(test)]
+mod tests;

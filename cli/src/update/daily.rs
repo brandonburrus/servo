@@ -1,7 +1,8 @@
-//! Looks once a day whether there is a newer Servo, while a terminal is open.
+//! Looks once a day whether there is a newer Servo or Agent Plugin, while a terminal is open.
 //!
 //! What was found is kept in a file in Servo's home, so that every terminal knows it and
-//! none asks again. A look that fails says nothing.
+//! none asks again. A look that fails says nothing. What it finds is installed when the
+//! owner turned that on.
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
@@ -10,13 +11,13 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use servo_agent_core::ConfigOverride;
-use servo_agent_core::{LoadedConfig, ProjectConfigPolicy};
 
-use super::installed::{By, Installed};
+use super::admin::{Put, Updates, already};
+use super::installed::By;
+use super::outside_a_session;
 use super::release::Releases;
 use super::version::Version;
-use crate::app;
+use crate::packages;
 
 const DAY: u64 = 24 * 60 * 60;
 /// How long the one request has.
@@ -38,14 +39,14 @@ fn file(home: &Path) -> PathBuf {
     home.join("cache").join("update.json")
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs())
 }
 
 /// Whether a day went by since `then`. A time in the future counts as none, so that a
 /// clock that was wrong once does not end the looking.
-fn is_due(then: Option<u64>, now: u64) -> bool {
+pub(crate) fn is_due(then: Option<u64>, now: u64) -> bool {
     then.and_then(|then| now.checked_sub(then))
         .is_none_or(|ago| ago >= DAY)
 }
@@ -68,65 +69,86 @@ impl Looked {
     }
 
     fn write(&self, home: &Path) -> io::Result<()> {
-        let path = file(home);
-        let dir = path.parent().unwrap_or(home);
-        fs::create_dir_all(dir)?;
-        let mut new = tempfile::Builder::new()
-            .prefix(".update.json.")
-            .suffix(".tmp")
-            .tempfile_in(dir)?;
-        new.write_all(&serde_json::to_vec(self)?)?;
-        new.persist(path).map_err(|error| error.error)?;
-        Ok(())
+        write(&file(home), &serde_json::to_vec(self)?)
     }
+}
+
+/// Write `bytes` to `path` whole or not at all.
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut new = tempfile::Builder::new()
+        .prefix(".new.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    new.write_all(bytes)?;
+    new.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// The look of one terminal.
 #[derive(Default)]
 pub(crate) struct Daily {
     started: OnceLock<()>,
-    line: Arc<Mutex<Option<String>>>,
+    lines: Arc<Mutex<Vec<String>>>,
 }
 
 impl Daily {
-    /// The line to show, once there is one. The first call starts the look and none waits
-    /// for it.
-    pub(crate) fn news(&self, home: &Path, overrides: &[ConfigOverride]) -> Option<String> {
+    /// The lines to show, once there are any, each once. The first call starts the looks,
+    /// for Servo and for Agent Plugins, and none waits for them.
+    pub(crate) fn news(&self, updates: &Arc<Updates>) -> Vec<String> {
         self.started.get_or_init(|| {
-            let (home, overrides) = (home.to_path_buf(), overrides.to_vec());
-            let line = Arc::clone(&self.line);
-            std::thread::spawn(move || {
-                let said = look(&home, &overrides);
-                *line.lock().unwrap_or_else(PoisonError::into_inner) = said;
-            });
+            for look in [look, look_for_packages] {
+                let updates = Arc::clone(updates);
+                let lines = Arc::clone(&self.lines);
+                std::thread::spawn(move || {
+                    let said = look(&updates);
+                    let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                    lines.extend(said);
+                });
+            }
         });
-        let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
-        line.take()
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut lines)
     }
 }
 
-fn look(home: &Path, overrides: &[ConfigOverride]) -> Option<String> {
-    let installed = Installed::read().ok()?;
-    let command = match &installed.by {
+fn look_for_packages(updates: &Updates) -> Option<String> {
+    packages::update::by_itself(updates.hosts().home(), updates.given())
+}
+
+fn look(updates: &Updates) -> Option<String> {
+    let by = &updates.installed().ok()?.by;
+    let command = match by {
         By::Source => return None,
         by => by.update_command(None)?,
     };
-    // The key is the owner's alone, so it is read as from a folder with no project in it.
-    let policy = ProjectConfigPolicy::IgnoreUntrusted;
-    let sources = app::sources_at(Some(Path::new("/")), policy, &overrides.into()).ok()?;
-    if !LoadedConfig::read(&sources).ok()?.update().check {
+    let wanted = updates.wanted().ok()?;
+    // In a session's own shell the program is not the one that is installed.
+    let installs = wanted.auto && *by == By::Release && outside_a_session("servo update").is_ok();
+    if !wanted.look && !installs {
         return None;
     }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
     let ask = || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
         let asked = async { Releases::new().ok()?.newest().await.ok() };
         runtime.block_on(async { tokio::time::timeout(PATIENCE, asked).await.ok()? })
     };
-    let found = found(home, Version::running()?, now(), ask)?;
-    Some(format!("Servo {found} is available. Update with {command}"))
+    let found = found(updates.hosts().home(), Version::running()?, now(), ask)?;
+    if !installs {
+        return Some(format!("Servo {found} is available. Update with {command}"));
+    }
+    Some(match runtime.block_on(updates.put(found)) {
+        Ok(Put::New) => format!("Servo was updated to {found}. Start servo again to use it"),
+        Ok(Put::Already(there)) => already(there),
+        Err(fail) => format!(
+            "Servo {found} is available, but could not be installed: {}. Update with {command}",
+            fail.problem()
+        ),
+    })
 }
 
 /// The version newer than `running` that is to be shown now. `ask` is called when the
@@ -138,7 +160,7 @@ fn found(
     ask: impl FnOnce() -> Option<Version>,
 ) -> Option<Version> {
     // Another terminal that looks right now also says what it finds.
-    let _lock = lock(home)?;
+    let _lock = lock(home, "update-check.lock")?;
     let mut looked = Looked::read(home);
     if is_due(looked.tried, now) {
         looked.tried = Some(now);
@@ -158,12 +180,13 @@ fn found(
     Some(found)
 }
 
-fn lock(home: &Path) -> Option<File> {
+/// The lock `name`, or `None` when another process has it.
+pub(crate) fn lock(home: &Path, name: &str) -> Option<File> {
     let dir = home.join("locks");
     fs::create_dir_all(&dir).ok()?;
     let mut options = File::options();
     let options = options.write(true).create(true).truncate(false);
-    let file = options.open(dir.join("update-check.lock")).ok()?;
+    let file = options.open(dir.join(name)).ok()?;
     file.try_lock().ok()?;
     Some(file)
 }

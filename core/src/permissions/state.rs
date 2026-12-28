@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
-    CommittedPayload, Event, EventPayload, FileRule, PathGlob, PermissionMode,
-    PermissionModeSource, PermissionPattern, PermissionReport, PermissionVerdict, ProjectMode,
-    Result, ReviewedLine, ReviewerReport, SessionId,
+    CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId, LocalPortGrants,
+    PathGlob, PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport,
+    PermissionVerdict, ProjectMode, Result, ReviewedLine, ReviewerReport, SessionId,
 };
 use tokio::sync::watch;
 
@@ -21,6 +21,7 @@ use super::policy::{Allowed, Policy};
 use super::read_only;
 use crate::config::{CommandRule, PermissionsConfig};
 use crate::events::Emitter;
+use crate::grants::GrantsStore;
 use crate::plugins::RedactionBoundary;
 use crate::review::{InheritedReview, ReviewSource, Reviewing};
 use crate::session::{Desk, Identity, Refusal, checkout_of};
@@ -29,7 +30,8 @@ use crate::session::{Desk, Identity, Refusal, checkout_of};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Remembered {
     mode: Option<PermissionMode>,
-    answers: Vec<Allowed>,
+    pub(super) answers: Vec<Allowed>,
+    pub(super) listen: Vec<u16>,
 }
 
 impl Remembered {
@@ -41,12 +43,37 @@ impl Remembered {
     pub(crate) fn from_events(events: &[Event]) -> Self {
         let copied_through = crate::session::copied_through(events);
         let mut remembered = Self::default();
+        let mut requests: std::collections::HashMap<GrantId, Vec<u16>> =
+            std::collections::HashMap::new();
         for event in events {
             let own = event.seq().is_some_and(|seq| seq > copied_through);
             match &event.payload {
                 EventPayload::PermissionModeChanged { mode } => remembered.mode = Some(*mode),
                 // They were given for other files. The mode stays.
-                EventPayload::SessionMoved { .. } => remembered.answers.clear(),
+                EventPayload::SessionMoved { .. } => {
+                    remembered.answers.clear();
+                    remembered.listen.clear();
+                }
+                EventPayload::GrantRequested {
+                    grant_id, request, ..
+                } => {
+                    requests.insert(grant_id.clone(), request.ports().to_vec());
+                }
+                EventPayload::GrantResolved {
+                    grant_id, decision, ..
+                } if own && *decision == GrantDecision::Session => {
+                    if let Some(ports) = requests.get(grant_id) {
+                        for port in ports {
+                            if !remembered.listen.contains(port) {
+                                remembered.listen.push(*port);
+                            }
+                        }
+                    }
+                }
+                EventPayload::GrantForgotten { port } if own => match port {
+                    Some(port) => remembered.listen.retain(|each| each != port),
+                    None => remembered.listen.clear(),
+                },
                 EventPayload::PermissionRemembered {
                     kind,
                     pattern,
@@ -82,31 +109,36 @@ impl Remembered {
 /// Where the owner's choices are recorded: the log of the session a surface has
 /// open, whichever of its agents asked.
 #[derive(Clone)]
-struct Journal {
-    emitter: Emitter,
-    identity: Identity,
-    redaction: RedactionBoundary,
+pub(super) struct Journal {
+    pub(super) emitter: Emitter,
+    pub(super) identity: Identity,
+    pub(super) redaction: RedactionBoundary,
 }
 
-struct State {
+pub(super) struct State {
     /// What the session that started this run allows it, for a nested run. It is
     /// a ceiling: nothing this run's own config, flags, or log say goes past it.
-    parent: Option<Inherited>,
+    pub(super) parent: Option<Inherited>,
     /// What the sessions above hold this one to, for an agent's session that
     /// somebody opened.
-    held: Option<Held>,
+    pub(super) held: Option<Held>,
     /// What config asks for. A reload replaces it.
-    configured: Policy,
+    pub(super) configured: Policy,
     /// Entries the owner added with "always", in force until the next reload
     /// reads them back from the file they were written to.
-    added: Vec<CommandRule>,
-    chosen: Option<PermissionMode>,
+    pub(super) added: Vec<CommandRule>,
+    pub(super) chosen: Option<PermissionMode>,
     /// The mode was chosen before the session had a log to record it in.
-    unrecorded: bool,
-    answers: Vec<Allowed>,
-    journal: Option<Journal>,
+    pub(super) unrecorded: bool,
+    pub(super) answers: Vec<Allowed>,
+    /// Ports the owner allowed for this session.
+    pub(super) listen: Vec<u16>,
+    /// Where project grants are read and written, and which project they belong to.
+    pub(super) grants: Option<GrantsStore>,
+    pub(super) project: Option<PathBuf>,
+    pub(super) journal: Option<Journal>,
     /// Where the owner answers what an agent asks.
-    desk: Option<Desk>,
+    pub(super) desk: Option<Desk>,
     /// All of the above as one, rebuilt when any of it changes.
     policy: Arc<Policy>,
     /// Where the reviewer of `auto` comes from.
@@ -186,6 +218,9 @@ impl Permissions {
                 chosen: None,
                 unrecorded: false,
                 answers: Vec::new(),
+                listen: Vec::new(),
+                grants: None,
+                project: None,
                 journal: None,
                 desk: None,
                 source: None,
@@ -237,8 +272,16 @@ impl Permissions {
             .clone()
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(super) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read and write this session's project grants in `servo_home/grants.json`,
+    /// kept by the canonical `project` root.
+    pub fn configure_grants(&self, servo_home: Option<&Path>, project: Option<&Path>) {
+        let mut state = self.state();
+        state.grants = servo_home.map(GrantsStore::at);
+        state.project = project.map(Path::to_path_buf);
     }
 
     /// The policy as it stands.
@@ -294,6 +337,7 @@ impl Permissions {
         } else {
             state.chosen = remembered.mode;
             state.answers = remembered.answers;
+            state.listen = remembered.listen;
         }
         state.rebuild();
     }
@@ -615,7 +659,39 @@ impl Permissions {
     /// Take back the answers spelled `pattern`, or all of them. Says how many
     /// there were.
     pub(crate) fn forget(&self, pattern: Option<&str>) -> Result<usize> {
+        self.forget_with_ports(pattern)
+    }
+
+    /// Take back a permission answer or a local port grant.
+    fn forget_with_ports(&self, pattern: Option<&str>) -> Result<usize> {
         let mut state = self.state();
+        let port = pattern.and_then(|pattern| pattern.trim().parse::<u16>().ok());
+        if let Some(port) = port {
+            let mut changed = false;
+            if state.listen.contains(&port) {
+                state.listen.retain(|each| *each != port);
+                state.commit(CommittedPayload::GrantForgotten { port: Some(port) })?;
+                changed = true;
+            }
+            if let Some(grants) = state.grants.clone()
+                && let Some(root) = state.project.clone()
+                && grants.listen(&root).contains(&port)
+            {
+                grants
+                    .forget_listen(&root, Some(port))
+                    .map_err(servo_agent_sdk::Error::Other)?;
+                changed = true;
+            }
+            if changed {
+                return Ok(1);
+            }
+        }
+        let mut port_gone = 0;
+        if pattern.is_none() && !state.listen.is_empty() {
+            port_gone = state.listen.len();
+            state.listen.clear();
+            state.commit(CommittedPayload::GrantForgotten { port: None })?;
+        }
         let before = state.answers.len();
         let gone: Vec<PermissionPattern> = match pattern {
             None => std::mem::take(&mut state.answers)
@@ -635,7 +711,10 @@ impl Permissions {
             }
         };
         if gone.is_empty() {
-            return Ok(0);
+            if port_gone > 0 {
+                state.rebuild();
+            }
+            return Ok(port_gone);
         }
         state.rebuild();
         if pattern.is_none() {
@@ -653,7 +732,7 @@ impl Permissions {
                 })?;
             }
         }
-        Ok(before - state.answers.len())
+        Ok(port_gone + before - state.answers.len())
     }
 
     /// What the owner is shown. `files_enforced` says whether a sandbox holds the
@@ -675,6 +754,13 @@ impl Permissions {
         }
         report.files_enforced = files_enforced;
         report.reviewer = self.reviewer_report();
+        let state = self.state();
+        let project = state
+            .grants
+            .as_ref()
+            .zip(state.project.as_deref())
+            .map_or_else(Vec::new, |(grants, root)| grants.listen(root));
+        report.local_ports = LocalPortGrants::new(state.listen.clone(), project);
         report
     }
 }
@@ -794,7 +880,7 @@ impl State {
         self.policy = Arc::new(self.holding(policy));
     }
 
-    fn redacted(&self, text: &str) -> String {
+    pub(super) fn redacted(&self, text: &str) -> String {
         self.journal.as_ref().map_or_else(
             || text.to_owned(),
             |journal| journal.redaction.redact_text(text),
@@ -818,7 +904,7 @@ impl State {
         self.commit(CommittedPayload::PermissionModeChanged { mode })
     }
 
-    fn commit(&self, payload: CommittedPayload) -> Result<()> {
+    pub(super) fn commit(&self, payload: CommittedPayload) -> Result<()> {
         let Some(journal) = &self.journal else {
             return Ok(());
         };

@@ -249,6 +249,7 @@ fn completion_offers_the_commands_in_the_canonical_order() {
             "theme",
             "keybinds",
             "config",
+            "update",
             "changelog",
             "reload",
             "help",

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::browser::BrowserCell;
 use crate::frontend::{Page, PagePart};
+use crate::protocol::QuestionPage;
 use crate::theme::Role;
 
 /// One thing that can be done to a row, or on a page.
@@ -131,6 +132,10 @@ pub struct PageQuestion {
     /// page, so the question has a [`path`](Self::path).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<PageForm>,
+    /// What has to be read first. The question is then this with its choices, the last of
+    /// which changes nothing, and it uses none of the other fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Box<QuestionPage>>,
 }
 
 impl PageQuestion {
@@ -152,6 +157,7 @@ impl PageQuestion {
         with_error => error: Option<String>,
         with_verb => verb: Option<String>,
         with_form => form: Option<PageForm>,
+        with_page => page: Option<Box<QuestionPage>>,
     );
 }
 

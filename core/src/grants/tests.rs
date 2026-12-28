@@ -1,0 +1,89 @@
+use super::*;
+use std::os::unix::fs::PermissionsExt as _;
+
+fn store() -> (tempfile::TempDir, GrantsStore, PathBuf) {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let home = dir.path().join("servo-home");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).expect("a project");
+    (dir, GrantsStore::at(&home), project)
+}
+
+#[test]
+fn a_port_is_kept_by_project_root_and_unknown_fields_survive() {
+    let (_dir, store, project) = store();
+    store.add_listen(&project, 5173).expect("add");
+    store.add_listen(&project, 3000).expect("add");
+    assert_eq!(store.listen(&project), vec![5173, 3000]);
+    assert_eq!(
+        store.listen(std::path::Path::new("/elsewhere")),
+        Vec::<u16>::new()
+    );
+
+    let bytes = std::fs::read(store.path()).expect("the file");
+    let mut document: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    document["projects"][root_key(&project)]["sites"] = serde_json::json!({"example.com": "allow"});
+    std::fs::write(store.path(), serde_json::to_vec(&document).unwrap()).unwrap();
+    store.add_listen(&project, 4000).expect("add");
+    let after: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(store.path()).unwrap()).unwrap();
+    assert_eq!(
+        after["projects"][root_key(&project)]["sites"]["example.com"],
+        "allow"
+    );
+    assert_eq!(store.listen(&project), vec![5173, 3000, 4000]);
+}
+
+#[test]
+fn forgetting_one_port_leaves_the_others_and_all_clears_them() {
+    let (_dir, store, project) = store();
+    for port in [5173, 3000] {
+        store.add_listen(&project, port).expect("add");
+    }
+    store.forget_listen(&project, Some(5173)).expect("forget");
+    assert_eq!(store.listen(&project), vec![3000]);
+    store.forget_listen(&project, None).expect("forget all");
+    assert!(store.listen(&project).is_empty());
+}
+
+#[test]
+fn an_unreadable_file_grants_nothing_and_is_not_overwritten() {
+    let (_dir, store, project) = store();
+    std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    std::fs::write(store.path(), b"{not json").unwrap();
+    assert_eq!(store.listen(&project), Vec::<u16>::new());
+    let error = store.add_listen(&project, 5173).expect_err("refused");
+    assert!(error.contains("not valid JSON"), "{error}");
+    assert_eq!(std::fs::read(store.path()).unwrap(), b"{not json");
+}
+
+#[test]
+fn the_file_and_lock_are_owner_only() {
+    let (_dir, store, project) = store();
+    store.add_listen(&project, 5173).expect("add");
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(store.path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+        let lock = lock_beside(store.path());
+        let mode = std::fs::metadata(lock).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+    }
+}
+
+#[test]
+fn an_unknown_version_grants_nothing_and_is_not_overwritten() {
+    let (_dir, store, project) = store();
+    std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    let text = r#"{"version": 2, "projects": {}}"#;
+    std::fs::write(store.path(), text).unwrap();
+    assert!(store.listen(&project).is_empty());
+    let error = store
+        .add_listen(&project, 5173)
+        .expect_err("unknown version");
+    assert!(error.contains("version"), "{error}");
+    assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
+}

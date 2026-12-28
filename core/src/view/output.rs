@@ -11,8 +11,9 @@ const START_MOST: usize = 2 * 1024;
 /// How long a control sequence can be that came in two pieces.
 const SEQUENCE_MOST: usize = 256;
 
-/// The output of a command that ended as `outcome`. Nothing for one that printed nothing.
-pub(super) fn of(outcome: &ExecOutcome) -> Option<CommandOutput> {
+/// The output of a command that ended as `outcome` in the event `seq`. Nothing for one that
+/// printed nothing.
+pub(super) fn of(outcome: &ExecOutcome, seq: u32) -> Option<CommandOutput> {
     if outcome.output_inline.is_empty() && outcome.output_bytes == 0 {
         return None;
     }
@@ -38,6 +39,7 @@ pub(super) fn of(outcome: &ExecOutcome) -> Option<CommandOutput> {
     output.bytes = outcome.output_bytes;
     output.lines = Some(outcome.output_lines);
     output.binary = outcome.binary;
+    output.saved = outcome.output_path.as_ref().map(|_| u64::from(seq));
     Some(output)
 }
 
