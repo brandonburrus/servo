@@ -575,7 +575,7 @@ fn a_terminal_installs_what_it_finds_once_that_is_turned_on() {
     let config = install.home.join("config.json");
     let config = fs::read_to_string(config).expect("the config");
     let config: Value = serde_json::from_str(&config).expect("an object");
-    assert_eq!(config["experimental"]["update"]["auto"], true, "{config}");
+    assert_eq!(config["update"]["auto"], true, "{config}");
     terminal.enter("say hello");
     terminal.wait_for("hello");
     terminal.enter("/detach");
@@ -606,10 +606,7 @@ fn a_terminal_installs_what_it_finds_once_that_is_turned_on() {
 fn an_automatic_update_that_fails_says_what_to_run() {
     let install = Install::new(GitHub::with(NEWER));
     // The daily look is off, and this one is made all the same.
-    let config = json!({
-        "update": {"check": false},
-        "experimental": {"update": {"auto": true}},
-    });
+    let config = json!({"update": {"check": false, "auto": true}});
     install.work.configure(&config);
     let sums = format!("{NEWER}/SHA256SUMS");
     install.github.change(|site| {

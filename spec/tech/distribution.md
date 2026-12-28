@@ -268,11 +268,10 @@ run. Without it each exits `2` and changes nothing.
 ## Automatic updates
 
 ```jsonc
-"experimental": { "update": { "auto": true } }   // user config only, off by default
+"update": { "auto": true }   // user config only, off by default
 ```
 
-`update.auto` is [unreleased](config.md#experimental-settings), so it works only under `experimental` for now, which is where
-`/update auto on` writes it. The command writes it at the root once the setting is taken off that list.
+`/update auto on` writes it in the user config.
 
 - **The daily check installs what it finds**, in the background and with every step of [`servo update`](#servo-update). It is
   the same request at the same time, so it runs at most once in 24 hours, when a terminal starts, and never in `servo run`, in a session
