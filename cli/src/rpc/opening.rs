@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_core::{SessionStore, StoreError, chats_folder};
+use servo_agent_core::{ProjectWalk, SessionStore, StoreError, chats_folder};
 use servo_agent_sdk::protocol::rpc::{
     Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
     StartSession, TrustAnswer, TrustNeed, Which,
@@ -39,9 +39,9 @@ struct Ready {
     host: Raw,
 }
 
-/// What there is to say of a project that a session can be opened in, or what the owner is
-/// asked about it.
-type Trusted = std::result::Result<Option<Warning>, TrustNeed>;
+/// Where the files of a project were found that a session can be opened in, with what there is
+/// to say of it, or what the owner is asked about it.
+type Trusted = std::result::Result<(ProjectWalk, Option<Warning>), TrustNeed>;
 
 impl App {
     /// Open the session that call `id` of the app is about, and answer it.
@@ -171,10 +171,10 @@ impl App {
             }
         };
         // A folder that is gone is for the host to complain of.
-        let warning = match dir.as_deref().filter(|dir| dir.is_dir()) {
-            None => None,
+        let (walk, warning) = match dir.as_deref().filter(|dir| dir.is_dir()) {
+            None => Default::default(),
             Some(dir) => match self.trusted(dir, answers.trust.clone()).await? {
-                Ok(warning) => warning,
+                Ok(settled) => settled,
                 Err(need) => return Ok(Err(Need::Trust(need))),
             },
         };
@@ -183,6 +183,7 @@ impl App {
             effort,
             permissions: mode,
             source: Some(SessionSource::App),
+            walk,
             ..self.library.start_in(session, dir.as_deref())
         };
         Ok(Ok((start, warning)))
@@ -264,10 +265,15 @@ pub(super) async fn present(app: Arc<App>, asked: PresentSession) -> Result<Empt
     Ok(EmptyResult::new())
 }
 
-fn trusted(projects: &Projects, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {
+pub(super) fn trusted(
+    projects: &Projects,
+    dir: &Path,
+    reply: Option<TrustAnswer>,
+) -> Result<Trusted> {
     let settled = projects.settle(dir).map_err(|fail| failure(&fail))?;
-    let Some(question) = settled else {
-        return Ok(Ok(None));
+    let question = match settled {
+        Ok(walk) => return Ok(Ok((walk, None))),
+        Err(question) => question,
     };
     let need = question.need();
     let Some(reply) = reply.filter(|reply| reply.digest == need.digest) else {
@@ -277,7 +283,7 @@ fn trusted(projects: &Projects, dir: &Path, reply: Option<TrustAnswer>) -> Resul
     match decision.map_err(|fail| failure(&fail))? {
         Decision::Continue { loaded, warning } => {
             projects.treat(dir, loaded.sources().project_config);
-            Ok(Ok(warning))
+            Ok(Ok((loaded.sources().walk(), warning)))
         }
         Decision::Quit(_) => Err(RpcError::of(
             ErrorCode::Invalid,

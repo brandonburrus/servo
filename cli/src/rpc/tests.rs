@@ -2,7 +2,9 @@ use std::io::{BufRead as _, BufReader as Lines, Write as _};
 
 use serde_json::{Value, json};
 use servo_agent_core::host::{HostFile, HostState};
+use servo_agent_core::project_walks;
 use servo_agent_sdk::SessionId;
+use servo_agent_sdk::protocol::rpc::TrustAnswer;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream, ReadHalf};
 use tokio::io::{WriteHalf, split};
 
@@ -192,6 +194,45 @@ fn an_app_has_so_many_sessions_open_and_no_more() {
             other
                 .call("sessions.stop", json!({"id": opened["id"]}))
                 .await;
+        },
+    );
+}
+
+/// The host is told where the files of the project are, so it searches no second time, whether
+/// the owner was asked about the project or not.
+#[test]
+fn the_host_of_a_session_is_told_where_the_files_are() {
+    at_home(
+        "rpc::tests::the_host_of_a_session_is_told_where_the_files_are",
+        |root| async move {
+            let config = root.join("home/.servo/config.json");
+            let text = std::fs::read_to_string(&config).expect("a config");
+            let mut text: Value = serde_json::from_str(&text).expect("JSON");
+            text["trust"] = json!({"deny_behavior": "no_config"});
+            std::fs::write(&config, text.to_string()).expect("written");
+            let project = root.join("project");
+            std::fs::write(project.join(".servo.json"), "{}").expect("written");
+            let given = Given::default();
+            for accept in [Some(false), Some(true), None] {
+                let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given.clone());
+                let settle = |reply| opening::trusted(&projects, &project, reply).expect("settled");
+                let settled = match accept {
+                    None => settle(None),
+                    Some(accept) => {
+                        let need = settle(None).expect_err("it is not trusted yet");
+                        settle(Some(TrustAnswer::new(accept, need.digest)))
+                    }
+                };
+                let (walk, _) = settled.expect("it can be opened");
+
+                let before = project_walks(&project);
+                let policy = projects.policy_in(&project);
+                let sources = crate::app::sources_at(Some(&project), policy, &given);
+                let sources = sources.expect("sources").with_walk(walk);
+                let review = sources.review().expect("a review");
+                assert_eq!(review.is_trusted(), accept != Some(false));
+                assert_eq!(project_walks(&project), before, "{accept:?}");
+            }
         },
     );
 }

@@ -541,7 +541,7 @@ impl Manager {
     /// Decide what the project of `dir` may bring to a session there. It changes nothing for
     /// the surface, whose own project is settled by [`Manager::settle_project`].
     fn settle_elsewhere(&self, dir: &Path) -> std::result::Result<StartupStep, Fail> {
-        let Some(question) = self.projects().settle(dir)? else {
+        let Err(question) = self.projects().settle(dir)? else {
             self.asks(None);
             return Ok(StartupStep::ready(StartupAnswer::proceed()));
         };
