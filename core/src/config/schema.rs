@@ -1227,36 +1227,83 @@ const UPDATE: Node = Node::Object(&[entry(
     Node::Bool,
 )]);
 
-const PACKAGES: Node = Node::Object(&[entry(
-    "overrides",
+const AUTO_UPDATE: Entry = entry(
+    "auto_update",
     UserOnly,
     Reload,
-    doc(Unset, "Settings of single Agent Plugins, by name."),
-    Node::Map(&Node::Object(&[
-        entry(
-            "disabled",
-            UserOnly,
-            Reload,
-            doc(
-                Json("false"),
-                "Turns the Agent Plugin off, and keeps it installed.",
+    doc(
+        Json("false"),
+        "Looks for updates once a day when a terminal starts, and installs those that change \
+         nothing about what runs outside the sandbox. The others wait for you.",
+    ),
+    Node::Bool,
+);
+const MIN_AGE_DAYS: Entry = entry(
+    "min_age_days",
+    UserOnly,
+    Reload,
+    doc(
+        Json("7"),
+        "How many days Servo has to have known a version before an update takes it, from 0 to \
+         365. `servo plugin update --latest` does not wait.",
+    ),
+    Node::Integer,
+);
+
+const PACKAGES: Node = Node::Object(&[
+    AUTO_UPDATE,
+    MIN_AGE_DAYS,
+    entry(
+        "overrides",
+        UserOnly,
+        Reload,
+        doc(Unset, "Settings of single Agent Plugins, by name."),
+        Node::Map(&Node::Object(&[
+            entry(
+                "disabled",
+                UserOnly,
+                Reload,
+                doc(
+                    Json("false"),
+                    "Turns the Agent Plugin off, and keeps it installed.",
+                ),
+                Node::Bool,
             ),
-            Node::Bool,
-        ),
-        entry(
-            "env",
-            UserOnly,
-            Reload,
-            doc(
-                Unset,
-                "Variables that its programs get besides the few that every program does. Each is \
+            entry(
+                "auto_update",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "What counts for it instead of `packages.auto_update`.",
+                ),
+                Node::Bool,
+            ),
+            entry(
+                "min_age_days",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "What counts for it instead of `packages.min_age_days`.",
+                ),
+                Node::Integer,
+            ),
+            entry(
+                "env",
+                UserOnly,
+                Reload,
+                doc(
+                    Unset,
+                    "Variables that its programs get besides the few that every program does. Each is \
                  text, `{ \"secret\": \"name\" }` for a stored secret, or `{ \"env\": \"NAME\" }` for \
                  a variable of the environment that Servo runs in.",
+                ),
+                Node::Map(&Node::Any(Form::Grant)),
             ),
-            Node::Map(&Node::Any(Form::Grant)),
-        ),
-    ])),
-)]);
+        ])),
+    ),
+]);
 
 /// What a storage pass does over the limit, held to
 /// [`OverLimit`](super::OverLimit) by a test.

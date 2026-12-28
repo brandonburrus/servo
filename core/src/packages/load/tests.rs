@@ -56,6 +56,7 @@ impl World {
         let given = PackageOverride {
             disabled: false,
             env: env.collect(),
+            ..PackageOverride::default()
         };
         self.config.overrides.insert("demo".to_owned(), given);
     }
@@ -103,7 +104,7 @@ fn a_package_that_is_turned_off_loads_nothing() {
     let mut world = World::new(&[("skills/a/SKILL.md", "a")]);
     let off = PackageOverride {
         disabled: true,
-        env: BTreeMap::new(),
+        ..PackageOverride::default()
     };
     world.config.overrides.insert("demo".to_owned(), off);
     assert_eq!(world.load(), Packages::default());

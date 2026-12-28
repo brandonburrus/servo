@@ -25,6 +25,7 @@ mod record;
 mod settings;
 mod source;
 mod standard;
+mod update;
 
 #[cfg(feature = "fuzz")]
 pub(crate) mod fuzz;
@@ -38,7 +39,7 @@ pub use contents::{
     Skipped, Stdio, Transport,
 };
 pub use fetching::fetches_newest;
-pub use files::Findings;
+pub use files::{FileChanges, Findings};
 pub use hooks::Hook;
 pub use install::{Candidate, Found, data_folder, find, remove};
 pub use load::{State, Status, load, missing_variables, states};
@@ -46,6 +47,7 @@ pub use names::is_valid_name;
 pub use record::{At, Elsewhere, Installed, Listed, Origin, installed};
 pub use settings::{Grant, PackageOverride, PackagesConfig};
 pub use source::{Address, Ref, Source};
+pub use update::{ByItself, Newer, Update, look, update_by_itself};
 
 /// Why a package cannot be used, and what to do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]

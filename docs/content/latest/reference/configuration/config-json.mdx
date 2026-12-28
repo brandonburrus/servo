@@ -305,8 +305,11 @@ version takes them only there, and refuses `packages` at the root.
 {
   "experimental": {
     "packages": {
+      "auto_update": true,
+      "min_age_days": 7,
       "overrides": {
         "team-tools": {
+          "min_age_days": 14,
           "env": {
             "TRACKER_TOKEN": { "secret": "tracker" },
             "TRACKER_USER": { "env": "USER" },
@@ -319,9 +322,15 @@ version takes them only there, and refuses `packages` at the root.
 }
 ```
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto_update` | boolean | `false` | Looks for updates once a day when a terminal starts, and installs those that change nothing about what runs outside the sandbox. The others wait for you. `servo run` never looks. |
+| `min_age_days` | integer | `7` | How many days Servo has to have known a version before an update takes it, from 0 to 365. `servo plugin update --latest` does not wait. |
+
 | Key under `overrides.<name>` | Type | Default | Meaning |
 |---|---|---|---|
 | `disabled` | boolean | `false` | Turns the Agent Plugin off and keeps it installed. `servo plugin disable` writes it. |
+| `auto_update`, `min_age_days` | as above | as above | What counts for this Agent Plugin instead. |
 | `env` | object | none | Variables that its programs get besides the few that every program does. Each is text, `{ "secret": "name" }` for a stored secret, or `{ "env": "NAME" }` for a variable of the environment Servo runs in. |
 
 A change applies after `/reload`.

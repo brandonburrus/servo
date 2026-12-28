@@ -59,11 +59,13 @@ pub fn load(home: &Path, config: &PackagesConfig, project: &Path) -> Packages {
         if config.is_disabled(&installed.name) {
             continue;
         }
-        match checked(&places, &installed) {
+        let (installed, checked) = checked_now(&places, installed);
+        match checked {
             Err(problem) => packages.warnings.push(PackageWarning::new(
                 format!("the Agent Plugin {} is off: {problem}", installed.name),
                 format!(
-                    "remove it with servo plugin rm {0}, and add it again",
+                    "get the approved files again with servo plugin update {0}, or remove it with \
+                     servo plugin rm {0}",
                     installed.name
                 ),
             )),
@@ -122,6 +124,24 @@ pub fn states(home: &Path, config: &PackagesConfig) -> Result<Vec<Status>, super
         }
     });
     Ok(states.collect())
+}
+
+/// [`checked`], once more when the package was updated since the record was read.
+fn checked_now(
+    places: &Places,
+    installed: Installed,
+) -> (Installed, Result<(Contents, usize), String>) {
+    let first = checked(places, &installed);
+    if first.is_err()
+        && let Ok(now) = record::read(places)
+        && let Some(now) = now
+            .into_iter()
+            .find(|now| now.name == installed.name && now.digest != installed.digest)
+    {
+        let again = checked(places, &now);
+        return (now, again);
+    }
+    (installed, first)
 }
 
 /// What is in the copy of `installed`, when its files are the ones that were approved, and

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent Plugins
-description: "Support for Agent Plugins, built but for hooks, updates, and `/plugin`: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
+description: "Support for Agent Plugins, built but for `/plugin`: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
 tags: [spec, tech, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent Plugins
 
-**Status**: Approved by the owner on 2026-12-26. Installing from the command line and every part but hooks are built (`S842`, `S843`, `S845`); hooks (`S844`), updates (`S847`), and `/plugin` (`S846`) are planned · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-26. The command line and every part are built (`S842` to `S845`, `S847`); `/plugin` (`S846`) is planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
 
 An **Agent Plugin** is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent, in one of the
@@ -37,7 +37,7 @@ its own.
 | Command | What it does |
 |---|---|
 | `servo plugin add <source> [<name>] [--yes] [--install-packages]` | Install a package, after the owner approved it |
-| `servo plugin update [<name>] [--latest] [--yes]` | Planned. Bring one or every package to the version it may have |
+| `servo plugin update [<name>] [--latest] [--yes] [--install-packages]` | Bring one or every package to the version it may have |
 | `servo plugin rm <name> [--yes]` | Remove a package and its settings. Its data folder goes too, after a question when it holds something |
 | `servo plugin ls\|enable\|disable` | As for built-in plugins. A package's row has its version, source, and state |
 
@@ -104,7 +104,7 @@ one another way, does not run what the owner never saw: the part is left out wit
 **What was shown is what is installed.** The copy that was read is moved into place, and Servo keeps a SHA-256 over the path, the
 kind, the executable bit, and the content of each file and the target of each link. It checks it when a session starts or reloads,
 before anything of the package loads. What programs leave behind in a `node_modules` or `__pycache__` that the package did not come
-with is not counted. If anything else differs the package is off, with a warning to remove and add it again. `servo plugin update <name>` (planned) then shows the
+with is not counted. If anything else differs the package is off, with a warning. `servo plugin update <name>` then shows the
 difference and puts the recorded commit back, for a pinned package too. It never approves the changed files.
 
 The `macos` sandbox lets commands read the packages and not write them. Without a sandbox the check notices an accident, and not
@@ -112,7 +112,7 @@ somebody who means it: such a command runs with the owner's rights, and could re
 
 ## Updates
 
-Planned, except for `overrides.<package>.disabled` and `env`. Until the first release with Agent Plugins, `packages` is taken under
+Until the first release with Agent Plugins, `packages` is taken under
 [`experimental`](config.md#experimental-settings) alone.
 
 ```jsonc
@@ -135,6 +135,8 @@ Planned, except for `overrides.<package>.disabled` and `env`. Until the first re
 ```
 
 - **Nothing updates by itself unless the owner turned it on.**
+- **A version is the files, and what a list says of the package.** A commit that changes neither is no other version, and one that brings
+  back what is installed takes back what came between.
 - **A version has to have been seen for `min_age_days` first.** The age counts from when Servo first saw the commit at the head of
   what the package follows, because a date in a commit is whatever its author wrote. Without automatic updates Servo looks only
   when `update` runs, so the first look may have nothing old enough. The answer then says from when there is.
@@ -142,7 +144,8 @@ Planned, except for `overrides.<package>.disabled` and `env`. Until the first re
 - **A pinned package never gets another version.** `add` it again with another tag or commit.
 - **`update` keeps to the age too.** `--latest` takes the head. It always shows what changed and asks, or takes `--yes`.
 - **Automatic updates look once in 24 hours**, when a terminal starts, in the background. They never run in `servo run`, in a
-  session host, or for the agent. A check that fails says nothing. `servo plugin ls` shows the last one.
+  session host, or for the agent. A check that fails says nothing. `servo plugin ls` shows the day of the last one,
+  and an update that waits.
 - **Some updates wait for the owner**: any that adds or changes a program, its arguments, a server's address, a hook, or a variable,
   and any where a list now leads to another repository or folder, or the format or the name is another. The age then counts anew.
   The terminal says so in one line, at most once a day. Everything else, a changed script included, installs by itself.
@@ -193,26 +196,31 @@ because a skill does the same.
 **Programs in `bin/`** are on the `PATH` of the session's `bash`, after everything else on it, so a package adds a name and never takes one over. They run
 in the sandbox as any command does.
 
-**Hooks** (planned; the approval names them as skipped) become [configured handlers](plugin-system.md#hooks) after the owner's own, in the order the packages were installed.
+**Hooks** become [configured handlers](plugin-system.md#hooks) after the owner's own, in the order the packages were installed.
 
 | Servo | Agent Plugins | Claude Code |
 |---|---|---|
 | `session_start` | `SessionStart`, for a new session of the owner's only | `SessionStart`; the matcher sees `startup` or `resume`, and a reload does not fire it |
-| `user_message` | `UserPromptSubmit` | `UserPromptSubmit` |
+| `user_message` | `UserPromptSubmit` | `UserPromptSubmit`, whose plain output is context too, as at `SessionStart` |
 | `tool_before` | `PreToolUse`: `bash`, with the profile `shell` | `PreToolUse`: `Bash`, with `command` and `description` |
-| `tool_after` | `PostToolUse` | `PostToolUse` |
+| `tool_after` | `PostToolUse` | `PostToolUse` when the command worked, else `PostToolUseFailure` |
 | `pre_turn_end` | `Stop` | `Stop` |
 
 - **Each handler gets the input of its own format, and its answer is read by the rules of its format.** Exit code 2 blocks for Claude Code
-  and is a failure for the standard. A Claude Code command line runs through `bash -c`, and the standard's directly.
+  and is a failure for the standard. A Claude Code command line runs through `bash -c`, and one with `args`, or of the standard, directly.
+  In a line for `bash`, `CLAUDE_PROJECT_DIR` is left to the shell, because anybody can choose the name of a folder.
+- **`if: "Bash(git push *)"`** is matched against each command of the line, without the variables set in front of it. It is a filter and no
+  guard: where it cannot tell what would run, as with a `$`, the hook is asked.
+- **`async` hooks run beside the session**, and their answer counts for nothing.
+- **The first refusal ends it.** The hooks after it are not asked, where Claude Code would ask all of them.
 - **A hook of a package can refuse and never approve.** `allow` counts as no answer. A request to ask the owner, or to change the
   command, refuses the call, and the reason says what the hook wanted: running it unchanged would drop a guard without a word.
 - **Where it runs.** A hook of the standard runs in the package's folder. One of Claude Code's runs in the session's folder when the
   project is trusted, else in the package's.
-- **Agents have them too**, but for `session_start` and `pre_turn_end`, which are for the owner's session.
+- **Agents have them too**, but for `session_start`, `user_message`, and `pre_turn_end`, which are for the owner's session.
 - **A failing hook lets things go on**, as the owner's own does. `onFailure: "block"` is not followed, and the approval says so.
 - **A matcher that can only match tools that Servo lacks**, such as `Edit|Write`, is named at approval as a hook that never fires.
-- Other events, and the handler types `prompt`, `agent`, and `mcp_tool`, are skipped. There is no `transcript_path`.
+- Other events, and the handler types `http`, `prompt`, `agent`, and `mcp_tool`, are skipped. So is a hook for PowerShell, or with `${user_config.…}`. There is no `transcript_path`.
 
 ## Environment and secrets
 
@@ -231,7 +239,7 @@ in the sandbox as any command does.
 
 ```text
 ~/.servo/
-  packages/packages.json        # source, commits, digest, approval, and commits seen: repository, ref, and when
+  packages/packages.json        # source, commits, digest, approval, and the versions seen since: commit and when
   packages/<name>/<digest>/     # the installed copy of one version
   packages-data/<name>/         # PLUGIN_DATA, kept over updates; protected like `sessions`
   locks/                        # the lock of the record, and one for each version
@@ -253,7 +261,7 @@ package's override. In a session whose terminal is a client, the session's proce
 - **A bad first install.** Servo has no history of a new package. The approval and a pinned commit are what there is.
 - **A bad version that was fixed later and not removed.** It gets old enough before its fix does. The delay gives the owner time to hear
   of it, and `min_age_days` can be longer for one package.
-- **A changed script behind an approved hook**, with automatic updates on. Only the delay stands before it.
+- **A changed script behind an approved hook or server**, with automatic updates on. Only the delay stands before it.
 - **A program that fetches its own code**, and anything a package's program does: it runs with the owner's rights.
 
 ## Testing

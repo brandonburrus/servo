@@ -4,6 +4,7 @@
 //! from the tree here; `task docs:config` rewrites them. A table can be on any page
 //! of the configuration reference, and is on exactly one.
 
+use super::super::experimental::{ROOT, UNRELEASED};
 use super::super::extract::ECHO_TOKENS;
 use super::super::{
     CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, load,
@@ -408,7 +409,11 @@ fn every_json_default_loads_as_the_same_settings_as_leaving_it_out() {
                 assert_eq!(value, json!(crate::DEFAULT_HOOK_TIMEOUT.as_secs()), "{key}")
             }
             _ => {
-                let given = loaded(&with(base(), &path, value))
+                let mut place = path.clone();
+                if UNRELEASED.contains(&&[path[0]][..]) {
+                    place.insert(0, ROOT);
+                }
+                let given = loaded(&with(base(), &place, value))
                     .unwrap_or_else(|error| panic!("{key}: {error}"));
                 assert!(
                     same_settings(&given, &bare),

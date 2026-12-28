@@ -1,4 +1,4 @@
-//! Looks once a day whether there is a newer Servo, while a terminal is open.
+//! Looks once a day whether there is a newer Servo or Agent Plugin, while a terminal is open.
 //!
 //! What was found is kept in a file in Servo's home, so that every terminal knows it and
 //! none asks again. A look that fails says nothing.
@@ -16,7 +16,7 @@ use servo_agent_core::{LoadedConfig, ProjectConfigPolicy};
 use super::installed::{By, Installed};
 use super::release::Releases;
 use super::version::Version;
-use crate::app;
+use crate::{app, packages};
 
 const DAY: u64 = 24 * 60 * 60;
 /// How long the one request has.
@@ -38,14 +38,14 @@ fn file(home: &Path) -> PathBuf {
     home.join("cache").join("update.json")
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs())
 }
 
 /// Whether a day went by since `then`. A time in the future counts as none, so that a
 /// clock that was wrong once does not end the looking.
-fn is_due(then: Option<u64>, now: u64) -> bool {
+pub(crate) fn is_due(then: Option<u64>, now: u64) -> bool {
     then.and_then(|then| now.checked_sub(then))
         .is_none_or(|ago| ago >= DAY)
 }
@@ -68,40 +68,47 @@ impl Looked {
     }
 
     fn write(&self, home: &Path) -> io::Result<()> {
-        let path = file(home);
-        let dir = path.parent().unwrap_or(home);
-        fs::create_dir_all(dir)?;
-        let mut new = tempfile::Builder::new()
-            .prefix(".update.json.")
-            .suffix(".tmp")
-            .tempfile_in(dir)?;
-        new.write_all(&serde_json::to_vec(self)?)?;
-        new.persist(path).map_err(|error| error.error)?;
-        Ok(())
+        write(&file(home), &serde_json::to_vec(self)?)
     }
+}
+
+/// Write `bytes` to `path` whole or not at all.
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut new = tempfile::Builder::new()
+        .prefix(".new.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    new.write_all(bytes)?;
+    new.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// The look of one terminal.
 #[derive(Default)]
 pub(crate) struct Daily {
     started: OnceLock<()>,
-    line: Arc<Mutex<Option<String>>>,
+    lines: Arc<Mutex<Vec<String>>>,
 }
 
 impl Daily {
-    /// The line to show, once there is one. The first call starts the look and none waits
-    /// for it.
-    pub(crate) fn news(&self, home: &Path, overrides: &[ConfigOverride]) -> Option<String> {
+    /// The lines to show, once there are any, each once. The first call starts the looks,
+    /// for Servo and for Agent Plugins, and none waits for them.
+    pub(crate) fn news(&self, home: &Path, overrides: &[ConfigOverride]) -> Vec<String> {
         self.started.get_or_init(|| {
-            let (home, overrides) = (home.to_path_buf(), overrides.to_vec());
-            let line = Arc::clone(&self.line);
-            std::thread::spawn(move || {
-                let said = look(&home, &overrides);
-                *line.lock().unwrap_or_else(PoisonError::into_inner) = said;
-            });
+            for look in [look, packages::update::by_itself] {
+                let (home, overrides) = (home.to_path_buf(), overrides.to_vec());
+                let lines = Arc::clone(&self.lines);
+                std::thread::spawn(move || {
+                    let said = look(&home, &overrides);
+                    let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                    lines.extend(said);
+                });
+            }
         });
-        let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
-        line.take()
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut lines)
     }
 }
 
@@ -138,7 +145,7 @@ fn found(
     ask: impl FnOnce() -> Option<Version>,
 ) -> Option<Version> {
     // Another terminal that looks right now also says what it finds.
-    let _lock = lock(home)?;
+    let _lock = lock(home, "update-check.lock")?;
     let mut looked = Looked::read(home);
     if is_due(looked.tried, now) {
         looked.tried = Some(now);
@@ -158,12 +165,13 @@ fn found(
     Some(found)
 }
 
-fn lock(home: &Path) -> Option<File> {
+/// The lock `name`, or `None` when another process has it.
+pub(crate) fn lock(home: &Path, name: &str) -> Option<File> {
     let dir = home.join("locks");
     fs::create_dir_all(&dir).ok()?;
     let mut options = File::options();
     let options = options.write(true).create(true).truncate(false);
-    let file = options.open(dir.join("update-check.lock")).ok()?;
+    let file = options.open(dir.join(name)).ok()?;
     file.try_lock().ok()?;
     Some(file)
 }
