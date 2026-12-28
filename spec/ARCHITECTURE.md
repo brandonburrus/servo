@@ -85,7 +85,7 @@ flowchart LR
   CORE --> FS[(~/.servo/sessions)]
 ```
 
-- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md).
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md); [editors](tech/editors.md) through the planned `servo acp`.
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
   - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
@@ -120,7 +120,7 @@ flowchart LR
 | `plugins/checkpoints` | `servo-agent-plugin-checkpoints` | FSL | yes | Restore points for the session's git checkout: a shadow repository in the session's plugin state directory written by `ToolBefore`/`ToolAfter` hooks, and `/undo`, with the `checkpoints.max_history` setting ([F52](ROADMAP.md), [ADR-0034](adr/0034-checkpoints-plugin.md)) | sdk |
 | `plugins/worktree` | `servo-agent-plugin-worktree` | FSL | yes | `/worktree` and `/branch`, and the library the CLI calls to create a session's worktree and read branches ([F101](ROADMAP.md), [ADR-0028](adr/0028-worktree-plugin.md)) | sdk |
 | `plugins/hooks` | `servo-agent-plugin-hooks` | FSL | yes | User-configured command and HTTP handlers across 18 lifecycle events with block vetoes, permission decisions, and MCP elicitation ([F51](ROADMAP.md), [ADR-0040](adr/0040-user-hooks-and-mcp-elicitation.md)) | sdk |
-| `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | Empty placeholder that holds the name for the planned Agent Client Protocol adapter ([F73](ROADMAP.md)) | — |
+| `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | Empty placeholder that holds the name for the planned [editor support](tech/editors.md), `servo acp` ([F73](ROADMAP.md)) | — |
 | `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Empty placeholder that holds the name for the planned [auto-merge](tech/auto-merge.md) plugin ([F59](ROADMAP.md)) | — |
 | `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Empty placeholder that holds the name for the planned [automations](tech/automations.md) plugin ([F100](ROADMAP.md)) | — |
 | `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |

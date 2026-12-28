@@ -127,6 +127,9 @@ A `-c` override on the command line is the nearest layer of all, in user scope w
 the source `-c`: it wins whole for a name it defines, so it must give a complete
 server entry rather than one field of an existing one.
 
+Planned (`F73`): [servers that an editor sends](editors.md#mcp-servers-from-the-editor) for one session, in user scope and with no file. A server
+in any config file or from `-c` wins over one of the same name. Loopback `http` needs no `insecure` there.
+
 The plugin reads each layer through `PluginConfig::extension::<Vec<SettingsLayer>>()`
 rather than the merged settings, because core merges objects key by key and a merge would build a
 server neither file wrote.

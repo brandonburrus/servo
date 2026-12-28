@@ -29,8 +29,8 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`
-or `chat` yet, a row has no `attended`, `root`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
+call that the session connection has, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`,
+`mcp_servers`, or `chat` yet, a row has no `attended`, `root`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
 planned. So is the rest of this page. The types are in `sdk/src/protocol/rpc.rs`.
 
 ## The process
@@ -95,7 +95,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | Blocks of a stored session, from its log. It starts no host, asks no trust, and runs nothing |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The folders inside one, and which are repositories. Without a path, the projects of stored sessions and the home folder. It lists no files. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
@@ -119,6 +119,9 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   change to `preview` is leaving, as with `/detach`.
 - **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
   `session.on_disconnect` says.
+
+- **`mcp_servers`** are servers for this session's host only, by the rules for [servers from an editor](editors.md#mcp-servers-from-the-editor).
+  Each has a `name` and either `command`, `args`, and `env`, or `type` (`http` or `sse`), `url`, and `headers`. In a session that runs, they replace the ones sent before once no turn runs.
 
 **`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
 with the reply in `answers`:

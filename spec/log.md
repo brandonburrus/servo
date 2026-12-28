@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [Editor support](tech/editors.md) (`F73`, [ADR-0130](adr/0130-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
+  Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
+  quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,

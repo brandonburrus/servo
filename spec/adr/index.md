@@ -132,3 +132,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
+| 0130 | [Editors reach Servo through a translator that holds no session](0130-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
