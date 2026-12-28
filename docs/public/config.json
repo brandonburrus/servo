@@ -583,6 +583,7 @@
                   "session_start",
                   "session_end",
                   "user_message",
+                  "pre_turn_end",
                   "turn_end",
                   "interrupt",
                   "tool_before",

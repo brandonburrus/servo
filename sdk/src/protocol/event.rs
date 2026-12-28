@@ -1512,6 +1512,21 @@ event_payload! {
         content: String,
         agents: Vec<crate::protocol::ReportedAgent>,
     },
+    /// What a configured hook gave the model to read: text that it added, or at
+    /// `pre_turn_end` why it kept the turn going. It is not the owner speaking: it runs no
+    /// `UserMessage` hooks and names no session title.
+    HookContext("hook.context") {
+        msg_id: MsgId,
+        /// The point the hook ran at.
+        event: HookPoint,
+        /// `<type>#<index>`, as `hook.completed` names it.
+        handler: String,
+        /// What a person knows the hook by, such as the name of its script.
+        name: String,
+        /// The text between two lines with a token, which
+        /// [`hook_words`](crate::protocol::hook_words) reads.
+        content: String,
+    },
     /// The owner started an agent of this session or told it something, past this session's
     /// model. It adds nothing to the conversation: the `agent.directions` that names its
     /// `seq` does, and until there is one the model has not been told.

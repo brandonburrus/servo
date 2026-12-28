@@ -706,3 +706,37 @@ async fn a_step_says_what_took_it_out_without_a_summary() {
     assert_eq!(by("so"), None);
     assert_eq!(by("hm"), Some(refused));
 }
+
+/// What a hook gave the model is a step where the model read it.
+#[tokio::test]
+async fn what_a_hook_told_the_model_is_a_step() {
+    let told_by = |event: &str, words: &str| {
+        json!({"type": "hook.context", "msg_id": words, "event": event, "handler": "command#0",
+            "name": "h.sh", "content": format!("The hook h.sh, which ran.\n\n[k hook h.sh begins]\n{words}\n[k hook h.sh ends]")})
+    };
+    let reply = |text: &str| json!([{"type": "text", "text": text}]);
+    let events = log(vec![
+        created("s"),
+        told_by("session_start", "facts"),
+        said("m1", "look"),
+        told_by("user_message", "a note"),
+        json!({"type": "turn.started", "turn_id": "t1"}),
+        request("r1", 1),
+        response("r1", "m2", reply("done")),
+        told_by("pre_turn_end", "not yet"),
+        request("r2", 1),
+        response("r2", "m3", reply("really")),
+        json!({"type": "turn.finished", "turn_id": "t1", "reason": "completed"}),
+    ]);
+    let steps = inspected(events, None).await.steps;
+    let place = |text: &str| {
+        let at = steps.iter().position(|step| step.text == text);
+        at.unwrap_or_else(|| panic!("no step for {text}"))
+    };
+    let kinds = ["facts", "look", "a note", "done", "not yet", "really"];
+    let places = kinds.map(place);
+    assert!(places.is_sorted(), "{places:?}");
+    assert_eq!(steps[place("a note")].under, Some(place("look")));
+    assert_eq!(steps[place("done")].under, Some(place("look")));
+    assert_eq!(steps[place("really")].under, Some(place("not yet")));
+}

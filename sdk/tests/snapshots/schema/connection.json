@@ -3025,6 +3025,42 @@
         },
         {
           "properties": {
+            "content": {
+              "description": "The text between two lines with a token, which\n[`hook_words`](crate::protocol::hook_words) reads.",
+              "type": "string"
+            },
+            "event": {
+              "$ref": "#/$defs/HookPoint",
+              "description": "The point the hook ran at."
+            },
+            "handler": {
+              "description": "`<type>#<index>`, as `hook.completed` names it.",
+              "type": "string"
+            },
+            "msg_id": {
+              "$ref": "#/$defs/MsgId"
+            },
+            "name": {
+              "description": "What a person knows the hook by, such as the name of its script.",
+              "type": "string"
+            },
+            "type": {
+              "const": "hook.context",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "msg_id",
+            "event",
+            "handler",
+            "name",
+            "content"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "id": {
               "type": "string"
             },
@@ -5933,6 +5969,11 @@
         {
           "const": "instructions_loaded",
           "description": "Instructions were loaded for the model.",
+          "type": "string"
+        },
+        {
+          "const": "pre_turn_end",
+          "description": "The model has finished its answer and nothing waits to be read, so the turn is\nabout to end.",
           "type": "string"
         },
         {

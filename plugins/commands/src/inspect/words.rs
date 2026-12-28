@@ -1,8 +1,9 @@
 //! What a step is called, and how it came out.
 
 use servo_agent_sdk::{
-    AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, InspectedStep,
-    ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal, display_safe,
+    AgentState, ApprovalBy, ApprovalDecision, BrowserCell, ContextOp, EventPayload, HookPoint,
+    InspectedStep, ModelNames, PermissionDecision, ReqId, ReviewResult, StepKind, Withdrawal,
+    display_safe,
 };
 use servo_agent_sdk::{ErrorKind, Role, protocol::ExecOutcome};
 
@@ -458,6 +459,16 @@ pub(super) fn said(step: &InspectedStep, task: bool, agent: impl Fn(&str) -> Str
             }
             EventPayload::AgentDirections { .. } => {
                 "You told its agents".clone_into(&mut said.title);
+            }
+            EventPayload::HookContext {
+                event: point, name, ..
+            } => {
+                let name = display_safe(name);
+                said.title = match point {
+                    HookPoint::PreTurnEnd => format!("Hook {name} kept the turn going"),
+                    _ => format!("Hook {name} told the agent"),
+                };
+                said.mark = BrowserCell::new("↵", Role::Dim);
             }
             EventPayload::AgentReport { agents, .. } => {
                 let names: Vec<String> = agents.iter().map(|ended| agent(&ended.id)).collect();

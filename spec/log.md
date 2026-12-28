@@ -4,6 +4,9 @@
 
 - [Usage records](tech/usage-records.md) are built, except for deleted sessions (`F188`, [ADR-0115](adr/0115-every-request-leaves-a-usage-record.md)):
   `/btw`, titles, and requests that were cut off count, and a cache write that lasts an hour costs twice the input. The event log is version 11.
+- A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
+  [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
+  event log is version 11. The owner approved the feedback message that the terminal shows for each.
 - [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
   before anything public, by owner decision. The skill ends at the pull request. Not yet used for a release.
 - A `bash` call without a `timeout` goes on as a background job at `bash.default_timeout_s` rather than being killed

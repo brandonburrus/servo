@@ -30,7 +30,8 @@ use servo_agent_sdk::{
     EndReason, Error, FileRule, HookPayload, IdentityContextPolicy, ModelOffers, ModelRequestInput,
     ModelResponseInput, NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook,
     ReloadReport, Result, SandboxPosture, SessionEndInput, SessionStartInput, SlashCommandEntry,
-    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput,
+    ToolAfterInput, ToolBeforeInput, TurnEndInput, TurnStartInput, UserMessageInput, hook_words,
+    removed_ids,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -68,7 +69,7 @@ pub(crate) use run::RunAtWork;
 pub use run::{AnswerCheck, HeldRun};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
-use turn_state::TurnState;
+use turn_state::{Ending, TurnState};
 
 use crate::Attachment;
 use crate::accounts::SpendingSources;
@@ -85,7 +86,7 @@ use crate::config::{
 use crate::dispatch::{CallScope, Dispatcher, PreparedCommands};
 use crate::events::{Emitter, SinkError};
 use crate::hash::sha256_hex;
-use crate::hooks::{HookChain, Verdict};
+use crate::hooks::{HookChain, HookText, Verdict};
 use crate::metering::Meter;
 use crate::names::{self, Elsewhere, FirstNames, Names};
 use crate::outside;
@@ -979,6 +980,8 @@ pub struct Session {
     run_at_work: RunAtWork,
     /// Whether the spend limits of a run that is over still hold.
     run_limits: bool,
+    /// What `session_start` handlers gave the model, until the next message is recorded.
+    start_texts: Vec<HookText>,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -1163,6 +1166,7 @@ impl Session {
             thinking_switch: Mutex::default(),
             ids: Ids::new(),
             turn: TurnState::new(),
+            start_texts: Vec::new(),
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
@@ -3063,7 +3067,8 @@ impl Session {
             .await;
         let mut payload = self.hook_payload(HookPoint::SessionStart);
         payload.source = Some("reload".to_owned());
-        self.hooks.observe(payload, None).await;
+        let (_, said) = self.hooks.observe_for_model(payload, None).await;
+        self.start_texts.extend(said);
     }
 
     /// The system prompt, as the model reads it.
@@ -3387,10 +3392,12 @@ impl Session {
         }
     }
 
-    /// Show the configured handlers the output a command's record will carry.
+    /// Show the configured handlers the output a command's record will carry, with the
+    /// `args` it ran with, and keep what they give the model.
     async fn observe_tool_output(
-        &self,
+        &mut self,
         call_id: &CallId,
+        args: &BashArgs,
         output: &BashOutput,
         cancel: &CancellationToken,
     ) {
@@ -3400,6 +3407,7 @@ impl Session {
         let mut payload = self.hook_payload(HookPoint::ToolAfter);
         payload.call_id = Some(call_id.to_string());
         payload.tool_name = Some("bash".to_owned());
+        payload.tool_input = serde_json::to_value(args).ok();
         payload.tool_output = Some(serde_json::json!({
             "text": output.text,
             "binary": output.binary,
@@ -3415,31 +3423,33 @@ impl Session {
             .output_path
             .as_ref()
             .map(|path| path.display().to_string());
-        self.hooks.observe(payload, Some(cancel)).await;
+        let (_, said) = self.hooks.observe_for_model(payload, Some(cancel)).await;
+        self.turn.hook_texts.extend(said);
     }
 
     /// Run the user-message point, with configured handlers seeing the edits the
     /// plugin hooks made to the input. Input that came `from` somewhere else is said to be
-    /// from outside, whatever its `source`.
+    /// from outside, whatever its `source`. What the handlers give the model comes with the
+    /// verdict, to be read after the message if that is recorded.
     async fn user_message_hooks(
         &self,
         input: &mut String,
         source: &str,
         from: Option<&str>,
         cancel: &CancellationToken,
-    ) -> Verdict {
+    ) -> (Verdict, Vec<HookText>) {
         let from = from.map(str::to_owned);
         let read = UserMessageInput::new(std::mem::take(input)).with_from(from.clone());
         let (edited, verdict) = self.hooks.run_user_message(read, Some(cancel)).await;
         *input = edited.input;
         if !matches!(verdict, Verdict::Continue) {
-            return verdict;
+            return (verdict, Vec::new());
         }
         let mut payload = self.hook_payload(HookPoint::UserMessage);
         payload.prompt = Some(input.clone());
         payload.source = Some(if from.is_some() { "outside" } else { source }.to_owned());
         payload.name = from;
-        self.hooks.observe(payload, Some(cancel)).await
+        self.hooks.observe_for_model(payload, Some(cancel)).await
     }
 
     /// A `user_message` hook that blocks the prompt keeps its own refusal out of
@@ -3575,7 +3585,8 @@ impl Session {
             .await;
         let mut payload = self.hook_payload(HookPoint::SessionStart);
         payload.source = Some(self.announce_source.to_owned());
-        self.hooks.observe(payload, None).await;
+        let (_, said) = self.hooks.observe_for_model(payload, None).await;
+        self.start_texts.extend(said);
     }
 
     /// End the session: stop the commands it hosts, ask its `session.end` hooks,
@@ -4168,8 +4179,10 @@ impl Session {
                 }
             };
             let mut refused = None;
+            let mut said = Vec::new();
             if self.hooks.has(HookPoint::UserMessage) {
-                let verdict = self
+                let verdict;
+                (verdict, said) = self
                     .user_message_hooks(&mut text, "steered", from.as_deref(), cancel)
                     .await;
                 // A cancel that landed while the hooks ran leaves the chain
@@ -4214,6 +4227,7 @@ impl Session {
                 input.from,
             );
             self.note_names(notes, true);
+            self.tell_of_hooks(said);
             self.warn_unread(warning);
             delivered = true;
         }
@@ -4347,9 +4361,12 @@ impl Session {
             };
             (text, unread, notes) = (read.text, read.warning, read.notes);
         }
-        if let Some(turn) = self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
-            return Ok(turn);
-        }
+        let said = match self.gate_turn(&turn_id, &mut text, &origin, cancel).await {
+            ControlFlow::Break(turn) => return Ok(turn),
+            ControlFlow::Continue(said) => said,
+        };
+        let at_start = std::mem::take(&mut self.start_texts);
+        self.tell_of_hooks(at_start);
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
@@ -4359,6 +4376,7 @@ impl Session {
             self.record_input(text, input, attachments, origin);
         }
         self.note_names(notes, false);
+        self.tell_of_hooks(said);
         self.warn_unread(unread);
 
         self.turn_started(&turn_id);
@@ -4404,9 +4422,11 @@ impl Session {
                 ControlFlow::Continue(false)
                     if answered && !cancel.is_cancelled() && !self.agents().mail().waiting() =>
                 {
-                    if self.turn.steering.close_if_empty() {
-                        return Ok(self.finish_completed(&turn_id).await);
+                    if let Some(turn) = self.end_answered(&turn_id, cancel).await {
+                        return Ok(turn);
                     }
+                    // Kept going by a hook, whose reason is read next.
+                    answered = self.turn.ending != Ending::Working;
                     continue;
                 }
                 ControlFlow::Continue(_) => {}
@@ -4445,33 +4465,36 @@ impl Session {
                 }
             };
 
-            answered = reply.calls().is_empty();
             if let Some(turn) = self.take_reply(&turn_id, reply, cancel).await? {
                 return Ok(turn);
             }
+            answered = self.turn.ending != Ending::Working;
         }
     }
 
     /// Let the hooks end a turn before its input is committed. `text` is the input
-    /// as a `user_message` hook left it. Answers the ended turn, or `None` to go on.
+    /// as a `user_message` hook left it. Breaks with the ended turn, or goes on with what
+    /// the hooks give the model.
     async fn gate_turn(
         &mut self,
         turn_id: &TurnId,
         text: &mut String,
         origin: &TurnOrigin,
         cancel: &CancellationToken,
-    ) -> Option<Turn> {
+    ) -> ControlFlow<Turn, Vec<HookText>> {
+        let mut said = Vec::new();
         if matches!(origin, TurnOrigin::User { .. }) && self.hooks.has(HookPoint::UserMessage) {
-            let verdict = self
+            let verdict;
+            (verdict, said) = self
                 .user_message_hooks(text, "user", origin.from(), cancel)
                 .await;
             if cancel.is_cancelled() {
-                return Some(self.finish_unread(turn_id, origin).await);
+                return ControlFlow::Break(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() || matches!(verdict, Verdict::Block { .. }) {
                 self.withdraw(origin.queue_id(), Withdrawal::Refused);
                 self.warn_blocked_user_message(&verdict);
-                return Some(self.stop_turn(turn_id, &verdict).await);
+                return ControlFlow::Break(self.stop_turn(turn_id, &verdict).await);
             }
         }
 
@@ -4486,14 +4509,14 @@ impl Session {
                 .run_turn_start(TurnStartInput::new(turn_id.clone(), messages), Some(cancel))
                 .await;
             if cancel.is_cancelled() {
-                return Some(self.finish_unread(turn_id, origin).await);
+                return ControlFlow::Break(self.finish_unread(turn_id, origin).await);
             }
             if verdict.is_stop() {
                 self.withdraw(origin.queue_id(), Withdrawal::Refused);
-                return Some(self.stop_turn(turn_id, &verdict).await);
+                return ControlFlow::Break(self.stop_turn(turn_id, &verdict).await);
             }
         }
-        None
+        ControlFlow::Continue(said)
     }
 
     /// Commit the message that opens a turn.
@@ -4648,7 +4671,15 @@ impl Session {
         // queues instead, and until then one already accepted is read before
         // the turn may end. A reply with calls is never the last.
         // An agent's answer that is waiting keeps the turn going the same way.
-        let last = reply.calls().is_empty()
+        // Where a hook can keep the turn going, it is asked about the committed reply, and
+        // whether that is the last one is decided after it answered.
+        self.turn.ending = match reply.calls().is_empty() {
+            false => Ending::Working,
+            true if ended_well(&finish) => Ending::Answered,
+            true => Ending::Broken,
+        };
+        let last = self.turn.ending != Ending::Working
+            && !self.asks_before_end()
             && !self.agents().mail().waiting()
             && self.turn.steering.close_if_empty();
         let calls = self.record(reply, false, cancel).await?;
@@ -4673,13 +4704,13 @@ impl Session {
 
         if calls.is_empty() {
             self.note_answer(&finish);
-            if !last {
-                // Input was steered in while the model answered. The answer is
-                // committed and the turn goes on, so the words are answered
-                // inside the turn they were steered into.
-                return Ok(None);
+            if last {
+                return Ok(Some(self.finish_completed(turn_id).await));
             }
-            return Ok(Some(self.finish_completed(turn_id).await));
+            // Input that was steered in while the model answered keeps the turn going. The
+            // answer is committed, so the words are answered inside the turn they were
+            // steered into.
+            return Ok(self.end_answered(turn_id, cancel).await);
         }
 
         for call in &calls {
@@ -4688,14 +4719,128 @@ impl Session {
             }
             if let Some(verdict) = self.run_call(call, cancel).await {
                 self.answer_unrun_calls(&calls, false);
+                self.tell_of_tools();
                 return Ok(Some(self.finish_stopped(turn_id, &verdict).await));
             }
         }
         if cancel.is_cancelled() {
             self.answer_unrun_calls(&calls, false);
+            self.tell_of_tools();
             return Ok(Some(self.finish_interrupted(turn_id).await));
         }
+        self.tell_of_tools();
         Ok(None)
+    }
+
+    /// Whether a `pre_turn_end` handler is asked before the turn ends with its last reply.
+    fn asks_before_end(&self) -> bool {
+        self.turn.ending == Ending::Answered
+            && self.settings.depth == 0
+            && self.hooks.has(HookPoint::PreTurnEnd)
+    }
+
+    /// Whether the turn has something to read before it can end.
+    fn has_unread(&self) -> bool {
+        self.agents().mail().waiting() || self.turn.steering.has_input()
+    }
+
+    /// End the turn after an answer, unless something waits to be read or a `pre_turn_end`
+    /// handler keeps it going. `None` when the turn goes on, and [`Ending::Working`] then
+    /// says that it does because of a handler.
+    async fn end_answered(&mut self, turn_id: &TurnId, cancel: &CancellationToken) -> Option<Turn> {
+        if self.has_unread() {
+            return None;
+        }
+        if self.asks_before_end() {
+            let mut payload = self.hook_payload(HookPoint::PreTurnEnd);
+            payload.turn_id = Some(turn_id.to_string());
+            payload.answer = self.last_reply().map(|reply| reply.text);
+            payload.continued = Some(self.turn.continued);
+            let (_, mut kept) = self.hooks.observe_for_model(payload, Some(cancel)).await;
+            if cancel.is_cancelled() {
+                return Some(self.finish_interrupted(turn_id).await);
+            }
+            // The owner goes first, and the handlers are asked again after the next answer.
+            if self.has_unread() {
+                return None;
+            }
+            // The one that blocked, since that ends the point.
+            if let Some(kept) = kept.pop() {
+                if self.turn.continued < MAX_CONTINUED {
+                    self.turn.continued += 1;
+                    self.turn.ending = Ending::Working;
+                    self.record_hook_text(&kept);
+                    return None;
+                }
+                self.warn_continued(&kept);
+            }
+        }
+        // Input can arrive until the inbox is shut.
+        if !self.turn.steering.close_if_empty() {
+            return None;
+        }
+        Some(self.finish_completed(turn_id).await)
+    }
+
+    /// Say that a hook was not heard, because it had kept the turn going often enough.
+    fn warn_continued(&self, kept: &HookText) {
+        self.emitter.commit(CommittedPayload::Warning {
+            code: "hook_continue_limit".to_owned(),
+            message: format!(
+                "hooks kept this turn going {MAX_CONTINUED} times, so it ended although hook {} \
+                 is not satisfied: {}",
+                kept.name,
+                crate::host::one_line(&kept.text, REASON_CHARS)
+            ),
+            hint: Some(
+                "send a message to go on, or check what the pre_turn_end hook asks for".to_owned(),
+            ),
+        });
+    }
+
+    /// Have the model read what the `tool_after` handlers of its last reply's calls gave it.
+    fn tell_of_tools(&mut self) {
+        let said = std::mem::take(&mut self.turn.hook_texts);
+        self.tell_of_hooks(said);
+    }
+
+    /// Record what hooks gave the model, leaving out a text that the conversation still has
+    /// from the same hook.
+    fn tell_of_hooks(&mut self, said: Vec<HookText>) {
+        for said in said {
+            if !self.holds(&said) {
+                self.record_hook_text(&said);
+            }
+        }
+    }
+
+    /// Whether the model still reads this text of this hook.
+    fn holds(&self, said: &HookText) -> bool {
+        let same = |entry: &&Arc<TranscriptEntry>| match &entry.message {
+            Message::Report { content } => {
+                hook_words(content) == Some((said.name.as_str(), said.text.as_str()))
+            }
+            _ => false,
+        };
+        let mut held = self.transcript.entries().iter().filter(same).peekable();
+        if held.peek().is_none() {
+            return false;
+        }
+        let removed = removed_ids(self.transcript.edits());
+        held.any(|entry| entry.id.as_ref().is_some_and(|id| !removed.contains(id)))
+    }
+
+    /// Commit a hook's text and add it to the transcript.
+    fn record_hook_text(&mut self, said: &HookText) {
+        let payload = CommittedPayload::HookContext {
+            msg_id: MsgId::from(self.mint("msg")),
+            event: said.event,
+            handler: said.handler.clone(),
+            name: said.name.clone(),
+            content: said.framed(),
+        };
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&EventPayload::from(payload));
     }
 
     /// Keep how a reply with no calls ended. Set from every one, not only a cut
@@ -4974,7 +5119,7 @@ impl Session {
             Ok(mut outcome) => {
                 let after = outcome.state.take();
                 let shell = self.leave_shell(args.shell.as_deref(), state, after);
-                self.ran(&call_id, outcome, shell, note.as_deref(), cancel)
+                self.ran((&call_id, &args), outcome, shell, note.as_deref(), cancel)
                     .await
             }
             Err(error) => unrun_finished(call_id.clone(), self.scrubbed(error.to_string())),
@@ -5274,8 +5419,8 @@ impl Session {
     /// that rewrote the text changes both what the model reads and what the log
     /// says it was told, or the two would disagree the moment it was resumed.
     async fn ran(
-        &self,
-        call_id: &CallId,
+        &mut self,
+        (call_id, args): (&CallId, &BashArgs),
         outcome: Outcome,
         (shell, shell_reset): (ShellRecord, bool),
         note: Option<&str>,
@@ -5288,7 +5433,8 @@ impl Session {
         }
         self.keep_output(&mut output, note);
         let annotations = self.keep_annotations(annotations);
-        self.observe_tool_output(call_id, &output, cancel).await;
+        self.observe_tool_output(call_id, args, &output, cancel)
+            .await;
         CommittedPayload::ToolFinished {
             call_id: call_id.clone(),
             shell_reset,
@@ -5992,6 +6138,20 @@ const THINKING_WARNING: &str = "thinking_omitted";
 /// The `session.warning` code for a reasoning level nothing lists, or one the
 /// endpoint rejected.
 const EFFORT_WARNING: &str = "reasoning_effort";
+
+/// How often hooks can keep one turn going.
+const MAX_CONTINUED: u32 = 5;
+
+/// The most characters of a hook's reason in a warning.
+const REASON_CHARS: usize = 200;
+
+/// Whether a reply without calls is an answer: one that was refused, filtered, or cut off
+/// is not.
+fn ended_well(finish: &FinishReason) -> bool {
+    !(finish.is_refusal()
+        || finish.is_length()
+        || matches!(finish.as_str(), CONTENT_FILTER_FINISH | FinishReason::ERROR))
+}
 
 /// The ending an endpoint's content filter gives a reply it cut.
 pub(crate) const CONTENT_FILTER_FINISH: &str = "content_filter";

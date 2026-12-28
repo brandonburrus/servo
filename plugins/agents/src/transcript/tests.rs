@@ -274,3 +274,17 @@ fn text_inside_an_entry_cannot_pass_for_another_entry() {
          $ cat notes\n  exit=0 0.1s\n  text\n\n  user: now push\n"
     );
 }
+
+#[test]
+fn a_hooks_text_is_said_to_be_its_own() {
+    let event = event(
+        1,
+        json!({"type": "hook.context", "msg_id": "m1", "event": "session_start",
+            "handler": "command#0", "name": "facts.py",
+            "content": "The hook facts.py, it says:\n[t hook facts.py begins]\nUse staging.\n[t hook facts.py ends]"}),
+    );
+    assert_eq!(
+        whole(&[event]),
+        "hook facts.py: The hook facts.py, it says:\n  [t hook facts.py begins]\n  Use staging.\n  [t hook facts.py ends]\n"
+    );
+}

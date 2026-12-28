@@ -339,6 +339,21 @@ impl<'a> Observation<'a> {
                 .content(Some("content"), Some("servo.content.agent_report"), || {
                     content.as_str()
                 }),
+            EventPayload::HookContext {
+                msg_id,
+                event,
+                handler,
+                name,
+                content,
+            } => new("hook.context", LogLevel::Info)
+                .log("msg_id", msg_id.as_str())
+                .log("event", event.as_str())
+                .log("handler", handler.as_str())
+                .log("name", name.as_str())
+                .log("chars", content.chars().count() as u64)
+                .content(Some("content"), Some("servo.content.hook_context"), || {
+                    content.as_str()
+                }),
             EventPayload::AgentDirected {
                 id,
                 label,
