@@ -31,11 +31,26 @@ A typed `#` at the start of a word opens a list of the repository's issues and p
 - Open ones come first, and the most recently updated first among those. The list holds up to 100
   open and 100 closed ones.
 - Digits narrow it to the numbers that begin with them.
-- `Tab` and the arrow keys move, and `Enter` takes a row.
+- `Tab` and the arrow keys move, and `Enter` takes a row. That includes a number you typed to its end, so
+  the first `Enter` confirms it and the next one sends the message.
 - The list is read again after 5 minutes. When GitHub does not answer, its one row says why, and
   Servo tries again after 15 seconds.
 
-An older issue is not in the list, but its number still works.
+An older issue is looked up when you type its whole number.
+
+## Colors
+
+A number has the color it has on GitHub, in the list, in the prompt, and in the conversation:
+
+| Color | Pull request | Issue |
+|---|---|---|
+| Green | Open | Open |
+| Grey | Draft | Closed as not planned |
+| Purple | Merged | Closed as completed |
+| Red | Closed without a merge | |
+
+In the prompt, a number is blue until GitHub has answered. In the conversation it keeps the color it had when
+you sent it. A [theme](/reference/configuration/themes/#write-a-theme) can change the green, the purple, and the red.
 
 ## What the model reads
 
@@ -46,12 +61,13 @@ and the files you named:
 ```text
 fix the crash in #123
 
-<github-reference kind="issue" number="123" url="https://github.com/acme/api/issues/123" title="Crash on startup">
+<github-reference kind="issue" number="123" state="open" url="https://github.com/acme/api/issues/123" title="Crash on startup">
 The app exits at startup when ...
 </github-reference>
 ```
 
-`kind` is `issue` or `pull_request`. An issue without text is a single tag. Comments, and the changes
+`kind` is `issue` or `pull_request`, and `state` is `open`, `draft`, `merged`, `closed`, `completed`, or
+`not_planned`. An issue without text is a single tag. Comments, and the changes
 of a pull request, are not included, so ask the model to read those with `gh`.
 
 You see one row for each under your message, such as `Issue · #123 Crash on startup`. The system

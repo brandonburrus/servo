@@ -68,6 +68,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/commands/provider': 'graph-star',
   'reference/commands/sandbox': 'scan-box',
   'reference/commands/completions': 'command',
+  'reference/commands/rpc': 'monitor-cog',
   'reference/commands/doctor': 'life-buoy',
   'reference/commands/update': 'refresh-cw',
   'reference/commands/uninstall': 'log-out',

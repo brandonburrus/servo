@@ -16,13 +16,13 @@ while [ -e \"$1/hold\" ]; do sleep 0.02; done";
 
 /// A project whose sessions get a worktree on their first message, as soon as a hook that
 /// the test has in hand lets them.
-struct Moving {
-    home: Home,
-    project: PathBuf,
+pub(super) struct Moving {
+    pub(super) home: Home,
+    pub(super) project: PathBuf,
 }
 
 impl Moving {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let home = Home::new();
         let project = home.path().join("project");
         std::fs::create_dir_all(&project).expect("a folder");
@@ -58,22 +58,22 @@ impl Moving {
     }
 
     /// The one host there is, once the session that was moved is closed.
-    fn host_after_it(&self) -> HostRecord {
+    pub(super) fn host_after_it(&self) -> HostRecord {
         eventually("the other session is closed", || {
             self.home.hosts().len() == 1
         });
         self.home.host()
     }
 
-    fn mark(&self, name: &str) {
+    pub(super) fn mark(&self, name: &str) {
         std::fs::write(self.home.path().join(name), "").expect("a mark");
     }
 
-    fn clear(&self, name: &str) {
+    pub(super) fn clear(&self, name: &str) {
         std::fs::remove_file(self.home.path().join(name)).expect("it was there");
     }
 
-    fn is_marked(&self, name: &str) -> bool {
+    pub(super) fn is_marked(&self, name: &str) -> bool {
         self.home.path().join(name).exists()
     }
 
@@ -105,7 +105,7 @@ impl Moving {
         paths.skip(1).map(str::to_owned).collect()
     }
 
-    fn worktrees(&self) -> usize {
+    pub(super) fn worktrees(&self) -> usize {
         self.worktree_paths().len()
     }
 

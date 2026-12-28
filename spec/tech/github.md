@@ -175,20 +175,39 @@ reference in the middle of a line or a second one opens the list for its own wor
   updated first within each, at most 100 open and 100 closed. It reads them with two `gh api`
   requests, `repos/<owner>/<name>/issues` with `state=open` and `state=closed`,
   `sort=updated`, `direction=desc`, and `per_page=100`, keeping only each one's number,
-  title, state, and whether it is a pull request. The answer is cached 5 minutes in memory
+  title, [state](#how-it-stands), and whether it is a pull request. The answer is cached 5 minutes in memory
   for the session, however many surfaces ask, and never on disk. A read has 10 seconds. One that failed is tried again by
   the first question after 15 seconds, so that a sign-in is soon noticed.
-- **A row** reads `#123: Crash on startup` with the kind at the right edge: `issue` or `PR`,
-  with `closed` in front of a closed one (`closed issue`). The list's five rows show open
+- **A row** reads `#123: Crash on startup`, its number in the color of [how it stands](#how-it-stands), with the kind at the right edge: `issue` or `PR`,
+  with `draft`, `merged`, or `closed` in front (`closed issue`). The list's five rows show open
   rows before closed ones whatever their recency. The digits typed filter by number prefix;
   a number that is typed whole comes first, and a prefix with no match leaves the list's one row saying no issue or PR matches.
+- **A number typed whole stays in the list**, so `Enter` takes it and the next `Enter` sends the line. Until it is known whether there is such a one,
+  it is a row as typed that says `reading`.
 - **Taking a row** replaces the token with `#123` and a space, unless whitespace follows it already, and closes the list, as taking a file does.
 - **While the first read runs** the list's one row reads `reading issues and PRs`, and the
   field keeps taking keys. A failed read puts its reason on that row — one of the fixed
   lines under [Resolving when the turn starts](#resolving-when-the-turn-starts) — and `Enter` still sends the line as
   typed.
-- **A number outside the cached pages** is not offered but still resolves: a
-  reference is looked up by its number, not by what the list holds.
+- **A number outside the cached pages** is looked up by itself, with the request that [resolves](#resolving-when-the-turn-starts) one but without its text, once it
+  has stood for 300 ms, so that the first digits of a longer number are not asked about. The answer is kept as the list is, for 5 minutes, and a
+  failed one for 15 seconds. One that does not exist is not offered. The surface asks for each number in the field that it does not know, one after the other, so one that was recalled
+  has its color too.
+
+### How it stands
+
+| State | When | Color |
+|---|---|---|
+| `open` | An open issue or pull request | Green |
+| `draft` | An open pull request that is a draft | Grey |
+| `merged` | A merged pull request | Purple |
+| `closed` | A pull request that was closed and not merged | Red |
+| `completed` | An issue that was closed as done, or without a reason | Purple |
+| `not_planned` | An issue that was closed for any other reason | Grey |
+
+The colors are GitHub's, by owner decision, and [the design](../DESIGN.md) has their roles. They are on the number alone: in the field, in the list, in the
+turn, and in the row under it. In the field a number has the color of a mention until its state is known. A turn keeps the state its message was sent
+with, also when it is opened again. Auto-merge uses the same roles.
 
 ### Pull requests by branch
 
@@ -251,14 +270,15 @@ count after the last block. On a line with an inline skill, the same tail follow
 ```
 fix the crash in #123 and the retry in #45
 
-<github-reference kind="issue" number="123" url="https://github.com/acme/api/issues/123" title="Crash on startup">
+<github-reference kind="issue" number="123" state="open" url="https://github.com/acme/api/issues/123" title="Crash on startup">
 The app exits at startup when ...
 </github-reference>
 
-<github-reference kind="pull_request" number="45" url="https://github.com/acme/api/pull/45" title="Add retry"/>
+<github-reference kind="pull_request" number="45" state="merged" url="https://github.com/acme/api/pull/45" title="Add retry"/>
 ```
 
-- **Attributes**: `kind` is `issue` or `pull_request`, `number` is the number, `url` is the
+- **Attributes**: `kind` is `issue` or `pull_request`, `number` is the number, `state` is
+  [how it stands](#how-it-stands), `url` is the
   issue or PR's `html_url`, and `title` is its title. A `&`, `<`, `>`, or `"` in an attribute
   is written `&amp;`, `&lt;`, `&gt;`, or `&quot;`.
 - **The body is raw**, except that its reserved block tags are written with a backslash
@@ -270,7 +290,7 @@ The app exits at startup when ...
   as a mention's is, and the session's title is still the typed line.
 - **Reading it back**: the surface reads the typed words, then the file blocks, then the
   reference blocks, with the redaction count after the last, and draws one dim row per
-  reference under the typed words — `Issue · #123 Crash on startup` or `PR · #45 Add retry`
+  reference, its number in the color of its state, under the typed words — `Issue · #123 Crash on startup` or `PR · #45 Add retry`
   — live and on resume. History, the docks, and the field show the typed words.
 - **Search and export** leave the block out by its marker, and search matches only the typed
   words. The typed text that `user.message.typed` records (with `F124`) is the line before

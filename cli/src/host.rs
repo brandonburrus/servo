@@ -49,10 +49,11 @@ use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
 pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
+pub(crate) use library::Library;
 use moving::{Mover, Next};
 pub(crate) use notify::by_name as notify_by_name;
 use notify::{Notify, Program, Telling};
-pub(crate) use open::{CHECK_IT, Hosts};
+pub(crate) use open::{CHECK_IT, Hosts, Joining};
 pub(crate) use run::Run;
 use start::{Answer, Ready};
 pub(crate) use start::{Asked, Start};
@@ -136,7 +137,8 @@ pub(crate) fn for_script() -> Result<Hosts, Fail> {
     Ok(hosts()?.of(ClientKind::Script))
 }
 
-fn hosts() -> Result<Hosts, Fail> {
+/// What reaches the sessions of this home for a surface.
+pub(crate) fn hosts() -> Result<Hosts, Fail> {
     let program = std::env::current_exe()
         .map_err(|error| failure("the program of a session could not be found", &error))?;
     Ok(Hosts::new(sessions::home()?, program))

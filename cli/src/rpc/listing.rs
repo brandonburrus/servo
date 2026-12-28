@@ -1,0 +1,190 @@
+//! Which sessions there are, and which of them run.
+//!
+//! What runs is read from the files of the hosts and asked of none, so one that hangs holds
+//! nothing up.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use servo_agent_core::connection::{Lane, Outbound, encode_tell};
+use servo_agent_core::host::{HostFiles, HostRecord, HostState, NewsKind};
+use servo_agent_core::{SessionIndex, SessionStore, storage};
+use servo_agent_plugin_worktree::git;
+use servo_agent_sdk::protocol::rpc::{
+    LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
+    SessionList, SessionRow, SessionsChanged,
+};
+use servo_agent_sdk::{Error, Result, SessionId};
+
+use crate::manager::failed;
+use crate::sessions;
+use crate::sessions::running::{self, Running};
+
+/// How long between two looks at what runs. A change is told of within twice this.
+const NEXT_LOOK: Duration = Duration::from_secs(1);
+
+type Rows = BTreeMap<SessionId, RunningRow>;
+
+/// The sessions of one home, for an app that asks again and again.
+pub(super) struct Listing {
+    home: PathBuf,
+    index: Arc<SessionIndex>,
+    /// What the app was last told of those that run, once it wants to hear of them.
+    told: Arc<Mutex<Option<Rows>>>,
+}
+
+impl Listing {
+    pub(super) fn new(home: PathBuf) -> Self {
+        Self {
+            home,
+            index: Arc::default(),
+            told: Arc::default(),
+        }
+    }
+
+    /// The page of stored sessions that `asked` is for.
+    pub(super) async fn page(&self, asked: ListSessions) -> Result<SessionList> {
+        let (home, index) = (self.home.clone(), Arc::clone(&self.index));
+        beside(move || page(&home, &index, &asked)).await
+    }
+
+    /// The sessions that run now. `out` is told of each change after that.
+    pub(super) async fn watch(&self, out: &Outbound) -> Result<RunningSessions> {
+        let home = self.home.clone();
+        let rows = beside(move || rows(&home)).await?;
+        let sessions = rows.values().cloned().collect();
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = told.replace(rows).is_none();
+        drop(told);
+        if first {
+            tokio::spawn(tell_changes(
+                self.home.clone(),
+                Arc::clone(&self.told),
+                out.clone(),
+            ));
+        }
+        Ok(RunningSessions::new(sessions))
+    }
+}
+
+async fn tell_changes(home: PathBuf, told: Arc<Mutex<Option<Rows>>>, out: Outbound) {
+    loop {
+        tokio::time::sleep(NEXT_LOOK).await;
+        let home = home.clone();
+        // What cannot be read now can be the next time.
+        let Ok(now) = beside(move || rows(&home)).await else {
+            continue;
+        };
+        let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = told.replace(now.clone()).unwrap_or_default();
+        if let Some(change) = change(&before, now)
+            && let Ok(line) = encode_tell(&change)
+        {
+            out.push(Lane::Ordered, line);
+        }
+    }
+}
+
+/// What is different in `now`, unless nothing is.
+fn change(before: &Rows, now: Rows) -> Option<SessionsChanged> {
+    let removed = before.keys().filter(|id| !now.contains_key(id)).cloned();
+    let removed: Vec<_> = removed.collect();
+    let changed = now
+        .into_iter()
+        .filter(|(id, row)| before.get(id) != Some(row));
+    let changed: Vec<_> = changed.map(|(_, row)| row).collect();
+    (!changed.is_empty() || !removed.is_empty()).then(|| SessionsChanged::new(changed, removed))
+}
+
+/// Every session that runs and that somebody has written in.
+fn rows(home: &Path) -> Result<Rows> {
+    let found = HostFiles::new(home).list();
+    let found = found.map_err(|error| failed(running::unread(&error)))?;
+    let hosts = found.hosts.into_iter().filter_map(|host| {
+        let now = now(&host)?;
+        // A folder that JSON cannot name would keep all of the others from the app.
+        host.cwd.to_str()?;
+        let untouched = now.state == RunState::Idle && host.title.is_none();
+        let id = host.session.clone();
+        (!untouched).then(|| (id, RunningRow::new(host.session, host.cwd, host.title, now)))
+    });
+    Ok(hosts.collect())
+}
+
+/// What `host` says that its session does, unless that is about to end.
+fn now(host: &HostRecord) -> Option<Now> {
+    let state = match host.state {
+        HostState::Working => RunState::Working,
+        HostState::NeedsYou => RunState::NeedsYou,
+        HostState::Idle => RunState::Idle,
+        HostState::Ending => return None,
+    };
+    let event = host.news.as_ref().map(|news| {
+        let kind = match news.kind {
+            NewsKind::NeedsYou => LastEventKind::NeedsYou,
+            NewsKind::Error => LastEventKind::Error,
+            NewsKind::Finished => LastEventKind::Finished,
+        };
+        LastEvent::new(&news.at, kind, &news.line)
+    });
+    Some(
+        Now::new(state, &host.since)
+            .with_line(host.line.clone())
+            .with_agents(host.agents)
+            .with_surfaces(host.surfaces)
+            .with_event(event),
+    )
+}
+
+fn page(home: &Path, index: &SessionIndex, asked: &ListSessions) -> Result<SessionList> {
+    let store = SessionStore::new(home);
+    let listed = match &asked.cwd {
+        Some(cwd) => store.list_here_again(&cwd.to_string_lossy(), index),
+        None => store.list_again(index),
+    };
+    let mut listed = listed.map_err(|error| failed(sessions::fail(error)))?;
+    let running = Running::read(home).map_err(|error| failed(running::unread(&error)))?;
+    listed.entries.retain(|meta| meta.parent_id.is_none());
+    let archived = storage::marks(&store, &listed.entries).archived;
+    // One that runs is there to be seen, whatever was said of it before.
+    listed.entries.retain(|meta| {
+        (archived.contains(&meta.id) && running.of(&meta.id).is_none()) == asked.archived
+    });
+    let from = match &asked.after {
+        Some(after) => {
+            let mut entries = listed.entries.iter();
+            let at = entries.position(|meta| meta.id == *after).ok_or_else(|| {
+                Error::Invalid(format!("session {after} is not in this list any more"))
+            })?;
+            at + 1
+        }
+        None => 0,
+    };
+    let mut rest = listed.entries.into_iter().skip(from);
+    let limit = asked.limit.unwrap_or(LIST_LIMIT);
+    let rows: Vec<_> = rest
+        .by_ref()
+        .take(limit)
+        .map(|meta| {
+            let branch = git::branch_at(Path::new(&meta.cwd));
+            let running = running.of(&meta.id).and_then(now);
+            SessionRow::new(meta)
+                .with_branch(branch)
+                .with_running(running)
+                .with_archived(asked.archived)
+        })
+        .collect();
+    Ok(SessionList::new(rows, rest.next().is_some())
+        .with_warnings(sessions::skipped_warnings(&listed.skipped)))
+}
+
+/// Read files away from the threads that pass messages on.
+async fn beside<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|error| Error::Other(format!("the sessions could not be read: {error}")))?
+}
+
+#[cfg(test)]
+mod tests;

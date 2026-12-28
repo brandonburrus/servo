@@ -1,10 +1,17 @@
 # Log
 
+## 2026-12-28
+
+- [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
+  messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
+  `sessions.present`, and `attended` are still to come.
+
 ## 2026-12-27
 
 - `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
   into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
   `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
+  A number has GitHub's color for how it stands, from three new theme roles, and `Enter` takes one that is typed to its end before it sends, both by owner decision.
 - A configured hook can [give the model text and keep a turn going](tech/plugin-system.md#hooks) (`F184`,
   [ADR-0102](adr/0102-hooks-that-steer-the-model.md)). `hook.context` records what it said, `pre_turn_end` is the new event, and the
   event log is version 11. The owner approved the feedback message that the terminal shows for each.

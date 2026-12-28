@@ -1,0 +1,256 @@
+//! Opening a session for an app: what has to be asked first, and then its host.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use servo_agent_core::{SessionStore, StoreError};
+use servo_agent_sdk::protocol::rpc::{
+    Answers, Holder, Need, NewSession, OldHost, OpenSession, OpenedSession, Opening, Shown,
+    TrustAnswer, TrustNeed, Which,
+};
+use servo_agent_sdk::{
+    Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _, Warning,
+};
+
+use super::passing::Raw;
+use super::{App, SESSIONS_MOST, failure, refusal};
+use crate::host::{Asked, Hosts, Start};
+use crate::projects::Projects;
+use crate::providers::admin::Admin;
+use crate::sessions::{self, stopping};
+use crate::trust::Decision;
+
+type Result<T> = std::result::Result<T, RpcError>;
+
+/// Room for one more session, which is free again when this is dropped.
+struct Room<'a>(&'a App);
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        self.0.open().opening -= 1;
+    }
+}
+
+/// A session that was reached and that the app has not heard of yet.
+struct Ready {
+    opened: OpenedSession,
+    preview: bool,
+    host: Raw,
+}
+
+/// What there is to say of a project that a session can be opened in, or what the owner is
+/// asked about it.
+type Trusted = std::result::Result<Option<Warning>, TrustNeed>;
+
+impl App {
+    /// Open the session that call `id` of the app is about, and answer it.
+    pub(super) async fn open_session(self: Arc<Self>, call: u64, asked: OpenSession) {
+        match self.reach(asked).await {
+            Ok(Ok(Ready {
+                opened,
+                preview,
+                host,
+            })) => {
+                let handle = opened.handle.clone();
+                // The app has to know the handle before it hears of the session.
+                self.opened(handle, preview, host, || {
+                    self.answer(call, Ok(Opening::Opened(opened)));
+                });
+            }
+            Ok(Err(need)) => self.answer(call, Ok(Opening::Needs(need))),
+            Err(error) => self.refuse(call, &error),
+        }
+    }
+
+    async fn reach(&self, asked: OpenSession) -> Result<std::result::Result<Ready, Need>> {
+        let _room = self.room()?;
+        let preview = asked.shown == Shown::Preview;
+        let hosts = match preview {
+            true => &self.previews,
+            false => &*self.hosts,
+        };
+        let mut stop_old = asked.answers.stop_old;
+        let (reached, warning) = loop {
+            let settled = self.settle(hosts, asked.which.clone(), &asked.answers);
+            let (start, warning) = match settled.await? {
+                Ok(settled) => settled,
+                Err(need) => return Ok(Err(need)),
+            };
+            let reached = match hosts.open_as::<Raw>(&start, false).await {
+                Ok(reached) if reached.session.0.is_compatible() => break (reached, warning),
+                Ok(reached) => reached,
+                Err(error) => return self.unopened(hosts, &start, error).await,
+            };
+            let Raw(old) = reached.session;
+            let id = old.welcome.session_id.clone();
+            let need = OldHost::new(&old.welcome.version, old.welcome.running);
+            old.leave();
+            if !std::mem::take(&mut stop_old) {
+                return Ok(Err(Need::StopOld(need)));
+            }
+            let stopped = stopping::stop(&id).await;
+            stopped.map_err(|fail| failure(&fail))?;
+            // What that one had settled about its project is now asked here.
+        };
+        let id = reached.session.0.welcome.session_id.clone();
+        if !preview {
+            // One that cannot be marked is only shown as new for longer.
+            let _ = self.library.mark_seen(&id).await;
+        }
+        let handle = {
+            let mut open = self.open();
+            open.given += 1;
+            format!("s{}", open.given)
+        };
+        let warnings = warning.into_iter().chain(reached.warnings).collect();
+        let opened = OpenedSession::new(&handle, id)
+            .with_warnings(warnings)
+            .with_notes(reached.notes);
+        Ok(Ok(Ready {
+            opened,
+            preview,
+            host: reached.session,
+        }))
+    }
+
+    /// Take room for a session, unless the app has as many as it may.
+    fn room(&self) -> Result<Room<'_>> {
+        let mut open = self.open();
+        if open.links.len() + open.opening >= SESSIONS_MOST {
+            return Err(RpcError::of(
+                ErrorCode::TooMany,
+                format!("{SESSIONS_MOST} sessions are open already"),
+                "close one of them",
+            ));
+        }
+        open.opening += 1;
+        Ok(Room(self))
+    }
+
+    /// How the session `which` is started, once its project may bring its config, or what the
+    /// owner has to be asked first.
+    async fn settle(
+        &self,
+        hosts: &Hosts,
+        which: Which,
+        answers: &Answers,
+    ) -> Result<std::result::Result<(Start, Option<Warning>), Need>> {
+        let (session, dir, new) = match which {
+            Which::Id(id) => {
+                // Its host has settled everything already.
+                if hosts.host_of(&id).await.map_err(refusal)?.is_some() {
+                    let start = self
+                        .library
+                        .start_in(Asked::Stored { id, model: None }, None);
+                    return Ok(Ok((start, None)));
+                }
+                self.stored(&id).await?;
+                let dir = self.library.cwd_of(&id).await.map_err(refusal)?;
+                (Asked::Stored { id, model: None }, dir, None)
+            }
+            Which::New(new) => {
+                if !new.cwd.is_absolute() || !new.cwd.is_dir() {
+                    let problem = format!("{} is not a whole path of a folder", new.cwd.display());
+                    return Err(refusal(Error::Invalid(problem)));
+                }
+                let asked = Asked::New {
+                    cwd: Some(new.cwd.clone()),
+                    model: new.model.clone(),
+                    worktree: new.worktree.clone(),
+                    unsaved: false,
+                };
+                (asked, Some(new.cwd.clone()), Some(new))
+            }
+            _ => {
+                let problem = "this servo does not know such a session".to_owned();
+                return Err(refusal(Error::Invalid(problem)));
+            }
+        };
+        // A folder that is gone is for the host to complain of.
+        let warning = match dir.as_deref().filter(|dir| dir.is_dir()) {
+            None => None,
+            Some(dir) => match self.trusted(dir, answers.trust.clone()).await? {
+                Ok(warning) => warning,
+                Err(need) => return Ok(Err(Need::Trust(need))),
+            },
+        };
+        let NewSession { effort, mode, .. } =
+            new.unwrap_or_else(|| NewSession::new(PathBuf::new()));
+        let start = Start {
+            effort,
+            permissions: mode,
+            ..self.library.start_in(session, dir.as_deref())
+        };
+        Ok(Ok((start, warning)))
+    }
+
+    /// Fail unless a session `id` is stored.
+    async fn stored(&self, id: &SessionId) -> Result<()> {
+        let (store, wanted) = (SessionStore::new(&self.home), id.clone());
+        let found = tokio::task::spawn_blocking(move || store.resolve(wanted.as_str())).await;
+        match found {
+            Ok(Ok(found)) if found == *id => Ok(()),
+            Ok(Ok(_) | Err(StoreError::NotFound(_))) => Err(RpcError::of(
+                ErrorCode::NotFound,
+                format!("there is no session {id}"),
+                "sessions.list has those there are",
+            )),
+            Ok(Err(error)) => Err(failure(&sessions::fail(error))),
+            Err(error) => Err(refusal(Error::Other(error.to_string()))),
+        }
+    }
+
+    /// Settle what the project of `dir` may bring, by what the owner replied.
+    async fn trusted(&self, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {
+        let (projects, dir) = (self.projects.clone(), dir.to_path_buf());
+        let settled = tokio::task::spawn_blocking(move || trusted(&projects, &dir, reply)).await;
+        settled.unwrap_or_else(|error| Err(refusal(Error::Other(error.to_string()))))
+    }
+
+    /// What to answer when the session of `start` could not be opened.
+    async fn unopened(
+        &self,
+        hosts: &Hosts,
+        start: &Start,
+        error: Error,
+    ) -> Result<std::result::Result<Ready, Need>> {
+        let dir = match &start.session {
+            Asked::Stored { id, .. } => {
+                if matches!(error, Error::Locked(_)) {
+                    let pid = hosts.holder(id).await.map_err(refusal)?;
+                    let pid = pid.filter(|pid| *pid != 0);
+                    return Ok(Err(Need::Locked(Holder::new(pid))));
+                }
+                self.library.cwd_of(id).await.unwrap_or_default()
+            }
+            Asked::New { cwd, .. } => cwd.clone(),
+        };
+        match Admin::in_folder(dir, &self.projects).needs_setup().await {
+            Ok(true) => Ok(Err(Need::Provider)),
+            _ => Err(refusal(error)),
+        }
+    }
+}
+
+fn trusted(projects: &Projects, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {
+    let settled = projects.settle(dir).map_err(|fail| failure(&fail))?;
+    let Some(question) = settled else {
+        return Ok(Ok(None));
+    };
+    let need = question.need();
+    let Some(reply) = reply.filter(|reply| reply.digest == need.digest) else {
+        return Ok(Err(need));
+    };
+    let decision = question.answer(reply.accept);
+    match decision.map_err(|fail| failure(&fail))? {
+        Decision::Continue { loaded, warning } => {
+            projects.treat(dir, loaded.sources().project_config);
+            Ok(Ok(warning))
+        }
+        Decision::Quit(_) => Err(RpcError::of(
+            ErrorCode::Invalid,
+            "the session was not opened, because its project is not trusted",
+            "trust the project, or have trust.deny_behavior open it without its config",
+        )),
+    }
+}

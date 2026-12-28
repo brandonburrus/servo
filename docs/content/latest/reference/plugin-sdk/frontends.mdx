@@ -293,7 +293,8 @@ pub trait NameSource: Send + Sync + 'static {
   quotes around it. The first source that holds a name has it, and a name no source holds is a file's.
 - `complete` gives rows for the list that opens after `@`. It runs with every key, so
   answer from memory, and set `reading` on the `Completions` when asking again can find more.
-  A row with the kind `CompletionKind::Agent` is an agent, and comes before the files.
+  A row with the kind `CompletionKind::Agent` is an agent, and comes before the files. `with_state` and a
+  `GithubState` give the number of an issue its color.
   After a `#`, set `absent` when there is nothing to name in this project, so that no list opens, or `problem` to
   say in the list why you have no rows.
 - `resolve` reads the name when the turn that carries the message starts. `None` is for a name with
