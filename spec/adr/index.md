@@ -112,7 +112,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Proposed, amends 0002 | 2026-12-26 |
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
-| 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043 | 2026-12-26 |
+| 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043, amended by 0131 | 2026-12-26 |
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089, amended by 0118 | 2026-12-26 |
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
 | 0108 | [A chat is a session in a folder of its own](0108-a-chat-is-a-session-in-a-folder-of-its-own.md) | Proposed, amends 0079 | 2026-12-26 |
@@ -133,3 +133,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
 | 0130 | [A session is found from anywhere in its repository](0130-a-session-is-found-from-its-repository.md) | Proposed, amends 0092 | 2026-12-27 |
+| 0131 | [Trust can outlast a changed skill](0131-trust-can-outlast-a-skill-change.md) | Accepted, amends 0105 | 2026-12-27 |

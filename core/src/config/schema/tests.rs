@@ -1206,6 +1206,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("update.check", json!(false), UserOnly("update"), Restart),
         ("trust", json!({}), UserOnly("trust"), Restart),
         ("trust.deny_behavior", json!("x"), UserOnly("trust"), Restart),
+        ("trust.keep_on_skill_change", json!(true), UserOnly("trust"), Reload),
         ("permissions", json!({}), Project, Reload),
         ("permissions.mode", json!("all"), Narrow(r#"{"permissions":{"mode":"manual"}}"#), Reload),
         ("permissions.commands", json!({"rm": "allow"}), Narrow("{}"), Reload),

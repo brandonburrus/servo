@@ -98,3 +98,6 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
 - [ ] **F176 — Loops (proposed)** (M20) (P4)
   - [ ] **S800** — Decide how a session repeats a prompt, at an interval or when the model chooses: how it ends, what bounds its spending and a conversation that grows with each round, what a restart does to it, and what it is for beside an automation that continues a session (`F100`).
+- [ ] **F204 — Trust that outlasts a changed skill** (M13) (P3) (after `F177`) ([ADR-0131](../../adr/0131-trust-can-outlast-a-skill-change.md), [spec](../../tech/config.md))
+  - [x] **S955** — Keep a project trusted when only the files of its skills change, where the owner sets `trust.keep_on_skill_change` under `experimental`, and ask again for any other change. ([store](../../../core/src/trust.rs), [tests](../../../core/src/trust/tests.rs))
+  - [ ] **S956** — Release the setting: take it out of `experimental`, and document it with what it leaves unasked.

@@ -1279,6 +1279,9 @@ pub struct UpdateConfig {
 pub struct TrustConfig {
     /// What the TUI does when the user declines to trust a project.
     pub deny_behavior: TrustDenyBehavior,
+    /// `trust.keep_on_skill_change`: whether a project stays trusted when only the files of
+    /// its skills change.
+    pub keep_on_skill_change: bool,
 }
 
 /// Who answers a refused command, and which commands need permission to run.

@@ -51,6 +51,10 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
     if let Node::Object(fields) | Node::OpenObject(fields) = node {
         for field in *fields {
             let path = format!("{path}.{}", field.name);
+            if crate::config::experimental::is_unreleased(&path) {
+                assert!(schema["properties"].get(field.name).is_none(), "{path}");
+                continue;
+            }
             visit(field, at(schema, field.name), &path, seen);
         }
     }

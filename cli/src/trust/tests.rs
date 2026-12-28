@@ -401,6 +401,29 @@ fn a_trusted_project_does_not_prompt() {
 }
 
 #[test]
+fn a_pull_that_changes_a_skill_asks_unless_the_person_chose_otherwise() {
+    let mut keeps: serde_json::Value = serde_json::from_str(USER_CONFIG).expect("JSON");
+    keeps["experimental"]["trust"]["keep_on_skill_change"] = true.into();
+    for (config, asks) in [(USER_CONFIG.to_owned(), true), (keeps.to_string(), false)] {
+        let skill = ".claude/skills/release/SKILL.md";
+        let dir = tree(&[
+            ("home/config.json", &config),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"tui": {"bash_verbosity": "command"}}"#),
+            (skill, "one"),
+        ]);
+        let sources = sources_in(&dir);
+        let question = |why: &str| inspect_with(&sources).expect(why);
+        let first = question("a first look").expect("untrusted project asks");
+        first.answer(true).expect("accepted");
+        std::fs::write(dir.path().join(skill), "two").expect("pulled");
+        assert_eq!(question("after a pull").is_some(), asks, "{config}");
+        std::fs::write(dir.path().join(".servo.json"), "{}").expect("pulled");
+        assert!(question("after its config changed").is_some(), "{config}");
+    }
+}
+
+#[test]
 fn a_security_key_is_a_hard_error_without_a_prompt() {
     let dir = tree(&[
         ("home/config.json", USER_CONFIG),

@@ -158,7 +158,7 @@ impl Worktrees {
             home: app::user_home(env),
             // The home `TrustStore::for_env` resolves too, so `servo trust` reads
             // the decisions written here.
-            trust: TrustStore::at(servo_home.join(TRUST_FILE)),
+            trust: TrustStore::at(servo_home.join(TRUST_FILE)).with_config_of(env),
             servo_home,
             run_trust: None,
         })

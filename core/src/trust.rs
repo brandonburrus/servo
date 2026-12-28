@@ -7,7 +7,11 @@
 //! never grant trust. A linked worktree also takes its main checkout's grant while
 //! every such file it has is that checkout's ([ADR-0072]).
 //!
+//! A person can choose, in their own config, that a changed skill does not ask again
+//! ([ADR-0131]). A grant then leaves the files of skills out of its digest.
+//!
 //! [ADR-0072]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0072-linked-worktrees-inherit-trust.md
+//! [ADR-0131]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0131-trust-can-outlast-a-skill-change.md
 
 use crate::config::path_name;
 use crate::durable::{LOCK_HELD_HINT, LOCK_PATIENCE, lock_exclusive};
@@ -248,6 +252,23 @@ impl ProjectContent {
 
     pub fn digest(&self) -> &Sha256Hex {
         &self.digest
+    }
+
+    /// The digest of these files without those that only skills use, which a grant holds
+    /// when it is to outlast a change to a skill. It is never equal to [`Self::digest`],
+    /// also for a project without skills, so a grant always says which of them it is.
+    fn digest_without_skills(&self) -> Sha256Hex {
+        let mut hasher = Sha256::new();
+        hasher.update(b"servo-project-content-without-skills-v1\0");
+        for (relative, fingerprint) in &self.files {
+            if !is_of_skills_alone(relative) {
+                let length = u64::try_from(relative.len()).unwrap_or(u64::MAX);
+                hasher.update(length.to_be_bytes());
+                hasher.update(relative.as_bytes());
+                hasher.update(fingerprint);
+            }
+        }
+        Sha256Hex::new(hex(&hasher.finalize()))
     }
 
     /// Whether `after` is this project with the file at `path` changed from `old` to `new`,
@@ -709,9 +730,15 @@ fn main_checkout(root: &Path) -> Option<PathBuf> {
 /// when each is there with the same bytes. Only what the checkout's own digest
 /// covers counts, because only that was reviewed, and the bytes compared are the
 /// ones each digest was made of, so a file edited meanwhile changes nothing here.
-fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<String> {
+///
+/// With `keeps_on_skill_change` the files of skills do not count.
+fn difference(
+    worktree: &ProjectContent,
+    checkout: &ProjectContent,
+    keeps_on_skill_change: impl Fn() -> bool,
+) -> Option<String> {
     worktree.files.iter().find_map(|(relative, bytes)| {
-        match checkout
+        let differs = match checkout
             .files
             .binary_search_by(|(path, _)| path.cmp(relative))
         {
@@ -720,7 +747,8 @@ fn difference(worktree: &ProjectContent, checkout: &ProjectContent) -> Option<St
                 Some(format!("{} differs there", path_name(relative)))
             }
             Ok(_) => None,
-        }
+        };
+        differs.filter(|_| !(is_of_skills_alone(relative) && keeps_on_skill_change()))
     })
 }
 
@@ -788,7 +816,8 @@ impl RunTrust {
             return content.digest == self.0.digest;
         }
         let main = |root: &ProjectRoot| main_checkout(&root.0).unwrap_or_else(|| root.0.clone());
-        main(&content.root) == main(&self.0.root) && difference(content, &self.0).is_none()
+        main(&content.root) == main(&self.0.root)
+            && difference(content, &self.0, || false).is_none()
     }
 }
 
@@ -1031,6 +1060,25 @@ fn add_trust_files(
     add_file(root, &relative.join(SKILL_FILE), files)
 }
 
+/// Whether the trust file at `relative` is there for a skill and is neither config nor an
+/// agent definition, which a folder of a skill can hold too.
+///
+/// The walk writes the names of both as their loaders open them, however they are spelled on
+/// disk, so an exact match finds them.
+fn is_of_skills_alone(relative: &str) -> bool {
+    let path = Path::new(relative);
+    let is_config = path.file_name() == Some(OsStr::new(PROJECT_FILE));
+    let is_definition = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        && path.parent().is_some_and(|folder| {
+            servo_agent_sdk::AGENT_DEFINITION_PARENTS
+                .iter()
+                .any(|parent| folder.ends_with(Path::new(parent).join("agents")))
+        });
+    !is_config && !is_definition
+}
+
 /// Record the file listed as `name` in a directory of a skill at `relative`.
 fn add_skill_file(
     root: &Path,
@@ -1125,13 +1173,37 @@ fn add_file(root: &Path, relative: &Path, files: &mut Vec<String>) -> Result<boo
 struct StoreState {
     grants: BTreeMap<PathBuf, String>,
     approvals: BTreeMap<(PathBuf, String, String), String>,
+    /// The environment of the store it was read from.
+    env: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl StoreState {
     fn granted(&self, content: &ProjectContent) -> bool {
         self.grants
             .get(content.root.as_path())
-            .is_some_and(|digest| digest == content.digest.as_str())
+            .is_some_and(|digest| {
+                digest == content.digest.as_str()
+                    || (digest == content.digest_without_skills().as_str()
+                        && self.keeps_on_skill_change())
+            })
+    }
+
+    /// Whether the person set `trust.keep_on_skill_change`. It reads their config, so it is
+    /// asked for last.
+    fn keeps_on_skill_change(&self) -> bool {
+        self.env
+            .as_deref()
+            .is_some_and(crate::config::keeps_trust_on_skill_change)
+    }
+
+    /// Grant `content`, and say whether that changed anything.
+    fn grant(&mut self, content: &ProjectContent) -> bool {
+        let digest = match self.keeps_on_skill_change() {
+            true => content.digest_without_skills(),
+            false => content.digest.clone(),
+        };
+        let digest = digest.as_str().to_owned();
+        self.grants.insert(content.root.0.clone(), digest.clone()) != Some(digest)
     }
 
     /// Where `content` stands. `inheritance` is what [`Self::inheritance`] gives, asked
@@ -1236,7 +1308,7 @@ impl StoreState {
                 "{worktree}, which has changed since it was trusted"
             ));
         }
-        match difference(content, checkout) {
+        match difference(content, checkout, || self.keeps_on_skill_change()) {
             None => Standing::Inherited(checkout.root.clone()),
             Some(why) => untrusted(format!("{worktree}, but {why}")),
         }
@@ -1248,16 +1320,24 @@ impl StoreState {
 #[derive(Clone, Debug)]
 pub struct TrustStore {
     path: PathBuf,
+    /// What names the person's config, which says whether a grant outlasts a changed skill.
+    env: Option<Arc<BTreeMap<String, String>>>,
 }
 
 impl TrustStore {
+    /// The store at `path`. Any change to a project ends its trust, unless
+    /// [`Self::with_config_of`] says whose config may choose otherwise.
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            env: None,
+        }
     }
 
     /// Resolve the store under the environment's `SERVO_HOME`, or
-    /// `$HOME/.servo`, with the same fallback rules as config.
-    pub fn for_env(env: &std::collections::BTreeMap<String, String>) -> Result<Self, TrustError> {
+    /// `$HOME/.servo`, with the same fallback rules as config, and
+    /// [with that config](Self::with_config_of).
+    pub fn for_env(env: &BTreeMap<String, String>) -> Result<Self, TrustError> {
         let home = env
             .get("SERVO_HOME")
             .filter(|value| !value.is_empty())
@@ -1273,7 +1353,15 @@ impl TrustStore {
                     "set SERVO_HOME or HOME to a directory for servo's state",
                 )
             })?;
-        Ok(Self::at(home.join(TRUST_FILE)))
+        Ok(Self::at(home.join(TRUST_FILE)).with_config_of(env))
+    }
+
+    /// Go by `trust.keep_on_skill_change` in the config file that `env` names, as it is at
+    /// each decision. `-c` does not count, because a grant outlives the command.
+    #[must_use]
+    pub fn with_config_of(mut self, env: &BTreeMap<String, String>) -> Self {
+        self.env = Some(Arc::new(env.clone()));
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -1340,11 +1428,7 @@ impl TrustStore {
     /// definition remains approved while a changed one stops matching. Returns
     /// whether the store changed.
     pub fn grant(&self, content: &ProjectContent) -> Result<bool, TrustError> {
-        self.mutate(|state| {
-            let digest = content.digest.as_str().to_owned();
-            Ok(state.grants.insert(content.root.0.clone(), digest)
-                != Some(content.digest.as_str().to_owned()))
-        })
+        self.mutate(|state| Ok(state.grant(content)))
     }
 
     /// Remove trust for `root`, whatever content it was granted for, and every
@@ -1384,9 +1468,7 @@ impl TrustStore {
             let inherits = !state.granted(content)
                 && matches!(state.inheritance(content), Standing::Inherited(_));
             if inherits {
-                state
-                    .grants
-                    .insert(root.0.clone(), content.digest.as_str().to_owned());
+                state.grant(content);
             }
             if !state.granted(content) {
                 return Err(TrustError::new(
@@ -1439,6 +1521,13 @@ impl TrustStore {
     }
 
     fn read_state(&self) -> Result<StoreState, TrustError> {
+        Ok(StoreState {
+            env: self.env.clone(),
+            ..self.read_file()?
+        })
+    }
+
+    fn read_file(&self) -> Result<StoreState, TrustError> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1722,7 +1811,11 @@ fn parse_store(text: &str, path: &Path) -> Result<StoreState, TrustError> {
             approvals.insert(key, definition.to_owned());
         }
     }
-    Ok(StoreState { grants, approvals })
+    Ok(StoreState {
+        grants,
+        approvals,
+        env: None,
+    })
 }
 
 fn validate_plugin(plugin: &str) -> Result<(), TrustError> {

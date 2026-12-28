@@ -4,6 +4,8 @@
 
 - Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
   owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- A project can [stay trusted when only its skills change](tech/config.md) (`F204`, [ADR-0131](adr/0131-trust-can-outlast-a-skill-change.md)): `trust.keep_on_skill_change`, off by
+  default and under `experimental` for now, by owner decision. Skills that changed with nearly every pull asked for trust each time.
 - `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
   opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md), proposed). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
 - `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.

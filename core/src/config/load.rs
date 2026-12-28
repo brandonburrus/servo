@@ -297,6 +297,20 @@ fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
         .collect()
 }
 
+/// Whether the config file of the person whose environment is `env` sets
+/// `trust.keep_on_skill_change`. A file that cannot be read has not, so trust stays strict.
+pub(crate) fn keeps_trust_on_skill_change(env: &BTreeMap<String, String>) -> bool {
+    let mut sources = Sources {
+        user_config: files::user_config_path(env),
+        env: env.clone(),
+        // Nothing of any project may loosen what its trust covers.
+        ..Sources::new("/").with_project_config(ProjectConfigPolicy::UserOnly)
+    };
+    read_layers(&mut sources)
+        .and_then(|layers| super::extract::extract_trust(&layers.value, &layers.origins))
+        .is_ok_and(|trust| trust.keep_on_skill_change)
+}
+
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
     ConfigError::global(error.problem(), error.hint())
 }

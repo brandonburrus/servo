@@ -2229,7 +2229,7 @@ fn extract_plugins(merged: &Value, layers: &[LayerSource]) -> BTreeMap<String, M
     plugins
 }
 
-fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, ConfigError> {
+pub(super) fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, ConfigError> {
     let Some(block) = merged.get("trust") else {
         return Ok(TrustConfig::default());
     };
@@ -2246,7 +2246,12 @@ fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, Confi
             ));
         }
     };
-    Ok(TrustConfig { deny_behavior })
+    let path = key("trust.keep_on_skill_change");
+    let keep_on_skill_change = bool_field(block, "keep_on_skill_change", origins, &path)?;
+    Ok(TrustConfig {
+        deny_behavior,
+        keep_on_skill_change: keep_on_skill_change.unwrap_or(false),
+    })
 }
 
 fn extract_permissions(
