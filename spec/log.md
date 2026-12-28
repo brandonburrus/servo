@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-28
+
+- A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
+
 ## 2026-12-27
 
 - [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate
