@@ -132,9 +132,9 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Proposed, amends 0110 | 2026-12-27 |
 | 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
-| 0131 | [The owner can have updates installed without being asked](0131-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |
 | 0125 | [User-level context files come from the Servo home](0125-user-level-context-files.md) | Accepted | 2026-12-28 |
 | 0126 | [A shared user config file at ~/.agents/servo.json](0126-shared-user-config.md) | Accepted, amends 0011 | 2026-12-28 |
 | 0127 | [Read a project root .mcp.json for MCP interoperability](0127-project-mcp-json-interoperability.md) | Accepted, amends 0025 | 2026-12-28 |
 | 0128 | [Subagent answers arrive by message; agent run is removed](0128-no-agent-run.md) | Accepted | 2026-12-28 |
 | 0129 | [Web search starts as a keyless trial, and halts the session when the trial ends](0129-search-starts-as-a-trial-and-halts-at-its-limit.md) | Proposed, amends 0035 | 2026-12-27 |
+| 0131 | [The owner can have updates installed without being asked](0131-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |
