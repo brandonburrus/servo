@@ -207,6 +207,10 @@ final class OrbitView: NSView {
     }
 
     private func paint() {
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        // A fade would run on the clock of the lights, which stands still while they rest.
+        CATransaction.setDisableActions(true)
         let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         // The same light stands out far more on a pale ground.
         rim.opacity = isDark ? 1 : 0.62
