@@ -284,8 +284,9 @@ impl Writers {
             false
         } else {
             let path = format!("collaborators/{login}/permission");
-            match self.reader.get(&path, ".permission").await {
-                Ok(may) => matches!(may.as_str(), Some("admin" | "write")),
+            // Text alone would come without its quotes, which is no JSON.
+            match self.reader.get(&path, "{permission}").await {
+                Ok(may) => matches!(may["permission"].as_str(), Some("admin" | "write")),
                 // Nobody that the repository knows, or the owner may not ask.
                 Err(GitHubProblem::NoSuch) => false,
                 Err(problem) => return Err(problem),

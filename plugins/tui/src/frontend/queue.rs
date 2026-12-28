@@ -99,7 +99,13 @@ impl Attended<'_> {
                 input,
                 line,
                 mentions,
-            } => self.send_with(Outgoing::Again { input: *input, line }, mentions),
+            } => self.send_with(
+                Outgoing::Again {
+                    input: *input,
+                    line,
+                },
+                mentions,
+            ),
             Ask::Send(found) => {
                 let ticket = self.shared.app().sent_after_all(&found);
                 self.call(Kind::Ask, |session| async move {

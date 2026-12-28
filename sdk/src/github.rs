@@ -102,7 +102,8 @@ pub trait GitHubReader: Send + Sync + 'static {
     async fn repository(&self) -> Option<GitHubRepository>;
 
     /// What `path` under the repository holds, such as `pulls?state=all`. `keep` is a `jq`
-    /// expression that picks what is wanted of the answer.
+    /// expression that picks what is wanted of the answer, which has to come to JSON: text by
+    /// itself comes without its quotes.
     async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem>;
 
     /// The answer to a GraphQL `query` that takes the repository as `$owner` and `$name`,

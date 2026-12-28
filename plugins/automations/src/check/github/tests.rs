@@ -131,13 +131,15 @@ impl GitHubReader for Hub {
         None
     }
 
-    async fn get(&self, path: &str, _: &str) -> Result<Value, GitHubProblem> {
+    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem> {
+        assert_eq!(keep, "{permission}");
         let world = self.0.lock().expect("the world");
         let login = between(path, "collaborators/", "/permission").expect("a login");
-        match world.writers.contains(login) {
-            true => Ok("write".into()),
-            false => Ok("read".into()),
-        }
+        let may = match world.writers.contains(login) {
+            true => "write",
+            false => "read",
+        };
+        Ok(json!({ "permission": may }))
     }
 
     async fn query(&self, query: &str, _: Option<u64>) -> Result<Value, GitHubProblem> {
