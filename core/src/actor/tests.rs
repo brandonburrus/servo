@@ -1357,6 +1357,7 @@ mod through_a_driver {
     use tokio_util::sync::CancellationToken;
 
     use super::super::{Call, Children, Closer, EndReason, Fanout, Idle, deliver_wake, start};
+    use super::Error;
     use crate::background::wake_prompt;
     use crate::session::{Session, SessionSettings};
     use crate::{
@@ -1615,6 +1616,66 @@ mod through_a_driver {
         .await
         .expect("the driver closes")
         .expect("nothing failed on the way out");
+    }
+
+    /// The turn after a failed one asks the model again with what the log has. Nothing of the
+    /// owner's is said twice, and the reply that broke off is followed by words for the
+    /// model alone, because some models refuse to go on from their own.
+    #[tokio::test]
+    async fn a_failed_turn_is_tried_again_without_a_new_message() {
+        let provider = Scripted::new([Reply::SaysThenFails, Reply::Answers]);
+        let driven = driven(Arc::clone(&provider), Arc::new(Ended::default()));
+        let session = &driven.session;
+        let refused = session.retry_turn().await;
+        assert!(
+            matches!(refused, Err(Error::NotAvailable(_))),
+            "no turn yet: {refused:?}"
+        );
+
+        let failed = session.send(Input::new("hello")).await.expect("sent");
+        let ended = session.wait_idle().await.expect("it ends");
+        assert_eq!(ended.reason, TurnReason::Error);
+        let turn = session.retry_turn().await.expect("tried again");
+        assert_ne!(turn, failed);
+        let ended = session.wait_idle().await.expect("it ends");
+        assert_eq!((ended.turn_id, ended.reason), (turn, TurnReason::Completed));
+
+        let asked = provider.requests();
+        let last = &asked.last().expect("a second request").messages;
+        let users = last
+            .iter()
+            .filter(|message| matches!(message, Message::User { .. }));
+        assert_eq!(users.count(), 1, "{last:?}");
+        assert!(
+            matches!(last.last(), Some(Message::Developer { .. })),
+            "{last:?}"
+        );
+
+        let refused = session.retry_turn().await;
+        assert!(
+            matches!(refused, Err(Error::NotAvailable(_))),
+            "it went well: {refused:?}"
+        );
+    }
+
+    /// A retry never runs beside another turn, or after it.
+    #[tokio::test]
+    async fn a_turn_that_runs_is_not_tried_again() {
+        let gate = Arc::new(Notify::new());
+        let provider = Scripted::new([Reply::SaysThenFails, Reply::Gated(Arc::clone(&gate))]);
+        let entered = provider.entered();
+        let driven = driven(provider, Arc::new(Ended::default()));
+        let session = &driven.session;
+        session.send(Input::new("hello")).await.expect("sent");
+        session.wait_idle().await.expect("it ends");
+        entered.notified().await;
+        session.send(Input::new("again")).await.expect("sent");
+        entered.notified().await;
+        let refused = session.retry_turn().await;
+        assert!(matches!(refused, Err(Error::Busy(_))), "{refused:?}");
+        gate.notify_one();
+        let ended = session.wait_idle().await.expect("nothing else is counted");
+        assert_eq!(ended.reason, TurnReason::Completed);
     }
 
     /// A sink that keeps the events, and that can be told to fall over the

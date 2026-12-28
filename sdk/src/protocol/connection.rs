@@ -29,7 +29,7 @@ use crate::frontend::{
 use crate::manager::Presentation;
 use crate::offers::{ModelOffers, ModelPick};
 use crate::page_actions::{PageAct, PageAnswer, PageQuestion};
-use crate::permissions::{PermissionAnswer, PermissionCheck, PermissionReport};
+use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, PermissionReport};
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
     ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,
@@ -169,6 +169,7 @@ methods! {
         TakeQueued => "queue.take" -> Taken,
         DropQueued => "queue.drop" -> EmptyResult,
         SendUnsent => "queue.send" -> Sent,
+        RetryTurn => "turn.retry" -> Sent,
         Attach => "attachment" -> StagedFile,
         ReleaseAttachment => "attachment.release" -> EmptyResult,
         Interrupt => "interrupt" -> EmptyResult,
@@ -178,6 +179,7 @@ methods! {
         ForkTake => "session.take" -> EmptyResult,
         Apply => "apply" -> ConfigApplied,
         CheckPermissions => "permissions.check" -> PermissionCheck,
+        CheckGlob => "permission.covers" -> GlobCheck,
         Answer => "answer" -> EmptyResult,
         RunSlash => "slash.run" -> SlashEnded,
         CancelSlash => "slash.cancel" -> EmptyResult,
@@ -627,6 +629,21 @@ impl Sent {
     }
 }
 
+/// Go on with the newest turn, which failed, as a turn of its own and without a new message.
+/// It asks the model that is chosen now, with what the log has. Refused as `busy` while a turn
+/// runs, and as `not_available` when the newest turn did not fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct RetryTurn {}
+
+impl RetryTurn {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
 /// Send a message into the turn that is running, or as a turn of its own when none
 /// can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -945,6 +962,30 @@ impl CheckPermissions {
     #[must_use]
     pub fn new(line: impl Into<String>) -> Self {
         Self { line: line.into() }
+    }
+}
+
+/// Ask whether a glob would cover what a permission question that waits asks about, before
+/// it is answered with that glob. Nothing is remembered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct CheckGlob {
+    pub permission_id: PermissionId,
+    /// Which of the `items` of the question, counted from 0.
+    #[serde(default)]
+    pub item: u32,
+    pub glob: String,
+}
+
+impl CheckGlob {
+    #[must_use]
+    pub fn new(permission_id: PermissionId, item: u32, glob: impl Into<String>) -> Self {
+        Self {
+            permission_id,
+            item,
+            glob: glob.into(),
+        }
     }
 }
 

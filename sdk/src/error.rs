@@ -111,6 +111,10 @@ pub enum Error {
         /// Safe explanation.
         message: String,
     },
+    /// Something is under way that this would get in the way of.
+    Busy(String),
+    /// There is nothing here to do this to.
+    NotAvailable(String),
     /// Anything that does not fit the variants above.
     Other(String),
 }
@@ -128,6 +132,8 @@ impl Error {
             | Self::Invalid(what)
             | Self::Reentrant(what)
             | Self::Locked(what)
+            | Self::Busy(what)
+            | Self::NotAvailable(what)
             | Self::Other(what) => what,
             Self::Status { message, .. } => message,
             Self::Secret { problem, .. } => problem,
@@ -194,6 +200,8 @@ impl Error {
             Self::Locked(_) => ErrorCode::Locked,
             Self::Secret { .. } => ErrorCode::Secret,
             Self::Plugin { .. } => ErrorCode::Plugin,
+            Self::Busy(_) => ErrorCode::Busy,
+            Self::NotAvailable(_) => ErrorCode::NotAvailable,
             Self::Other(_) => ErrorCode::Other,
         }
     }
@@ -275,6 +283,8 @@ impl Error {
             | Self::Locked(_)
             | Self::Secret { .. }
             | Self::Plugin { .. }
+            | Self::Busy(_)
+            | Self::NotAvailable(_)
             | Self::Other(_) => false,
         }
     }
@@ -305,7 +315,9 @@ impl fmt::Display for Error {
                 point: None,
                 message,
             } => write!(f, "plugin {plugin}: {message}"),
-            Self::Other(what) => write!(f, "{what}"),
+            Self::Busy(what) | Self::NotAvailable(what) | Self::Other(what) => {
+                write!(f, "{what}")
+            }
         }
     }
 }
@@ -480,6 +492,8 @@ impl From<ErrorEnvelope> for Error {
                     },
                 }
             }
+            ErrorCode::Busy => Self::Busy(message.clone()),
+            ErrorCode::NotAvailable => Self::NotAvailable(message.clone()),
             _ => Self::Other(message.clone()),
         };
         // A peer of another version may know that what this one would try again is final.

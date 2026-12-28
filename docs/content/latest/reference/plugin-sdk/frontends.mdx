@@ -1252,7 +1252,8 @@ A free-form question accepts only `Answered(String)`, and the answer must be
 non-blank unless the question's `allow_blank` is set. A choice question accepts
 only `AnsweredChoices { choices, context }`, with exactly one offered choice for
 single-select or one or more distinct offered choices for multi-select, plus
-optional non-blank context. Unknown, already-resolved, wrong-surface question
+optional non-blank context. When the question's `own_words` is set, `choices` can be
+empty and the context is the whole answer. Unknown, already-resolved, wrong-surface question
 IDs, and invalid answers are refused.
 
 Only the handle a frontend drives on an owner-capable surface implements it; the

@@ -3,7 +3,7 @@ use std::sync::Mutex as StdMutex;
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, CallId, Event, OnAsk, PermissionAccess, PermissionAnswer,
     PermissionCause, PermissionId, PermissionItem, PermissionMode, PermissionPattern,
-    PermissionVerdict, QuestionId, QuestionReply, RunTerms,
+    PermissionVerdict, QuestionId, QuestionReply, QuestionRequest, RunTerms,
 };
 use tokio::sync::oneshot;
 
@@ -179,9 +179,8 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
         .begin_question_with_choices(
             QuestionId::from("q_1"),
             CallId::from("call_1"),
-            vec!["Lint".to_owned(), "Tests".to_owned()],
-            false,
-            false,
+            &QuestionRequest::new("Which?")
+                .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], false),
             Emitter::new(std::sync::Arc::new(recorded.clone())),
             None,
         )
@@ -227,9 +226,8 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
         .begin_question_with_choices(
             QuestionId::from("q_2"),
             CallId::from("call_1"),
-            vec!["Lint".to_owned(), "Tests".to_owned()],
-            true,
-            false,
+            &QuestionRequest::new("Which?")
+                .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], true),
             Emitter::new(std::sync::Arc::new(recorded)),
             None,
         )
@@ -246,6 +244,41 @@ fn a_choice_question_takes_only_offered_choices_and_respects_multiple() {
 }
 
 #[test]
+fn own_words_answer_a_choice_question_only_when_it_takes_them() {
+    for takes_them in [true, false] {
+        let requests = std::sync::Arc::new(OwnerRequests::default());
+        let (receiver, _guard) = requests
+            .begin_question_with_choices(
+                QuestionId::from("q_1"),
+                CallId::from("call_1"),
+                &QuestionRequest::new("Which?")
+                    .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], false)
+                    .with_own_words(takes_them),
+                Emitter::new(std::sync::Arc::new(Recorded::default())),
+                None,
+            )
+            .expect("question registers");
+        let answer = |context: Option<&str>| {
+            let reply = QuestionReply::AnsweredChoices {
+                choices: Vec::new(),
+                context: context.map(str::to_owned),
+            };
+            requests.resolve_question(&QuestionId::from("q_1"), reply)
+        };
+        assert!(answer(None).is_err(), "no choice and no words");
+        assert!(answer(Some(" \n")).is_err(), "blank words");
+        assert_eq!(answer(Some("neither, ship it")).is_ok(), takes_them);
+        if takes_them {
+            assert!(matches!(
+                receiver.blocking_recv().unwrap(),
+                Ok(QuestionReply::AnsweredChoices { choices, context: Some(words) })
+                    if choices.is_empty() && words == "neither, ship it"
+            ));
+        }
+    }
+}
+
+#[test]
 fn a_multi_choice_question_requires_a_unique_nonempty_selection() {
     let requests = std::sync::Arc::new(OwnerRequests::default());
     let recorded = Recorded::default();
@@ -253,9 +286,8 @@ fn a_multi_choice_question_requires_a_unique_nonempty_selection() {
         .begin_question_with_choices(
             QuestionId::from("q_1"),
             CallId::from("call_1"),
-            vec!["Lint".to_owned(), "Tests".to_owned()],
-            true,
-            false,
+            &QuestionRequest::new("Which?")
+                .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], true),
             Emitter::new(std::sync::Arc::new(recorded)),
             None,
         )
@@ -471,9 +503,8 @@ fn a_choice_answered_as_a_surface_shows_it_is_the_one_that_was_offered() {
         .begin_question_with_choices(
             QuestionId::from("q_1"),
             CallId::from("call_1"),
-            vec!["Lint".to_owned(), offered.clone()],
-            true,
-            false,
+            &QuestionRequest::new("Which?")
+                .with_choices(vec!["Lint".to_owned(), offered.clone()], true),
             Emitter::new(std::sync::Arc::new(recorded.clone())),
             None,
         )

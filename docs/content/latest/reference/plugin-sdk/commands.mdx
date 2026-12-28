@@ -96,7 +96,7 @@ attached with `CommandIo::with_question_host`) and returns a
 `QuestionReply::Declined`.
 
 The request carries the question text, an optional one-line title, optional
-one-line choices, whether choices are multi-select, and `allow_blank`. Validation
+one-line choices, whether choices are multi-select, `allow_blank`, and `own_words`. Validation
 requires a non-blank question, single-line non-blank title and choices, distinct
 choices, and choices when `multiple` is set.
 
@@ -104,7 +104,8 @@ A free-form question accepts only `Answered(String)`, and the answer must be
 non-blank unless the request sets `with_allow_blank(true)`. A choice question
 accepts only `AnsweredChoices` with exactly one offered choice for single-select
 or one or more distinct offered choices for multi-select, plus optional
-non-blank context. The core `ask-user` command prints those choices
+non-blank context. A request that sets `with_own_words(true)` also accepts
+`AnsweredChoices` with no choice and only context. The core `ask-user` command prints those choices
 joined by newlines and, when context is present, appends a blank line,
 `Additional context:`, and the raw context.
 

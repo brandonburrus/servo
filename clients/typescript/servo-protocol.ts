@@ -1000,6 +1000,17 @@ export interface Changelog {
   releases: ReleaseNotes[];
 }
 
+/**
+ * Ask whether a glob would cover what a permission question that waits asks about, before
+ * it is answered with that glob. Nothing is remembered.
+ */
+export interface CheckGlob {
+  glob: string;
+  /** Which of the `items` of the question, counted from 0. */
+  item?: number;
+  permission_id: PermissionId;
+}
+
 /** Ask what would happen to a line if the model ran it now. Nothing of it is run. */
 export interface CheckPermissions {
   line: string;
@@ -2729,6 +2740,8 @@ export interface EventQuestionRequested {
   call_id: CallId;
   choices?: string[];
   multiple?: boolean;
+  /** Whether the owner may answer in their own words instead of with a choice. */
+  own_words?: boolean;
   question: string;
   question_id: QuestionId;
   title?: string | null;
@@ -3017,7 +3030,16 @@ export interface ExportSession {
 
 /** What to do about the failure that `Block::text` has. */
 export interface FailureBlock {
+  /**
+   * What went wrong with the model, in the words of `error_kind` in `model.error`:
+   * `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,
+   * `no_model`, and others. Absent when it was not the model that failed.
+   */
+  cause?: ErrorKind | null;
   hint?: string | null;
+  model?: string | null;
+  /** The provider and the model that it is about. */
+  provider?: string | null;
   /** Whether the same message can go through when it is sent again as it is. */
   retryable?: boolean;
 }
@@ -3375,6 +3397,17 @@ export type GithubState =
   /** An issue that was closed for another reason. */
   | "not_planned"
   | NewerWord;
+
+/** How a glob stands to one item of a permission question. */
+export interface GlobCheck {
+  /**
+   * Whether the item would run without a question once the glob is allowed. A glob that
+   * does not cover it can still be remembered, for other commands.
+   */
+  covers: boolean;
+  /** Why it is not a glob that an answer takes. */
+  problem?: string | null;
+}
 
 /** What a `BlockKind::Grant` asks for. */
 export interface GrantBlock {
@@ -5238,6 +5271,8 @@ export interface QuestionBlock {
   multiple?: boolean;
   /** Absent while it waits. */
   outcome?: QuestionOutcome | null;
+  /** Whether the owner may answer in their own words instead of with a choice. */
+  own_words?: boolean;
   question: string;
   question_id: QuestionId;
   title?: string | null;
@@ -5266,7 +5301,9 @@ export interface QuestionReplyAnswered {
 
 /**
  * The owner's chosen offered choices and optional non-blank free-form
- * context. Choices are distinct and in the order submitted.
+ * context. Choices are distinct and in the order submitted. With no choice, the
+ * context is the whole answer, which only a question that takes
+ * `own_words` accepts.
  */
 export interface QuestionReplyAnsweredChoices {
   answered_choices: {
@@ -5716,6 +5753,14 @@ export interface ReportedAgent {
 
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
 export type ReqId = string;
+
+/**
+ * Go on with the newest turn, which failed, as a turn of its own and without a new message.
+ * It asks the model that is chosen now, with what the log has. Refused as `busy` while a turn
+ * runs, and as `not_available` when the newest turn did not fail.
+ */
+export interface RetryTurn {
+}
 
 /** How a reviewer answered one question about a line. */
 export interface ReviewAnswer {
@@ -7632,6 +7677,7 @@ export interface SessionCalls {
   "page.detail": { params: ReadDetail; reply: DetailText };
   "page.find": { params: FindInPage; reply: FoundRows };
   "page.preview": { params: PreviewAnswer; reply: DetailText };
+  "permission.covers": { params: CheckGlob; reply: GlobCheck };
   "permissions.check": { params: CheckPermissions; reply: PermissionCheck };
   "place": { params: Place; reply: Settled };
   "present": { params: Present; reply: EmptyResult };
@@ -7649,6 +7695,7 @@ export interface SessionCalls {
   "spending": { params: ReadSpending; reply: Spent };
   "spending.totals": { params: ReadSpendingTotals; reply: SpentTotals };
   "steer": { params: SteerInput; reply: Steered };
+  "turn.retry": { params: RetryTurn; reply: Sent };
   "view.history": { params: ReadBlocks; reply: BlockPage };
   "view.open": { params: ViewOpen; reply: ViewMoment };
 }

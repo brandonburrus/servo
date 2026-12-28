@@ -49,7 +49,9 @@ pub enum QuestionReply {
     /// The owner's non-blank free-form answer, preserved exactly.
     Answered(String),
     /// The owner's chosen offered choices and optional non-blank free-form
-    /// context. Choices are distinct and in the order submitted.
+    /// context. Choices are distinct and in the order submitted. With no choice, the
+    /// context is the whole answer, which only a question that takes
+    /// [`own_words`](QuestionRequest::own_words) accepts.
     AnsweredChoices {
         choices: Vec<String>,
         context: Option<String>,
@@ -74,6 +76,11 @@ pub struct QuestionRequest {
     /// Whether a free-form answer may be empty or whitespace-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    /// Whether the owner may answer in their own words instead of with a choice. The
+    /// asker then has to read an [`AnsweredChoices`](QuestionReply::AnsweredChoices) with
+    /// no choice.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_words: bool,
 }
 
 impl QuestionRequest {
@@ -86,6 +93,7 @@ impl QuestionRequest {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
         }
     }
 
@@ -105,6 +113,12 @@ impl QuestionRequest {
     #[must_use]
     pub fn with_allow_blank(mut self, allow_blank: bool) -> Self {
         self.allow_blank = allow_blank;
+        self
+    }
+
+    #[must_use]
+    pub fn with_own_words(mut self, own_words: bool) -> Self {
+        self.own_words = own_words;
         self
     }
 

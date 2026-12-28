@@ -35,7 +35,9 @@ use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
-use crate::{PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result};
+use crate::{
+    GlobCheck, PermissionAnswer, PermissionCheck, PermissionPattern, PermissionReport, Result,
+};
 
 pub(crate) use crate::paths::PLUGIN_STATE_DIR;
 
@@ -674,6 +676,18 @@ pub trait SessionDriver: SessionOps {
             "this session handle cannot check a command".to_owned(),
         ))
     }
+    /// Say whether `glob` would cover item `item` of the permission question that waits as
+    /// `permission_id`, by the rules that decide a command.
+    async fn check_glob(
+        &self,
+        permission_id: &PermissionId,
+        _item: usize,
+        _glob: &str,
+    ) -> Result<GlobCheck> {
+        Err(crate::Error::Invalid(format!(
+            "this session handle cannot check a glob for permission {permission_id}"
+        )))
+    }
     /// Choose the permission mode for this session and the sessions it started,
     /// from their next command. The choice is recorded, so a resume keeps it.
     async fn set_permission_mode(&self, _mode: PermissionMode) -> Result<()> {
@@ -801,6 +815,16 @@ pub trait SessionDriver: SessionOps {
         Err(crate::Error::Invalid(format!(
             "this session handle cannot send message {id}"
         )))
+    }
+    /// Go on with the newest turn, which failed, as a turn of its own and without a new
+    /// message.
+    ///
+    /// Refused as [`Error::Busy`](crate::Error::Busy) while a turn runs, and as
+    /// [`Error::NotAvailable`](crate::Error::NotAvailable) when the newest turn did not fail.
+    async fn retry_turn(&self) -> Result<TurnId> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot try a turn again".to_owned(),
+        ))
     }
     /// The folded log as it stands: the transcript, the turns, and the warnings.
     async fn snapshot(&self) -> Result<SessionSnapshot>;

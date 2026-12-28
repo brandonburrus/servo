@@ -2535,6 +2535,45 @@ extension Servo {
         }
     }
 
+    /// Ask whether a glob would cover what a permission question that waits asks about, before
+    /// it is answered with that glob. Nothing is remembered.
+    public struct CheckGlob: Codable, Hashable, Sendable {
+        public var glob: Swift.String
+        /// Which of the `items` of the question, counted from 0.
+        public var item: Swift.Int
+        public var permissionId: Servo.PermissionId
+
+        public init(
+            glob: Swift.String,
+            item: Swift.Int = 0,
+            permissionId: Servo.PermissionId
+        ) {
+            self.glob = glob
+            self.item = item
+            self.permissionId = permissionId
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case glob
+            case item
+            case permissionId = "permission_id"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            glob = try box.decode(Swift.String.self, forKey: .glob)
+            item = try box.decodeIfPresent(Swift.Int.self, forKey: .item) ?? 0
+            permissionId = try box.decode(Servo.PermissionId.self, forKey: .permissionId)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(glob, forKey: .glob)
+            if item != 0 { try box.encode(item, forKey: .item) }
+            try box.encode(permissionId, forKey: .permissionId)
+        }
+    }
+
     /// Ask what would happen to a line if the model ran it now. Nothing of it is run.
     public struct CheckPermissions: Codable, Hashable, Sendable {
         public var line: Swift.String
@@ -7466,6 +7505,8 @@ extension Servo {
                 public var callId: Servo.CallId
                 public var choices: [Swift.String]
                 public var multiple: Swift.Bool
+                /// Whether the owner may answer in their own words instead of with a choice.
+                public var ownWords: Swift.Bool
                 public var question: Swift.String
                 public var questionId: Servo.QuestionId
                 public var title: Swift.String?
@@ -7475,6 +7516,7 @@ extension Servo {
                     callId: Servo.CallId,
                     choices: [Swift.String] = [],
                     multiple: Swift.Bool = false,
+                    ownWords: Swift.Bool = false,
                     question: Swift.String,
                     questionId: Servo.QuestionId,
                     title: Swift.String? = nil
@@ -7483,6 +7525,7 @@ extension Servo {
                     self.callId = callId
                     self.choices = choices
                     self.multiple = multiple
+                    self.ownWords = ownWords
                     self.question = question
                     self.questionId = questionId
                     self.title = title
@@ -7493,6 +7536,7 @@ extension Servo {
                     case callId = "call_id"
                     case choices
                     case multiple
+                    case ownWords = "own_words"
                     case question
                     case questionId = "question_id"
                     case title
@@ -7504,6 +7548,7 @@ extension Servo {
                     callId = try box.decode(Servo.CallId.self, forKey: .callId)
                     choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
                     multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
+                    ownWords = try box.decodeIfPresent(Swift.Bool.self, forKey: .ownWords) ?? false
                     question = try box.decode(Swift.String.self, forKey: .question)
                     questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
                     title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
@@ -7515,6 +7560,7 @@ extension Servo {
                     try box.encode(callId, forKey: .callId)
                     if choices != [] { try box.encode(choices, forKey: .choices) }
                     if multiple != false { try box.encode(multiple, forKey: .multiple) }
+                    if ownWords != false { try box.encode(ownWords, forKey: .ownWords) }
                     try box.encode(question, forKey: .question)
                     try box.encode(questionId, forKey: .questionId)
                     try box.encodeIfPresent(title, forKey: .title)
@@ -8409,32 +8455,54 @@ extension Servo {
 
     /// What to do about the failure that `Block::text` has.
     public struct FailureBlock: Codable, Hashable, Sendable {
+        /// What went wrong with the model, in the words of `error_kind` in `model.error`:
+        /// `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,
+        /// `no_model`, and others. Absent when it was not the model that failed.
+        public var cause: Servo.ErrorKind?
         public var hint: Swift.String?
+        public var model: Swift.String?
+        /// The provider and the model that it is about.
+        public var provider: Swift.String?
         /// Whether the same message can go through when it is sent again as it is.
         public var retryable: Swift.Bool
 
         public init(
+            cause: Servo.ErrorKind? = nil,
             hint: Swift.String? = nil,
+            model: Swift.String? = nil,
+            provider: Swift.String? = nil,
             retryable: Swift.Bool = false
         ) {
+            self.cause = cause
             self.hint = hint
+            self.model = model
+            self.provider = provider
             self.retryable = retryable
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case cause
             case hint
+            case model
+            case provider
             case retryable
         }
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            cause = try box.decodeIfPresent(Servo.ErrorKind.self, forKey: .cause)
             hint = try box.decodeIfPresent(Swift.String.self, forKey: .hint)
+            model = try box.decodeIfPresent(Swift.String.self, forKey: .model)
+            provider = try box.decodeIfPresent(Swift.String.self, forKey: .provider)
             retryable = try box.decodeIfPresent(Swift.Bool.self, forKey: .retryable) ?? false
         }
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(cause, forKey: .cause)
             try box.encodeIfPresent(hint, forKey: .hint)
+            try box.encodeIfPresent(model, forKey: .model)
+            try box.encodeIfPresent(provider, forKey: .provider)
             if retryable != false { try box.encode(retryable, forKey: .retryable) }
         }
     }
@@ -9424,6 +9492,28 @@ extension Servo {
             case .notPlanned: "not_planned"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// How a glob stands to one item of a permission question.
+    public struct GlobCheck: Codable, Hashable, Sendable {
+        /// Whether the item would run without a question once the glob is allowed. A glob that
+        /// does not cover it can still be remembered, for other commands.
+        public var covers: Swift.Bool
+        /// Why it is not a glob that an answer takes.
+        public var problem: Swift.String?
+
+        public init(
+            covers: Swift.Bool,
+            problem: Swift.String? = nil
+        ) {
+            self.covers = covers
+            self.problem = problem
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case covers
+            case problem
         }
     }
 
@@ -14649,6 +14739,8 @@ extension Servo {
         public var multiple: Swift.Bool
         /// Absent while it waits.
         public var outcome: Servo.QuestionOutcome?
+        /// Whether the owner may answer in their own words instead of with a choice.
+        public var ownWords: Swift.Bool
         public var question: Swift.String
         public var questionId: Servo.QuestionId
         public var title: Swift.String?
@@ -14659,6 +14751,7 @@ extension Servo {
             choices: [Swift.String] = [],
             multiple: Swift.Bool = false,
             outcome: Servo.QuestionOutcome? = nil,
+            ownWords: Swift.Bool = false,
             question: Swift.String,
             questionId: Servo.QuestionId,
             title: Swift.String? = nil
@@ -14668,6 +14761,7 @@ extension Servo {
             self.choices = choices
             self.multiple = multiple
             self.outcome = outcome
+            self.ownWords = ownWords
             self.question = question
             self.questionId = questionId
             self.title = title
@@ -14679,6 +14773,7 @@ extension Servo {
             case choices
             case multiple
             case outcome
+            case ownWords = "own_words"
             case question
             case questionId = "question_id"
             case title
@@ -14691,6 +14786,7 @@ extension Servo {
             choices = try box.decodeIfPresent([Swift.String].self, forKey: .choices) ?? []
             multiple = try box.decodeIfPresent(Swift.Bool.self, forKey: .multiple) ?? false
             outcome = try box.decodeIfPresent(Servo.QuestionOutcome.self, forKey: .outcome)
+            ownWords = try box.decodeIfPresent(Swift.Bool.self, forKey: .ownWords) ?? false
             question = try box.decode(Swift.String.self, forKey: .question)
             questionId = try box.decode(Servo.QuestionId.self, forKey: .questionId)
             title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
@@ -14703,6 +14799,7 @@ extension Servo {
             if choices != [] { try box.encode(choices, forKey: .choices) }
             if multiple != false { try box.encode(multiple, forKey: .multiple) }
             try box.encodeIfPresent(outcome, forKey: .outcome)
+            if ownWords != false { try box.encode(ownWords, forKey: .ownWords) }
             try box.encode(question, forKey: .question)
             try box.encode(questionId, forKey: .questionId)
             try box.encodeIfPresent(title, forKey: .title)
@@ -14757,7 +14854,9 @@ extension Servo {
         /// The owner's non-blank free-form answer, preserved exactly.
         case answered(Swift.String)
         /// The owner's chosen offered choices and optional non-blank free-form
-        /// context. Choices are distinct and in the order submitted.
+        /// context. Choices are distinct and in the order submitted. With no choice, the
+        /// context is the whole answer, which only a question that takes
+        /// `own_words` accepts.
         case answeredChoices(AnsweredChoices)
         /// The owner declined to answer.
         case declined
@@ -14765,7 +14864,9 @@ extension Servo {
         case newer(JSONValue)
 
         /// The owner's chosen offered choices and optional non-blank free-form
-        /// context. Choices are distinct and in the order submitted.
+        /// context. Choices are distinct and in the order submitted. With no choice, the
+        /// context is the whole answer, which only a question that takes
+        /// `own_words` accepts.
         public struct AnsweredChoices: Codable, Hashable, Sendable {
             public var choices: [Swift.String]
             public var context: Swift.String?
@@ -15882,6 +15983,14 @@ extension Servo {
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
         }
+    }
+
+    /// Go on with the newest turn, which failed, as a turn of its own and without a new message.
+    /// It asks the model that is chosen now, with what the log has. Refused as `busy` while a turn
+    /// runs, and as `not_available` when the newest turn did not fail.
+    public struct RetryTurn: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// How a reviewer answered one question about a line.
@@ -21520,6 +21629,11 @@ extension Servo.PreviewAnswer: SessionCall {
     public typealias Reply = Servo.DetailText
 }
 
+extension Servo.CheckGlob: SessionCall {
+    public static let method = "permission.covers"
+    public typealias Reply = Servo.GlobCheck
+}
+
 extension Servo.CheckPermissions: SessionCall {
     public static let method = "permissions.check"
     public typealias Reply = Servo.PermissionCheck
@@ -21605,6 +21719,11 @@ extension Servo.SteerInput: SessionCall, AgentCall {
     public static let method = "steer"
     public typealias Reply = Servo.Steered
     public typealias AgentReply = Servo.AgentTold
+}
+
+extension Servo.RetryTurn: SessionCall {
+    public static let method = "turn.retry"
+    public typealias Reply = Servo.Sent
 }
 
 extension Servo.ReadBlocks: SessionCall {

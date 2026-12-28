@@ -377,6 +377,38 @@ impl PermissionCheck {
     );
 }
 
+/// How a glob stands to one item of a permission question.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct GlobCheck {
+    /// Whether the item would run without a question once the glob is allowed. A glob that
+    /// does not cover it can still be remembered, for other commands.
+    pub covers: bool,
+    /// Why it is not a glob that an answer takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+impl GlobCheck {
+    #[must_use]
+    pub fn new(covers: bool) -> Self {
+        Self {
+            covers,
+            problem: None,
+        }
+    }
+
+    /// A glob that no answer takes.
+    #[must_use]
+    pub fn invalid(problem: impl Into<String>) -> Self {
+        Self {
+            covers: false,
+            problem: Some(problem.into()),
+        }
+    }
+}
+
 /// One command of a line, or one file it names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

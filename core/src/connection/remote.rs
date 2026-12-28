@@ -17,18 +17,18 @@ use base64::engine::general_purpose::STANDARD;
 use futures::future::BoxFuture;
 use servo_agent_sdk::protocol::AssistantBlock;
 use servo_agent_sdk::protocol::connection::{
-    Answer, Apply, Attach, AttachmentId, Call, CheckPermissions, ClientKind, Complete, Data,
-    DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase, Place,
-    Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadFileChanges,
-    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RunShell, SendInput,
-    SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
+    Answer, Apply, Attach, AttachmentId, Call, CheckGlob, CheckPermissions, ClientKind, Complete,
+    Data, DeliveryKind, DropQueued, History, Interrupt, Leave, Moved, Open, OutputPart, Phase,
+    Place, Present, ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData,
+    ReadFileChanges, ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, Reload, RetryTurn,
+    RunShell, SendInput, SendUnsent, Set, Settled, State, SteerInput, Stop, TakeQueued,
 };
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, ApprovalDecision, ApprovalId, ApprovalReport, Attachment,
     BackgroundProcesses, BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec,
     CommittedPayload, Completions, ConfigApplied, ContextUse, Delivery, Error, Event, EventPayload,
-    EventStream, FileDiff, ForkTake, GrantDecision, GrantId, HistoryPage, Input, ModelInfo,
-    ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
+    EventStream, FileDiff, ForkTake, GlobCheck, GrantDecision, GrantId, HistoryPage, Input,
+    ModelInfo, ModelOffers, PermissionAnswer, PermissionCheck, PermissionId, PermissionMode,
     PermissionPattern, PermissionReport, PromptAdornment, PromptReport, QuestionId, QuestionReply,
     QueueId, ReasoningInfo, ReloadReport, Result, SandboxPosture, SessionDriver, SessionId,
     SessionOps, SessionRef, SessionSnapshot, SlashCommandEntry, Spawned, SpendingReport,
@@ -868,6 +868,17 @@ impl SessionDriver for RemoteSession {
         self.call(CheckPermissions::new(line)).await
     }
 
+    async fn check_glob(
+        &self,
+        permission_id: &PermissionId,
+        item: usize,
+        glob: &str,
+    ) -> Result<GlobCheck> {
+        let item = u32::try_from(item).unwrap_or(u32::MAX);
+        self.call(CheckGlob::new(permission_id.clone(), item, glob))
+            .await
+    }
+
     async fn set_permission_mode(&self, mode: PermissionMode) -> Result<()> {
         self.call(Set::Mode(mode)).await.map(drop)
     }
@@ -957,6 +968,11 @@ impl SessionDriver for RemoteSession {
         let sent = SendUnsent::new(id.clone());
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         Ok(sent.turn_id)
+    }
+
+    async fn retry_turn(&self) -> Result<TurnId> {
+        let _first = self.turnstile.lock().await;
+        self.call(RetryTurn::new()).await.map(|sent| sent.turn_id)
     }
 
     async fn snapshot(&self) -> Result<SessionSnapshot> {

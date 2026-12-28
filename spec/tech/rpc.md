@@ -371,11 +371,11 @@ shows the same conversation.
 | `shell` | A `!` command, as `command` |
 | `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
 | `hook` | What a hook gave the model, and which hook |
-| `question` | The request's ID, what is asked, the choices, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `question` | The request's ID, what is asked, the choices, whether it takes an answer in the owner's `own_words` instead of one, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
-| `warning`, `failure` | The text, its hint, and whether it can be tried again |
+| `warning`, `failure` | The text, its hint, and whether it can be tried again. A failure of the model has its `cause` too, which is the [`error_kind`](protocols.md#event-schema) of the log: `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`, `no_model`, or another word that an app treats as unknown. With it come the `provider` and `model` it is about. A budget is no failure: the `turn_end` says in `stopped_by` that a `limit` stopped the turn |
 | `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
 
 - **The host goes through the whole log when a client opens the view** and keeps an index of the blocks, not the blocks, because
@@ -415,11 +415,14 @@ shows the same conversation.
 | `blob.read` | An attached file or an image, to show it, in parts of 2 MiB |
 | `present` | `as`, `surface` or `preview`, `in_view`, whether the owner has it in view, and `on_lost?`, what its loss means. A client that becomes a surface gives its `env` as in `hello`. The terminal reports its focus with it. An app calls `sessions.present`, which also reaches a session that took the place of this one |
 | `send_id?` in `send` and `steer` | An ID the client made. A second message with it is not sent, and gets the answer of the first, also after the session was closed. The message has it as its `queue_id`, in the log, in the queue, and in its block. Its files have to be uploaded again |
+| `turn.retry` | [Goes on with the newest turn](protocols.md#session-connection), which failed, from what the log has and without a new message, with the model and settings chosen by then. Refused with `busy` while a turn runs, and with `not_available` when the newest turn did not fail. To compact first, an app runs `/compact` with `slash.run` |
+| `permission.covers` | Takes the `permission_id`, which `item` of it, and a `glob`. Answers whether the glob `covers` it, by the rules that will use it, or the `problem` with the glob. An app does not match globs itself |
+| `answer` to a question with choices, in the owner's own words | `context` without a choice, where the question says `own_words`. The model hears that none was chosen, and the words |
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
 
-`output.read`, `blob.read`, `present`, and `send_id` are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `turn.retry`, `permission.covers`, and answers in the owner's own words are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
@@ -485,6 +488,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |
+| Failures | Each `cause`; `turn.retry` after a fixed key, a restart, and a second failure, with every message in the log once; refused in each case |
 | Voice | Each status; two processes; the helper killed; a closed input while it records |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |

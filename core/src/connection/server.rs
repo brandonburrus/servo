@@ -15,14 +15,14 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
-    CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
-    ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED,
-    OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer, ReadBlob,
-    ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
-    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RunShell,
-    RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome,
-    Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest, TakeQueued,
-    Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
+    CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued,
+    FindInPage, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave,
+    NOT_GREETED, OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer,
+    ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
+    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded,
+    SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
@@ -940,6 +940,9 @@ impl Served {
                     session.check_permissions(&asked.line).await
                 })
             }
+            CheckGlob::METHOD => self.run(id, params, |asked: CheckGlob| async move {
+                permission::check_glob(&*session, asked).await
+            }),
             History::METHOD => self.run(id, params, |asked: History| async move {
                 session.history(asked.before, page(asked.limit)).await
             }),
@@ -1015,6 +1018,14 @@ impl Served {
                         Remote::new(first, None),
                         session.send_unsent(&asked.queue_id),
                     )
+                    .await?;
+                shared.place.begun();
+                Ok(Sent::new(turn))
+            }),
+            RetryTurn::METHOD => self.run(id, params, |_: RetryTurn| async move {
+                let first = turnstile.lock_owned().await;
+                let turn = REMOTE
+                    .scope(Remote::new(first, None), session.retry_turn())
                     .await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
@@ -1648,6 +1659,7 @@ fn keeps_place(method: &str) -> bool {
             | TakeQueued::METHOD
             | DropQueued::METHOD
             | SendUnsent::METHOD
+            | RetryTurn::METHOD
             | RunShell::METHOD
             | Set::METHOD
             | Reload::METHOD

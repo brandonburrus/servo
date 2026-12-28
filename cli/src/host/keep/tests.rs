@@ -189,6 +189,7 @@ fn question() -> Event {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            own_words: false,
         },
     )
 }

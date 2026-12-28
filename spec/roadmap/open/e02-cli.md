@@ -32,6 +32,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S877** — Take lines of a file with a message, as the owner saw them ([spec](../../tech/terminal-attachments.md#lines-of-a-file)).
   - [x] **S878** — Offer a session's records and requests, and voice input, to an app.
   - [ ] **S880** — List and write the agent definitions of the owner and of a trusted project, say what the card about a session shows, set the budget of one session, fork one and bring a fork's changes over, export one, and read the changelog, for an app.
+  - [x] **S965** — Say why a turn failed, try it again without a new message, tell whether an edited permission glob covers the command, and take an answer in the owner's own words to a question with choices, for an app.
   - [x] **S721** — Generate Swift and TypeScript types from the schema, with a name for every event, block, and call, and compile and try them in CI.
 - [ ] **F86 — Surface entry points** (M14) (P3) (after `F46`, `F66`)
   - [ ] **S269** — Route bare `servo` and `servo app` to their surfaces, reporting unavailable surfaces with fixes.
