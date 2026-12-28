@@ -233,6 +233,14 @@ fn the_host_of_a_session_is_told_where_the_files_are() {
                 assert_eq!(project_walks(&project), before, "{accept:?}");
             }
 
+            // The folders it looks in anyway change nothing.
+            text["skills"] = json!({"project_dirs": [".claude/skills"]});
+            std::fs::write(&config, text.to_string()).expect("written");
+            let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given.clone());
+            let settled = opening::trusted(&projects, &project, None).expect("settled");
+            let walk = settled.expect("it is trusted").walk;
+            assert_ne!(walk, ProjectWalk::default());
+
             // A plugin that looks elsewhere opens files that only a search of its own finds.
             text["skills"] = json!({"project_dirs": ["tools/skills"]});
             std::fs::write(&config, text.to_string()).expect("written");

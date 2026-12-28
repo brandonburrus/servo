@@ -21,7 +21,8 @@ ready ([ADR-0134](0134-a-start-checks-the-files-it-knows-first.md)). Every other
 
 An app has no first session. It runs `servo rpc` for as long as it is open, and its owner starts sessions in it all day.
 Opening one in a project of 998,000 files took 2.8 seconds on an M1 Pro, nearly all of it that search, made once by
-`servo rpc` and once more by the session's host.
+`servo rpc` and once more by the session's host. The owner's config also named the folders of skills and agents, all of
+them default ones, and that alone made every start search in full.
 
 ## Decision
 
@@ -32,6 +33,10 @@ Opening one in a project of 998,000 files took 2.8 seconds on an M1 Pro, nearly 
 3. **The host is told where the files are**, also after a search in full, and reads them and the trust store itself.
 4. **The answer to a trust question searches in full**, as before. So do all other sessions, such as a second one in a
    terminal and those of agents.
+5. **`project_dirs` that only names default folders changes nothing**, in a terminal either. ADR-0134 has every start
+   search in full when config sets the key, because a plugin then opens files where a start does not look for new ones.
+   When each entry is a folder that this plugin looks in without the setting, spelled as the default is, the plugin opens
+   no more than it would by default, and the start looks there. With any other entry it still searches in full.
 
 ## Alternatives Considered
 

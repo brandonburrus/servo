@@ -12,7 +12,7 @@ use std::thread;
 use servo_agent_core::{
     LoadedConfig, PendingSearch, ProjectConfigPolicy, ProjectContent, ProjectRoot,
     ProjectTrustGate, ProjectWalk, Sources, Standing, TrustDenyBehavior, TrustError, TrustStore,
-    in_repository, load_prompt_config_report, project_config_files,
+    are_default_dirs, in_repository, load_prompt_config_report, project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
 use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
@@ -207,11 +207,16 @@ pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
 
 /// What the review that `config` was read under found in the project.
 ///
-/// Nothing when a plugin is told which of the project's directories to look in: a start
-/// opens files there too, and is told of one that is new only by a walk of its own.
+/// Nothing when a plugin is told to look in directories of the project that it does not look
+/// in by default: a start opens files there too, and is told of one that is new only by a walk
+/// of its own.
 pub(crate) fn walk_of(config: &LoadedConfig) -> ProjectWalk {
     let plugins = config.sandbox_setup().plugins;
-    if plugins.values().any(|own| own.contains_key("project_dirs")) {
+    let looks_elsewhere = |plugin: &String| {
+        let dirs = plugins[plugin].get("project_dirs");
+        dirs.is_some_and(|dirs| !are_default_dirs(plugin, dirs))
+    };
+    if plugins.keys().any(looks_elsewhere) {
         return ProjectWalk::default();
     }
     config.sources().walk()
