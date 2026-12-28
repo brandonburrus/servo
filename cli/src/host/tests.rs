@@ -101,6 +101,20 @@ pub(super) fn at_home_with<F: Future<Output = ()>>(
     });
 }
 
+/// Store the session `id`, which the session `parent` started as an agent.
+pub(super) fn store_agent(root: &Path, id: &str, parent: &str) {
+    crate::tests::store_session(root, id, &root.join("project").to_string_lossy());
+    let log = root
+        .join("home/.servo/sessions")
+        .join(id)
+        .join("events.jsonl");
+    let text = std::fs::read_to_string(&log).expect("a log");
+    let agent = format!("\"depth\":1,\"parent_id\":\"{parent}\"");
+    let changed = text.replacen("\"depth\":0", &agent, 1);
+    assert_ne!(changed, text);
+    std::fs::write(&log, changed).expect("written");
+}
+
 /// Start a host for a new session in `cwd`, and let it go on by itself.
 pub(crate) async fn running(root: &Path, cwd: PathBuf) -> SessionId {
     let (starting, ready) = ready(root, new_in(cwd)).await;

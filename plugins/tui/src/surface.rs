@@ -60,7 +60,7 @@ use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
 use crate::picker::{self, Picker};
 use crate::seen;
-use crate::sessions::{Drafts, Places};
+use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -919,6 +919,10 @@ impl Shared {
         drop(opening);
         for warning in &opened.warnings {
             self.warn(warning);
+        }
+        if let Some(agent) = opened.agent {
+            let place = Place::of_agent(agent);
+            self.places().set(&opened.session.id(), Some(place));
         }
         let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
         // Held until the loop has caught up: the session is open here and shown

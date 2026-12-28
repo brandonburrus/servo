@@ -103,6 +103,12 @@ impl SessionStore {
         (meta.id == *id).then(|| PathBuf::from(meta.cwd))
     }
 
+    /// The session that started `id` as an agent, when it is one.
+    #[must_use]
+    pub fn parent_of(&self, id: &SessionId) -> Option<SessionId> {
+        self.listed(id).ok()??.parent_id
+    }
+
     /// What the index of session `id` says, without a look at its log.
     pub(crate) fn index(&self, id: &SessionId) -> Option<SessionMeta> {
         read_meta(&self.dir(id).ok()?).ok()

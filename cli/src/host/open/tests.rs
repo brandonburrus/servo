@@ -7,7 +7,7 @@ use servo_agent_sdk::{Input, PermissionMode, SessionDriver as _, SessionHandle, 
 
 use super::super::tests::{
     SOON, STORED, asked, at_home, at_home_with, effort, eventually, files, hang, hold, new_in,
-    posing, program, runs, scripted, stored,
+    posing, program, runs, scripted, store_agent, stored,
 };
 use super::*;
 use crate::app::Given;
@@ -405,16 +405,7 @@ async fn refused(hosts: &Hosts, start: &Start) -> String {
 
 /// Store `id` as an agent that `parent` started.
 fn saved_agent(root: &Path, id: &str, parent: &str) -> Start {
-    store_session(root, id, &root.join("project").to_string_lossy());
-    let log = root
-        .join("home/.servo/sessions")
-        .join(id)
-        .join("events.jsonl");
-    let text = std::fs::read_to_string(&log).expect("a log");
-    let agent = format!("\"depth\":1,\"parent_id\":\"{parent}\"");
-    let changed = text.replacen("\"depth\":0", &agent, 1);
-    assert_ne!(changed, text);
-    std::fs::write(&log, changed).expect("written");
+    store_agent(root, id, parent);
     asked(Asked::Stored {
         id: SessionId::new(id),
         model: None,

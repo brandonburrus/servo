@@ -397,10 +397,10 @@ impl Hosts {
     }
 
     /// Why the session `id` cannot be opened while another process has it.
-    async fn held(&self, id: &SessionId) -> Result<Error> {
+    pub(super) async fn held(&self, id: &SessionId) -> Result<Error> {
         let pid = self.holder(id).await?;
         if let Some(pid) = pid
-            && let Some(top) = self.runs_agent(id, pid).await?
+            && let Some(top) = self.above(id, pid).await?
         {
             let agent = Fail::new(
                 format!("session {id} is an agent that runs in session {top} (pid {pid})"),
@@ -417,30 +417,43 @@ impl Hosts {
         Ok(Error::Locked(sessions::fail(locked).message().to_owned()))
     }
 
+    /// The session that the agent `id` runs in, or nothing when it is no agent, when no
+    /// process has it, and when it is open by itself.
+    pub(super) async fn runs_in(&self, id: &SessionId) -> Result<Option<SessionId>> {
+        let (store, of) = (SessionStore::new(&self.home), id.clone());
+        let is_agent = move || Ok::<_, StoreError>(store.parent_of(&of).is_some());
+        // Only an agent is looked at: that takes its lock for a moment.
+        let is_agent = blocking("the session could not be looked for", is_agent).await;
+        if !is_agent.map_err(failed)? {
+            return Ok(None);
+        }
+        match self.holder(id).await? {
+            Some(pid) => self.above(id, pid).await,
+            None => Ok(None),
+        }
+    }
+
     /// The session above the agent `id` whose host is the process `pid`, which has the agent
     /// too. An agent has no host of its own, and somebody can also have opened it by itself.
-    async fn runs_agent(&self, id: &SessionId, pid: u32) -> Result<Option<SessionId>> {
-        let (home, id) = (self.home.clone(), id.clone());
+    async fn above(&self, id: &SessionId, pid: u32) -> Result<Option<SessionId>> {
+        let (store, hosts) = (SessionStore::new(&self.home), HostFiles::new(&self.home));
+        let id = id.clone();
         let above = move || {
-            let stored = SessionStore::new(&home).list(None)?.entries;
-            let hosts = HostFiles::new(&home);
-            let parent = |id: &SessionId| {
-                let meta = stored.iter().find(|meta| meta.id == *id)?;
-                meta.parent_id.clone()
-            };
-            // Bounded, because a log that was tampered with can name its parents in a circle.
-            let mut above = std::iter::successors(parent(&id), parent).take(stored.len());
-            Ok::<_, StoreError>(above.find(|above| {
-                let host = hosts.find(above).ok().flatten();
-                host.is_some_and(|host| host.pid == pid)
-            }))
+            let mut passed = vec![id];
+            // A log that was tampered with can name its parents in a circle.
+            while let Some(parent) = passed.last().and_then(|id| store.parent_of(id))
+                && !passed.contains(&parent)
+            {
+                let host = hosts.find(&parent).ok().flatten();
+                if host.is_some_and(|host| host.pid == pid && host.state != HostState::Ending) {
+                    return Ok(Some(parent));
+                }
+                passed.push(parent);
+            }
+            Ok::<_, StoreError>(None)
         };
-        blocking(
-            "the session that runs the agent could not be looked for",
-            above,
-        )
-        .await
-        .map_err(failed)
+        let what = "the session that runs the agent could not be looked for";
+        blocking(what, above).await.map_err(failed)
     }
 }
 

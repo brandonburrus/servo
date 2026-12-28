@@ -2,8 +2,8 @@
 
 ## 2026-12-28
 
-- Resuming, sending to, or waiting for an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) names the session whose host has it
-  and how to open that one. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
+  owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
   [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
   nothing that was said. The owner approved the lines that say so.
