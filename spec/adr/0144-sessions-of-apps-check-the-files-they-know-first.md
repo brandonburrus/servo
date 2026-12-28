@@ -47,7 +47,8 @@ them default ones, and that alone made every start search in full.
 
 ## Consequences
 
-- **Easier**: a session in a large trusted project opens nearly as fast as one in a small project.
+- **Easier**: a session in a large trusted project opens nearly as fast as one in a small project. The one above takes
+  0.2 seconds, and 1.4 when there is no list yet.
 - **Risk**: as in ADR-0134, a new trust file where a start opens nothing is asked about by the next start and not by this
   one. Nothing of it loads before that.
 - **Harder**: a session that is opened while the search after another one still runs in the same project searches in full.
