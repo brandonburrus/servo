@@ -91,8 +91,10 @@ class SelectTest(unittest.TestCase):
             self.plan("docs/content/latest/use/sessions.mdx"),
             {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "floors": ""},
         )
-        page = "docs/content/latest/reference/configuration/config-json.mdx"
-        self.assertEqual(self.plan(page)["unit"], ["core", "cli"])
+        for page in ("config-json", "models", "terminal"):
+            with self.subTest(page=page):
+                path = f"docs/content/latest/reference/configuration/{page}.mdx"
+                self.assertEqual(self.plan(path)["unit"], ["core", "cli"])
         self.assertEqual(self.plan("docs/src/lib/nav.ts")["unit"], [])
 
     def test_what_can_change_any_test_runs_everything(self) -> None:

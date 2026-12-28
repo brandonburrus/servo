@@ -18,7 +18,7 @@ build links the plugin. Setting `copilot.disabled: true` in user config removes 
 ## Contributions
 
 - The `copilot` provider API, which the
-  [`copilot` preset](/reference/configuration/config-json/#built-in-providers) uses.
+  [`copilot` preset](/reference/configuration/models/#built-in-providers) uses.
 
 It adds no hooks, commands, slash commands, or prompt blocks.
 
@@ -79,15 +79,18 @@ When a turn starts, two lines say how Fusion goes about it and which models it p
 With more than one model, the second line says what each is for. These lines are for you and
 are not part of the conversation the model reads.
 
-Servo shows each step and its model as thinking. The reply is the answer that Fusion settled
-on, and the row that closes the turn names the models it used, such as
-`Fusion used Opus 5.6 and GPT-5.5`. From four models on, it names two and counts the rest.
-On `copilot/auto`, where Copilot picks the model, the row says `Auto used` and its name. Token counts are those of the main conversation, so they leave out what the other steps
+Servo shows each step and its model as thinking. The reply is the answer that Fusion
+settled on, and the row that closes the turn names the models it used, such as
+`Fusion used Opus 5.6 and GPT-5.5`. From four models on, it names two and counts the
+rest.
+
+On `copilot/auto`, where Copilot picks the model, the row says `Auto used` and its name.
+Token counts are those of the main conversation, so they leave out what the other steps
 read and wrote.
 
 Servo also asks a model for a title for each new session, and for summaries. On Fusion
 those are `standard` turns of their own. To spend less on them, set
-[`model.summarizer`](/reference/configuration/config-json/) to a small Copilot model.
+[`model.summarizer`](/reference/configuration/models/#model) to a small Copilot model.
 
 ## Cost
 
@@ -135,4 +138,4 @@ The plugin has no settings. The host-owned `copilot.disabled` key turns it off; 
 
 - [Setting up a model provider](/docs/setup-provider/)
 - [Choosing a model](/docs/use/models/)
-- [Built-in plugins](/reference/built-in-plugins/)
+- [Harness Built-ins](/reference/built-in-plugins/)

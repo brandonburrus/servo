@@ -858,7 +858,7 @@ Future domains, owned by existing roadmap slices, are:
 - **Voice** (`F128`, [ADR-0055](../adr/0055-local-voice-input.md)): the user-only `voice`
   plugin entry ships, with `language`, `record`, and `max_recording_s`, described in [voice input](voice.md).
 - **GitHub references** (`F95`, [ADR-0099](../adr/0099-github-references-resolve-through-gh.md)): the
-  `github` plugin entry, with its `repo` and `include_body` keys, described in
+  `github` plugin entry ships, with its project-only `repo` key and its user-only `include_body` key, described in
   [GitHub references](github.md#configuration).
 - **Providers and models** (`F13`/`F87`/`F112`/`F118`): no credential key is planned
   beyond `api_key_env` and `api_key_secret`, which ship. Explicit provider and model
@@ -1009,8 +1009,8 @@ Future domains, owned by existing roadmap slices, are:
   tree (`core/src/config/schema.rs`), where every key states that timing, what a
   project file may do with it (user-only, project, narrow-only, or
   trust-gated), and the default and description the reference gives it. The
-  reference page's `budgets`, `sandbox`, `permissions`, `bash`, `tui`,
-  `telemetry`, `logging`, `session`, and `trust` tables are written from the tree:
+  reference pages' `budgets`, `sandbox`, `permissions`, `bash`, `tui`,
+  `telemetry`, `logging`, `update`, `session`, and `trust` tables are written from the tree:
   `task docs:config` rewrites them and a core test fails while one is stale.
   The timings a write reports are `after /reload` for what the reload refresher
   rebuilds (`providers`, `sandbox`, `bash`, `budgets`, `permissions`,

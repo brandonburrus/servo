@@ -24,7 +24,7 @@ expression: surface.wide()
  │                                                                                                                    │
  │ local/qwen has no known price.                                                                                     │
  │ Set one in your config:                                                                                            │
- │ https://getservo.dev/reference/configuration/config-json/#pricing                                                  │
+ │ https://getservo.dev/reference/configuration/models/#pricing                                                       │
  │                                                                                                                    │
  │                                                                                                                    │
  │                                                                                                                    │

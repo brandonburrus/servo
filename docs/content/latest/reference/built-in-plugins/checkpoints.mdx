@@ -26,13 +26,13 @@ configuration are never written. The default build links the plugin. Setting
 - The `checkpoints.max_history`, `checkpoints.max_file_size`, and
   `checkpoints.exclude` settings.
 - The answer to whether an edit can be taken back, which lets the `auto` permission
-  mode run a [plain edit](/docs/use/sandbox-and-permissions/#edits-that-skip-the-review)
+  mode run a [plain edit](/docs/use/auto-review/#edits-that-skip-the-review)
   without a review.
 
 ## When a restore point is made
 
 A restore point is one change, not one turn. A turn that makes several changing
-calls leaves several points, each labelled with what the call said it was for. A
+calls leaves several points, each labeled with what the call said it was for. A
 label is the call's description, cut to one line, with anything Servo redacts (a
 stored secret, for one) taken out first. It is never the command, so a command
 that carries a credential does not put it in the list.
@@ -122,13 +122,14 @@ are, and there is nothing to undo until a call changes one.
 
 ## Keeping the history short
 
-The plugin keeps at most `checkpoints.max_history` restore points, 50 by
-default. When a new one is recorded past the cap, the oldest are dropped: they
-leave the `/undo` list at once, and the space only they used is reclaimed when
-the session ends. The points that stay are packed then too, which takes much less
-space after a long session. A session that was killed does both at the end of its
-next run. The oldest point that is kept still restores in full. An undo is a point
-like any other and counts toward the cap.
+The plugin keeps at most `checkpoints.max_history` restore points, 50 by default. When a
+new one is recorded past the cap, the oldest are dropped: they leave the `/undo` list at
+once, and the space only they used is reclaimed when the session ends. The points that
+stay are packed then too, which takes much less space after a long session. A session
+that was killed does both at the end of its next run.
+
+The oldest point that is kept still restores in full. An undo is a point like any other
+and counts toward the cap.
 
 The first point after your latest message is kept as well, even past the cap. You
 can always take back everything a long run did since you last wrote. It is let go
@@ -223,5 +224,5 @@ own config may set them. A project `.servo.json` that does is refused. It may se
 - [`/undo`](/reference/slash-commands/undo/)
 - [Session files](/reference/session-files/)
 - [Sandbox plugin](/reference/built-in-plugins/sandbox/)
-- [Built-in plugins](/reference/built-in-plugins/)
-- [Configuration](/reference/configuration/config-json/#checkpoints)
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [Configuration](/reference/configuration/plugin-settings/#checkpoints)

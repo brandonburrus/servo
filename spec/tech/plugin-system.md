@@ -53,7 +53,7 @@ sequenceDiagram
 
 1. **Manifests, before anything registers.** The id matches the rule above (underscore-joined words, because it is a top-level config key; command names, slash names, and frontend ids stay hyphenated because they are typed, per [ADR-0021](../adr/0021-underscore-config-keys-and-plugin-ids.md)), no two plugins share an id, and `api_version` is within the host's supported range (`MIN_API_VERSION..=API_VERSION`, negotiated by the SDK). This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
 2. **Top-level `<id>` names an installed plugin.** A top-level config entry for an id this build does not have is an error, not a no-op: silently ignoring it would make `jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in. Core roots are not plugin ids and collide rather than shadowing core settings.
-3. **Manifest-declared narrowing, for every installed plugin including a disabled one.** After duplicate checks, core applies each manifest's `narrow` rules over that plugin's parsed config layers (`$layers`) before deciding the enabled set. User layers establish the effective base unchecked, except that a `ProjectOnly` key may not be set there; each project layer is compared against the effective value so far, with object keys merged recursively and scalars or arrays replacing, so a nearer project file can only tighten what a farther one left. `Limit` lets a project layer add a numeric cap where the effective value is unset or non-numeric, or set one no greater than the effective number; it refuses raising a numeric cap, replacing a non-empty parent object with a non-object, or erasing a numeric cap with `null` or any non-number. `ProjectOnly` (planned, `F95`) is the mirror of `UserOnly`: a user layer that sets the key is refused when the user file is read, whether or not the project is trusted. `DefaultOn` treats unset, `null`, or non-boolean as on and refuses a project layer setting it to `false` while it is on. A failure is a config error whose source names the layer's file and whose message names the plugin id and key: a project layer's hint is to remove it from the project file or set it in `~/.servo/config.json`, and a `ProjectOnly` user layer's to remove it from `~/.servo/config.json` and set it in the project's `.servo.json`. `-c` is the person's own command line and is exempt from every check. Manually built `PluginConfig` settings without layers have no layered scope to check.
+3. **Manifest-declared narrowing, for every installed plugin including a disabled one.** After duplicate checks, core applies each manifest's `narrow` rules over that plugin's parsed config layers (`$layers`) before deciding the enabled set. User layers establish the effective base unchecked, except that a `ProjectOnly` key may not be set there; each project layer is compared against the effective value so far, with object keys merged recursively and scalars or arrays replacing, so a nearer project file can only tighten what a farther one left. `Limit` lets a project layer add a numeric cap where the effective value is unset or non-numeric, or set one no greater than the effective number; it refuses raising a numeric cap, replacing a non-empty parent object with a non-object, or erasing a numeric cap with `null` or any non-number. `ProjectOnly` is the mirror of `UserOnly`: a user layer that sets the key is refused when the user file is read, whether or not the project is trusted. `DefaultOn` treats unset, `null`, or non-boolean as on and refuses a project layer setting it to `false` while it is on. A failure is a config error whose source names the layer's file and whose message names the plugin id and key: a project layer's hint is to remove it from the project file or set it in `~/.servo/config.json`, and a `ProjectOnly` user layer's to remove it from `~/.servo/config.json` and set it in the project's `.servo.json`. `-c` is the person's own command line and is exempt from every check. Manually built `PluginConfig` settings without layers have no layered scope to check.
 4. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register for a session. The loads that administer a config (`servo plugin ls|disable`, `/plugin ls|disable`) ask a disabled one to register into a registry that is thrown away, only to learn whether it owns a frontend and so takes a new surface to change. Plugin entries in project config require a project trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md), amended by [ADR-0043](../adr/0043-content-bound-trust-and-host-enforced-narrowing.md)); TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Host-owned `disabled` and `hook_timeout_s` remain user-only even for a trusted project. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: without `core`, a session cannot start.
 5. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
@@ -86,16 +86,16 @@ pub struct NarrowRule {
     pub check: NarrowCheck,
     pub default: Option<u64>,          // for Limit: the cap that holds when no layer sets one
 }
-pub enum NarrowCheck { Limit, DefaultOn, UserOnly, ProjectOnly } // ProjectOnly is planned (F95)
+pub enum NarrowCheck { Limit, DefaultOn, UserOnly, ProjectOnly }
 impl NarrowRule {
     pub const fn limit(key: &'static str) -> Self;
     pub const fn limit_from(key: &'static str, default: u64) -> Self;
     pub const fn user_only(key: &'static str) -> Self;
-    pub const fn project_only(key: &'static str) -> Self;  // planned (F95)
+    pub const fn project_only(key: &'static str) -> Self;
     pub const fn default_on(key: &'static str) -> Self;
 }
 
-`ProjectOnly` (planned, `F95`, [GitHub references](github.md)) is the mirror of `UserOnly`: it
+`ProjectOnly` ([GitHub references](github.md)) is the mirror of `UserOnly`: it
 refuses a user layer that sets the key, for a setting only a project's file can make.
 
 #[async_trait]
@@ -713,6 +713,7 @@ pub struct FrontendStart {
   #[async_trait]
   pub trait NameSource: Send + Sync + 'static {
       fn id(&self) -> &str;
+      fn sign(&self) -> NameSign { NameSign::At }            // or NameSign::Hash, for `#` and a whole number
       fn holds(&self, name: &str, quoted: bool) -> bool;     // by its spelling, from what it has
       async fn complete(&self, typed: &str) -> Completions;  // asked with every key, so from what it has
       async fn resolve(&self, name: &str) -> Result<Option<Reference>>;
@@ -733,9 +734,10 @@ pub struct FrontendStart {
   }
   ```
 
-  Planned with [GitHub references](github.md) (`F95`), as the owner approved on 2026-12-26: a `sign()` of `NameSign::At` or `NameSign::Hash`, so that
-  `#123` is an issue, and answers of `complete` for a source with nothing to offer here (the list stays closed, and a message
-  goes as typed with no warning) and for one that is unavailable (the list's one row says why, in the plugin's own words).
+  A source of `NameSign::Hash` is asked only about whole numbers, so `#123` is an issue where the [`github`](github.md) plugin
+  is on and plain words elsewhere. It has a list of its own. `Completions::absent` says that it has nothing to name here: the list
+  stays closed, and a message goes as typed with no warning. `Completions::problem` says why there are no rows, in the
+  plugin's own words, on the list's one row. A message's numbers are looked up at once, each one time, with at most 10 numbers and 10 seconds.
 - **Slash command sources** give commands that come and go while a session runs. A plugin registers a `SlashCommandSource` with
   `Registry::slash_command_source`, and `commands()` hands out what there is now, the same `Arc` for one that did not
   change. Each name is a spelling as other commands have, a colon, and up to 128 letters, digits, and any of `_-./`, so
@@ -1326,10 +1328,10 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `reviewer` | servo-agent-plugin-reviewer | The questions and the verdict of the `auto` permission mode ([auto permissions](auto-permissions.md)) |
 | `canvas` (planned, `F68`, `F165`) | servo-agent-plugin-canvas | `canvas` command, `/canvas`, pages and panels, and the sites a page may reach ([canvases](canvases.md)). With `F164` it also carries the `browser` command to the Mac app, which has the browser ([browser canvas](browser.md#how-it-is-held-to-this)) |
 | `acp` (planned, `F73`) | servo-agent-plugin-acp | A frontend that speaks the Agent Client Protocol |
-| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | Pull request review and merge |
+| `auto_merge` (planned, `F59`) | servo-agent-plugin-auto-merge | `/auto-merge`, the `auto-merge` command of the model, and what follows a pull request until it is merged ([auto-merge](auto-merge.md)) |
 | `automations` (planned, `F100`) | servo-agent-plugin-automations | Tasks that start without the owner ([automations](automations.md)) |
 | `workflows` (planned, `F58`) | servo-agent-plugin-workflows | `workflow` command, `/workflows`, `servo workflow`, and the runs of a `WORKFLOW.md` ([workflows](workflows.md)) |
-| `github` (planned, `F95`) | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
+| `github` | servo-agent-plugin-github | A [name source](#other-contribution-traits) for `#` and the `github.references` prompt block ([GitHub references](github.md)) |
 | `external` (deferred, `F53`) | servo-agent-plugin-external | Loads subprocess plugins and adapts them to the traits above |
 
 ### `job` command

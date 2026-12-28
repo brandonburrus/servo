@@ -5,12 +5,20 @@
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,
   [ADR-0116](adr/0116-usage-outlives-its-session.md)), as does a `--no-session` run and a provider probe. `usage/kept.jsonl` has the counts and
   nothing that was said. The owner approved the lines that say so.
+- A multi-select question marks its choices with the `✓` and `○` of a [task list](DESIGN.md) in place of `[x]` and `[ ]`, as the owner asked.
 - [`servo rpc`](tech/rpc.md#what-is-built) (`S717`) finds, watches, opens, and ends sessions, asks about trust first, and passes each session's own
   messages on. The spec says what it reads of them, how `sessions.open` answers, and how the end of a session is told. `on_lost`,
   `sessions.present`, and `attended` are still to come.
 
 ## 2026-12-27
 
+- `#123` in the prompt field names an issue or pull request of the project's repository, with a list to pick from, and brings its title and text
+  into the message through the owner's `gh` ([GitHub references](tech/github.md), `S312` to `S314`, `S813`). `gh auth status` is asked without
+  `--no-refresh`, which `gh` does not have. Signing in without `gh` (`S882`) is still open, so `F95` is too.
+  A number has GitHub's color for how it stands, from three new theme roles, and `Enter` takes one that is typed to its end before it sends, both by owner decision.
+- [Auto-merge](tech/auto-merge.md) (`F59`) has a design ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)): `/auto-merge` fixes checks, conflicts, and comments as the owner
+  set it, and merges never, after a question, or by itself. The owner chose the settings and the command, and that the model hears of what is left to them with their next message. `auto` still asks after Servo resolved a person's comment. It is built in
+  three parts, the first of which only shows how the pull requests stand. The owner approved it with its mock. GitHub's sign-in also reads checks and logs.
 - [Memory](tech/memory.md) (`F131`, [ADR-0123](adr/0123-memory-is-the-owners-and-the-model-keeps-it.md)) and [reflection](tech/reflection.md)
   (`F194`, [ADR-0124](adr/0124-reflection-edits-memory-and-proposes-the-rest.md)) are drafted as two plugins. By owner decision the model keeps memory by
   itself. `memory.approve` holds the model's changes, reflection's, both, or none, which is the default. Reflection edits memory without asking and proposes every

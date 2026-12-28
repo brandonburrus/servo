@@ -1,11 +1,11 @@
 ---
 title: Themes
-description: "Choose a built-in colour scheme, switch it live, or extend one into a theme of your own."
+description: "Choose a built-in color scheme, switch it live, or extend one into a theme of your own."
 order: 42
 ---
 
-Servo's terminal interface draws with a theme: a page colour, a colour for each
-kind of text, and colours for code in replies. Five themes are built in, and you
+Servo's terminal interface draws with a theme: a page color, a color for each
+kind of text, and colors for code in replies. Five themes are built in, and you
 can write your own by extending one. Pick one live from a session or set it once
 in your config.
 
@@ -17,7 +17,7 @@ in your config.
 | `light` | The same roles on a light page. |
 | `dark-high-contrast` | A black page with higher contrast text. |
 | `light-high-contrast` | A white page with higher contrast text. |
-| `ansi` | Uses your terminal's 16 colours and paints no page, so your terminal's own colours decide every hue. |
+| `ansi` | Uses your terminal's 16 colors and paints no page, so your terminal's own colors decide every hue. |
 
 Open the picker with `/theme`. Moving the cursor restyles the screen in the
 theme under it, so you see a theme before you choose it. Press `Enter` or `Space`
@@ -81,7 +81,7 @@ leave out comes from the base. The
 [Themes reference](/reference/configuration/themes/#write-a-theme) lists every
 role and code group.
 
-Every colour is exactly `#rrggbb`, so `#fff`, alpha values, and colour names
+Every color is exactly `#rrggbb`, so `#fff`, alpha values, and color names
 fail. An unknown key is an error naming the file and key. A file named like a
 built-in, such as `dark.json`, is ignored and listed as shadowed by `/theme`.
 
@@ -91,18 +91,18 @@ Choose your theme by name, as you would a built-in:
 servo config set theme dusk
 ```
 
-## Terminals with fewer colours
+## Terminals with fewer colors
 
-On a 24-bit terminal Servo paints the theme's page and uses its exact colours.
-On a 16-colour terminal it maps each role to one of your terminal's 16 colours
+On a 24-bit terminal Servo paints the theme's page and uses its exact colors.
+On a 16-color terminal it maps each role to one of your terminal's 16 colors
 and paints no page, so your terminal's background shows. With `NO_COLOR` set to
-a non-empty value, it drops colour and pages and relies on glyphs and text
-attributes. `servo run` writes lines with the theme's colours on a terminal and
+a non-empty value, it drops color and pages and relies on glyphs and text
+attributes. `servo run` writes lines with the theme's colors on a terminal and
 never paints a page.
 
-The `ansi` theme always uses the 16 colours, even on a 24-bit terminal, for
+The `ansi` theme always uses the 16 colors, even on a 24-bit terminal, for
 terminals you have already set up. The reference has the
-[full mapping](/reference/configuration/themes/#page-and-colour-support).
+[full mapping](/reference/configuration/themes/#page-and-color-support).
 
 ## If a theme does not apply
 
@@ -130,4 +130,4 @@ terminals you have already set up. The reference has the
 
 - [Themes reference](/reference/configuration/themes/)
 - [`/theme`](/reference/slash-commands/theme/)
-- [config.json reference](/reference/configuration/config-json/#theme)
+- [config.json reference](/reference/configuration/terminal/#theme)

@@ -15,7 +15,7 @@ A light, composed docs surface where depth comes from frosted glass instead of r
 Three top-level areas, no nesting past the Documentation groups:
 
 - **Documentation** (`/docs/`): Getting Started, Concepts, and Architecture, served at `/docs/<group>/<slug>/`; `/docs/` redirects to the first page.
-- **Reference** (`/reference/`): manual pages for CLI, configuration, session and protocol, and plugin SDK, served flat at `/reference/<slug>/`; `/reference/` redirects to the first page.
+- **Reference** (`/reference/`): manual pages for CLI, configuration, session and protocol, and the Servo SDK, served flat at `/reference/<slug>/`; `/reference/` redirects to the first page.
 - **Changelog** (`/changelog/`): release notes, not a documentation group.
 
 The shipped 0.1.0 content is 13 documentation pages plus the changelog with no roadmap or planned-behavior language. The version menu lives in the footer, defaults to the latest release, and is the only edition picker; there is no `/versions` page and no Guides section.

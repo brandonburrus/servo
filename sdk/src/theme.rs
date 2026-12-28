@@ -44,6 +44,12 @@ pub enum Role {
     /// What somebody else does or decides: the name of an agent and the mark of its work,
     /// the reviewer, and on a page what another level sets.
     Agent,
+    /// What is open on GitHub: the number of an issue or a pull request.
+    GithubOpen,
+    /// What is merged on GitHub, or closed because it is done.
+    GithubMerged,
+    /// A pull request that was closed on GitHub and not merged.
+    GithubClosed,
     /// The field in shell mode, and the control that runs a `!` command.
     Shell,
     /// The band behind a turn. A fill, with no ink of its own.
@@ -57,7 +63,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 17] = [
+    pub const ALL: [Role; 20] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -71,6 +77,9 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::GithubOpen,
+        Role::GithubMerged,
+        Role::GithubClosed,
         Role::Shell,
         Role::Band,
         Role::Selected,
@@ -79,7 +88,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 16] = [
+    pub const TONED: [Role; 19] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -93,6 +102,9 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::GithubOpen,
+        Role::GithubMerged,
+        Role::GithubClosed,
         Role::Shell,
         Role::Band,
         Role::Selected,
@@ -115,6 +127,9 @@ impl Role {
             Role::Key => "key",
             Role::Paste => "paste",
             Role::Agent => "agent",
+            Role::GithubOpen => "github_open",
+            Role::GithubMerged => "github_merged",
+            Role::GithubClosed => "github_closed",
             Role::Shell => "shell",
             Role::Band => "band",
             Role::Selected => "selected",
@@ -292,7 +307,7 @@ pub struct Theme {
     pub(crate) ground: Ground,
     pub(crate) slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 16],
+    roles: [Rgb; 19],
     code: [Rgb; 14],
 }
 

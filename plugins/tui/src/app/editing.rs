@@ -255,7 +255,7 @@ impl App {
             let (input, line, mentions) = match changed && !kept && is_message {
                 true => {
                     let mut input = input;
-                    input.expand = mention::names(&edited.draft, &app.candidates);
+                    input.expand = app.names(&edited.draft);
                     input.text = edited.draft.words();
                     input.attachments = bare;
                     for file in edited.draft.attachments() {

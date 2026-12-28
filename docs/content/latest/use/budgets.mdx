@@ -114,7 +114,7 @@ will not spend against a cap it cannot calculate. It stops the turn before any
 request is sent, and `servo run` exits `4`:
 
 ```text
-Error: budget cannot be checked: openai/gpt-4o has no known price for budgeting.limits.cost
+Error: budget cannot be checked: openai/gpt-6.2-sol has no known price for budgeting.limits.cost
 Hint: set a price for the model under `providers.<id>.models.<model>.pricing` or remove `budgeting.limits.cost`, then resume the session with `servo run -r`
 ```
 
@@ -125,7 +125,7 @@ model runs under your other limits, and its replies add to `tokens` but not to
 Cached input is priced apart from uncached input. To state cache rates yourself,
 set `caching.read_per_mtok` and `caching.write_per_mtok` beside `caching.mode` on
 the provider or a model. Rates you state replace the catalog's and are flat. The
-[pricing reference](/reference/configuration/config-json/#pricing) has the rate
+[pricing reference](/reference/configuration/models/#pricing) has the rate
 rules.
 
 An endpoint that reports no token usage counts zero tokens, so `tokens` and
@@ -200,7 +200,7 @@ A budget stops a model doing its job. It cannot stop one working around it.
 - A limit does not stop a [compaction](/docs/use/context-management/). What its
   requests used counts toward requests, tokens, and cost right after, and never
   as turns.
-- A [review](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest) in `auto`
+- A [review](/docs/use/auto-review/) in `auto`
   permission mode counts toward tokens and cost, and not toward requests. Both limits
   are checked before each review. When one is reached, the command does not run and the
   turn stops.

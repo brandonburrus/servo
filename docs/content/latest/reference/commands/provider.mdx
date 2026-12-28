@@ -19,7 +19,7 @@ servo provider rm <name>
 servo provider test <name> [--probe]
 ```
 
-`<name>` is a key under [`providers`](/reference/configuration/config-json/) in your
+`<name>` is a key under [`providers`](/reference/configuration/models/#providers) in your
 config.
 
 ## add
@@ -28,7 +28,7 @@ config.
 servo provider add anthropic --model claude-opus-5-6 --default
 ```
 
-A preset is one of the [built-in providers](/reference/configuration/config-json/#built-in-providers)
+A preset is one of the [built-in providers](/reference/configuration/models/#built-in-providers)
 and brings its address, API, and key variable. For any other provider give its URL, with
 `--name` and `--api`.
 
@@ -37,8 +37,8 @@ and brings its address, API, and key variable. For any other provider give its U
 | `--name <name>` | What to call it. The default is the preset's name. |
 | `--api <api>` | `chat_completions`, `messages`, `responses`, `generate_content`, `interactions`, or `systemone`. |
 | `-m`, `--model <id>` | A model of it to set up. |
-| `--default` | Start new sessions on that model. A [decision model](/reference/configuration/config-json/#the-systemone-api) is refused. |
-| `--reviewer` | Have that model [review commands](/docs/use/sandbox-and-permissions/#choose-the-reviewer) in `auto` mode. For `typesafe` it is the newest Jev unless `--model` names another. |
+| `--default` | Start new sessions on that model. A [decision model](/reference/configuration/provider-apis/#the-systemone-api) is refused. |
+| `--reviewer` | Have that model [review commands](/docs/use/auto-review/#choose-the-reviewer) in `auto` mode. For `typesafe` it is the newest Jev unless `--model` names another. |
 | `--key-env <var>` | Read the key from this environment variable. |
 | `--key-stdin` | Read the key from stdin and keep it in the keychain. |
 | `--no-check` | Add it without asking it anything. |
@@ -97,7 +97,7 @@ The models shown are your default model, when this provider serves it, and each 
 
 ## Sources
 
-Each value names who states it. [Where model facts come from](/reference/configuration/config-json/#where-model-facts-come-from)
+Each value names who states it. [Where model facts come from](/reference/configuration/models/#where-model-facts-come-from)
 has the rule for each value.
 
 | Source | Meaning |
@@ -105,7 +105,7 @@ has the rule for each value.
 | `your config` | You declared it, which overrides every other source. |
 | `the provider's model list` | The provider published it when you last ran this command. |
 | `a probe of the provider` | The model rejected it when you last ran `--probe`. |
-| `the models.dev catalog` | The [catalog](/reference/configuration/config-json/#the-modelsdev-catalog) lists it. |
+| `the models.dev catalog` | The [catalog](/reference/configuration/models/#the-modelsdev-catalog) lists it. |
 
 `not known` means that no source says. Servo then sends what you ask for.
 
@@ -160,4 +160,4 @@ config, so they are refused.
 
 - [Set Up a Model Provider](/docs/setup-provider/)
 - [Choosing a Model](/docs/use/models/)
-- [config.json](/reference/configuration/config-json/)
+- [Models and Providers](/reference/configuration/models/)

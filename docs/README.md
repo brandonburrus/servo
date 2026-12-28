@@ -86,6 +86,10 @@ Every entry needs `title` and `description` frontmatter and may set `order`
 `content/versions/<version>/`. Every archived release older than `current` is
 served at `/v/<version>/`. Archived directories are immutable.
 
+A release candidate is listed in `releases` and never becomes `current`.
+`task docs:release -- <version>-rc.<n>` adds it without an archive. The changelog
+shows it as upcoming until its release is out, and then as a chip on that release.
+
 Releases run through the repository `release` skill at
 `.claude/skills/release/SKILL.md`: its release PR performs the archive,
 changelog, metadata, and manifest steps below. After that PR merges, workflows tag the

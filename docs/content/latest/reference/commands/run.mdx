@@ -61,7 +61,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
-| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/sandbox-and-permissions/#let-a-model-review-the-rest), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
 | `--trust` | Trust this project for this run and save nothing. See [Trust a project for one run](#trust-a-project-for-one-run). |
@@ -223,27 +223,29 @@ When a command is refused because no terminal shows the session, the model reads
 
 ## Attach files
 
-`--attach <path>` puts a file in front of the model along with the task. Servo
-reads the file's first bytes to decide what it is, so the name does not matter:
-a PDF called `photo.png` is sent as a PDF, and a text file called `scan.pdf` is
-refused. Audio is read the same way: a WAV starts with `RIFF` and `WAVE`, and an
-MP3 with an ID3v2 tag (version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
-Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of
-its own.
+`--attach <path>` puts a file in front of the model along with the task. Servo reads the
+file's first bytes to decide what it is, so the name does not matter: a PDF called
+`photo.png` is sent as a PDF, and a text file called `scan.pdf` is refused. Audio is
+read the same way: a WAV starts with `RIFF` and `WAVE`, and an MP3 with an ID3v2 tag
+(version 2.2, 2.3, or 2.4) or an MPEG Layer III frame header.
+
+Each file can be at most 32 MiB, and your endpoint may enforce a lower limit of its own.
 
 The `chat_completions` encoder sends a recording as an `input_audio` part with its
-format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends
-it as an `inlineData` part and the `interactions` encoder as an `audio` part. The
-`messages` and `responses` encoders refuse a recording, because their APIs have no
-form for one. Whether the model can listen is up
-to the model; a model whose `capabilities.parts` leaves out `audio` is refused the
-file before anything is sent, and one with nothing declared is sent it.
+format (`wav` or `mp3`) and the bytes in base64. The `generate_content` encoder sends it
+as an `inlineData` part and the `interactions` encoder as an `audio` part. The
+`messages` and `responses` encoders refuse a recording, because their APIs have no form
+for one.
+
+Whether the model can listen is up to the model; a model whose `capabilities.parts`
+leaves out `audio` is refused the file before anything is sent, and one with nothing
+declared is sent it.
 
 A file is checked before the run starts. A path that is missing, is not a regular
 file, cannot be read, is empty, is too large, or is not one of the seven kinds ends
 the run with exit code `2`, a line saying why, and no session. So does a kind that
 your config declares the model does not take; see
-[`capabilities.parts`](/reference/configuration/config-json/#attachments).
+[`capabilities.parts`](/reference/configuration/models/#attachments).
 
 The session keeps a copy of each file, so `--resume` sends it again with every
 later turn, and a [fork](/reference/commands/session/) keeps its own copy. Servo
@@ -252,7 +254,7 @@ screenshot, written in a PDF, or said in a recording is sent as it is.
 
 ## Commands that need permission
 
-[Permission entries and the mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs)
+[Permission entries and the mode](/docs/use/permissions/#ask-before-a-command-runs)
 apply to a headless run, which has nobody to ask unless it is
 [detached](#questions-in-a-detached-run). A command that needs an answer
 is refused before it starts, and so is every other command on its line. The
@@ -272,12 +274,13 @@ Hint: change the entry or mode that asked for it, or start servo without a comma
 A command a `deny` entry refuses is not on the list, because permission would not
 have let it run. The exit code stays the turn's.
 
-With `--on-ask fail` the run ends at the first command that needs an answer, with
-exit code `5` and no further model request. A `deny` entry does not end it. In
-`auto` mode a first flag does not end it either. It ends where a person would have
-been asked, such as when the model repeats a flagged command or a review fails. A
-[`permission_request` hook](/reference/built-in-plugins/hooks/) in your user
-config can answer in place of a person, and what it answers does not end the run.
+With `--on-ask fail` the run ends at the first command that needs an answer, with exit
+code `5` and no further model request. A `deny` entry does not end it. In `auto` mode a
+first flag does not end it either. It ends where a person would have been asked, such as
+when the model repeats a flagged command or a review fails.
+
+A [`permission_request` hook](/reference/built-in-plugins/hooks/) in your user config
+can answer in place of a person, and what it answers does not end the run.
 
 When the sandbox stops a command at a file an `ask` entry guards, that needs
 permission too. The command is not run again, and `--approve always` does not
@@ -290,7 +293,7 @@ servo run --permissions manual --allow "cargo test" --deny "git push" "fix the f
 ```
 
 Each flag adds one entry to `permissions.commands` for this run, with the
-[same patterns](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+[same patterns](/docs/use/permissions/#ask-before-a-command-runs).
 Nothing is saved, so a resume does not have them. With `--detach` they end when the
 [run ends](#when-a-detached-run-ends), and your own entries hold again.
 
@@ -339,7 +342,7 @@ never opens the network or runs unsandboxed. `--approve always` uses those
 configured bounds too. The log records `approval.requested` and
 `approval.resolved` either way. `--approve always` is refused inside a `bash`
 tool call. See
-[Sandboxing](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command).
+[Approve a rerun of a refused command](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command).
 
 A headless run that is not detached has no owner, so it never asks a model question: the core
 `ask-user` command and any command requiring an owner are absent from its
@@ -484,7 +487,7 @@ The run exits `2` before anything is sent when:
 
 - the `budgeting` plugin is disabled;
 - `--max-cost` is given and the model has no
-  [known price](/reference/configuration/config-json/#pricing). An agent that uses such a
+  [known price](/reference/configuration/models/#pricing). An agent that uses such a
   model is stopped before its first request;
 - a flag is given twice.
 
@@ -558,7 +561,7 @@ whole, in `model.response`, and leaves out the `model.delta` events with its tex
 
 The model must be known to support structured output. Servo looks for
 `response_format` in
-[`capabilities.request_params`](/reference/configuration/config-json/#dialect-and-request-knobs),
+[`capabilities.request_params`](/reference/configuration/provider-apis/#dialect-and-request-knobs),
 and, when that key is not set, in the provider's saved model list and the models.dev catalog. Otherwise the run exits `2`
 before anything is sent.
 
@@ -633,13 +636,15 @@ gets a `warning:` line of its own. The child then lists as `interrupted` in
 
 ## Streams and exit codes
 
-Without `--json`, the answer goes to stdout and progress (command blocks,
-warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
-plain answer stream stays empty. The first event is `session.created` for a new
-or forked run and `session.resumed` for a resumed run, and both carry the
-stream's `schema_version` (currently `11`). `model.error` and `command.reaped` also print a
-human line on stderr in JSON mode so a failure or a reaped command is not hidden
-inside the log, while stdout remains parseable JSONL.
+Without `--json`, the answer goes to stdout and progress (command blocks, warnings,
+retries) goes to stderr. With `--json`, stdout is an event log and the plain answer
+stream stays empty. The first event is `session.created` for a new or forked run and
+`session.resumed` for a resumed run, and both carry the stream's `schema_version`
+(currently `11`).
+
+`model.error` and `command.reaped` also print a human line on stderr in JSON mode so a
+failure or a reaped command is not hidden inside the log, while stdout remains parseable
+JSONL.
 
 While the OS keychain waits to be unlocked, stderr says so once, also with `--quiet`:
 `servo: Waiting for OS Keychain...`.
@@ -671,13 +676,14 @@ A turn stopped because a plugin hook failed is a failure and exits `1`, with the
 `Error:` line saying `the hook faulted` and the `Hint:` line naming the plugin.
 A turn a plugin stopped for any other purpose is not a failure and exits `0`.
 
-A plugin hook that fails follows its fault policy. Gating hooks fail closed:
-they stay active and the call ends the turn or denies the tool with reason
-`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only
-that hook is turned off for the rest of the session and the action continues.
-Either way the plugin's first fault is recorded as `plugin.error`, and
-`servo run` prints one `warning: plugin <name> failed at <point>: <message>`
-line on stderr, which `-q` keeps and `--json` keeps off stdout.
+A plugin hook that fails follows its fault policy. Gating hooks fail closed: they stay
+active and the call ends the turn or denies the tool with reason
+`the hook faulted: <message>`. Observer and bookkeeping hooks fail open: only that hook
+is turned off for the rest of the session and the action continues.
+
+Either way the plugin's first fault is recorded as `plugin.error`, and `servo run`
+prints one `warning: plugin <name> failed at <point>: <message>` line on stderr, which
+`-q` keeps and `--json` keeps off stdout.
 
 | Exit | Meaning |
 |---|---|
@@ -719,7 +725,8 @@ means nobody could be asked:
 
 - [Scripted Runs](/docs/use/scripting/)
 - [servo command](/reference/commands/)
-- [Sandboxing](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [servo session](/reference/commands/session/)
 - [servo usage](/reference/commands/usage/)
 - [Worktree plugin](/reference/built-in-plugins/worktree/)

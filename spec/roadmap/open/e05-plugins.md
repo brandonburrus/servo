@@ -52,16 +52,22 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`)
-  - [ ] **S159** — Ship the PR review and merge workflow as a removable `auto-merge` plugin with scoped feedback access.
-  - [ ] **S160** — Let the owner review changes and stop the run.
-  - [ ] **S161** — Gate merge on explicit authorization and record the outcome.
+- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0122](../../adr/0122-servo-pushes-and-merges-for-the-owner.md), [spec](../../tech/auto-merge.md))
+  - [ ] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin that only reads GitHub.
+  - [ ] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.
+  - [ ] **S912** — Have the model prepare a pull request where there is none, and push and open it from outside the sandbox.
+  - [ ] **S913** — Fix failed checks and conflicts in turns of the session, and push each fix from a repository of Servo's own.
+  - [ ] **S160** — Let the owner review each fix with its cause, stop at any moment, and continue after a limit.
+  - [ ] **S161** — Merge never or after a question, only the commit that the owner's yes covers, and record the outcome.
+  - [ ] **S914** — Fix review comments from people who can write to the repository and from installed apps, and resolve or answer them as the owner set it.
+  - [ ] **S917** — Merge by itself with `auto`, and ask after all where Servo resolved a person's comment, once `ask` has been used on real pull requests for a while.
+  - [ ] **S915** — Offer the same to an app over `servo rpc`, once `F157` is there.
 - [ ] **F95 — GitHub issue and PR mentions** (M14) (P3) (after `F45`, `F23`, `F124`) ([ADR-0099](../../adr/0099-github-references-resolve-through-gh.md), [spec](../../tech/github.md))
-  - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
-  - [ ] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
-  - [ ] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
+  - [x] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
+  - [x] **S313** — Resolve composer `#<number>` references to issue or PR titles and bounded bodies without guessing, through `gh`, sending one that cannot be reached as typed with a warning.
+  - [x] **S314** — Treat fetched issue and PR text as untrusted data that cannot authorize actions.
   - [ ] **S882** — Sign in to GitHub from an app with read-only access and no `gh`, keep the sign-in in the keychain, and use it before `gh` for everything the plugin reads. Offer the sign-in and the pull request of each branch to an app, once `F157` is there ([ADR-0110](../../adr/0110-servo-signs-in-to-github.md)).
-  - [ ] **S813** — Complete a typed `#<number>` from the repository's issues and PRs, open before closed, through `gh` cached in memory, without holding up the field, and put the kind and whether it is closed on each row.
+  - [x] **S813** — Complete a typed `#<number>` from the repository's issues and PRs, open before closed, through `gh` cached in memory, without holding up the field, and put the kind and whether it is closed on each row.
 - [ ] **F57 — Language-server integration (deferred)**
   - [ ] **S153** — Connect one supported language server to a trusted workspace.
   - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
