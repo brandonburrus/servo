@@ -4159,6 +4159,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
     };
     let settled = CommittedPayload::QuestionResolved {
         question_id: servo_agent_sdk::QuestionId::from("q_2"),
@@ -4172,6 +4173,7 @@ fn a_fork_cancels_only_the_questions_its_source_left_pending() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: servo_agent_sdk::QuestionLook::default(),
     };
     let extra = [
         Event::committed(11, "2026-12-18T10:00:11.000Z", open),

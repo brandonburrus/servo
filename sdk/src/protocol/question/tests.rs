@@ -11,6 +11,7 @@ fn a_question_records_the_redacted_text_and_its_call() {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -41,6 +42,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
         choices: vec!["Lint".to_owned(), "Tests".to_owned()],
         multiple: true,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
     };
 
     let json = serde_json::to_value(&payload).unwrap();
@@ -78,6 +80,7 @@ fn question_metadata_round_trips_and_stays_optional_on_the_wire() {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: crate::protocol::QuestionLook::default(),
         }
     );
 }

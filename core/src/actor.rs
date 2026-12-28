@@ -59,8 +59,10 @@ use crate::session::{
 use crate::steer::{Accepted, NotTaken, Steering, handed_over, typed_in};
 
 mod held;
+mod own_work;
 
 pub use held::Held;
+pub(crate) use own_work::OwnWork;
 
 /// What a frontend asks the task that owns the session.
 enum Call {
@@ -106,6 +108,12 @@ enum Call {
     },
     /// A turn the session woke itself for after a background job settled.
     Wake { input: String, trigger: WakeTrigger },
+    /// A turn that a plugin has the session take, named already.
+    OwnTurn {
+        turn: TurnId,
+        input: String,
+        trigger: WakeTrigger,
+    },
     /// Agents this session started ended, and what they answered is in its mail.
     Mail,
     /// A command for the person, run outside any turn and named once it started.
@@ -565,7 +573,15 @@ pub(crate) fn launch(
         idle: Arc::clone(&idle),
     })));
     let queue = Queue::of(&mut session, &hosted);
+    let own = session.place().own.clone();
+    own.wire(
+        calls.downgrade(),
+        Arc::clone(&idle),
+        ids.clone(),
+        Arc::downgrade(&approvals),
+    );
     let watch = Watch {
+        own,
         attention: reach_owner(&session, &approvals),
         background: session.background(),
         agents: session.agents().clone(),
@@ -1806,9 +1822,9 @@ fn queued(
 }
 
 /// Queue a turn the harness has the session run, which is listed for nobody.
-fn enqueue_harness(input: String, source: TurnSource, ids: &Ids, queue: &Queue) {
+fn enqueue_harness(input: String, source: TurnSource, turn: TurnId, queue: &Queue) {
     let pending = Pending {
-        turn: TurnId::from(ids.next("turn")),
+        turn,
         message: Accepted::plain(Input::new(input)),
         source,
         answer: None,
@@ -1821,14 +1837,22 @@ fn enqueue_harness(input: String, source: TurnSource, ids: &Ids, queue: &Queue) 
 /// the call was sent, so it is not taken again here.
 fn enqueue_wake(input: String, trigger: WakeTrigger, ids: &Ids, queue: &Queue) {
     let trigger = Some(trigger);
-    enqueue_harness(input, TurnSource::Developer { trigger }, ids, queue);
+    let turn = TurnId::from(ids.next("turn"));
+    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
+}
+
+/// Queue a turn that a plugin asked for, counted and named already.
+fn enqueue_own(turn: TurnId, input: String, trigger: WakeTrigger, queue: &Queue) {
+    let trigger = Some(trigger);
+    enqueue_harness(input, TurnSource::Developer { trigger }, turn, queue);
 }
 
 /// Queue a turn that reads the session's mail. Its idle count was taken when the
 /// mail arrived. By the time it is its turn the mail may have been read by the turn
 /// before it, and then it is not run.
 fn enqueue_mail(ids: &Ids, queue: &Queue) {
-    enqueue_harness(String::new(), TurnSource::Mail, ids, queue);
+    let turn = TurnId::from(ids.next("turn"));
+    enqueue_harness(String::new(), TurnSource::Mail, turn, queue);
 }
 
 /// Queue a turn whose caller waits for the answer instead of the name.
@@ -2794,6 +2818,14 @@ fn serve_while_running(
             enqueue_wake(input, trigger, ids, queue);
             None
         }
+        Call::OwnTurn {
+            turn,
+            input,
+            trigger,
+        } => {
+            enqueue_own(turn, input, trigger, queue);
+            None
+        }
         Call::Mail => {
             enqueue_mail(ids, queue);
             None
@@ -3164,6 +3196,14 @@ async fn serve(
         }
         Call::Wake { input, trigger } => {
             enqueue_wake(input, trigger, ids, queue);
+            Served::Continue
+        }
+        Call::OwnTurn {
+            turn,
+            input,
+            trigger,
+        } => {
+            enqueue_own(turn, input, trigger, queue);
             Served::Continue
         }
         Call::Mail => {

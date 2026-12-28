@@ -34,6 +34,10 @@ pub struct CommandSpec {
     /// The subcommands that have a help text of their own. Empty by default.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subcommands: Vec<SubcommandSpec>,
+    /// Whether the model's index of commands leaves it out, because it works only when
+    /// something else told the model about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unlisted: bool,
 }
 
 /// One subcommand of a [`CommandSpec`], and what its `--help` prints.
@@ -59,7 +63,15 @@ impl CommandSpec {
             help: help.into(),
             env_allowlist: Vec::new(),
             subcommands: Vec::new(),
+            unlisted: false,
         }
+    }
+
+    /// Leave it out of the index of commands in the model's prompt.
+    #[must_use]
+    pub fn unlisted(mut self) -> Self {
+        self.unlisted = true;
+        self
     }
 
     /// Have the host answer `<command> <name> --help` and `<command> <name> -h`

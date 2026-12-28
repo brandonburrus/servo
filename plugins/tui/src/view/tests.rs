@@ -7760,6 +7760,7 @@ fn owner_question(text: &str, title: Option<&str>, choices: &[&str], multiple: b
         choices.iter().map(|choice| (*choice).to_owned()).collect(),
         multiple,
         false,
+        servo_agent_sdk::QuestionLook::default(),
     )
 }
 

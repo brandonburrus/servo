@@ -16,8 +16,8 @@ use servo_agent_sdk::protocol::{MsgId, Routed};
 use servo_agent_sdk::{
     ApprovalDecision, ApprovalId, AssistantBlock, CallId, ContentPart, Escalation, Event,
     EventPayload, InvocationId, NetworkGrant, NoticeKind, PermissionAnswer, PermissionId,
-    QuestionId, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion, ToolCallDelta,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    QuestionId, QuestionLook, QuestionReply, ReapOutcome, ReportedAgent, StartupQuestion,
+    ToolCallDelta, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
 };
 use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
@@ -1445,6 +1445,8 @@ pub(crate) struct Question {
     pub(crate) choices: Vec<String>,
     pub(crate) multiple: bool,
     pub(crate) allow_blank: bool,
+    /// What stands beside its words.
+    pub(crate) look: QuestionLook,
     pub(crate) answer: Input,
     pub(crate) context: Input,
     /// Whether a choice question's optional context field has the keyboard.
@@ -1464,6 +1466,7 @@ impl Question {
         choices: Vec<String>,
         multiple: bool,
         allow_blank: bool,
+        look: QuestionLook,
     ) -> Self {
         let selected = vec![false; choices.len()];
         Self {
@@ -1473,6 +1476,7 @@ impl Question {
             choices,
             multiple,
             allow_blank,
+            look,
             answer: Input::default(),
             context: Input::default(),
             context_focused: false,
@@ -1518,6 +1522,7 @@ pub(crate) struct WaitingQuestion {
     choices: Vec<String>,
     multiple: bool,
     allow_blank: bool,
+    look: QuestionLook,
 }
 
 /// Which way a notch of the wheel turns, `true` for down, or `None` for any other
@@ -1782,6 +1787,7 @@ fn wake_caption(trigger: &WakeTrigger) -> String {
         WakeTrigger::JobOutput { job } => {
             format!("Servo activated from the output of background job {job}")
         }
+        WakeTrigger::Plugin { cause, .. } => format!("Servo activated from {cause}"),
         _ => "Servo activated".to_owned(),
     }
 }
@@ -3888,7 +3894,9 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            if let Some(question) = &mut self.question {
+            if let Some(question) = &mut self.question
+                && !question.look.only_choices
+            {
                 question.context_focused = !question.context_focused;
             }
             return Action::None;

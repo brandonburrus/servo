@@ -16,6 +16,7 @@ use servo_agent_sdk::{
 use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
 
+use crate::actor::OwnWork;
 use crate::agents::AgentTable;
 use crate::background::Background;
 use crate::clock::now_ms;
@@ -338,6 +339,8 @@ impl Busy {
 /// Follows the work of one session, and says how the session stands.
 #[derive(Clone, Default)]
 pub(crate) struct Watch {
+    /// What the session does for a plugin.
+    pub(crate) own: OwnWork,
     pub(crate) attention: Attention,
     pub(crate) background: Option<Arc<Background>>,
     pub(crate) agents: AgentTable,
@@ -373,10 +376,10 @@ impl Watch {
             .as_ref()
             .is_some_and(|background| !background.active_ids().is_empty());
         let busy = busy();
-        let finished = !waited_for && busy.turns == 0;
+        let finished = !waited_for && busy.turns == 0 && !self.own.is_asking();
         Standing::default()
             .with_finished(finished)
-            .with_empty(finished && !jobs && busy.between == 0)
+            .with_empty(finished && !jobs && busy.between == 0 && !self.own.is_held())
             .with_used(self.fanout.as_ref().is_some_and(|fanout| fanout.used()))
     }
 

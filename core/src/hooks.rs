@@ -313,6 +313,16 @@ impl HookChain {
                 models: Vec::new(),
             });
         }));
+        let records = emitter.clone();
+        state.set_recorder(Arc::new(
+            move |plugin: &str, kind: &str, data: serde_json::Value| {
+                records.commit(CommittedPayload::PluginEvent {
+                    plugin: plugin.to_owned(),
+                    kind: kind.to_owned(),
+                    data,
+                });
+            },
+        ));
         let progress = emitter.clone();
         state.set_progress(Arc::new(move |kind: NoticeKind, message: &str| {
             progress.transient(TransientPayload::Progress {

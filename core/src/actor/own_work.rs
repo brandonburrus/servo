@@ -1,0 +1,151 @@
+//! What a session does for a plugin, rather than for a person or for the model.
+//!
+//! A plugin that sees to something in the background holds no way to drive its session. It
+//! has this much of it: one more turn, a question to the owner, and a hold on the session.
+
+use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
+
+use servo_agent_sdk::{
+    CallId, ContentPart, Error, OwnTurn, QuestionReply, QuestionRequest, Result, StayOpen, TurnId,
+    WakeTrigger,
+};
+use tokio::sync::mpsc;
+
+use super::{Call, Idle};
+use crate::events::Emitter;
+use crate::outside::{check_outside_name, fenced};
+use crate::plugins::RedactionBoundary;
+use crate::session::{Approvals, Ids, OwnerAsked as Asked, ask_owner};
+
+/// Shared by a session and the handles of whatever runs inside it. It works from the moment
+/// the session is driven.
+#[derive(Clone, Default)]
+pub(crate) struct OwnWork {
+    wired: Arc<OnceLock<Wired>>,
+    /// How many hold the session open.
+    held: Arc<AtomicUsize>,
+    /// How many of a plugin's questions wait for the owner.
+    asking: Arc<AtomicUsize>,
+}
+
+struct Wired {
+    calls: mpsc::WeakUnboundedSender<Call>,
+    idle: Arc<Idle>,
+    ids: Ids,
+    owner: Weak<Approvals>,
+}
+
+impl fmt::Debug for OwnWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OwnWork")
+            .field("held", &self.is_held())
+            .finish_non_exhaustive()
+    }
+}
+
+impl OwnWork {
+    /// Have it reach the session that is driven through `calls`.
+    pub(super) fn wire(
+        &self,
+        calls: mpsc::WeakUnboundedSender<Call>,
+        idle: Arc<Idle>,
+        ids: Ids,
+        owner: Weak<Approvals>,
+    ) {
+        let _ = self.wired.set(Wired {
+            calls,
+            idle,
+            ids,
+            owner,
+        });
+    }
+
+    /// Whether something holds the session open.
+    pub(crate) fn is_held(&self) -> bool {
+        self.held.load(Ordering::Acquire) > 0
+    }
+
+    /// Whether a plugin waits for the owner's answer.
+    pub(crate) fn is_asking(&self) -> bool {
+        self.asking.load(Ordering::Acquire) > 0
+    }
+
+    pub(crate) fn stay_open(&self) -> Option<StayOpen> {
+        self.wired.get()?;
+        Some(StayOpen::counted(&self.held))
+    }
+
+    /// Queue `turn` behind whatever waits already.
+    pub(crate) fn start(&self, turn: OwnTurn, redaction: &RedactionBoundary) -> Result<TurnId> {
+        let mut input = turn.text;
+        for (from, text) in turn.outside {
+            check_outside_name(&from)?;
+            input.push_str("\n\n");
+            for part in fenced(&from, Vec::new(), text) {
+                if let ContentPart::Text { text } = part {
+                    input.push_str(&text);
+                }
+            }
+        }
+        let trigger = WakeTrigger::Plugin {
+            plugin: turn.plugin,
+            cause: redaction.redact_text(&turn.cause),
+        };
+        let Wired {
+            calls, idle, ids, ..
+        } = self.wired()?;
+        // Counted before it is sent, so nobody is told in between that nothing runs.
+        if !idle.begin_if_open() {
+            return Err(over());
+        }
+        let turn = TurnId::from(ids.next("turn"));
+        let call = Call::OwnTurn {
+            turn: turn.clone(),
+            input,
+            trigger,
+        };
+        if calls
+            .upgrade()
+            .is_none_or(|calls| calls.send(call).is_err())
+        {
+            idle.finish(None);
+            return Err(over());
+        }
+        Ok(turn)
+    }
+
+    /// Put `question` to the owner, and wait for what becomes of it.
+    pub(crate) async fn ask(
+        &self,
+        question: QuestionRequest,
+        emitter: &Emitter,
+        redaction: &RedactionBoundary,
+    ) -> Result<Option<QuestionReply>> {
+        let Wired { ids, owner, .. } = self.wired()?;
+        let owner = owner.upgrade().ok_or_else(over)?;
+        let mut question = question.validate()?;
+        question.question = redaction.redact_text(&question.question);
+        question.title = question.title.map(|title| redaction.redact_text(&title));
+        let _asking = StayOpen::counted(&self.asking);
+        // It belongs to no call, and its record has to name one.
+        let call_id = CallId::from(ids.next("call"));
+        match ask_owner(&owner, emitter, ids, &call_id, question).await {
+            Asked::Answered(reply) => Ok(Some(reply)),
+            Asked::Declined => Ok(Some(QuestionReply::Declined)),
+            Asked::Unattended => Ok(None),
+            Asked::Cancelled(why) => Err(Error::Other(why)),
+        }
+    }
+
+    fn wired(&self) -> Result<&Wired> {
+        self.wired
+            .get()
+            .ok_or_else(|| Error::Other("the session is still opening".to_owned()))
+    }
+}
+
+fn over() -> Error {
+    Error::Other("the session is no longer running".to_owned())
+}

@@ -66,6 +66,7 @@ fn an_owner_question_is_held_without_its_direction_overrides() {
         choices: vec!["\u{202e}No".to_owned()],
         multiple: false,
         allow_blank: false,
+        look: crate::protocol::QuestionLook::default(),
     });
 
     let asked = &transcript.snapshot().questions[0];

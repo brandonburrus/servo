@@ -65,6 +65,8 @@ mod executor;
 mod extensions;
 #[cfg(feature = "plugin")]
 mod frontend;
+#[cfg(feature = "plugin")]
+mod github;
 mod grouping;
 #[cfg(feature = "plugin")]
 mod hooks;
@@ -154,6 +156,8 @@ pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "plugin")]
 pub use warning::Warning;
 
+#[cfg(feature = "plugin")]
+pub use github::{GitHubHandle, GitHubProblem, GitHubReader, GitHubRepository};
 pub use grouping::{grouped, joined};
 
 #[cfg(feature = "plugin")]
@@ -232,7 +236,7 @@ pub use hooks::{
     BashCall, BashOutput, ConfiguredHook, ElicitationOutcome, ElicitationRequest, EndReason,
     FaultPolicy, HandlerCtx, HookOutcome, HookPayload, HookPhase, HookRunner, ModelRequestAnswer,
     ModelRequestHook, ModelRequestInput, ModelRequestPatch, ModelResponseAnswer, ModelResponseHook,
-    ModelResponseInput, NoticeFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
+    ModelResponseInput, NoticeFn, RecordFn, RedactFn, RegisteredHook, SessionCtx, SessionEndAnswer,
     SessionEndHook, SessionEndInput, SessionStartAnswer, SessionStartHook, SessionStartInput,
     StorageFn, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, ToolAfterPatch, ToolBeforeAnswer,
     ToolBeforeHook, ToolBeforeInput, ToolBeforePatch, TurnEndAnswer, TurnEndHook, TurnEndInput,
@@ -276,8 +280,8 @@ pub use offers::{
 };
 #[cfg(feature = "plugin")]
 pub use page_actions::{
-    OpenPage, PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePreview,
-    PageQuestion,
+    FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer, PageChoice,
+    PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
@@ -360,10 +364,11 @@ pub use secrets::{
 #[cfg(feature = "plugin")]
 pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
-    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport,
-    PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
-    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
-    TITLE_PURPOSE, TurnOutcome, WatchFrom, Watched, counts_as_request,
+    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
+    PromptReport, PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
+    SessionHandle, SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem,
+    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, WatchFrom, Watched,
+    counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{

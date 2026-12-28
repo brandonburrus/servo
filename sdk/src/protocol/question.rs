@@ -74,6 +74,21 @@ pub struct QuestionRequest {
     /// Whether a free-form answer may be empty or whitespace-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_blank: bool,
+    #[serde(flatten)]
+    pub look: QuestionLook,
+}
+
+/// What a surface shows of a question beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct QuestionLook {
+    /// One line on what is not as usual about it, which stands out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// Whether the choices are all there is to answer, so that no field offers more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_choices: bool,
 }
 
 impl QuestionRequest {
@@ -86,7 +101,22 @@ impl QuestionRequest {
             choices: Vec::new(),
             multiple: false,
             allow_blank: false,
+            look: QuestionLook::default(),
         }
+    }
+
+    /// Say on a line of its own what is not as usual.
+    #[must_use]
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        self.look.warning = warning;
+        self
+    }
+
+    /// Take one of the choices and nothing else for an answer.
+    #[must_use]
+    pub fn with_only_choices(mut self) -> Self {
+        self.look.only_choices = true;
+        self
     }
 
     #[must_use]
@@ -152,6 +182,16 @@ impl QuestionRequest {
             ));
         }
         self.choices = choices;
+        if self
+            .look
+            .warning
+            .as_ref()
+            .is_some_and(|said| said.contains(['\n', '\r']))
+        {
+            return Err(Error::Invalid(
+                "a question's warning must be one line".to_owned(),
+            ));
+        }
         Ok(self)
     }
 }

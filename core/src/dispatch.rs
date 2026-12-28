@@ -1687,6 +1687,7 @@ impl QuestionHost for ModelQuestionHost {
             choices: request.choices,
             multiple: request.multiple,
             allow_blank: request.allow_blank,
+            look: request.look,
         });
         if self.emitter.failure().is_some() {
             return Err(Error::Invalid(

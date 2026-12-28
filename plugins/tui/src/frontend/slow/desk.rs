@@ -224,6 +224,7 @@ impl Desk {
                     choices: Vec::new(),
                     multiple: false,
                     allow_blank: false,
+                    look: servo_agent_sdk::QuestionLook::default(),
                 });
                 desk.shows("Which port?").await;
                 desk.shared.app().read_the_box();

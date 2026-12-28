@@ -464,6 +464,17 @@ pub struct PromptAdornmentSpan {
     pub text: String,
     /// The semantic palette role it is drawn in.
     pub role: Role,
+    /// The `https` address it leads to, for a surface that can open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// Whether it begins one of several things that the adornment lists. A surface that
+    /// lacks the room for all of them can leave out the last ones and say how many.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item: bool,
+    /// Whether it is the sign of something that goes on. A surface that has one draws its
+    /// own turning sign in place of the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turning: bool,
 }
 
 impl PromptAdornmentSpan {
@@ -473,8 +484,17 @@ impl PromptAdornmentSpan {
         Self {
             text: text.into(),
             role,
+            link: None,
+            item: false,
+            turning: false,
         }
     }
+
+    with_fields!(
+        with_link => link: Option<String>,
+        with_item => item: bool,
+        with_turning => turning: bool,
+    );
 }
 
 /// The live state a prompt adornment renders from.

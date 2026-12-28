@@ -1279,6 +1279,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {
@@ -1288,6 +1289,7 @@ impl Conversation {
                     choices,
                     multiple,
                     allow_blank,
+                    look,
                 },
             ),
             EventPayload::QuestionResolved { question_id, .. } => {
@@ -2015,6 +2017,7 @@ impl Conversation {
             choices,
             multiple,
             allow_blank,
+            look,
         } = asked;
         let counted = self.count_question(call_id);
         if self.replaying {
@@ -2028,6 +2031,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
             ));
         } else {
             self.questions.push_back(WaitingQuestion {
@@ -2037,6 +2041,7 @@ impl Conversation {
                 choices,
                 multiple,
                 allow_blank,
+                look,
             });
         }
         true
@@ -2095,6 +2100,7 @@ impl Conversation {
                 next.choices,
                 next.multiple,
                 next.allow_blank,
+                next.look,
             ));
         }
     }

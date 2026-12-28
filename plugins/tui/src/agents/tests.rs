@@ -982,6 +982,7 @@ async fn a_question_from_the_session_comes_before_the_screen() {
         Vec::new(),
         false,
         false,
+        servo_agent_sdk::QuestionLook::default(),
     ));
     let frame = surface.frame(80, 24);
     assert!(frame.contains("Which branch?"), "{frame}");

@@ -87,7 +87,9 @@ pub use plugin_host::{
     SubmitParams, WarnParams,
 };
 pub use prompt::PromptEnv;
-pub use question::{QuestionId, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest};
+pub use question::{
+    QuestionId, QuestionLook, QuestionOutcome, QuestionRecord, QuestionReply, QuestionRequest,
+};
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
 pub use run::{OnAsk, RunTerms};
 pub use session::{

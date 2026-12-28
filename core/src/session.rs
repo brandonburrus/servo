@@ -54,6 +54,7 @@ use backup::Cause;
 pub(crate) use escalation::Approvals;
 use escalation::Watch;
 use model_round::Sent;
+pub(crate) use owner::asking::{Asked as OwnerAsked, ask as ask_owner};
 #[cfg(test)]
 pub(crate) use owner::waiting::tests::nobody_at;
 pub(crate) use owner::{Nobody, OwnerRequests, Waiting};
