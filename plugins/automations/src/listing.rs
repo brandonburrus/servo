@@ -6,7 +6,7 @@ use servo_agent_sdk::{QuestionLine, QuestionSection};
 
 use crate::desk::Standing;
 use crate::file::{Asking, Automation, Missed, Tell};
-use crate::limits::dollars;
+use crate::limits::{Limits, dollars};
 use crate::log::Line;
 use crate::manage::{Automations, Listed, last, next};
 use crate::schedule::spelled;
@@ -39,7 +39,7 @@ impl Automations {
                 listed.name.clone(),
                 state(listed).to_owned(),
                 spelled_out(&next(listed, now)),
-                last(listed, now).map_or_else(|| "-".to_owned(), |last| last.0),
+                last(listed, now).unwrap_or_else(|| "-".to_owned()),
                 dollars(listed.entry.day.spent.cost_micros),
             ]
         }));
@@ -166,6 +166,21 @@ impl Automations {
         rows.extend(lines.into_iter().map(|line| row(line, now)));
         Ok(table(&rows))
     }
+}
+
+/// The limits in one line.
+pub(crate) fn spelled_limits(limits: &Limits) -> String {
+    let tokens =
+        |count: Option<u64>| count.map_or_else(String::new, |count| format!(" and {count} tokens"));
+    format!(
+        "{}{} a run, {}{} and {} runs a day, {}",
+        dollars(limits.cost_micros),
+        tokens(limits.tokens),
+        dollars(limits.day_cost_micros),
+        tokens(limits.day_tokens),
+        limits.day_runs,
+        spelled(limits.time)
+    )
 }
 
 /// One word for how it stands.

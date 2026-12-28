@@ -63,7 +63,7 @@ pub(crate) fn past(at: Timestamp, now: &ZonedDateTime) -> String {
 }
 
 /// `times` in one line, with the time of day once when it is the same for all.
-fn times(times: &[ZonedDateTime], now: &ZonedDateTime) -> String {
+pub(crate) fn times(times: &[ZonedDateTime], now: &ZonedDateTime) -> String {
     let same = times
         .windows(2)
         .all(|pair| pair[0].time() == pair[1].time());
@@ -103,7 +103,7 @@ pub(crate) fn folder(path: &Path, home: Option<&Path>) -> String {
 }
 
 /// How the commands of a run are allowed.
-fn commands(automation: &Automation, outlook: Option<&RunOutlook>) -> QuestionLine {
+pub(crate) fn commands(automation: &Automation, outlook: Option<&RunOutlook>) -> QuestionLine {
     let mode = outlook.map(|outlook| outlook.permissions);
     if mode.or(automation.permissions) == Some(PermissionMode::All) {
         let all = "Runs every command without asking, except where a rule says to ask";
@@ -111,6 +111,14 @@ fn commands(automation: &Automation, outlook: Option<&RunOutlook>) -> QuestionLi
             true => warning("Commands", format!("{all}. {}", asks(automation.on_ask))),
             false => warning("Commands", all),
         };
+    }
+    if mode.or(automation.permissions).is_none() {
+        // The owner's own mode, which is not known here.
+        let asked = asks(automation.on_ask);
+        return field(
+            "Commands",
+            format!("As your own permission mode says. {asked}"),
+        );
     }
     let first = match automation.on_ask {
         Asking::Refuse => "Runs what a rule allows",
@@ -131,16 +139,12 @@ fn asks(on_ask: Asking) -> String {
     }
 }
 
-/// Everything about `automation`: when it runs, its task, what it may do and cost, and then
-/// what its file leaves at the default. `outlook` is what a run of it would be, when that is
-/// known.
-pub(crate) fn sections(
+/// The settings of the session and of what the owner is told: those that the file has, and
+/// those that it leaves at the default.
+fn set(
     automation: &Automation,
     outlook: Option<&RunOutlook>,
-    home: Option<&Path>,
-    since: Timestamp,
-    now: &ZonedDateTime,
-) -> Vec<QuestionSection> {
+) -> (Vec<QuestionLine>, Vec<QuestionLine>) {
     let mut own = Vec::new();
     let mut left = Vec::new();
     // Where the settings go that a file can leave out.
@@ -182,7 +186,26 @@ pub(crate) fn sections(
         Tell::Never => "About questions only",
     };
     say("tell", field("Tells you", tells));
+    (own, left)
+}
 
+/// The same settings, as one list.
+pub(crate) fn own(automation: &Automation, outlook: Option<&RunOutlook>) -> Vec<QuestionLine> {
+    let (own, left) = set(automation, outlook);
+    [own, left].concat()
+}
+
+/// Everything about `automation`: when it runs, its task, what it may do and cost, and then
+/// what its file leaves at the default. `outlook` is what a run of it would be, when that is
+/// known.
+pub(crate) fn sections(
+    automation: &Automation,
+    outlook: Option<&RunOutlook>,
+    home: Option<&Path>,
+    since: Timestamp,
+    now: &ZonedDateTime,
+) -> Vec<QuestionSection> {
+    let (own, left) = set(automation, outlook);
     let missed = match automation.missed {
         Missed::Once => "Runs once, when the computer is awake again",
         Missed::Skip => "Waits for the next time",

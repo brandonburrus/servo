@@ -56,6 +56,16 @@ pub(crate) enum Outcome {
 }
 
 impl Outcome {
+    /// The same in a sentence, for a run of which nothing else is known.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Self::Completed => "It ended without an answer",
+            Self::Stopped => "It was stopped",
+            Self::Failed => "It failed",
+            Self::Skipped => "It did not start",
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Completed => "completed",

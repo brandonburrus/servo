@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::ZonedDateTime;
 use servo_agent_sdk::{
     QuestionLine, QuestionPage, QuestionSection, RunHost, RunOutlook, SessionId,
 };
@@ -36,7 +36,7 @@ Write here what it is to do, as you would tell Servo.
 ";
 
 /// The automations of one owner.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Automations {
     pub(crate) desk: Desk,
 }
@@ -77,7 +77,7 @@ impl Proposal {
 }
 
 /// An automation as a list has it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Listed {
     pub(crate) name: String,
     pub(crate) standing: Standing,
@@ -540,12 +540,9 @@ fn spoken(at: &ZonedDateTime, now: &ZonedDateTime) -> String {
 }
 
 /// When the last run was, for a list.
-pub(crate) fn last(listed: &Listed, now: &ZonedDateTime) -> Option<(String, Timestamp)> {
+pub(crate) fn last(listed: &Listed, now: &ZonedDateTime) -> Option<String> {
     let line = listed.log.first()?;
-    Some((
-        format!("{}, {}", line.outcome.as_str(), past(line.at, now)),
-        line.at,
-    ))
+    Some(format!("{}, {}", line.outcome.as_str(), past(line.at, now)))
 }
 
 /// When it runs next, or why it does not.
