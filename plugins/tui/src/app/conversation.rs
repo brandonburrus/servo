@@ -961,7 +961,8 @@ impl Conversation {
             EventPayload::PluginEvent { plugin, kind, data } => {
                 match WorkflowNews::read(&plugin, &kind, &data) {
                     Some(news) => {
-                        self.reply = None;
+                        // It comes whenever it happens, so a reply that is still being
+                        // written goes on where it began.
                         self.push_block(Block::Workflow(news));
                         true
                     }

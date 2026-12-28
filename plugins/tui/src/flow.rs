@@ -375,6 +375,20 @@ impl Flow {
         }
     }
 
+    /// The columns and rows left free before a drawing that is smaller than its room, so that
+    /// it stands in the middle.
+    fn before(&self) -> (usize, usize) {
+        if self.laid.is_none() {
+            return (0, 0);
+        }
+        let (wide, tall) = self.size();
+        let room = self.room.get();
+        (
+            usize::from(room.width).saturating_sub(wide) / 2,
+            usize::from(room.height).saturating_sub(tall) / 2,
+        )
+    }
+
     fn clamp(&self) {
         let (wide, tall) = self.size();
         let room = self.room.get();
@@ -414,10 +428,15 @@ impl Flow {
             return Control::Stay;
         }
         let first = self.scroll.get();
-        let at = (
-            usize::from(x - room.x) + first.0,
-            usize::from(y - room.y) + first.1,
-        );
+        let before = self.before();
+        let from_edge = (usize::from(x - room.x), usize::from(y - room.y));
+        let (Some(x), Some(y)) = (
+            from_edge.0.checked_sub(before.0),
+            from_edge.1.checked_sub(before.1),
+        ) else {
+            return Control::Stay;
+        };
+        let at = (x + first.0, y + first.1);
         let is_in = |place: &Place| {
             (place.x..place.x + place.width).contains(&at.0)
                 && (place.y..place.y + place.height).contains(&at.1)
@@ -565,12 +584,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, flow: &Flow, palette: &Pal
     });
     flow.aimed();
     let (x, y) = flow.scroll.get();
+    let (left, above) = flow.before();
     let boxed = |line| list::row(width, line, Vec::new(), false, palette);
 
     let mut drawn = vec![list::top(width, &flow.title, "", palette)];
     let text = flow.laid.is_none().then(|| flow.diagram.mermaid());
     let source: Vec<&str> = text.iter().flat_map(|text| text.lines()).collect();
-    for y in y..y + body {
+    drawn.extend((0..above).map(|_| boxed(Vec::new())));
+    for y in y..y + body - above {
         let row = match (&flow.laid, source.get(y)) {
             (Some(laid), _) => flow.row(laid, y),
             (None, Some(line)) => {
@@ -580,7 +601,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, flow: &Flow, palette: &Pal
             }
             (None, None) => Vec::new(),
         };
-        drawn.push(boxed(window(&row, x, inner, palette)));
+        let mut line = vec![Span::raw(" ".repeat(left))];
+        line.extend(window(&row, x, inner - left, palette));
+        drawn.push(boxed(line));
     }
     if about > 0 {
         let rule = Span::styled("─".repeat(inner), palette.style(Role::Faint));

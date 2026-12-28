@@ -46,7 +46,7 @@ These rules came with building it:
 |---|---|
 | Workflow | A folder with a `WORKFLOW.md` |
 | Run | One time that a workflow is carried out. It is a [job](subagents.md#agents-and-jobs) of the session |
-| Step | A heading in the file. One heading can run many times, as `Write#1`, `Write#2` |
+| Step | A heading in the file. One heading can run many times, as `Write#1`, `Write#2`. A surface shows that as `Write #1`, with a dim `#` |
 | Group | A step with headings below it |
 | Coordinator | The session that started the run |
 | Current run | The run that a session has not ended yet. There is at most one |
@@ -789,7 +789,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 
 ### The diagram
 
-`v` on that screen, or `/workflows visualize [name]`, draws the run as a diagram that fills the terminal and stays up to date. With a name it draws that workflow, running or not.
+`v` on that screen, or `/workflows visualize [name]`, draws the run as a diagram that fills the terminal and stays up to date. One smaller than the terminal stands in its middle. With a name it draws that workflow, running or not.
 
 - **It always goes from left to right, and scrolls in both directions.** The arrow keys go from box to box, and the view follows.
 - **Each entry is a box of its own.** `f` folds them into one box with counts. More than 20 start folded.

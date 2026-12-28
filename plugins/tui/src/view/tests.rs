@@ -9609,6 +9609,17 @@ fn other_news_of_a_workflow_is_one_line_with_the_reason_in_its_own_color() {
     );
     let last = lines[0].spans.last().expect("words");
     assert_eq!(last.style, Palette::default().style(Role::Warn));
+
+    // The number stands apart, and the name of a setting stays as it is typed.
+    let failed = WorkflowNews::step_failed("improve", 1, "Judge#2", None, "sandbox.mode is none");
+    let lines = news_rows(failed, 90);
+    assert_eq!(
+        plain_rows(&lines),
+        [" ❯  Improve workflow: Judge #2 failed. sandbox.mode is none"]
+    );
+    let sign = lines[0].spans.iter().find(|span| span.content == "#");
+    let sign = sign.expect("it is a span of its own");
+    assert_eq!(sign.style, Palette::default().style(Role::Dim));
 }
 
 #[test]

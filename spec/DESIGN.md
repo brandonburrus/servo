@@ -463,6 +463,7 @@ is a glyph.
 | `↵` | an activation note: the harness woke itself from a background event |
 | `❯` | in the workflow violet: a line about a workflow, such as its start, a step that failed, or its end |
 | `│` then `└→` | in `DIM`: rows that belong to a line about a workflow, joined to its `❯`. Their words, and those beside `❯`, stand one column further right than in other blocks |
+| `#` | in `DIM`, or `FAINT` on a page: before the number of a workflow step, with a space ahead of it (`Judge #2`) |
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |

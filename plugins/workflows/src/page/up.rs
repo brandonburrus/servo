@@ -327,8 +327,8 @@ impl<'a> Up<'a> {
         let live = current(self.session.as_ref())?;
         live.repair(&step, how)?;
         Ok(match how {
-            WorkflowRepair::Redo => format!("{step} runs again"),
-            _ => format!("Skipped {step}"),
+            WorkflowRepair::Redo => format!("{} runs again", show::shown(&step)),
+            _ => format!("Skipped {}", show::shown(&step)),
         })
     }
 

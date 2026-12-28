@@ -10843,6 +10843,38 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
     }
 }
 
+/// News of a workflow comes whenever it happens, also in the middle of a reply. The reply goes
+/// on where it began, and is over when the model is done with it.
+#[test]
+fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
+    use servo_agent_sdk::protocol::WorkflowNews;
+    let mut app = app();
+    app.apply(delta("Fixed the "));
+    let (kind, data) =
+        WorkflowNews::step_failed("improve", 1, "Judge#2", None, "It timed out").event();
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "workflows".into(),
+        kind,
+        data,
+    }));
+    app.apply(delta("blocked step."));
+    app.apply(reply_event_with_tokens(
+        None,
+        "Fixed the blocked step.",
+        None,
+        None,
+    ));
+    let replies: Vec<_> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Reply { text, running, .. } => Some((text.as_str(), *running)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, [("Fixed the blocked step.", false)]);
+}
+
 /// The line of the run says what happened, so neither the report the model reads nor the
 /// turn it starts says it again.
 #[test]

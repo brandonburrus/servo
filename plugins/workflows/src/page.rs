@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::workflow_title;
+use servo_agent_sdk::protocol::{workflow_step, workflow_title};
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserRowKind, BrowserSource, BrowserView,
     Page, PageAction, PageKey, PagePart, Role, Sheet, WorkflowState,
@@ -208,6 +208,8 @@ impl Screen {
             Some(many) => format!("{many} {}", show::state(step.state)),
             None => step.title(),
         });
+        let is_numbered =
+            step.many.is_none() && step.input.is_none() && workflow_step(&step.name).1.is_some();
         let waits = step.work.is_some_and(|work| failed.contains(&work));
         let time = step.work.and_then(|work| self.took(moment, work));
         let (says, tone) = match (step.state, time) {
@@ -236,6 +238,7 @@ impl Screen {
                     .map(|work| id(moment, Some(work)))
                     .unwrap_or_default(),
             )
+            .with_numbered(is_numbered)
             .with_name(Some(title.clone()))
             .with_title(Some(title))
             .with_quiet(matches!(step.state, Progress::Waiting | Progress::LeftOut))

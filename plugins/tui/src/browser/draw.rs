@@ -592,7 +592,18 @@ impl Pen<'_> {
         }
         let text = fit(text, room);
         let gap = room.saturating_sub(cells(&text));
-        line.extend(self.lit(&text, style));
+        // One that was cut has lost its number.
+        let sign = text.rfind('#').filter(|at| {
+            row.numbered && text[at + 1..].bytes().all(|digit| digit.is_ascii_digit())
+        });
+        match sign {
+            Some(at) => {
+                line.extend(self.lit(&text[..at], style));
+                line.push(self.span("#".to_owned(), Role::Faint));
+                line.extend(self.lit(&text[at + 1..], style));
+            }
+            None => line.extend(self.lit(&text, style)),
+        }
         line.push(Span::raw(" ".repeat(gap)));
         line.extend(after);
         line

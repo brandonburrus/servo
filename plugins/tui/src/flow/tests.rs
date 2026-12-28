@@ -202,3 +202,33 @@ fn wide_letters_are_cut_whole() {
     assert_eq!(says(0, 3), "a日");
     assert_eq!(says(2, 2), " b");
 }
+
+#[test]
+fn one_that_is_smaller_than_the_page_stands_in_its_middle() {
+    let mut flow = Flow::new("Convert Files".to_owned(), convert(&["a.js"]));
+    let shown = screen(&flow, 160, 40);
+    let inside: Vec<Vec<char>> = shown
+        .lines()
+        .skip(1)
+        .take(40 - 2 - ABOUT - 1)
+        .map(|row| row.chars().skip(2).take(156).collect())
+        .collect();
+    let is_drawn = |row: &&Vec<char>| row.iter().any(|cell| *cell != ' ');
+    let above = inside.iter().take_while(|row| !is_drawn(row)).count();
+    let below = inside.iter().rev().take_while(|row| !is_drawn(row)).count();
+    assert!(above > 2 && above.abs_diff(below) <= 1, "{shown}");
+    let blank = |row: &Vec<char>| row.iter().take_while(|cell| **cell == ' ').count();
+    let left = inside.iter().map(blank).min().unwrap();
+    let ends = inside
+        .iter()
+        .map(|row| row.iter().rev().take_while(|cell| **cell == ' ').count());
+    let right = ends.min().unwrap();
+    assert!(
+        left > 2 && left.abs_diff(right) <= 1,
+        "{left} {right}\n{shown}"
+    );
+
+    // The free room around it is no box.
+    assert!(matches!(flow.click(3, 2), Control::Stay));
+    assert_eq!(on(&flow), "find");
+}

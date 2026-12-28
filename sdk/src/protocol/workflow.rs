@@ -140,6 +140,8 @@ pub enum WorkflowInk {
     Name,
     /// Why something went wrong.
     Wrong,
+    /// A sign that only keeps two things apart.
+    Dim,
 }
 
 /// What stands below the line of a start, whoever started it.
@@ -228,9 +230,20 @@ impl WorkflowNews {
     #[must_use]
     #[cfg(feature = "plugin")]
     pub fn line(&self) -> Vec<(WorkflowInk, String)> {
-        use WorkflowInk::{Name, Plain, Wrong};
+        use WorkflowInk::{Dim, Name, Plain, Wrong};
         let plain = |text: &str| (Plain, text.to_owned());
         let name = |name: &str| (Name, workflow_title(name));
+        let called = |before: &str, step: &str, after: &str| {
+            let (step, number) = workflow_step(step);
+            match number {
+                Some(number) => vec![
+                    plain(&format!("{before}{step} ")),
+                    (Dim, "#".to_owned()),
+                    plain(&format!("{number}{after}")),
+                ],
+                None => vec![plain(&format!("{before}{step}{after}"))],
+            }
+        };
         match self {
             Self::Started {
                 workflow, steps, ..
@@ -248,11 +261,10 @@ impl WorkflowNews {
             } => {
                 let entry = entry.as_ref().map(|entry| format!(" for {entry}"));
                 let entry = entry.unwrap_or_default();
-                vec![
-                    name(workflow),
-                    plain(&format!(" workflow: {step} failed{entry}. ")),
-                    (Wrong, capital(reason)),
-                ]
+                let mut line = vec![name(workflow)];
+                line.extend(called(" workflow: ", step, &format!(" failed{entry}. ")));
+                line.push((Wrong, sentence(reason)));
+                line
             }
             Self::Repaired {
                 workflow,
@@ -260,11 +272,12 @@ impl WorkflowNews {
                 how,
                 ..
             } => {
-                let did = match how {
-                    WorkflowRepair::Redo => format!("You ran {step} again in the "),
-                    WorkflowRepair::Skip => format!("You skipped {step} in the "),
+                let mut line = match how {
+                    WorkflowRepair::Redo => called("You ran ", step, " again in the "),
+                    WorkflowRepair::Skip => called("You skipped ", step, " in the "),
                 };
-                vec![plain(&did), name(workflow), plain(" workflow")]
+                line.extend([name(workflow), plain(" workflow")]);
+                line
             }
             Self::Ended {
                 workflow,
@@ -296,7 +309,7 @@ impl WorkflowNews {
                     .as_ref()
                     .filter(|_| *state != WorkflowState::Finished)
                 {
-                    line.extend([plain(". "), (Wrong, capital(reason))]);
+                    line.extend([plain(". "), (Wrong, sentence(reason))]);
                 }
                 line
             }
@@ -315,6 +328,28 @@ fn capital(text: &str) -> String {
     let mut chars = text.chars();
     let first = chars.next().map(|first| first.to_uppercase().to_string());
     format!("{}{}", first.unwrap_or_default(), chars.as_str())
+}
+
+/// `text` with a capital at its start, unless that is something to be typed as it is, such as
+/// the name of a setting.
+fn sentence(text: &str) -> String {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    let first = first.trim_end_matches(|end: char| end.is_ascii_punctuation());
+    if first.contains(['.', '_', '/', '`', '=']) {
+        return text.to_owned();
+    }
+    capital(text)
+}
+
+/// The name and the number of a step, from what it is called in a command: `Test#2`. A
+/// person reads that as `Test #2`, with a dim `#`.
+#[must_use]
+pub fn workflow_step(step: &str) -> (&str, Option<&str>) {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|it| it.is_ascii_digit());
+    match step.rsplit_once('#') {
+        Some((name, number)) if is_number(number) => (name, Some(number)),
+        _ => (step, None),
+    }
 }
 
 /// The name of a workflow as a person reads it: `review-change` is Review Change.

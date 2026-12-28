@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use servo_agent_sdk::format_usd;
-use servo_agent_sdk::protocol::time_taken;
+use servo_agent_sdk::protocol::{time_taken, workflow_step};
 
 use crate::file::Workflow;
 use crate::live::{Moment, standing};
@@ -46,12 +46,18 @@ pub(crate) struct Row {
 impl Row {
     /// The step and its input: `Test: src/parser.js`.
     pub(crate) fn title(&self) -> String {
-        let numbered = |(_, number): &(&str, &str)| number.bytes().all(|it| it.is_ascii_digit());
-        match (&self.input, self.name.rsplit_once('#').filter(numbered)) {
-            (Some(input), Some((name, _))) => format!("{name}: {input}"),
-            (Some(input), None) => format!("{}: {input}", self.name),
-            (None, _) => self.name.clone(),
+        match &self.input {
+            Some(input) => format!("{}: {input}", workflow_step(&self.name).0),
+            None => shown(&self.name),
         }
+    }
+}
+
+/// What a person reads for a step that is called `step`: `Test #2` for `Test#2`.
+pub(crate) fn shown(step: &str) -> String {
+    match workflow_step(step) {
+        (name, Some(number)) => format!("{name} #{number}"),
+        (name, None) => name.to_owned(),
     }
 }
 
@@ -109,7 +115,7 @@ pub(crate) fn titled(run: &Run, work: usize) -> String {
     let name = &run.step(work).name;
     match input(run, work) {
         Some(input) => format!("{name}: {input}"),
-        None => run.name(work),
+        None => shown(&run.name(work)),
     }
 }
 

@@ -207,7 +207,7 @@ async fn the_person_repairs_opens_and_stops() {
 
     assert_eq!(seen.agents.lock().unwrap().len(), 1);
     let said = seen.said.lock().unwrap().clone();
-    assert!(said[0].starts_with("Skipped Test#"), "{said:?}");
+    assert!(said[0].starts_with("Skipped Test #"), "{said:?}");
     assert!(said[1].contains("does not wait for a repair"), "{said:?}");
     assert_eq!(said.last().unwrap(), "Stopped the Convert Files workflow");
     assert_eq!(

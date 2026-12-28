@@ -218,6 +218,9 @@ pub struct BrowserRow {
     pub kind: BrowserRowKind,
     /// What it says, on one line.
     pub text: String,
+    /// Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub numbered: bool,
     /// What it says in a view with [`BrowserView::other`], when that is something else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other: Option<String>,
@@ -274,6 +277,7 @@ impl BrowserRow {
             id: String::new(),
             kind: BrowserRowKind::Item,
             text: text.into(),
+            numbered: false,
             other: None,
             name: None,
             title: None,
@@ -295,6 +299,7 @@ impl BrowserRow {
     with_fields!(
         with_id => id: String,
         with_kind => kind: BrowserRowKind,
+        with_numbered => numbered: bool,
         with_other => other: Option<String>,
         with_name => name: Option<String>,
         with_title => title: Option<String>,

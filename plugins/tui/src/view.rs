@@ -6355,6 +6355,7 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
         let style = match kind {
             WorkflowInk::Name => ink.workflow,
             WorkflowInk::Wrong => ink.warn,
+            WorkflowInk::Dim => ink.dim,
             _ => ink.prose,
         };
         let text = plain_feedback(&text).replace('\n', " ");
