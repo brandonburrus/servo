@@ -493,9 +493,8 @@ import XCTest
             let scale = image.pixelsWide / Int(whole.bounds.width)
             for y in [6, 48] {
                 let color = try XCTUnwrap(
-                    image.colorAt(x: (Int(width) - 14) * scale, y: y * scale)?
-                        .usingColorSpace(.sRGB))
-                // `Look.base` in dark.
+                    image.colorAt(x: (Int(width) - 14) * scale, y: y * scale))
+                // `Look.base` in dark, as the picture has it, in whatever color space.
                 XCTAssertEqual(color.redComponent, 0x17 / 255, accuracy: 0.012, name)
                 XCTAssertEqual(color.greenComponent, 0x15 / 255, accuracy: 0.012, name)
             }
