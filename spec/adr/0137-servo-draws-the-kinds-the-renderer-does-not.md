@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0136: Servo draws the mermaid kinds that the renderer does not"
+title: "ADR-0137: Servo draws the mermaid kinds that the renderer does not"
 description: Ten kinds are drawn by the terminal crate, and requirement and C4 diagrams are written as a kind that vt-mermaid lays out.
 tags: [spec, adr, tui]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0136: Servo draws the mermaid kinds that the renderer does not
+# ADR-0137: Servo draws the mermaid kinds that the renderer does not
 
 **Status**: Accepted
 **Date**: 2026-12-28

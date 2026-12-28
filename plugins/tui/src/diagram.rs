@@ -1,5 +1,5 @@
 //! A `mermaid` fence drawn as a diagram, or nothing when the drawing would say
-//! less than its source does (ADR-0070, ADR-0136).
+//! less than its source does (ADR-0070, ADR-0137).
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
