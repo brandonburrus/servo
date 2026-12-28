@@ -1109,7 +1109,9 @@ impl Served {
                 session.context_use().await
             }),
             ReadChangeViews::METHOD => self.run(id, params, |_: ReadChangeViews| async move {
-                Ok(ChangeViews::new(session.change_views().await?))
+                // The work of each agent is a view too, and a client finds those in the list.
+                let ((), views) = tokio::join!(shared.list_agents_now(), session.change_views());
+                Ok(ChangeViews::new(views?))
             }),
             ReadChanges::METHOD => self.run(id, params, |asked: ReadChanges| async move {
                 session.changes(&asked.view).await
