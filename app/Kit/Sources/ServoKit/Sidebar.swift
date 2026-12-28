@@ -31,6 +31,8 @@ public enum Sidebar {
         public var more: Int
         /// How many of its sessions are not here, because they wait for the owner.
         public var waiting: Int
+        /// How many a terminal has that are not shown.
+        public var inTerminal = 0
     }
 
     public struct Lists: Equatable, Sendable {

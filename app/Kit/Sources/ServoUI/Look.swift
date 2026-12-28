@@ -84,9 +84,10 @@ nonisolated enum Look {
 
     // MARK: Measures
 
-    /// The widest that the conversation gets, with its margins.
-    static let column: CGFloat = 700
-    static let margin: CGFloat = 28
+    /// The widest that the conversation, the cards, and the field get. All have the same edges.
+    static let column: CGFloat = 820
+    /// The least room at each side of them.
+    static let margin: CGFloat = 24
 }
 
 extension Color {
@@ -100,4 +101,5 @@ extension Color {
     static let base = Color(nsColor: Look.base)
     static let paper = Color(nsColor: Look.paper)
     static let hair = Color(nsColor: Look.hair)
+    static let chip = Color(nsColor: Look.chip)
 }

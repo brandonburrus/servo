@@ -6,8 +6,6 @@ import SwiftUI
 
 /// What stands over the conversation while it is read.
 @Observable final class Reading {
-    /// The message whose answer is longer than the window.
-    fileprivate(set) var pinned: String?
     fileprivate(set) var isAway = false
     /// How many rows came since the owner scrolled away.
     fileprivate(set) var new = 0
@@ -17,7 +15,6 @@ import SwiftUI
     init() {}
 
     func goToEnd() { reader?.goToEnd() }
-    func goToQuestion() { reader?.goToQuestion() }
     func forward(_ event: NSEvent) { reader?.table.keyDown(with: event) }
 }
 
@@ -328,9 +325,9 @@ final class Reader: NSObject {
     // MARK: Width
 
     @objc private func resized() {
-        let clip = scroll.contentView.bounds.width
-        let new = min(max(clip, 260), Look.column) - 2 * Look.margin
-        table.tableColumns.first?.width = clip
+        // A scroller that always shows makes the clip view narrower, and moves no text.
+        let new = min(max(scroll.frame.width - 2 * Look.margin, 200), Look.column)
+        table.tableColumns.first?.width = scroll.contentView.bounds.width
         guard new != width else {
             if follows { toEnd() }
             return
@@ -436,44 +433,19 @@ final class Reader: NSObject {
         updateUnder()
     }
 
-    /// Say what stands over the conversation, and ask for older blocks in time.
+    /// Say whether the end is out of view, and ask for older blocks in time.
     private func look() {
         guard !shown.isEmpty else { return }
         if reading.isAway == follows { reading.isAway = !follows }
         let first = table.row(at: CGPoint(x: 1, y: max(inView.minY, 0)))
         guard first >= 0 else { return }
         if first < 12, !isMeasuring { conversation.loadOlder() }
-        let pinned = question(above: first).map { text(ofMessage: $0) }
-        if reading.pinned != pinned { reading.pinned = pinned }
-    }
-
-    /// The message that what is at the top answers, when it is out of view.
-    private func question(above first: Int) -> Int? {
-        guard shown.count == conversation.transcript.rows.count,
-            let at = conversation.transcript.question(before: first),
-            table.rect(ofRow: at).maxY <= inView.minY + 8
-        else { return nil }
-        return at
-    }
-
-    private func text(ofMessage at: Int) -> String {
-        guard case .block(let block, _, _) = shown[at].content, case .user(let it) = block.content
-        else { return "" }
-        return it.message.split(separator: "\n").first.map(String.init) ?? ""
     }
 
     func goToEnd() {
         follows = true
         reading.new = 0
         toEnd()
-        look()
-    }
-
-    func goToQuestion() {
-        let first = table.row(at: CGPoint(x: 1, y: max(inView.minY, 0)))
-        guard let at = question(above: first) else { return }
-        follows = false
-        move(to: table.rect(ofRow: at).minY - scroll.contentInsets.top)
         look()
     }
 

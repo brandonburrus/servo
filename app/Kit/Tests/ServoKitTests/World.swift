@@ -63,8 +63,9 @@ import XCTest
     }
 
     /// An app that has listed the sessions.
-    func desk() async throws -> Desk {
-        let desk = Desk(folder: home.appending(path: "app"))
+    /// An app. Each `name` is one of its own, with nothing of what another set up.
+    func desk(_ name: String = "app") async throws -> Desk {
+        let desk = Desk(folder: home.appending(path: name))
         desks.append(desk)
         desk.start(launch)
         try await until("the sessions are listed") { desk.isListed }

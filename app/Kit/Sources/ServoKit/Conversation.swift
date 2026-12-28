@@ -61,6 +61,9 @@ import ServoProtocol
     // How it stands.
     public private(set) var activity: Servo.ActivityState?
     public private(set) var model: Servo.ModelState?
+    /// `provider/model` of a stored session, until it is open and says so itself.
+    @ObservationIgnored private var storedModel: String?
+    public var modelName: String? { model?.name ?? storedModel }
     public private(set) var mode: Servo.PermissionMode?
     public private(set) var context: Servo.ContextUse?
     public private(set) var spending: Servo.SpendingTotals?
@@ -97,6 +100,7 @@ import ServoProtocol
         root = row.root ?? row.cwd
         title = row.title
         branch = row.branch
+        storedModel = "\(row.provider)/\(row.model)"
         stage = .stored
         draft = desk.drafts.of(row.id.rawValue)
     }
@@ -463,6 +467,7 @@ import ServoProtocol
             return
         }
         draft = ""
+        if let session { desk.takes(session) }
         // Servo takes a message with an ID it has seen as the same one, so a message that is sent
         // again after a crash is not there twice.
         let id = Servo.QueueId(rawValue: "mac-\(UUID().uuidString)")

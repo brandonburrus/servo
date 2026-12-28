@@ -25,14 +25,15 @@ struct SessionView: View {
                         top: room.safeAreaInsets.top + 8, bottom: foot + 8,
                         spending: conversation.spending, failed: conversation.failed
                     ) { place.focus.type($0) }
-                    .ignoresSafeArea()
-                    .overlay(alignment: .top) { pinned }
+                    // At its sides is the sidebar, which would move the middle.
+                    .ignoresSafeArea(edges: .vertical)
+                    ground
                 }
                 VStack(spacing: 0) {
                     if conversation.isNew { heading }
                     footer(most: max(room.size.height / 2, 80))
                 }
-                .frame(maxWidth: Look.column)
+                .frame(maxWidth: Look.column + 2 * Look.margin)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -55,28 +56,24 @@ struct SessionView: View {
 
     private var heading: some View {
         Text("New session in \(desk.name(ofWorkspace: conversation.root))")
-            .font(.system(size: 22, weight: .semibold))
+            .font(.system(size: 24, weight: .semibold))
             .lineLimit(2).multilineTextAlignment(.center)
             .padding(.bottom, 20)
     }
 
     // MARK: Over the conversation
 
-    @ViewBuilder private var pinned: some View {
-        if let text = place.reading.pinned {
-            HStack {
-                Spacer(minLength: 0)
-                Button(action: place.reading.goToQuestion) {
-                    Text(text).font(.system(size: 13)).lineLimit(1)
-                        .padding(.horizontal, 14).frame(height: 32)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .help("Go to this message")
-            }
-            .padding(.horizontal, Look.margin).padding(.top, 8)
-            .frame(maxWidth: Look.column)
+    /// Hides the conversation behind the field and what is below it.
+    private var ground: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                colors: [Color.base.opacity(0), .base], startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 32)
+            Color.base.frame(height: fieldHeight + 34)
         }
+        .frame(maxWidth: Look.column + 2 * Look.margin)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 
     @ViewBuilder private var toEnd: some View {
@@ -127,7 +124,7 @@ struct SessionView: View {
                 conversation: conversation, desk: desk, place: place, offers: offers,
                 load: loadOffers)
         }
-        .padding(.horizontal, 20).padding(.bottom, 12)
+        .padding(.horizontal, Look.margin).padding(.bottom, 12)
     }
 
     private var need: NeedCard.Need? {

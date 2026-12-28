@@ -61,12 +61,12 @@ import XCTest
         transcript.show(
             [reply(1), command(2), command(3), reply(4), command(5), command(6, state: .live)],
             older: false)
-        XCTAssertEqual(said(mirror.rows), ["1", "> Ran 2 commands", "4", "> Build 5", "6"])
+        XCTAssertEqual(said(mirror.rows), ["1", "> Ran 2 commands", "4", "5", "6"])
         transcript.toggle(1)
         transcript.toggle(2)
         XCTAssertEqual(
             said(mirror.rows),
-            ["1", "v Ran 2 commands", "  open 2", "  3", "4", "> Build 5", "6"])
+            ["1", "v Ran 2 commands", "  open 2", "  3", "4", "5", "6"])
         // It grows and stays open.
         transcript.remove(Servo.BlockId(rawValue: "0.4"))
         XCTAssertEqual(
@@ -75,6 +75,26 @@ import XCTest
         transcript.toggle(1)
         XCTAssertEqual(said(mirror.rows), ["1", "> Ran 3 commands", "6"])
         XCTAssertEqual(mirror.rows, transcript.rows)
+    }
+
+    func testWorkThatStandsAloneHasOneLine() async {
+        let transcript = Transcript()
+        let mirror = Mirror(transcript)
+        let thought = block(
+            2, .thought(.init(markdown: "Let me see.", tookMs: 262)), folds: true,
+            counts: .init(thoughtMs: 262))
+        transcript.show([reply(1), thought, reply(4)], older: false)
+        XCTAssertEqual(said(mirror.rows), ["1", "2", "4"])
+        transcript.toggle(1)
+        XCTAssertEqual(said(mirror.rows), ["1", "open 2", "4"])
+        // More work beside it makes a line for both, which stays open.
+        transcript.put(command(3))
+        XCTAssertEqual(
+            said(mirror.rows),
+            ["1", "v Thought for 262ms and ran 1 command", "  2", "  3", "4"])
+        transcript.toggle(1)
+        transcript.remove(Servo.BlockId(rawValue: "0.3"))
+        XCTAssertEqual(said(mirror.rows), ["1", "2", "4"])
     }
 
     func testWhatGrowsChangesOneRow() async {
@@ -97,7 +117,7 @@ import XCTest
         transcript.show([command(10), reply(11)], older: true)
         // It is before the first one, so it comes with its page.
         transcript.put(reply(3))
-        XCTAssertEqual(said(mirror.rows), ["> Build 10", "11"])
+        XCTAssertEqual(said(mirror.rows), ["10", "11"])
         transcript.put(older: [reply(3), command(9)], hasMore: false)
         XCTAssertEqual(said(mirror.rows), ["3", "> Ran 2 commands", "11"])
         XCTAssertEqual(transcript.oldest?.rawValue, "0.3")

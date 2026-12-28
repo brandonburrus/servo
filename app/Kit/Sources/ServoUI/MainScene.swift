@@ -86,7 +86,10 @@ public struct MainScene: Scene {
         }
         .defaultSize(width: 1080, height: 760)
         .windowToolbarStyle(.unified)
-        .commands { Commands() }
+        .commands {
+            SidebarCommands()
+            Commands(desk: model.desk)
+        }
     }
 }
 
@@ -106,12 +109,12 @@ struct WindowView: View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(desk: desk, place: place)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 264, max: 400)
+                .toolbar(removing: .sidebarToggle)
                 .toolbar {
-                    ToolbarItem {
-                        Button(
-                            "New Session", systemImage: "square.and.pencil", action: place.newHere
-                        )
-                        .help("New session (⌘N)")
+                    if columns != .detailOnly {
+                        ToolbarItem { sidebarButton }.sharedBackgroundVisibility(.hidden)
+                        ToolbarSpacer(.flexible)
+                        ToolbarItem { newButton }.sharedBackgroundVisibility(.hidden)
                     }
                 }
         } detail: {
@@ -131,11 +134,26 @@ struct WindowView: View {
         .onDisappear { place.close() }
     }
 
+    private var sidebarButton: some View {
+        let isHidden = columns == .detailOnly
+        return BarButton(
+            name: isHidden ? "Show Sidebar" : "Hide Sidebar", icon: "sidebar.left",
+            help: isHidden ? "Show the sidebar" : "Hide the sidebar"
+        ) {
+            withAnimation { columns = isHidden ? .automatic : .detailOnly }
+        }
+    }
+
+    private var newButton: some View {
+        BarButton(
+            name: "New Session", icon: "plus", help: "New session (⌘N)", action: place.newHere)
+    }
+
     private func begin() {
         guard place.conversation == nil else { return }
         if desk.groups.isEmpty { columns = .detailOnly }
-        if let last, desk.conversation(Servo.SessionId(rawValue: last)) != nil {
-            place.open(Servo.SessionId(rawValue: last))
+        if let last = last.map(Servo.SessionId.init(rawValue:)), desk.lists(last) {
+            place.open(last)
         } else if let root = desk.groups.first?.id {
             place.new(in: root)
         }
@@ -166,6 +184,16 @@ struct WindowView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // They move here when there is no sidebar for them. On a first start there is nothing in it.
+        if columns == .detailOnly, !desk.groups.isEmpty {
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 0) {
+                    sidebarButton
+                    newButton
+                }
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         ToolbarItemGroup(placement: .navigation) {
             Button("Back", systemImage: "chevron.left", action: place.goBack)
                 .disabled(!place.canGoBack).help("Back (⌘[)")
@@ -178,13 +206,16 @@ struct WindowView: View {
             }
             .sharedBackgroundVisibility(.hidden)
             if let branch = conversation.branch {
-                ToolbarItem(placement: .primaryAction) {
-                    Label(branch, systemImage: "arrow.triangle.branch").labelStyle(.titleAndIcon)
-                        .font(.system(size: 13)).foregroundStyle(Color.dim)
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
-                        .help("The branch it works on: \(branch)")
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.branch").font(.system(size: 12))
+                        Text(branch).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.system(size: 13)).frame(maxWidth: 200).padding(.horizontal, 10)
+                    .help("The branch it works on: \(branch)")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Branch \(branch)")
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
         }
     }
@@ -198,6 +229,7 @@ private struct Way: View {
     var body: some View {
         let name = conversation.title ?? "New session"
         HStack(spacing: 7) {
+            Image(systemName: "folder").foregroundStyle(Color.dim)
             Text(desk.name(ofWorkspace: conversation.root)).foregroundStyle(Color.dim)
                 .layoutPriority(1)
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
@@ -240,12 +272,13 @@ extension FocusedValues {
 }
 
 private struct Commands: SwiftUI.Commands {
+    let desk: Desk
     @FocusedValue(\.place) private var place
     @Environment(\.openWindow) private var openWindow
 
     var body: some SwiftUI.Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Session", systemImage: "square.and.pencil") { place?.newHere() }
+            Button("New Session", systemImage: "plus") { place?.newHere() }
                 .keyboardShortcut("n").disabled(place == nil)
             Button("New Window", systemImage: "macwindow.badge.plus") {
                 openWindow(id: MainScene.window)
@@ -254,6 +287,7 @@ private struct Commands: SwiftUI.Commands {
             Button("Open Folder…", systemImage: "folder") { place?.chooseFolder() }
                 .keyboardShortcut("o").disabled(place == nil)
         }
+        CommandGroup(after: .sidebar) { TerminalToggle(desk: desk) }
         CommandMenu("Session") {
             Button("Back", systemImage: "chevron.left") { place?.goBack() }
                 .keyboardShortcut("[").disabled(place?.canGoBack != true)

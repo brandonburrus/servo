@@ -5,6 +5,7 @@ public struct Row: Identifiable, Equatable, Sendable {
     public struct ID: Hashable, Sendable {
         /// Where the block stands, or the first block of a fold.
         public var order: UInt64
+        /// Whether it stands for finished work, which can be a single block.
         public var isFold: Bool
     }
 
@@ -94,16 +95,6 @@ extension Servo.Block {
         }
     }
 
-    /// The line that stands for it when it is folded alone.
-    var foldedLine: String {
-        switch content {
-        case .command(let it): it.description ?? text
-        case .thought(let it):
-            it.tookMs.map { "Thought for \(Words.took($0))" } ?? "Thought"
-        default: text
-        }
-    }
-
     /// Whether a click has anything more to show of it.
     public var opens: Bool {
         switch content {
@@ -164,9 +155,13 @@ enum Rows {
 
     static func row(_ held: Held, _ open: Set<Row.ID>, isInside: Bool) -> Row {
         let id = Row.ID(order: held.block.order, isFold: false)
-        let isOpen = open.contains(id)
-        return Row(
-            id: id, revision: held.revision * 4 + (isOpen ? 1 : 0) + (isInside ? 2 : 0),
+        return row(held, isOpen: open.contains(id), isInside: isInside)
+    }
+
+    private static func row(_ held: Held, isOpen: Bool, isInside: Bool) -> Row {
+        Row(
+            id: Row.ID(order: held.block.order, isFold: false),
+            revision: held.revision * 4 + (isOpen ? 1 : 0) + (isInside ? 2 : 0),
             content: .block(held.block, isOpen: isOpen, isInside: isInside))
     }
 
@@ -177,9 +172,16 @@ enum Rows {
         let isOpen =
             !open.isEmpty
             && run.contains { open.contains(Row.ID(order: $0.block.order, isFold: true)) }
+        if run.count == 1 {
+            // It is its own line. A line about it that opens to the same line says nothing more.
+            var alone = row(first, isOpen: isOpen, isInside: false)
+            alone.id = Row.ID(order: first.block.order, isFold: true)
+            rows.append(alone)
+            return
+        }
         let counts = run.reduce(Servo.Counts()) { $0 + ($1.block.counts ?? Servo.Counts()) }
         let told = Words.folded(counts)
-        let line = run.count == 1 || told.isEmpty ? first.block.foldedLine : told
+        let line = told.isEmpty ? first.block.text : told
         let times = run.compactMap(\.block.tookMs)
         let fold = Fold(
             line: line, tookMs: times.isEmpty ? nil : times.reduce(0, +), isOpen: isOpen)

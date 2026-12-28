@@ -27,6 +27,10 @@ nonisolated final class RowLayout: @unchecked Sendable {
 
     enum Shape {
         case ground(CGRect, radius: CGFloat, NSColor)
+        /// A line around it.
+        case frame(CGRect, radius: CGFloat, NSColor)
+        /// A ground whose lower corners are square.
+        case top(CGRect, radius: CGFloat, NSColor)
         case icon(String, CGRect, NSColor)
     }
 
@@ -152,10 +156,11 @@ nonisolated struct Composer {
             pen.line(fold.line, isOpen: fold.isOpen, took: fold.tookMs)
             pen.y += 5
         case .block(let block, let isOpen, let isInside):
-            pen.y = isInside ? 5 : 11
+            let isWork = isInside || input.row.id.isFold
+            pen.y = isWork ? 5 : 11
             if isInside { pen.x = 18 }
             pen.draw(block, isOpen: isOpen, cost: input.cost, remedies: input.remedies)
-            pen.y += isInside ? 5 : 11
+            pen.y += isWork ? 5 : 11
         }
         layout.height = pen.y.rounded(.up)
         return layout
@@ -191,7 +196,7 @@ nonisolated struct Composer {
                 if !isLive, !it.markdown.isEmpty {
                     layout.buttons.append(
                         .init(
-                            rect: CGRect(x: width + 3, y: 11, width: 22, height: 22),
+                            rect: CGRect(x: width + 1, y: 11, width: 22, height: 22),
                             press: .copy(it.markdown), name: "Copy the reply", isHidden: true))
                 }
             case .thought(let it):
@@ -204,7 +209,11 @@ nonisolated struct Composer {
                 }
                 if isOpen || isLive, !it.markdown.isEmpty {
                     y += 6
+                    // Under the words of its line.
+                    let inset: CGFloat = isLive ? 24 : 18
+                    x += inset
                     markdown(it.markdown, dim: true)
+                    x -= inset
                 }
             case .command(let it), .shell(let it):
                 command(it, text: block.text, isLive: isLive, isOpen: isOpen, since: since)
@@ -558,6 +567,14 @@ nonisolated struct Composer {
 
         private func marker(_ slab: Slab, size: CGFloat, height: CGFloat, color: NSColor) {
             guard let marker = slab.marker else { return }
+            if marker == "☑" || marker == "☐" {
+                let box = CGRect(x: x - 21, y: y + (height - 14) / 2, width: 14, height: 14)
+                layout.shapes.append(
+                    marker == "☑"
+                        ? .icon("checkmark.square.fill", box, Look.accent)
+                        : .icon("square", box, Look.dim))
+                return
+            }
             let mark = NSAttributedString(
                 string: marker,
                 attributes: Look.attributes(Look.text(size), Look.dim, height: height))
@@ -586,6 +603,7 @@ nonisolated struct Composer {
                 var own = font
                 if look.isCode {
                     own = Look.mono(font.pointSize - 1.5, bold: look.isStrong)
+                    text.addAttribute(.foregroundColor, value: Look.blue, range: range)
                     chips.append(range)
                     // Room for its ground, so that it doesn't touch what is beside it.
                     for at in [range.location - 1, NSMaxRange(range) - 1] where at >= 0 {
@@ -631,7 +649,7 @@ nonisolated struct Composer {
             let top = y
             let ground = layout.shapes.count
             let name = NSAttributedString(
-                string: language ?? "",
+                string: language.map(Words.language) ?? "",
                 attributes: Look.attributes(Look.text(12), Look.dim, height: 18))
             layout.marks.append((TextBox(name, width: left - 58), CGPoint(x: x + 14, y: y + 7)))
             layout.buttons.append(
@@ -679,7 +697,8 @@ nonisolated struct Composer {
             let count = table.rows.map(\.count).max() ?? 0
             guard count > 0 else { return }
             let gap: CGFloat = 20
-            let room = left - gap * CGFloat(count - 1)
+            let side: CGFloat = 14
+            let room = left - 2 * side - gap * CGFloat(count - 1)
             var widths = [CGFloat](repeating: 24, count: count)
             for (at, row) in table.rows.enumerated() {
                 for (column, cell) in row.enumerated() {
@@ -700,6 +719,11 @@ nonisolated struct Composer {
             }
             var kept = boxes?.makeIterator()
             let begin = x
+            let top = y
+            let ground = layout.shapes.count
+            // It is as wide as the text around it.
+            let spare = max(room - widths.reduce(0, +), 0) / CGFloat(count)
+            widths = widths.map { $0 + spare }
             for (at, row) in table.rows.enumerated() {
                 if at > 0 {
                     layout.shapes.append(
@@ -708,14 +732,14 @@ nonisolated struct Composer {
                 }
                 y += 7
                 var high: CGFloat = 22
-                var across = begin
+                var across = begin + side
                 for (column, cell) in row.enumerated() {
                     let font = Look.text(14, weight: at == 0 ? .semibold : .regular)
                     let box =
                         kept?.next() ?? Pen.box(cell, font, color, 22, width: widths[column])
-                    let side = table.sides.indices.contains(column) ? table.sides[column] : .left
+                    let end = table.sides.indices.contains(column) ? table.sides[column] : .left
                     let free = max(widths[column] - box.size.width, 0)
-                    let shift = side == .right ? free : side == .center ? free / 2 : 0
+                    let shift = end == .right ? free : end == .center ? free / 2 : 0
                     layout.add(
                         .init(
                             box: box, origin: CGPoint(x: across + shift, y: y),
@@ -724,7 +748,16 @@ nonisolated struct Composer {
                     across += widths[column] + gap
                 }
                 y += high + 7
+                if at == 0 {
+                    layout.shapes.insert(
+                        .top(
+                            CGRect(x: begin, y: top, width: left, height: y - top), radius: 10,
+                            Look.chip), at: ground)
+                }
             }
+            layout.shapes.append(
+                .frame(
+                    CGRect(x: begin, y: top, width: left, height: y - top), radius: 10, Look.hair))
         }
     }
 }

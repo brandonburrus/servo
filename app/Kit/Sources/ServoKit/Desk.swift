@@ -6,6 +6,11 @@ import ServoProtocol
 @MainActor @Observable public final class Desk {
     public let server: Server
     @ObservationIgnored let drafts: Drafts
+    @ObservationIgnored private let folder: URL
+    /// What of all that Servo stores belongs to the app.
+    private var own: Own {
+        didSet { if own != oldValue { own.write(in: folder) } }
+    }
 
     /// Every stored session, by its ID.
     @ObservationIgnored private var rows: [Servo.SessionId: Servo.SessionRow] = [:]
@@ -39,6 +44,8 @@ import ServoProtocol
     public init(folder: URL) {
         server = Server()
         drafts = Drafts(in: folder)
+        self.folder = folder
+        own = Own.read(in: folder)
         server.listener = self
     }
 
@@ -137,10 +144,22 @@ import ServoProtocol
         let inView = Set(conversations.filter { $0.value.viewers > 0 }.keys)
         let held = holdsOrder ? Set(lists.waiting.map(\.id)) : nil
         let new = Sidebar.lists(
-            rows.values, workspaces: workspaces, seen: seen, inView: inView, whole: whole,
+            rows.values.filter(own.lists), workspaces: own.spaces(workspaces), seen: seen,
+            inView: inView, whole: whole,
             held: held)
-        let next = holdsOrder ? Sidebar.held(new, as: lists) : new
+        var next = holdsOrder ? Sidebar.held(new, as: lists) : new
+        for at in next.groups.indices where next.groups[at].items.isEmpty {
+            next.groups[at].inTerminal = hidden(in: next.groups[at].id)
+        }
         if next != lists { lists = next }
+    }
+
+    /// How many sessions of the workspace only a terminal has.
+    private func hidden(in root: String) -> Int {
+        rows.values.count {
+            ($0.root ?? $0.cwd) == root && $0.parentId == nil && $0.depth == 0 && !$0.archived
+                && !own.lists($0)
+        }
     }
 
     /// Show `lists` without a Servo, for a picture.
@@ -173,9 +192,34 @@ import ServoProtocol
         if workspace(root) == nil {
             workspaces.append(
                 Servo.Workspace(name: URL(filePath: root).lastPathComponent, root: root))
+        }
+        if !own.has(root: root) { own.roots.append(root) }
+        regroup()
+        return root
+    }
+
+    /// Take a workspace out of the sidebar. Nothing of it is deleted.
+    public func remove(workspace root: String) {
+        own.roots.removeAll { $0 == root }
+        regroup()
+    }
+
+    /// Whether the sidebar also has the sessions that a terminal started.
+    public var showsTerminal: Bool {
+        get { own.showsTerminal }
+        set {
+            own.showsTerminal = newValue
             regroup()
         }
-        return root
+    }
+
+    /// Whether the sidebar has the session, on its first page or not.
+    public func lists(_ id: Servo.SessionId) -> Bool { rows[id].map(own.lists) ?? false }
+
+    /// The session goes on here, so it is the app's from now on, wherever it was started.
+    func takes(_ id: Servo.SessionId) {
+        guard own.sessions.insert(id.rawValue).inserted else { return }
+        regroupSoon()
     }
 
     // MARK: Conversations
@@ -226,6 +270,7 @@ import ServoProtocol
     func opened(_ conversation: Conversation, as opened: Servo.OpenedSession) {
         if conversation.session == nil {
             fresh = fresh.filter { $0.value !== conversation }
+            takes(opened.id)
             conversation.moves(to: opened.id, cwd: nil)
             conversation.forgetMove()
         }
@@ -235,6 +280,7 @@ import ServoProtocol
     func moved(_ conversation: Conversation, from: Servo.SessionId?, to: Servo.SessionId) {
         if let from, conversations[from] === conversation { conversations[from] = nil }
         conversations[to] = conversation
+        if let from, own.sessions.contains(from.rawValue) { takes(to) }
     }
 
     /// Its turn is over.
@@ -251,6 +297,7 @@ import ServoProtocol
         rows.values.compactMap { row in
             guard let now = row.running, now.state != .idle else { return nil }
             let isOpenHere = conversations[row.id]?.handle != nil
+            guard isOpenHere || own.lists(row) else { return nil }
             guard now.surfaces <= (isOpenHere ? 1 : 0) else { return nil }
             return (row.id, row.title ?? "New session")
         }

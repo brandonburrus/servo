@@ -30,10 +30,10 @@ final class RowView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not from a nib") }
 
-    /// Where the column starts, which is in the middle when the window is wider.
+    /// Where the column starts, which is in the middle of the room, a scroller's included.
     var inset: CGFloat {
         guard let laid else { return 0 }
-        return ((bounds.width - laid.width) / 2).rounded()
+        return (((enclosingScrollView?.frame.width ?? bounds.width) - laid.width) / 2).rounded()
     }
 
     func show(_ layout: RowLayout) {
@@ -118,6 +118,21 @@ final class RowView: NSView {
             guard rect.intersects(dirty) else { return }
             color.setFill()
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        case .frame(let rect, let radius, let color):
+            guard rect.intersects(dirty) else { return }
+            color.setStroke()
+            NSBezierPath(
+                roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius
+            ).stroke()
+        case .top(let rect, let radius, let color):
+            guard rect.intersects(dirty) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            rect.clip()
+            color.setFill()
+            var whole = rect
+            whole.size.height += radius
+            NSBezierPath(roundedRect: whole, xRadius: radius, yRadius: radius).fill()
+            NSGraphicsContext.restoreGraphicsState()
         case .icon(let name, let rect, let color): icon(name, rect, color)
         }
     }
@@ -128,7 +143,7 @@ final class RowView: NSView {
             CGRect(origin: piece.origin, size: box.size).insetBy(dx: -4, dy: -4)
                 .intersects(dirty)
         else { return }
-        Look.chip.setFill()
+        Look.paper.setFill()
         for chip in box.chips {
             for ground in box.grounds(of: chip) {
                 let ground = ground.offsetBy(dx: piece.origin.x, dy: piece.origin.y)

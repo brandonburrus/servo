@@ -33,7 +33,7 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 
 | Release | What it brings |
 |---|---|
-| 1, sessions (`S967`, built) | The sidebar with every session by workspace. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
+| 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
@@ -62,7 +62,7 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
 +---------------+-----------------------------------+------------------+
 ```
 
-- **The sidebar** has every session, below.
+- **The sidebar** has the sessions of the app's workspaces, below.
 - **`⌘N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
@@ -98,6 +98,12 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
 
 - **It is there once there is a session.** Until then the window has no sidebar, and the button for the settings
   is at its bottom left.
+- **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
+  continued there.
+- **The terminal's sessions are hidden at first.** `Terminal Sessions`, under `Show` below and in the menu `View`, shows them in the same
+  workspaces. A workspace that has only such ones says how many, such as `2 in the terminal`, with `Show`. What is hidden is also left out
+  of `Needs you`. One that the owner continues in the app is shown from then on.
+- **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **`Pinned` is first**, with the sessions that the owner pinned. Then come all others, grouped by
   workspace. A workspace is a project as the [sessions screen](sessions-screen.md#the-screen) has it:
   a repository with all of its worktrees, or a folder.
@@ -265,10 +271,11 @@ How these pages work:
   that says how much is new.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
-  right under the pointer. The time of what runs now is always there. One folded command shows its description.
+  right under the pointer. The time of what runs now is always there. One folded command shows its description, and
+  one folded thought opens to its text, without a second line that says how long it took.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
-- **The question stays in view.** While an answer is longer than the window, the message it answers is pinned at the top,
-  and a click goes back to it.
+- **All of it is one column**, at most 820 points wide and with 24 at each side. Messages, cards, code, and the message field have the same left and right
+  edge. The text under the field stands on solid ground, so nothing shows through it.
 - **A message has buttons under the pointer**: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the

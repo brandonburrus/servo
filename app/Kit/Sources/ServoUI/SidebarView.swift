@@ -1,3 +1,4 @@
+import AppKit
 import ServoKit
 import ServoProtocol
 import SwiftUI
@@ -11,32 +12,35 @@ struct SidebarView: View {
     var body: some View {
         List(selection: chosen) {
             if !desk.lists.waiting.isEmpty {
-                Text("Needs you")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
-                    .frame(height: 20).selectionDisabled()
-                    .accessibilityAddTraits(.isHeader)
+                head("Needs you", hasMenu: true)
                 ForEach(desk.lists.waiting) { item in
                     ItemRow(item: item, workspace: desk.name(ofWorkspace: item.root)).tag(item.id)
                 }
             }
+            head("Sessions", hasMenu: desk.lists.waiting.isEmpty)
+                // Room below what waits. A row of its own would be as high as any other.
+                .padding(.top, desk.lists.waiting.isEmpty ? 0 : 16)
             ForEach(desk.groups) { group in
                 GroupHead(group: group, isOpen: isOpen(group.id)) {
                     toggle(group.id)
                 } add: {
                     place.new(in: group.id)
                 }
-                // Room below what waits. A row of its own would be as high as any other.
-                .padding(
-                    .top, !desk.lists.waiting.isEmpty && group.id == desk.groups.first?.id ? 16 : 0
-                )
                 .selectionDisabled()
+                .contextMenu { menu(of: group) }
                 if isOpen(group.id) {
                     ForEach(group.items) { item in
                         ItemRow(item: item).tag(item.id)
                     }
                     if group.items.isEmpty {
-                        Text(empty(group)).font(.system(size: 13)).foregroundStyle(Color.dim)
-                            .padding(.leading, 25).selectionDisabled()
+                        HStack(spacing: 9) {
+                            Text(empty(group)).foregroundStyle(Color.dim)
+                            if group.waiting == 0, group.inTerminal > 0 {
+                                Button("Show") { desk.showsTerminal = true }.buttonStyle(.plain)
+                                    .help("Show the sessions that a terminal started")
+                            }
+                        }
+                        .font(.system(size: 13)).padding(.leading, 25).selectionDisabled()
                     }
                     if group.more > 0 || desk.isWhole(group.id) && group.items.count > 10 {
                         Button(group.more > 0 ? "Show \(group.more) more" : "Show fewer") {
@@ -58,9 +62,44 @@ struct SidebarView: View {
         }
     }
 
+    /// The name of a part, the first one with the menu for all of them.
+    private func head(_ name: String, hasMenu: Bool) -> some View {
+        HStack {
+            Text(name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.dim)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if hasMenu {
+                Menu {
+                    Section("Show") { TerminalToggle(desk: desk) }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease").font(.system(size: 13))
+                        .foregroundStyle(Color.ink).frame(width: 20, height: 20)
+                        .contentShape(.rect)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .help("What the sidebar shows").accessibilityLabel("What the sidebar shows")
+            }
+        }
+        .frame(height: 20).selectionDisabled()
+    }
+
+    @ViewBuilder private func menu(of group: Sidebar.Group) -> some View {
+        if !group.isMissing {
+            Button("New Session", systemImage: "plus") { place.new(in: group.id) }
+            Button("Show in Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: group.id)])
+            }
+            Divider()
+        }
+        Button("Remove from Sidebar", systemImage: "minus.circle") {
+            desk.remove(workspace: group.id)
+        }
+    }
+
     private func empty(_ group: Sidebar.Group) -> String {
         switch group.waiting {
-        case 0: "No sessions yet"
+        case 0:
+            group.inTerminal > 0 ? "\(group.inTerminal) in the terminal" : "No sessions yet"
         case 1: "1 needs you"
         case let many: "\(many) need you"
         }
@@ -81,6 +120,21 @@ struct SidebarView: View {
         let now = closedRoots
         closed = (now.contains(root) ? now.filter { $0 != root } : now + [root])
             .joined(separator: "\n")
+    }
+}
+
+/// Whether the sessions that a terminal started are listed too.
+struct TerminalToggle: View {
+    let desk: Desk
+
+    var body: some View {
+        Toggle(
+            "Terminal Sessions", systemImage: "terminal",
+            isOn: Binding {
+                desk.showsTerminal
+            } set: {
+                desk.showsTerminal = $0
+            })
     }
 }
 

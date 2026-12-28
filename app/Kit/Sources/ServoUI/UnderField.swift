@@ -25,20 +25,26 @@ struct UnderField: View {
                 if let use = conversation.context, let used = use.used, let window = use.window,
                     window > 0
                 {
-                    Ring(part: Double(used) / Double(window))
+                    let part = Double(used) / Double(window)
+                    HStack(spacing: 6) {
+                        Ring(part: part)
+                        Text("\(Ring.percent(part))%").monospacedDigit()
+                            .foregroundStyle(Color.ink).accessibilityHidden(true)
+                    }
+                    .help("The context is \(Ring.percent(part))% full")
                 }
             }
         }
         .font(.system(size: 13)).foregroundStyle(Color.dim)
         // It begins where the text of the field does.
-        .padding(.leading, 18).padding(.trailing, 14).frame(height: 28)
+        .padding(.leading, 18).padding(.trailing, 16).frame(height: 28)
         .lineLimit(1)
     }
 
     // MARK: Model
 
     private var current: String? {
-        (conversation.isNew ? conversation.chosen.model : nil) ?? conversation.model?.name
+        (conversation.isNew ? conversation.chosen.model : nil) ?? conversation.modelName
             ?? offers?.current
     }
 
@@ -73,10 +79,16 @@ struct UnderField: View {
                 }
             }
         } label: {
-            label(
-                model(current).map { $0.model.displayName ?? $0.model.id }
-                    ?? current?.split(separator: "/", maxSplits: 1).last.map(String.init) ?? "Model"
-            )
+            HStack(spacing: 5) {
+                if let provider = current?.split(separator: "/", maxSplits: 1).first {
+                    Logo(provider: String(provider))
+                }
+                label(
+                    model(current).map { $0.model.displayName ?? $0.model.id }
+                        ?? current?.split(separator: "/", maxSplits: 1).last.map(String.init)
+                        ?? "Model")
+            }
+            .foregroundStyle(Color.ink)
         }
         .modifier(Plain(name: "Model"))
         .onHover { if $0 { Task { await load() } } }
@@ -150,7 +162,7 @@ struct UnderField: View {
                     })
             }
             Divider()
-            Button("Another folder…", systemImage: "folder.badge.plus") { place.chooseFolder() }
+            Button("Choose a folder…", systemImage: "folder.badge.plus") { place.chooseFolder() }
         } label: {
             label(desk.name(ofWorkspace: conversation.root))
         }
@@ -189,6 +201,8 @@ struct UnderField: View {
 struct Ring: View {
     let part: Double
 
+    static func percent(_ part: Double) -> Int { Int((min(max(part, 0), 1) * 100).rounded()) }
+
     var body: some View {
         let part = min(max(part, 0), 1)
         ZStack {
@@ -198,9 +212,8 @@ struct Ring: View {
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 13, height: 13)
-        .help("The context is \(Int((part * 100).rounded()))% full")
         .accessibilityLabel("Context")
-        .accessibilityValue("\(Int((part * 100).rounded()))% full")
+        .accessibilityValue("\(Ring.percent(part))% full")
     }
 
     /// Green up to 30%, over yellow at 50% and orange at 70%, to red from 90%.

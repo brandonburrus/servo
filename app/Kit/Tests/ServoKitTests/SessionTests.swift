@@ -31,6 +31,7 @@ import XCTest
             desk.leaves(new)
             XCTAssertEqual(new.stage, .stored)
             let other = try await world.desk()
+            XCTAssert(other.lists(id))
             let again = try XCTUnwrap(other.conversation(id))
             other.shows(again)
             try await until("it is read") { again.isLoaded }
@@ -40,6 +41,20 @@ import XCTest
             try await until("the second turn ends") {
                 again.lines.suffix(3) == ["user: Once more", "reply: Again.", "end: completed"]
             }
+
+            // For another app it is as one that a terminal started.
+            let third = try await world.desk("other")
+            XCTAssertEqual(third.groups, [])
+            XCTAssertFalse(third.lists(id))
+            _ = try await third.add(folder: world.project)
+            XCTAssertEqual(third.groups.map(\.items), [[]])
+            XCTAssertEqual(third.groups.map(\.inTerminal), [1])
+            third.showsTerminal = true
+            XCTAssertEqual(third.groups.first?.items.map(\.id), [id])
+            third.showsTerminal = false
+            XCTAssertEqual(third.groups.map(\.items), [[]])
+            third.remove(workspace: root)
+            XCTAssertEqual(third.groups, [])
         }
     }
 }

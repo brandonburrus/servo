@@ -55,17 +55,6 @@ public enum RowsChange: Equatable, Sendable {
     /// The blocks that wait for the owner, the oldest first.
     var waiting: [Servo.Block] { asking.sorted().compactMap(block) }
 
-    /// The last thing the owner said at or before the row `at`.
-    public func question(before at: Int) -> Int? {
-        rows.prefix(at + 1).lastIndex {
-            if case .block(let block, _, _) = $0.content, case .user = block.content {
-                true
-            } else {
-                false
-            }
-        }
-    }
-
     func block(_ order: UInt64) -> Servo.Block? {
         place(of: order).map { blocks[$0].block }
     }

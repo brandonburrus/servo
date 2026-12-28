@@ -85,6 +85,18 @@ final class SidebarTests: XCTestCase {
         XCTAssertNil(mark(nil, inView: [id]))
     }
 
+    func testOnlyWhatTheAppSetUpIsListed() {
+        let rows = [row("mine", 1), row("terminal", 5), row("b", 3, root: "/b")]
+        var own = Own(roots: ["/a", "/c"], sessions: ["mine", "b"])
+        XCTAssertEqual(rows.filter(own.lists).map(\.id.rawValue), ["mine"])
+        own.showsTerminal = true
+        XCTAssertEqual(rows.filter(own.lists).map(\.id.rawValue), ["mine", "terminal"])
+        let known = [
+            Servo.Workspace(name: "Public API", root: "/a"), Servo.Workspace(name: "B", root: "/b"),
+        ]
+        XCTAssertEqual(own.spaces(known).map(\.name), ["Public API", "c"])
+    }
+
     func testNothingMovesWhileItIsHeld() {
         let before = Sidebar.lists([row("one", 1), row("two", 2)], workspaces: [], seen: [:])
         let after = Sidebar.lists(
@@ -134,8 +146,15 @@ final class WordTests: XCTestCase {
         XCTAssertEqual([999, 4250, 185_000].map(Words.took), ["999ms", "4.2s", "3m 05s"])
         XCTAssertEqual([9, 185, 3840].map(Words.clock), ["9s", "3m 05s", "1h 04m"])
         XCTAssertEqual(
-            [0, 4_000, 1_844_000, 12_005_000].map(Words.cost),
-            ["$0.00", "<$0.01", "$1.84", "$12.01"])
+            [0, 879_990_000, 1_844_000_000_000, 12_005_000_000_000, 1_234_560_000_000_000]
+                .map(Words.cost),
+            ["$0.00", "<$0.01", "$1.84", "$12.01", "$1,234.56"])
+    }
+
+    func testLanguagesHaveTheirNames() {
+        XCTAssertEqual(
+            ["rust", "ts", "sh", "JSON", "zig"].map(Words.language),
+            ["Rust", "TypeScript", "Shell", "JSON", "Zig"])
     }
 
     func testFoldedWork() {

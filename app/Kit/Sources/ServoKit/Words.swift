@@ -40,12 +40,31 @@ public enum Words {
         }
     }
 
-    /// A cost in millionths of a dollar: `$1.84`, or `<$0.01`.
-    public static func cost(_ micros: UInt64) -> String {
-        if micros == 0 { return "$0.00" }
-        let cents = (micros + 5000) / 10_000
-        if cents == 0 { return "<$0.01" }
-        return "$\(cents / 100).\(twoDigits(cents % 100))"
+    /// A cost in trillionths of a dollar, as Servo counts it: `$1.84`, or `<$0.01`.
+    public static func cost(_ units: UInt64) -> String {
+        let cent: UInt64 = 10_000_000_000
+        if units > 0, units < cent { return "<$0.01" }
+        let cents = units / cent + (units % cent >= cent / 2 ? 1 : 0)
+        var dollars = String(cents / 100)
+        for at in stride(from: dollars.count - 3, to: 0, by: -3) {
+            dollars.insert(",", at: dollars.index(dollars.startIndex, offsetBy: at))
+        }
+        return "$\(dollars).\(twoDigits(cents % 100))"
+    }
+
+    /// What a person calls the language that a fence names.
+    public static func language(_ name: String) -> String {
+        let known = [
+            "bash": "Shell", "sh": "Shell", "shell": "Shell", "zsh": "Shell", "console": "Shell",
+            "js": "JavaScript", "javascript": "JavaScript", "jsx": "JSX", "ts": "TypeScript",
+            "typescript": "TypeScript", "tsx": "TSX", "py": "Python", "rs": "Rust", "rb": "Ruby",
+            "cpp": "C++", "c++": "C++", "cs": "C#", "csharp": "C#", "objc": "Objective-C",
+            "objectivec": "Objective-C", "html": "HTML", "css": "CSS", "scss": "SCSS",
+            "json": "JSON", "jsonc": "JSON", "xml": "XML", "yaml": "YAML", "yml": "YAML",
+            "toml": "TOML", "sql": "SQL", "md": "Markdown", "graphql": "GraphQL", "php": "PHP",
+            "txt": "Text", "ini": "INI", "llvm": "LLVM", "wasm": "WebAssembly",
+        ]
+        return known[name.lowercased()] ?? name.prefix(1).uppercased() + name.dropFirst()
     }
 
     /// `1 command`, or `3 commands`.

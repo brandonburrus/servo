@@ -137,13 +137,20 @@ import XCTest
         }
     }
 
-    func testTheQuestionIsPinnedWhileItsAnswerIsLong() async throws {
-        let long = String(repeating: "A paragraph of an answer.\n\n", count: 80)
-        let stage = try await stage([block(1, "Why is it so?\nReally"), block(2, long)])
-        XCTAssertEqual(stage.reading.pinned, "Why is it so?")
-        stage.reading.goToQuestion()
-        XCTAssertNil(stage.reading.pinned)
-        XCTAssertEqual(stage.top.row, 0)
+    /// The conversation has the edges that the field has, wherever the scroller is.
+    func testTheColumnIsInTheMiddle() async throws {
+        for (width, column) in [(1200.0, 820.0), (600, 552)] {
+            for style in [NSScroller.Style.overlay, .legacy] {
+                let stage = try await stage([block(1), block(2)], width: width)
+                stage.reader.scroll.scrollerStyle = style
+                stage.window.layoutIfNeeded()
+                let view = try XCTUnwrap(
+                    stage.reader.table.view(atColumn: 0, row: 1, makeIfNecessary: true)
+                        as? RowView)
+                XCTAssertEqual(view.laid?.width, column)
+                XCTAssertEqual(view.inset, (width - column) / 2)
+            }
+        }
     }
 
     func testTextIsSelectedAcrossRowsAndCopied() async throws {
@@ -371,6 +378,52 @@ import XCTest
         try await picture(
             "new-session-typed", CGSize(width: 860, height: 560),
             SessionView(conversation: it, place: place, desk: desk))
+    }
+
+    /// The whole window with its title bar, which is never on a screen.
+    func testTheWindow() async throws {
+        let (desk, it) = conversation()
+        let id = Servo.SessionId(rawValue: "one")
+        desk.show(
+            .init(groups: [
+                .init(
+                    id: it.root, name: "api", isMissing: false,
+                    items: [.init(id: id, name: "Rate limiter", mark: .working, used: .now)],
+                    more: 0, waiting: 0)
+            ]))
+        for (name, width) in [("window", 1280.0), ("window-narrow", 760)] {
+            let host = NSHostingController(rootView: WindowView(desk: desk))
+            host.sceneBridgingOptions = [.toolbars, .title]
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: width, height: 700),
+                styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentViewController = host
+            window.setContentSize(CGSize(width: width, height: 700))
+            window.layoutIfNeeded()
+            it.transcript.replay([
+                block(1, .user(.init(message: "Add a rate limiter to the API."))),
+                block(
+                    2, .reply(.init(markdown: String(repeating: "Some words of it. ", count: 60)))),
+            ])
+            try await Task.sleep(for: .milliseconds(700))
+            window.layoutIfNeeded()
+            let whole = try XCTUnwrap(window.contentView?.superview)
+            let image = try XCTUnwrap(whole.bitmapImageRepForCachingDisplay(in: whole.bounds))
+            whole.cacheDisplay(in: whole.bounds, to: image)
+            if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
+                try image.representation(using: .png, properties: [:])!
+                    .write(to: URL(filePath: folder).appending(path: "\(name).png"))
+            }
+        }
+    }
+
+    private func block(_ order: UInt64, _ content: Servo.Block.Content) -> Servo.Block {
+        Servo.Block(
+            id: Servo.BlockId(rawValue: "0.\(order)"), order: order, state: .done, text: "",
+            content: content)
     }
 
     func testTheSidebar() async throws {
