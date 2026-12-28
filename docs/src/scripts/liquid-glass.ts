@@ -1,3 +1,6 @@
+import { paintGround, type GroundScene } from '../lib/ground';
+import type { GroundReply, GroundRequest } from '../lib/ground.worker';
+
 interface SurfaceSpec {
   kind: 'header' | 'footer' | 'cards' | 'search';
   rootSelector: string;
@@ -82,11 +85,12 @@ interface PanelParams {
   hover: number;
 }
 
+interface Ground extends GroundScene {
+  image: TexImageSource;
+}
+
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
 
-const TOPOGRAPHY_WIDTH = 1440;
-const TOPOGRAPHY_HEIGHT = 900;
-const GRAIN_SIZE = 180;
 const SHADOW_PAD = 32;
 const BLUR_TEXEL_CSS = 3;
 
@@ -413,50 +417,49 @@ function prefersSolidGlass(): boolean {
 }
 
 function supportsLiquidGlass(): boolean {
-  if (typeof Path2D === 'undefined' || typeof DOMMatrix === 'undefined' || typeof ResizeObserver === 'undefined') {
-    return false;
-  }
-  const probe = document.createElement('canvas');
-  const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
-  if (!gl) return false;
-  const lose = gl.getExtension('WEBGL_lose_context');
-  lose?.loseContext();
-  return true;
+  return (
+    typeof Path2D !== 'undefined' && typeof DOMMatrix !== 'undefined' && typeof ResizeObserver !== 'undefined'
+  );
 }
 
 function getLook(kind: SurfaceSpec['kind'], dark: boolean): GlassLook {
   return LOOKS[kind][dark ? 'dark' : 'light'];
 }
 
-function compileShader(gl: GL, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error('WebGL shader allocation failed');
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader) ?? 'unknown shader error';
-    gl.deleteShader(shader);
-    throw new Error(log);
-  }
-  return shader;
-}
-
-function createProgram(gl: GL, vertexSource: string, fragmentSource: string): WebGLProgram {
-  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource);
-  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+function startProgram(gl: GL, vertexSource: string, fragmentSource: string): WebGLProgram {
   const program = gl.createProgram();
   if (!program) throw new Error('WebGL program allocation failed');
-  gl.attachShader(program, vertex);
-  gl.attachShader(program, fragment);
-  gl.linkProgram(program);
-  gl.deleteShader(vertex);
-  gl.deleteShader(fragment);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program) ?? 'unknown link error';
-    gl.deleteProgram(program);
-    throw new Error(log);
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, vertexSource],
+    [gl.FRAGMENT_SHADER, fragmentSource],
+  ] as const) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error('WebGL shader allocation failed');
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
   }
+  gl.linkProgram(program);
   return program;
+}
+
+/** Waits until the driver has compiled the programs, since asking for the result sooner blocks the page. */
+async function finishPrograms(gl: GL, programs: WebGLProgram[]): Promise<void> {
+  const parallel = gl.getExtension('KHR_parallel_shader_compile');
+  if (parallel) {
+    const deadline = performance.now() + 1000;
+    const compiling = () =>
+      programs.some((program) => !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR));
+    while (compiling() && performance.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 8));
+    }
+  }
+  for (const program of programs) {
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) ?? 'unknown link error');
+    }
+  }
 }
 
 class GlassRenderer {
@@ -479,7 +482,7 @@ class GlassRenderer {
     this.onContextLost?.();
   };
 
-  static create(): GlassRenderer | null {
+  static async create(): Promise<GlassRenderer | null> {
     const canvas = document.createElement('canvas');
     const attributes: WebGLContextAttributes = {
       alpha: true,
@@ -494,18 +497,21 @@ class GlassRenderer {
       canvas.getContext('experimental-webgl', attributes)) as GL | null;
     if (!gl) return null;
     try {
-      return new GlassRenderer(canvas, gl);
+      const panel = startProgram(gl, PANEL_VS, PANEL_FS);
+      const blur = startProgram(gl, BLUR_VS, BLUR_FS);
+      await finishPrograms(gl, [panel, blur]);
+      return new GlassRenderer(canvas, gl, panel, blur);
     } catch {
       return null;
     }
   }
 
-  private constructor(canvas: HTMLCanvasElement, gl: GL) {
+  private constructor(canvas: HTMLCanvasElement, gl: GL, panel: WebGLProgram, blur: WebGLProgram) {
     this.canvas = canvas;
     this.gl = gl;
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
-    this.panelProgram = createProgram(gl, PANEL_VS, PANEL_FS);
-    this.blurProgram = createProgram(gl, BLUR_VS, BLUR_FS);
+    this.panelProgram = panel;
+    this.blurProgram = blur;
     const buffer = gl.createBuffer();
     if (!buffer) throw new Error('WebGL buffer allocation failed');
     this.quadBuffer = buffer;
@@ -608,11 +614,11 @@ class GlassRenderer {
     this.drawQuad(this.blurAttrib);
   }
 
-  setGround(ground: HTMLCanvasElement, viewportWidth: number, viewportHeight: number): boolean {
+  setGround(ground: Ground): boolean {
     if (this.disposed) return false;
     const gl = this.gl;
-    const width = Math.max(1, Math.ceil(viewportWidth));
-    const height = Math.max(1, Math.ceil(viewportHeight));
+    const width = Math.max(1, Math.ceil(ground.width));
+    const height = Math.max(1, Math.ceil(ground.height));
     const blurWidth = Math.max(1, Math.ceil(width / BLUR_TEXEL_CSS));
     const blurHeight = Math.max(1, Math.ceil(height / BLUR_TEXEL_CSS));
     try {
@@ -627,11 +633,29 @@ class GlassRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.bgTexture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ground.image);
     this.blurPass(this.blurA, this.bgTexture, 1 / blurWidth, 0);
     this.blurPass(this.blurB, this.blurA.texture!, 0, 1 / blurHeight);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return true;
+  }
+
+  /** Waits for the work sent to the graphics card, because reading a panel sooner blocks the page. */
+  async finished(): Promise<void> {
+    const gl = this.gl;
+    if (!('fenceSync' in gl)) return;
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) return;
+    gl.flush();
+    const deadline = performance.now() + 500;
+    while (
+      !this.disposed &&
+      gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED &&
+      performance.now() < deadline
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 8));
+    }
+    gl.deleteSync(fence);
   }
 
   renderPanel(ctx: CanvasRenderingContext2D, params: PanelParams): void {
@@ -696,184 +720,86 @@ class GlassRenderer {
   }
 }
 
+/** What the ground looks like now, for the painter that has no page to read it from. */
+function readGround(): GroundScene {
+  const topography = document.querySelector<HTMLElement>('[data-topography]');
+  const path = (weight: string) =>
+    topography?.querySelector(`[data-topography-${weight}]`)?.getAttribute('d') ?? '';
+  const dark = isDarkTheme();
+  const opacity = topography
+    ? Number.parseFloat(getComputedStyle(topography).getPropertyValue('--topography-opacity'))
+    : NaN;
+  return {
+    width: Math.max(1, document.documentElement.clientWidth || window.innerWidth),
+    height: Math.max(1, window.innerHeight),
+    dpr: Math.max(1, window.devicePixelRatio || 1),
+    dark,
+    pageColor: getComputedStyle(document.body).backgroundColor,
+    strokeColor:
+      getComputedStyle(document.documentElement).getPropertyValue('--dim').trim() ||
+      (dark ? '#a3adbc' : '#566173'),
+    minor: path('minor'),
+    major: path('major'),
+    opacity: Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0.42,
+  };
+}
+
+interface GroundJob {
+  scene: GroundScene;
+  resolve: (ground: Ground | null) => void;
+}
+
+/** Paints in a worker, or on the page's own thread where a worker has no 2D canvas. */
 class GroundPainter {
-  readonly scene: HTMLCanvasElement;
-  width = 0;
-  height = 0;
-  dpr = 1;
-  ready: boolean;
-  private readonly sceneCtx: CanvasRenderingContext2D | null;
-  private readonly topo: HTMLCanvasElement;
-  private readonly topoCtx: CanvasRenderingContext2D | null;
-  private grainTile: HTMLCanvasElement | null = null;
+  private readonly worker: Worker | null = null;
+  private readonly jobs = new Map<number, GroundJob>();
+  private latest = 0;
 
   constructor() {
-    this.scene = document.createElement('canvas');
-    this.sceneCtx = this.scene.getContext('2d');
-    this.topo = document.createElement('canvas');
-    this.topoCtx = this.topo.getContext('2d');
-    this.ready = Boolean(this.sceneCtx && this.topoCtx);
+    if (typeof OffscreenCanvas === 'undefined') return;
+    this.worker = new Worker(new URL('../lib/ground.worker.ts', import.meta.url), { type: 'module' });
+    this.worker.addEventListener('message', ({ data }: MessageEvent<GroundReply>) => {
+      this.finish(data.id, data.image);
+    });
+    this.worker.addEventListener('error', () => {
+      for (const id of [...this.jobs.keys()]) this.finish(id);
+    });
   }
 
-  renderScene(): boolean {
-    if (!this.sceneCtx || !this.topoCtx) return false;
-    const viewportWidth = Math.max(1, document.documentElement.clientWidth || window.innerWidth);
-    const viewportHeight = Math.max(1, window.innerHeight);
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    this.width = viewportWidth;
-    this.height = viewportHeight;
-    this.dpr = dpr;
-    const pixelWidth = Math.max(1, Math.round(viewportWidth * dpr));
-    const pixelHeight = Math.max(1, Math.round(viewportHeight * dpr));
-    if (this.scene.width !== pixelWidth || this.scene.height !== pixelHeight) {
-      this.scene.width = pixelWidth;
-      this.scene.height = pixelHeight;
-    }
-    if (this.topo.width !== pixelWidth || this.topo.height !== pixelHeight) {
-      this.topo.width = pixelWidth;
-      this.topo.height = pixelHeight;
-    }
-    const rootStyles = getComputedStyle(document.documentElement);
-    const pageColor = getComputedStyle(document.body).backgroundColor;
-    const dark = isDarkTheme();
-    const scene = this.sceneCtx;
-    scene.setTransform(1, 0, 0, 1, 0, 0);
-    scene.globalAlpha = 1;
-    scene.globalCompositeOperation = 'source-over';
-    scene.clearRect(0, 0, pixelWidth, pixelHeight);
-    scene.fillStyle = pageColor;
-    scene.fillRect(0, 0, pixelWidth, pixelHeight);
-
-    const grain = scene.createPattern(this.createGrainTile(), 'repeat');
-    if (grain) {
-      scene.save();
-      scene.setTransform(dpr, 0, 0, dpr, 0, 0);
-      scene.globalAlpha = dark ? 0.09 : 0.06;
-      scene.globalCompositeOperation = 'soft-light';
-      if (scene.globalCompositeOperation !== 'soft-light') {
-        scene.globalCompositeOperation = 'overlay';
-      }
-      scene.fillStyle = grain;
-      scene.fillRect(0, 0, viewportWidth, viewportHeight);
-      scene.restore();
-    }
-
-    const topography = document.querySelector<HTMLElement>('[data-topography]');
-    const minorPath = topography?.querySelector('[data-topography-minor]')?.getAttribute('d') ?? '';
-    const majorPath = topography?.querySelector('[data-topography-major]')?.getAttribute('d') ?? '';
-    if (topography && (minorPath || majorPath)) {
-      const topo = this.topoCtx;
-      topo.setTransform(1, 0, 0, 1, 0, 0);
-      topo.globalAlpha = 1;
-      topo.globalCompositeOperation = 'source-over';
-      topo.clearRect(0, 0, pixelWidth, pixelHeight);
-      topo.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const scale = Math.max(viewportWidth / TOPOGRAPHY_WIDTH, viewportHeight / TOPOGRAPHY_HEIGHT);
-      const offsetX = (viewportWidth - TOPOGRAPHY_WIDTH * scale) / 2;
-      const offsetY = (viewportHeight - TOPOGRAPHY_HEIGHT * scale) / 2;
-      const matrix = new DOMMatrix().translate(offsetX, offsetY).scale(scale);
-      const strokeColor =
-        rootStyles.getPropertyValue('--dim').trim() || (dark ? '#a3adbc' : '#566173');
-      topo.lineCap = 'round';
-      topo.lineJoin = 'round';
-      topo.strokeStyle = strokeColor;
-      const strokePath = (d: string, width: number, alpha: number) => {
-        if (!d) return;
-        const transformed = new Path2D();
-        transformed.addPath(new Path2D(d), matrix);
-        topo.globalAlpha = alpha;
-        topo.lineWidth = width;
-        topo.stroke(transformed);
-      };
-      strokePath(minorPath, 1, dark ? 0.15 : 0.26);
-      strokePath(majorPath, 1.25, dark ? 0.22 : 0.38);
-      topo.globalAlpha = 1;
-      topo.globalCompositeOperation = 'destination-in';
-      const centerX = viewportWidth * 0.5;
-      const centerY = viewportHeight * 0.44;
-      const radiusX = viewportWidth * 0.78;
-      const radiusY = viewportHeight * 0.78;
-      const yRatio = radiusX / radiusY;
-      topo.save();
-      topo.translate(centerX, centerY);
-      topo.scale(1, radiusY / radiusX);
-      const mask = topo.createRadialGradient(0, 0, 0, 0, 0, radiusX);
-      mask.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
-      mask.addColorStop(0.62, 'rgba(0, 0, 0, 0.9)');
-      mask.addColorStop(1, 'rgba(0, 0, 0, 1)');
-      topo.fillStyle = mask;
-      topo.fillRect(-centerX, -centerY * yRatio, viewportWidth, viewportHeight * yRatio);
-      topo.restore();
-      topo.globalCompositeOperation = 'source-over';
-      const opacity = Number.parseFloat(
-        getComputedStyle(topography).getPropertyValue('--topography-opacity'),
-      );
-      const topoOpacity = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0.42;
-      scene.save();
-      scene.setTransform(dpr, 0, 0, dpr, 0, 0);
-      scene.globalAlpha = topoOpacity;
-      scene.drawImage(this.topo, 0, 0, viewportWidth, viewportHeight);
-      scene.restore();
-    }
-    return true;
+  private finish(id: number, image?: ImageBitmap): void {
+    const job = this.jobs.get(id);
+    this.jobs.delete(id);
+    job?.resolve(image ? { ...job.scene, image } : this.paintHere(job.scene));
   }
 
-  private createGrainTile(): HTMLCanvasElement {
-    if (this.grainTile) return this.grainTile;
-    const tile = document.createElement('canvas');
-    tile.width = GRAIN_SIZE;
-    tile.height = GRAIN_SIZE;
-    const tileContext = tile.getContext('2d');
-    if (tileContext) {
-      const image = tileContext.createImageData(GRAIN_SIZE, GRAIN_SIZE);
-      let seed = 0x9e3779b9;
-      const next = () => {
-        seed = (seed + 0x6d2b79f5) | 0;
-        let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-        value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-      };
-      for (let index = 0; index < image.data.length; index += 4) {
-        const channel = Math.max(0, Math.min(255, Math.round(128 + (next() * 2 - 1) * 110)));
-        image.data[index] = channel;
-        image.data[index + 1] = channel;
-        image.data[index + 2] = channel;
-        image.data[index + 3] = 255;
-      }
-      tileContext.putImageData(image, 0, 0);
-    }
-    this.grainTile = tile;
-    return tile;
+  private paintHere(scene: GroundScene): Ground | null {
+    const image = paintGround(scene, (width, height) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      return canvas;
+    });
+    return image && { ...scene, image };
+  }
+
+  /** The ground as the page has it now, or null when nothing can paint it. */
+  paint(): Promise<Ground | null> {
+    const scene = readGround();
+    const { worker } = this;
+    if (!worker) return Promise.resolve(this.paintHere(scene));
+    this.latest += 1;
+    const id = this.latest;
+    return new Promise((resolve) => {
+      this.jobs.set(id, { scene, resolve });
+      worker.postMessage({ id, scene } satisfies GroundRequest);
+    });
   }
 
   dispose(): void {
-    this.scene.width = 0;
-    this.scene.height = 0;
-    this.topo.width = 0;
-    this.topo.height = 0;
-    this.grainTile = null;
+    this.worker?.terminate();
+    for (const { resolve } of this.jobs.values()) resolve(null);
+    this.jobs.clear();
   }
-}
-
-function waitForPromise(promise: Promise<unknown>, timeoutMs: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    let timer = 0;
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    timer = window.setTimeout(finish, timeoutMs);
-    signal.addEventListener('abort', finish, { once: true });
-    promise.then(finish, finish);
-  });
 }
 
 async function waitForTopography(signal: AbortSignal): Promise<void> {
@@ -971,7 +897,7 @@ async function boot(): Promise<void> {
   let searchObserver: MutationObserver | null = null;
   let frame = 0;
   let scrollFrame = 0;
-  let entranceFrame = 0;
+  let ground: Ground | null = null;
   let readyTimer = window.setTimeout(markEntranceReady, 1800);
   const settleEntranceGate = () => {
     if (readyTimer) {
@@ -980,7 +906,6 @@ async function boot(): Promise<void> {
     }
     markEntranceReady();
   };
-  let sceneDirty = false;
   let darkTheme = isDarkTheme();
   let palette = readPalette();
   const dirty = new Set<GlassTarget>();
@@ -999,7 +924,6 @@ async function boot(): Promise<void> {
     searchObserver?.disconnect();
     renderer?.dispose();
     painter?.dispose();
-    if (entranceFrame) cancelAnimationFrame(entranceFrame);
     if (readyTimer) {
       window.clearTimeout(readyTimer);
       readyTimer = 0;
@@ -1021,21 +945,7 @@ async function boot(): Promise<void> {
 
   const flush = () => {
     frame = 0;
-    if (disposed || !renderer || !painter) return;
-    if (sceneDirty) {
-      if (!painter.renderScene()) {
-        dispose();
-        return;
-      }
-      if (!renderer.setGround(painter.scene, painter.width, painter.height)) {
-        dispose();
-        return;
-      }
-      sceneDirty = false;
-      for (const entry of entries) {
-        for (const target of entry.targets) dirty.add(target);
-      }
-    }
+    if (disposed || !renderer || !ground) return;
     const batch = Array.from(dirty);
     dirty.clear();
     for (const target of batch) {
@@ -1064,48 +974,59 @@ async function boot(): Promise<void> {
     schedule();
   };
 
-  const markScene = () => {
+  let paints = 0;
+  /** Takes the newest ground to the shader. False when nothing can paint it, or a newer one is on its way. */
+  const loadGround = async (): Promise<boolean> => {
+    paints += 1;
+    const paint = paints;
+    const next = (await painter?.paint()) ?? null;
+    if (disposed || paint !== paints) {
+      if (next?.image instanceof ImageBitmap) next.image.close();
+      return false;
+    }
+    const loaded = next !== null && renderer !== null && renderer.setGround(next);
+    if (next?.image instanceof ImageBitmap) next.image.close();
+    if (!loaded) {
+      dispose();
+      return false;
+    }
+    await renderer?.finished();
+    if (disposed || paint !== paints) return false;
+    ground = next;
+    darkTheme = next.dark;
+    palette = readPalette();
+    return true;
+  };
+
+  const markAll = () => {
     if (disposed) return;
-    sceneDirty = true;
+    for (const entry of entries) {
+      for (const target of entry.targets) dirty.add(target);
+    }
     schedule();
   };
 
-  const watchEntrance = () => {
-    if (!document.body.classList.contains('has-landing-entrance')) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (typeof document.getAnimations !== 'function') return;
-    const nodes = document.querySelectorAll<HTMLElement>(
-      '.landing-actions, .landing-areas .area-card',
-    );
-    const animations = Array.from(nodes).flatMap((node) =>
-      node.getAnimations().filter((animation) => {
-        const name = (animation as Animation & { animationName?: string }).animationName;
-        return name === 'reveal-fade' || name === 'sheet-rise';
-      }),
-    );
-    if (!animations.length) return;
-    let settled = false;
-    const tick = () => {
-      entranceFrame = 0;
-      if (disposed || settled) return;
-      markKind('cards');
-      entranceFrame = requestAnimationFrame(tick);
-    };
-    entranceFrame = requestAnimationFrame(tick);
-    void Promise.all(
-      animations.map((animation) => animation.finished.catch(() => undefined)),
-    ).then(() => {
-      settled = true;
-      if (entranceFrame) {
-        cancelAnimationFrame(entranceFrame);
-        entranceFrame = 0;
-      }
-      markKind('cards');
+  let shown = false;
+  const show = () => {
+    shown = true;
+    for (const entry of entries) {
+      for (const target of entry.targets) renderTarget(target, entry, true);
+    }
+    document.documentElement.classList.add('has-liquid-glass');
+    settleEntranceGate();
+  };
+
+  const markScene = () => {
+    if (disposed) return;
+    void loadGround().then((loaded) => {
+      if (!loaded) return;
+      if (shown) markAll();
+      else show();
     });
   };
 
   function renderTarget(target: GlassTarget, entry: SurfaceEntry, force: boolean): void {
-    if (!renderer || !painter) return;
+    if (!renderer || !ground) return;
     const element = target.element;
     if (!element.isConnected) return;
     const rect = element.getBoundingClientRect();
@@ -1121,11 +1042,13 @@ async function boot(): Promise<void> {
     const style = getComputedStyle(element);
     const borderLeft = parseFloat(style.borderLeftWidth) || 0;
     const borderTop = parseFloat(style.borderTopWidth) || 0;
+    // A card that is still rising is drawn for the place where it stops, so one drawing lasts.
+    const moved = new DOMMatrix(style.transform === 'none' ? '' : style.transform);
     const padTop = SHADOW_PAD;
     const padBottom = entry.spec.kind === 'footer' ? 0 : SHADOW_PAD;
     const canvasCssWidth = width + SHADOW_PAD * 2;
     const canvasCssHeight = height + padTop + padBottom;
-    const dpr = painter.dpr;
+    const dpr = ground.dpr;
     const pixelWidth = Math.max(1, Math.round(canvasCssWidth * dpr));
     const pixelHeight = Math.max(1, Math.round(canvasCssHeight * dpr));
     const canvas = target.canvas;
@@ -1142,8 +1065,8 @@ async function boot(): Promise<void> {
     renderer.renderPanel(target.ctx, {
       pixelWidth,
       pixelHeight,
-      viewport: [painter.width, painter.height],
-      center: [rect.left + rect.width / 2, rect.top + rect.height / 2],
+      viewport: [ground.width, ground.height],
+      center: [rect.left - moved.m41 + rect.width / 2, rect.top - moved.m42 + rect.height / 2],
       localOffset: [0, (padTop - padBottom) / 2],
       size: [width, height],
       radius: look.radius,
@@ -1169,8 +1092,14 @@ async function boot(): Promise<void> {
   }
 
   try {
+    // Both take a while and block nothing, so they start before the contours are there.
+    painter = new GroundPainter();
+    const creating = GlassRenderer.create();
     await waitForTopography(signal);
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      void creating.then((created) => created?.dispose());
+      return;
+    }
 
     for (const spec of SURFACES) {
       const entry = configureSurface(spec);
@@ -1186,12 +1115,12 @@ async function boot(): Promise<void> {
       return;
     }
 
-    painter = new GroundPainter();
-    if (!painter.ready) {
-      dispose();
+    const created = await creating;
+    if (signal.aborted) {
+      created?.dispose();
       return;
     }
-    renderer = GlassRenderer.create();
+    renderer = created;
     if (!renderer) {
       dispose();
       return;
@@ -1258,24 +1187,11 @@ async function boot(): Promise<void> {
       },
       { passive: true, signal },
     );
-    document.fonts?.ready.then(() => {
-      if (!disposed) markScene();
-    });
-    window.addEventListener(
-      'load',
-      () => {
-        if (!disposed) markScene();
-      },
-      { once: true, signal },
-    );
-
+    // Fonts can move the panels, and change nothing in the ground under them.
+    document.fonts?.ready.then(markAll);
     themeObserver = new MutationObserver(() => {
       if (disposed) return;
-      const next = isDarkTheme();
-      if (next === darkTheme) return;
-      darkTheme = next;
-      palette = readPalette();
-      markScene();
+      if (isDarkTheme() !== darkTheme) markScene();
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -1300,24 +1216,8 @@ async function boot(): Promise<void> {
       );
     }
 
-    darkTheme = isDarkTheme();
-    palette = readPalette();
     document.documentElement.classList.remove('has-liquid-glass');
-    if (!painter.renderScene()) {
-      dispose();
-      return;
-    }
-    if (!renderer.setGround(painter.scene, painter.width, painter.height)) {
-      dispose();
-      return;
-    }
-    sceneDirty = false;
-    for (const entry of entries) {
-      for (const target of entry.targets) renderTarget(target, entry, true);
-    }
-    document.documentElement.classList.add('has-liquid-glass');
-    settleEntranceGate();
-    watchEntrance();
+    markScene();
   } catch {
     dispose();
     return;

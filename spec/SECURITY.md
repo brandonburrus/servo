@@ -1,0 +1,169 @@
+---
+type: Security Model
+title: Servo security
+description: What Servo protects, from whom, and how far. When it may interrupt the owner, which promises hold on which platform, what counts as a vulnerability, and how to report one.
+tags: [spec, security, permissions, sandbox, trust]
+status: stable
+generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
+---
+
+# Servo security
+
+**Status**: Approved · **Owner**: @brandonburrus
+**Part of**: [Architecture](ARCHITECTURE.md) · **Contracts**: [Executors](tech/executors.md), [Permissions](tech/permissions.md), [Configuration](tech/config.md), [Quality](tech/quality.md#security)
+
+This is the position that security decisions are made from. The specs linked above say how each part works.
+
+## Position
+
+**Servo limits what a command can reach, so that it seldom has to ask whether the command may run.**
+
+A coding agent runs commands that a model wrote, after reading text that strangers wrote. Asking about each command does not make that safe.
+People who are asked all day stop reading the questions, and then the questions protect nothing.
+
+So strong limits run quietly, and a question is saved for the moment when only the owner can decide. When the two goals conflict:
+
+1. A promise under [What Servo promises](#what-servo-promises) is not given up to save a question.
+2. Everything else has to be worth the interruption. If it is not, Servo contains it, makes it undoable, or leaves it alone.
+
+## Who is trusted
+
+| Trusted | Not trusted |
+|---|---|
+| The owner, their user config, flags, and what they type | The model's output, commands included |
+| The operating system and the owner's account | Text that the model reads: files, command output, issues, web pages, MCP results |
+| Servo and its compiled-in plugins | A project's `.servo.json`, skills, and agent definitions, until the owner trusts them |
+| Programs the owner approved to run outside the sandbox: hooks and MCP servers | What a model provider or another server sends back |
+
+**Servo assumes that the model can be talked into anything.** Prompt injection has no reliable fix, so no promise below depends on the model noticing it.
+
+**The model provider sees what the model sees.** Servo cannot protect a conversation from the provider that the owner chose.
+
+## What Servo promises
+
+Breaking one of these is a vulnerability.
+
+**On every platform:**
+
+- **A project's config cannot loosen the owner's limits**, trusted or not. It can only tighten them. It also cannot change a provider's address or key,
+  or telemetry.
+- **A project's hooks, MCP servers, skills, and agent definitions do nothing before the owner trusts the project.** An MCP server also needs a yes
+  for its exact definition. Context files such as `AGENTS.md` load without trust, because the model could read them anyway.
+- **Provider keys are not written in plain text by Servo**, and are removed from the environment of the model's commands and
+  of hooks. An approved MCP server inherits Servo's environment.
+- **Nobody to ask never means yes.** `servo run` refuses what would need an answer, unless the owner allowed it in advance. A detached session waits.
+- **Servo sends no usage data to its makers.** Tracing is off until the owner names a collector. By itself Servo only asks GitHub for a newer
+  version and models.dev for model facts, and both can be turned off.
+
+**With the sandbox, which is the default on macOS**, for every program that a command of the model starts:
+
+- **It writes only** in the project, its own temporary folder, and the git data that a linked worktree needs.
+- **It cannot read** the common credential stores, shell histories, Servo's own secrets and config, or the environment of other programs.
+- **It has no direct network** unless the owner opened it. Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
+- **More access is for one run**, and only with the owner's approval, given then or in advance.
+
+**Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch
+mistakes there, but they do not stop a command that tries to get around them. Someone who needs containment there should run Servo in a container or a virtual machine.
+
+## What helps but is not a promise
+
+Each of these is worth having, and none is a boundary. Never justify removing a boundary with one of them.
+
+| Guardrail | What gets past it |
+|---|---|
+| Permission rules on commands | A script or a program that starts another. The rule reads the line, not what runs |
+| The reviewing model in `auto` | It can be wrong, or be misled by text in the command |
+| Redaction of secrets | A secret that is encoded, split up, or not known to Servo yet |
+| Refusing the model some `servo` commands (`SERVO_BASH`) | A command that removes the variable |
+| Write protection of git hooks and `.servo.json` | A folder built elsewhere and moved into the project |
+| Checkpoints | Anything outside the project's files, and what has left the computer |
+
+## When Servo may interrupt
+
+A security question needs a reason that survives this list, taken in order:
+
+1. **Contain it.** If the sandbox already holds the damage, do not ask.
+2. **Tighten without asking.** A stricter setting never needs a yes.
+3. **Make it undoable.** If `/undo` brings it back, do not ask.
+4. **Say it without stopping.** If the owner only needs to know, show a line and go on.
+5. **Ask**, when a yes gives something new the power to act outside those limits, or when the owner's own rule says to ask.
+
+A question that is asked follows these rules:
+
+- **One yes covers one thing, for as long as that thing stays the same.** The same content is not asked about twice.
+  A skill or workflow of the project or the owner is one thing by its name, so that tuning it raises no question. A program that runs outside the
+  sandbox is one thing by its exact definition.
+- **It says what is new and what a yes allows**, so that it can be answered without looking anything up.
+- **Text from the model or a server is marked as such**, and is never shown as Servo's own.
+- **No is the safe default**, and no key typed before the question appeared can say yes.
+- **The owner can turn it off for good** in their own config. A project and the model cannot turn it off.
+
+**A question that is nearly always answered yes is a defect.** Narrow it, or replace it with one of the first four steps.
+
+These are the security questions that Servo raises by itself. Confirming something the owner started, such as an undo or a login, is not counted.
+A new one is added here, with what it protects:
+
+| Question | What it protects | How often |
+|---|---|---|
+| Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when those files change, and at each start after a no |
+| Approve this MCP server? | A program that runs outside the sandbox | Once for each definition |
+| Run again with more access? | The sandbox's limits | When a command was refused and failed |
+| Run this line without the sandbox? | A stored secret that a `!` line reads | Each time the owner types such a line |
+| Answer this MCP server? | What the owner tells a server, or opens for it | Each time a server asks |
+| Go on with the backup model? | The conversation, which another provider would get | Only when the owner set the switch to ask |
+| May this command run? | What a rule or the mode names | Never by default. The owner's or a project's rules, `manual`, and `auto` turn it on |
+
+### Where this falls short today
+
+- **Trust asks too often.** Any change to a project's skills ends its trust, so each pull of an active repository can ask again
+  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). The owner has also been asked again when no skill had changed. Planned: a trusted skill or
+  workflow of the project or the owner is trusted by its name. An edit asks nothing, and a new name does. One from an Agent Plugin can be asked about again
+  when the plugin is upgraded. The cost is that a pull can change a trusted skill unnoticed. The owner's permissions still
+  apply to its commands, and so does the sandbox where there is one.
+- **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
+- **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from an edited skill.
+- **Only the questions about commands can be turned off for good.** The others have no setting for it.
+- **Only macOS has a sandbox.** Linux containment (`F39`) is planned. Until then, Linux has few questions and little protection.
+
+## What the owner still carries
+
+- **Code from the session that the owner runs.** A build script or a test that the model wrote is not contained once the owner runs it in their own terminal.
+- **Reading is broad.** Apart from the places listed above, a command can read the owner's files, and what it prints goes to the model provider.
+- **Hooks and MCP servers have the owner's full rights** once approved, network included.
+- **Choosing less protection.** `sandbox.mode: "none"`, an open network, and broad approval lists do what they say.
+
+## What counts as a vulnerability
+
+| Report | Answer |
+|---|---|
+| A promise above is broken | A vulnerability |
+| A project acts before it is trusted, or its config loosens a limit | A vulnerability on every platform |
+| A command of the model gets out of the sandbox, or reads what the sandbox protects | A vulnerability |
+| Something without rights to the owner's account reaches a session, or makes Servo run something | A vulnerability |
+| A command does harm where there is no sandbox | Not one. Nothing was promised there |
+| Text talks the model into a bad command that stays inside the limits | Not one. The limits are there for this |
+| A guardrail is bypassed and every promise holds | A bug, fixed as one |
+| The owner's own config, or a program they approved, does harm | Not one |
+| An attacker already runs programs as the owner | Not one |
+
+A finding that is left as it is gets a reason and a place where the owner accepted it, so that nobody has to argue it again.
+
+## Reporting one
+
+Report it as a private security advisory, through GitHub's [private vulnerability reporting](https://github.com/brandonburrus/servo/security/advisories/new),
+and not in a public issue. The [policy in the repository's root](../SECURITY.md) says the same in short.
+Say which version and platform, how to reproduce it, and which promise it breaks. A working exploit is not needed.
+
+- **Fixes go into the next release.** Before 1.0, only the latest release gets them.
+- **Details stay private until a release has the fix**, in commits, pull requests, and this spec too. Then they are disclosed in the release notes or an advisory.
+
+## When a change touches security
+
+Answer these in its spec or its ADR:
+
+1. Which promise does it touch, and does that promise still hold on each platform?
+2. What new text or program does it let in, and is it on the right side of [who is trusted](#who-is-trusted)?
+3. Does it add a question? Why was none of the first four steps enough?
+4. Does it still work, safely, with nobody there to answer?
+
+A change that weakens a promise, or adds a question, needs the owner's approval.
