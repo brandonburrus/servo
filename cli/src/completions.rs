@@ -12,6 +12,8 @@
 mod about;
 mod stored;
 
+pub(crate) use about::is_usage;
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 

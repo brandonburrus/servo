@@ -193,7 +193,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         ..
     } = invocation;
     match command {
-        Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
+        Command::Help(topic) => printed(|out| out.text(help_page(topic, access))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Docs(docs_args) => match docs::run(docs_args) {
             Ok(code) => ExitCode::from(code),
@@ -628,6 +628,15 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
                 &style::stdout_ink(),
             ))
         })
+    }
+}
+
+/// The page for `topic`. A model's is never coloured, even when its command has a terminal.
+fn help_page(topic: args::HelpTopic, access: Access) -> String {
+    let page = args::help(topic, access);
+    match access {
+        Access::Human => style::help(&page),
+        Access::AgentBash => page.replace('`', ""),
     }
 }
 

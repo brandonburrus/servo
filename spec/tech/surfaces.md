@@ -132,6 +132,26 @@ stdout. Warnings, errors, and hints are feedback and stay plain: backticks are d
 than parsed, every word keeps the line's tone, and no inline accent appears. JSON and event
 output are never rewritten.
 
+A help page takes its color from its layout (`style::help`), so no page carries any markup for it.
+Headings such as `Options:` are bold, the names of commands and flags have the accent role, which is cyan,
+and placeholders such as `<id>` and `[options]` have the dim role. A stream that takes no color gets the page
+as written, and a page the model reads is always plain, even on a terminal.
+
+**Short flags.** A flag has a short form where one letter is clear, and a letter means the same in every
+command. Four things bend that rule: `-s` is `--sessions` for bare `servo` and `--session` elsewhere, `-t` is any time limit
+(`--max-time`, `--timeout`), `-d` is `--detach` for `run` and `--diagnostic` for `doctor`, and `servo mcp`
+has the letters of `claude mcp add` (`-s`, `-e`, `-t`, `-H`), so that a line written for that works here. A flag that
+loosens what a run may do, deletes more, or costs money (`--allow`, `--approve`, `--trust`, `--no-session`,
+`plugin add --install-packages`, `uninstall --data`, `provider test --probe`) has none, and neither has [`--cwd`](starting-sessions.md). `--dry-run` has none
+because `-n` is `--name`.
+
+**Tables fit the terminal.** Every table is laid out by `cli/src/table.rs`, and on a terminal it is never wider than that.
+Each column says how it gives way. First the columns the table can do without are left out, from the right, and a line
+below names them. Then titles and branches are cut at the end with `…`, paths at the start, a description or
+a config value takes two lines before it is cut, and what is of no use in part, such as a reason, wraps inside its column. A session id is shortened to its first 12 characters, which every command takes. Where even that is
+too wide, each row is a block with a line for each column. Output that goes to no terminal, what the model reads, and `--json` are whole.
+A plugin that prints a table for the command line takes the function that draws it.
+
 An output table that has a time or date column puts it first, ahead of names, identifiers, and
 the other columns.
 

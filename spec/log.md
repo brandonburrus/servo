@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
 - [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
   [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),
   both by owner decision. The setting is off by default and under `experimental` until it is released.

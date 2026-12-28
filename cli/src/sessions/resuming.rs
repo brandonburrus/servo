@@ -13,6 +13,7 @@ use servo_agent_sdk::{ResumeTarget, SessionId, SessionMeta};
 use super::running::{Running, unread};
 use super::{fail, home, stamp, store, warn_skipped};
 use crate::args::{Access, Fail, Resume};
+use crate::table::{Gives, column};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{assemble, table};
 
@@ -80,11 +81,16 @@ fn choose<'a>(
     running: &Running,
     ask: Option<Ask<'_>>,
 ) -> Result<&'a SessionMeta, Fail> {
-    let mut headers = vec!["#", "STATUS", "LAST-ACTIVITY", "TITLE", "ID"];
+    let mut headers = vec![
+        column("#", Gives::Nothing),
+        column("STATUS", Gives::Nothing),
+        column("LAST-ACTIVITY", Gives::Nothing),
+        column("TITLE", Gives::Title),
+        column("ID", Gives::Id),
+    ];
     if elsewhere {
-        headers.insert(3, "DIR");
+        headers.insert(3, column("DIR", Gives::Start));
     }
-    let headers = headers.into_iter().map(str::to_owned).collect();
     let rows = sessions.iter().enumerate().map(|(at, meta)| {
         let mut row = vec![
             (at + 1).to_string(),
@@ -103,7 +109,7 @@ fn choose<'a>(
         true => "in other worktrees of this repository",
     };
     let mut listed = format!("{} sessions are running {place}:", sessions.len());
-    for line in table::render(headers, rows.collect()).lines() {
+    for line in table::render_message(headers, rows.collect(), 2).lines() {
         listed.push_str("\n  ");
         listed.push_str(line);
     }
