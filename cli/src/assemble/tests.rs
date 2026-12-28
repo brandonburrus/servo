@@ -144,6 +144,8 @@ fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
         reasoning_effort: None,
         forked_from: None,
         automation: None,
+        source: None,
+        chat: false,
     }
 }
 

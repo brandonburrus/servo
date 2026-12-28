@@ -35,7 +35,7 @@ fn sent(root: &Path, protected: &[PathBuf], text: &str, names: &[&str]) -> (Stri
         root: root.to_owned(),
         protected: protected.to_vec(),
     };
-    let read = read(text, &[], &expand, Vec::new(), &folder);
+    let read = read(text, &[], &expand, &[], Vec::new(), &folder);
     let said = read
         .warning
         .map(|warning| format!("{}\n{}", warning.message, warning.hint));
@@ -293,7 +293,8 @@ fn a_name_is_found_again_where_a_changed_text_has_it() {
 #[cfg(unix)]
 #[test]
 fn a_file_swapped_after_it_was_checked_is_not_read() {
-    use super::files::{Refused, read, same_file};
+    use super::files::{Refused, same_file};
+    let read = |path: &Path| super::files::read(path, 1024);
 
     // The path as `canonicalize` leaves it, which is how it is used: the
     // directories above the file are walked without following a link, and a
@@ -431,7 +432,7 @@ async fn referred(root: &Path, text: &str, names: &[&str]) -> (String, String) {
         protected: Vec::new(),
     };
     let found = referring().read(&text, &expand).await;
-    let read = read(text, &[], &expand, found, &folder);
+    let read = read(text, &[], &expand, &[], found, &folder);
     let said = read.warning.map(|warning| warning.message);
     (read.text, said.unwrap_or_default())
 }
@@ -584,7 +585,7 @@ async fn looked_up(
         protected: Vec::new(),
     };
     let found = sources.read(&text, &expand).await;
-    let read = read(text, &[], &expand, found, &folder);
+    let read = read(text, &[], &expand, &[], found, &folder);
     let (said, hint) = read
         .warning
         .map(|warning| (warning.message, warning.hint))

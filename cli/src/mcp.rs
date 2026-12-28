@@ -19,8 +19,8 @@ use servo_agent_core::{
 };
 use servo_agent_plugin_mcp::{
     self as mcp_plugin, Kind, McpError, Resolved, Row, RowStatus, ServerDef, ToolInfo, add_edit,
-    escape_json, forget_removed_login, login_report, logout, logout_report, overridden,
-    remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
+    escape_json, forget_removed_login, login_report, logout, logout_report, named_for_editor,
+    overridden, remove_edit, resolve, server_from_json, status_text, toggle_edit, tool_listing,
 };
 use servo_agent_sdk::host::SecretsSlot;
 use servo_agent_sdk::{ConfigScope, SecretsHandle, joined};
@@ -367,7 +367,9 @@ fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail>
             format!("run servo trust grant in {root}, then approve {name} again"),
         ));
     }
-    let entry = loaded.resolved.servers.get(name).ok_or_else(|| {
+    let configured = loaded.resolved.servers.get(name).cloned();
+    let named = || named_for_editor(&app::host_context(&loaded.sources), name);
+    let entry = configured.or_else(named).ok_or_else(|| {
         Fail::new(
             format!("no MCP server named {name} is defined"),
             "run servo mcp ls to see the servers defined here",

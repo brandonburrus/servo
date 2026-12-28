@@ -32,6 +32,10 @@ impl SlashCommand for Config {
         "Find any setting, and change it"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens a page of every setting, with what it does, what it is set to, and its default.\n\n\
          - `Enter` changes the selected one, and `u` goes back to its default\n\

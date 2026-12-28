@@ -5,6 +5,7 @@
 //! goes on as another: `state`, the answer to `place`, and `ui.switch`.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::value::RawValue;
@@ -27,7 +28,7 @@ use tokio::io::ReadHalf;
 use tokio::net::UnixStream;
 use tokio::sync::oneshot;
 
-use super::{App, LETS_GO, UNREAD_MOST};
+use super::{App, ENDS, LETS_GO, UNREAD_MOST};
 use crate::host::{Hosts, Joining, Start};
 
 /// How many calls to one session can wait for their answers.
@@ -57,6 +58,8 @@ pub(super) struct Link {
     /// last word is what holds.
     stance: Mutex<Stance>,
     now: Mutex<Arc<Joint>>,
+    /// Whether its session is only closed to be opened again somewhere else.
+    waits: AtomicBool,
 }
 
 /// How much it counts that an app has a session open.
@@ -171,12 +174,14 @@ impl Link {
         self.stance.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Let go of the session, which goes on, and wait until its host has heard it.
-    pub(super) async fn leave(&self) {
+    /// Let go of the session, and wait until its host has heard it. The session goes on,
+    /// unless it is to `end` and nobody else has it open.
+    pub(super) async fn leave(&self, end: bool) {
         let now = self.now();
         let (heard, hears) = oneshot::channel();
-        if now.begin_leaving(heard) {
-            let _ = tokio::time::timeout(LETS_GO, hears).await;
+        if now.begin_leaving(end, heard) {
+            let patience = if end { ENDS } else { LETS_GO };
+            let _ = tokio::time::timeout(patience, hears).await;
         }
         now.to_host.close();
     }
@@ -192,6 +197,11 @@ impl Link {
 
     fn is_on(&self, joint: &Arc<Joint>) -> bool {
         Arc::ptr_eq(&self.now(), joint)
+    }
+
+    /// Whether the app hears what `joint` says.
+    fn hears(&self, joint: &Arc<Joint>) -> bool {
+        self.is_on(joint) && !self.waits.load(Ordering::Acquire)
     }
 }
 
@@ -245,8 +255,16 @@ impl Joint {
 
     /// Tell the host that the app leaves, and `heard` once it has answered. `false` when there
     /// is nobody to tell.
-    fn begin_leaving(&self, heard: oneshot::Sender<std::result::Result<(), RpcError>>) -> bool {
-        let told = self.call(Leave::METHOD, &Leave::default(), Who::Us(heard));
+    fn begin_leaving(
+        &self,
+        end: bool,
+        heard: oneshot::Sender<std::result::Result<(), RpcError>>,
+    ) -> bool {
+        let told = self.call(
+            Leave::METHOD,
+            &Leave::default().with_end(end),
+            Who::Us(heard),
+        );
         let mut calls = self.calls();
         if calls.stands != Stands::Lost {
             calls.stands = Stands::Leaving;
@@ -261,7 +279,7 @@ impl Joint {
             calls.stands == Stands::Moved && calls.waiting.is_empty()
         };
         if done {
-            self.begin_leaving(oneshot::channel().0);
+            self.begin_leaving(false, oneshot::channel().0);
         }
     }
 
@@ -297,6 +315,7 @@ impl App {
             handle: handle.clone(),
             stance: Mutex::new(stance),
             now: Mutex::new(Arc::clone(&joint)),
+            waits: AtomicBool::new(false),
         });
         if stance.says_more() {
             // One that does not know this takes the app for what it was greeted as.
@@ -353,7 +372,7 @@ impl App {
                             .then(|| serde_json::from_str::<WarnParams>(params.get()).ok())
                             .flatten();
                     }
-                    if link.is_on(joint) {
+                    if link.hears(joint) {
                         let method = format!("{IN_SESSION}{method}");
                         if let Ok(line) = pass_tell(&method, &InSession::new(&link.handle, &params))
                         {
@@ -374,7 +393,7 @@ impl App {
             joint.leave_if_done();
         }
         self.host_is_gone(joint);
-        if link.is_on(joint) {
+        if link.hears(joint) {
             let problem = problem.map(|warned| Warning::new(warned.message, warned.hint));
             self.ended(link, how, problem);
         }
@@ -469,6 +488,49 @@ impl App {
         self.out.push(Lane::Ordered, line);
     }
 
+    /// The links that have the session `id` open, which the app hears nothing of until
+    /// [`Self::go_on`] is done with them.
+    pub(super) fn hold(&self, id: &SessionId) -> Vec<Arc<Link>> {
+        let open = self.open();
+        let links = open.links.values().filter(|link| link.session() == *id);
+        let links: Vec<_> = links.cloned().collect();
+        for link in &links {
+            link.waits.store(true, Ordering::Release);
+        }
+        links
+    }
+
+    /// Have `links` go on with the session `id`, whose host ended, in the one that `start`
+    /// starts for it.
+    pub(super) async fn go_on(
+        self: &Arc<Self>,
+        links: Vec<Arc<Link>>,
+        id: SessionId,
+        start: Start,
+    ) {
+        if links.is_empty() {
+            return;
+        }
+        let reached = self.hosts.open_as::<Raw>(&start, false).await;
+        for link in &links {
+            match &reached {
+                Ok(_) => {
+                    let joint = link.now();
+                    self.move_to(link, &joint, id.clone(), false).await;
+                }
+                Err(error) => {
+                    let problem = Warning::new(error.message(), format!("open session {id} again"));
+                    self.ended(link, Ending::Crashed, Some(problem));
+                }
+            }
+            link.waits.store(false, Ordering::Release);
+        }
+        // Let go only now, or the host would have ended with nobody there.
+        if let Ok(reached) = reached {
+            reached.session.0.leave();
+        }
+    }
+
     /// Have `link` go on with the session `id`, which took the place of that of `joint`.
     ///
     /// `typed` is whether the app is about to send a message that was typed in the old one:
@@ -525,7 +587,7 @@ impl App {
         self.follow(Arc::clone(link), next, host.from_host);
         if !open {
             // The app closed it meanwhile, and left only the old one.
-            link.leave().await;
+            link.leave(false).await;
         }
     }
 }

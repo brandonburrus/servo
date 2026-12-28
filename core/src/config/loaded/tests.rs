@@ -3,11 +3,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
+use servo_agent_sdk::ListedModel;
 
 use super::*;
 use crate::config::{
-    ModelCatalog, ProjectConfigPolicy, load, load_prompt_config_report, load_sandbox_config,
-    load_tui_config,
+    Endpoint, KeySource, ModelCatalog, ModelListing, ProjectConfigPolicy, diagnose, load,
+    load_prompt_config_report, load_sandbox_config, load_tui_config,
 };
 
 fn write_config(dir: &Path, value: &Value) {
@@ -261,4 +262,88 @@ fn its_debug_form_prints_no_environment_value() {
 
     assert!(shown.contains(&*dir.path().to_string_lossy()), "{shown}");
     assert!(!shown.contains("sk-test"), "{shown}");
+}
+
+/// What a provider lists as a decision model answers questions and holds no conversation,
+/// also where no preset knows its name.
+#[test]
+fn a_listed_decision_model_reviews_and_holds_no_conversation() {
+    let zen = "https://opencode.ai/inference/openai/v1";
+    let config = |model: Value, own: Value| {
+        json!({"model": model, "providers": {"zen": {
+            "base_url": zen, "api": "chat_completions", "api_key_env": "K", "models": own,
+        }}})
+    };
+    let read = |config: &Value| {
+        let (dir, mut sources) = workspace(config);
+        let endpoint = Endpoint {
+            api: "chat_completions".to_owned(),
+            base_url: zen.to_owned(),
+            key: KeySource::Env("K".to_owned()),
+            extra_body: serde_json::Map::new(),
+            headers: BTreeMap::new(),
+        };
+        let judge = ListedModel::new("judge-1").with_decides(true);
+        let listing = ModelListing::new(
+            Some(vec![ListedModel::new("chat"), judge]),
+            SystemTime::now(),
+        );
+        crate::provider::keep_listing(&sources.env, &endpoint, &listing).expect("kept");
+        let loaded = load(&sources, None);
+        (dir, loaded, diagnose(&mut sources))
+    };
+
+    for (model, own, key) in [
+        (
+            json!({"default": "zen/judge-1"}),
+            json!({}),
+            "model.default",
+        ),
+        (
+            json!({"default": "zen/chat", "summarizer": "zen/judge-1"}),
+            json!({}),
+            "model.summarizer",
+        ),
+        (
+            json!({"default": "zen/chat", "backup": ["zen/judge-1"]}),
+            json!({}),
+            "model.backup",
+        ),
+        (
+            json!({"default": "zen/chat"}),
+            json!({"chat": {"backup": ["zen/judge-1"]}}),
+            "providers.zen.models.chat.backup",
+        ),
+    ] {
+        let (_dir, loaded, diagnosis) = read(&config(model, own));
+        let refused = loaded.expect_err("refused").to_string();
+        assert!(refused.contains(key), "{refused}");
+        assert!(refused.contains("a decision model"), "{refused}");
+        assert_eq!(diagnosis.errors.len(), 1, "{key}: {:?}", diagnosis.errors);
+    }
+
+    let reviewed = json!({"default": "zen/chat", "permissions": "zen/judge-1"});
+    let (_dir, loaded, _) = read(&config(reviewed, json!({})));
+    let loaded = loaded.expect("a decision model can review");
+    let reviewer = loaded.reviewer.clone().expect("a reviewer");
+    let env = BTreeMap::from([("K".to_owned(), "sk-test".to_owned())]);
+    let asked = loaded.resolve_reviewer(&reviewer, &env).expect("resolves");
+    assert_eq!(
+        (&*asked.api, &*asked.base_url),
+        ("systemone", "https://opencode.ai/inference/systemone/v1")
+    );
+}
+
+/// A person who says how a model is asked knows better than the list.
+#[test]
+fn an_api_given_for_a_model_wins_over_its_mark() {
+    let judge = ListedModel::new("judge-1").with_decides(true);
+    let listing = ModelListing::new(Some(vec![judge]), SystemTime::now());
+    let mut entry = ProviderConfig::default().with_listed_decisions(Some(&listing));
+    assert_eq!(entry.api_for("judge-1"), "systemone");
+    assert_eq!(entry.api_for("other"), "chat_completions");
+    entry
+        .api_by_model
+        .insert("judge-*".to_owned(), "chat_completions".to_owned());
+    assert_eq!(entry.api_for("judge-1"), "chat_completions");
 }

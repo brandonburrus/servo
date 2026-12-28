@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use servo_agent_core::connection::{Lane, Outbound, encode_tell};
 use servo_agent_core::host::{HostFiles, HostRecord, HostState, NewsKind};
-use servo_agent_core::{SessionIndex, SessionStore, storage};
+use servo_agent_core::{SessionIndex, SessionStore, is_chat, storage};
 use servo_agent_plugin_worktree::git;
 use servo_agent_sdk::protocol::rpc::{
     LIST_LIMIT, LastEvent, LastEventKind, ListSessions, Now, RunState, RunningRow, RunningSessions,
@@ -113,8 +113,9 @@ fn rows(home: &Path) -> Result<Rows> {
         let id = host.session.clone();
         (!untouched).then(|| {
             let root = roots.of(&host.cwd);
+            let chat = host.cwd.to_str().is_some_and(|cwd| is_chat(cwd, &id));
             let row = RunningRow::new(host.session, host.cwd, host.title, now);
-            (id, row.with_root(Some(root)))
+            (id, row.with_root(Some(root)).with_chat(chat))
         })
     });
     Ok(hosts.collect())

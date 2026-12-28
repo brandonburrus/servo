@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use servo_agent_sdk::PROJECT_FILES;
+
 use super::{normalized, project_config_files, project_roots};
 
 include!("../../../../testing/project-walk/cases.rs");
@@ -13,9 +15,11 @@ fn the_project_file_walk_matches_the_cases_shared_with_core() {
         // Nearest first here, and the order of deny rules does not matter.
         let mut denied = project_config_files(&cwd);
         denied.reverse();
+        let count = denied.len();
         // The other files of a project stand beside the one core walks for.
         denied.retain(|path| path.ends_with(servo_agent_sdk::PROJECT_FILE));
 
+        assert_eq!(count, denied.len() * PROJECT_FILES.len(), "each has all");
         assert_eq!(denied, applies, "{}", case.name);
     }
 }
