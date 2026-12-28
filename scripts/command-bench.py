@@ -98,7 +98,7 @@ def measure(binary, calls, executor=None):
     chosen = ["-c", f"sandbox.mode={executor}"] if executor else []
     with tui.bare_project() as (home, project), Caller(commands) as model:
         env = tui.isolated(home, model.base_url())
-        said = tui.output([binary, *chosen, "run", "--json", "measure"], project, env)
+        said = tui.output([binary, *chosen, "run", "--permissions", "all", "--json", "measure"], project, env)
     events = [json.loads(line) for line in said.splitlines()]
     finished = calls_of(events)
     if len(finished) != len(commands):

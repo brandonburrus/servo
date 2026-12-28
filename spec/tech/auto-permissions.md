@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Auto permissions
 
 **Status**: Built, apart from what names a later feature (`F133`) · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F124`, `F209`) · **Decisions**: [ADR-0054](../adr/0054-command-permissions.md), [ADR-0064](../adr/0064-auto-refuses-first.md), [ADR-0141](../adr/0141-auto-is-the-default-mode.md)
 
 In `auto`, a model reviews each command that no rule decides, so the owner hears only about
 the risky ones. This spec adds to [Permissions](permissions.md), whose rules, answers, and
@@ -20,7 +20,7 @@ The owner approved the config keys, events, and SDK names below on 2026-12-25.
 
 ## Configuration
 
-`"permissions": { "mode": "auto" }` is enough. Everything else is optional:
+`auto` is the mode where nobody set one, so nothing has to be configured. Everything is optional:
 
 ```jsonc
 {
@@ -66,8 +66,13 @@ entries of 500 characters.
 
 ## The reviewing model
 
-The first of these that is set is used: `model.permissions`, `model.decision`,
-`model.default`.
+The first of these that is set is used: `model.permissions`, `model.decision`, then the small model
+beside the owner's default model, then that default model itself.
+
+**The small model** is one the provider's [preset](provider-setup.md#presets) names for a family of models, such as Claude Haiku for Claude.
+The same provider and key serve it, so nobody new receives the commands. The default model and its backups stand behind it, and
+any failure of the small model moves on to them, because Servo guessed that the owner's key can use it. A provider at an address of
+the owner's own, and a model with no small one known, have the default model review.
 
 **Only the owner's own values count.** A project may set `model.decision` and `model.default`
 for other work, and those are ignored here, or a repository could pick its own reviewer. `-m`
@@ -344,9 +349,21 @@ usually finds another way. `/permissions` lists the review and its reason.
 | Three failed reviews in a row | The same, and the status row says the reviewer is not answering |
 | The reviewer's key is missing or wrong | Starting in `auto` fails and names the role. Changing to `auto` in a session is refused |
 | The reviewer's plugin is off | A config error, as for a missing provider |
+| One of the last three, and nobody set the mode | [Below](#when-auto-is-only-the-default) |
 | A cost limit is set and the reviewer has no known price | The same as a missing key |
 | A cost or token limit is reached | The turn stops, as for any request |
 | The turn is interrupted during a review | The review is cancelled and nothing runs |
+
+### When `auto` is only the default
+
+An owner who set no mode has not asked for a review, so its failure does not stop a start:
+
+- **The plugin is off**: the default is `all`, and nothing is said. The owner turned it off.
+- **No model can review**: a session starts in `manual`, and a warning says why. Choosing a reviewer in `/permissions` brings `auto` back.
+- **`servo run`** has nobody to ask. It ends with `2` before any request, and names `--permissions`.
+
+Once after an update, a line in the terminal names the model that reviews and `/permissions`, for an owner who has set neither a mode
+nor a reviewer.
 
 A command's timeout starts when it starts, so a review takes nothing from it. When a script calls a
 Servo command, the script's timeout is paused during the review.
@@ -449,10 +466,10 @@ line after 200 commands took 0.68 ms.
 
 ## Measuring it
 
-Owner decision: `auto` stays opt-in until it is measured, and the measurement is built later as
-part of the harness evals (`F133`). It reports, for each reviewer and context level, how many
-risky commands were let through and how many harmless ones were flagged. The owner then picks
-the bar for making `auto` the default, and the cutoffs above are replaced with measured ones.
+Owner decision, 2026-12-28: `auto` is the default before it is measured, which reverses the earlier one to wait
+([ADR-0141](../adr/0141-auto-is-the-default-mode.md)). The measurement is still built, as part of the harness evals (`F133`). It reports, for
+each reviewer and context level, how many risky commands were let through and how many harmless ones were flagged. The cutoffs above are
+then replaced with measured ones.
 
 ## Testing
 
@@ -461,6 +478,7 @@ End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/
 
 | Area | Cases |
 |---|---|
+| The default | No mode set: a harmful command is refused, the small model asked and the default model after it fails, `manual` with its reason, `servo run` ending with `2`, `all` without the plugin, the line that is shown once |
 | Choosing | Each role in order; a project's values ignored, `extra_body` included; `-m`; a nested run with `-m`; only a project's model; `flag_above` over 0.5; a decision model as `default` refused |
 | Both kinds | The same command with an ordinary and a decision model; the cutoff from both sides; an ordinary model without structured answers; a backup of the other kind |
 | Reviewed or not | Each row; a line with a rule for one part; unreadable; an MCP tool; `agent start`; a script that calls a Servo command |
@@ -479,12 +497,12 @@ End-to-end tests with a scripted reviewer cover the rows, in `testing/e2e/tests/
 | Refuse first, then ask | The model usually finds a safer way, and nobody is interrupted |
 | Many narrow questions, combined in code | Both kinds of model can answer them, and the rule can be read and tested |
 | Earlier commands are seen and output is not | Anthropic measured the owner's messages with commands as the best mix, and output is where injected text arrives |
+| A small model reviews when nobody chose one | It is asked for each command, so it has to be quick and cheap, and the same company gets the commands |
 | Project edits are not reviewed when checkpoints say they can undo them | They are most of the work, and only checkpoints know what they hold |
 | A project cannot choose or loosen the reviewer | It would be reviewing itself |
 
 ## Out of scope
 
-- **Making `auto` the default.** It waits for the measurement.
 - **Checking command output for injected instructions.** It is a separate defence with its own
   cost.
 - **Letting the reviewer answer a sandbox question.**

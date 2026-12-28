@@ -15,11 +15,11 @@ use super::extract::{self, Settings};
 use super::facts;
 use super::files::{self, FileStamp, Origins};
 use super::{
-    Backups, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles, OwnerExtraBody,
-    PermissionsConfig, ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, ReviewerModel,
-    RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig, Sources, StorageConfig,
-    TuiConfig, UpdateConfig, catalog_cache, env_model, from_override, model, overridden_keys,
-    price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    Backups, CHOSEN_BY_SERVO, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles,
+    OwnerExtraBody, PermissionsConfig, Preset, ProjectTrustGate, PromptSetup, ProviderConfig,
+    ResolvedModel, ReviewerModel, RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig,
+    Sources, StorageConfig, TuiConfig, UpdateConfig, catalog_cache, env_model, from_override,
+    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -29,7 +29,11 @@ const DEFAULT_ENDPOINT_OVERRIDES: [&str; 2] = ["SERVO_BASE_URL", "SERVO_API_KEY_
 fn env_provides(env: &BTreeMap<String, String>) -> bool {
     DEFAULT_ENDPOINT_OVERRIDES
         .iter()
-        .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()))
+        .any(|name| set_in(env, name))
+}
+
+fn set_in(env: &BTreeMap<String, String>, name: &str) -> bool {
+    env.get(name).is_some_and(|value| !value.is_empty())
 }
 
 /// The provider `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` describe: that of the
@@ -107,8 +111,9 @@ pub(super) fn owners(layers: &[files::LayerSource]) -> (Value, Origins) {
 }
 
 /// Who reviews commands: the first of the owner's own `model.permissions`,
-/// `model.decision`, and default model. `merged` is where every key came from. Without
-/// `named`, who it would be if the first were not set.
+/// `model.decision`, and default model, in whose place a small model of its provider
+/// reviews when Servo knows one. `merged` is where every key came from. Without `named`,
+/// who it would be if the first were not set.
 pub(super) fn reviewer(
     sources: &Sources,
     (owners, origins): &(Value, Origins),
@@ -149,7 +154,44 @@ pub(super) fn reviewer(
     } else {
         of_role("default")?
     };
-    Ok(chosen.map(|(model, chosen_by)| ReviewerModel { model, chosen_by }))
+    Ok(chosen.map(|(model, chosen_by)| {
+        // The two roles name a model for this. The others name one to work with.
+        let meant = matches!(&*chosen_by, "model.permissions" | "model.decision");
+        // What serves the model somewhere else may not serve the small one.
+        let moved = set_in(&sources.env, "SERVO_BASE_URL");
+        match small_beside(&model, providers).filter(|_| !meant && !moved) {
+            Some(small) => ReviewerModel {
+                model: small,
+                chosen_by: CHOSEN_BY_SERVO.to_owned(),
+                stands_in_for: Some(model),
+            },
+            None => ReviewerModel {
+                model,
+                chosen_by,
+                stands_in_for: None,
+            },
+        }
+    }))
+}
+
+/// The small model that the provider of `model` serves beside it, when that is a
+/// built-in one at its own address: a proxy may not serve it.
+fn small_beside(
+    model: &ResolvedModel,
+    providers: &BTreeMap<String, ProviderConfig>,
+) -> Option<ResolvedModel> {
+    let provider = providers.get(&model.provider)?;
+    let preset = provider.preset?;
+    let own = |url: &str| Preset::at(url).is_some_and(|at| at.name == preset.name);
+    let moved = provider.base_url.as_deref().is_some_and(|url| !own(url));
+    if moved {
+        return None;
+    }
+    let small = preset.small_for(&model.id)?;
+    Some(ResolvedModel {
+        provider: model.provider.clone(),
+        id: small.to_owned(),
+    })
 }
 
 /// Refuse a decision model for a role that holds a conversation or writes prose.
@@ -396,7 +438,11 @@ impl LoadedConfig {
         );
         let described = |provider: &str| env_provider.as_deref() == Some(provider);
         let reviewer = reviewer(sources, &owners, origins, &settings.providers, true)?;
-        if reviewer.is_none() && settings.permissions.mode == PermissionMode::Auto {
+        // A mode that nobody set must not keep a session from starting.
+        if reviewer.is_none()
+            && settings.permissions.mode == PermissionMode::Auto
+            && !settings.permissions.mode_is_default()
+        {
             return Err(no_reviewer());
         }
 

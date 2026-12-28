@@ -120,7 +120,7 @@ The published file describes the latest release.
 | [`session`](#session) | `storage`, `on_disconnect`, and `on_ask_detached` are user-only | object | `auto_title: true`, `on_disconnect: "detach"`, `on_ask_detached: "wait"` |
 | [`experimental`](#experimental) | Yes | object | none |
 | [`trust`](#trust) | Yes | object | `deny_behavior: "quit"` |
-| [`permissions`](/reference/configuration/sandbox-and-permissions/#permissions) | `approval`, `auto.context`, and `auto.allow` are user-only; the rest may only be kept or tightened | object | `mode: "all"`, no entries, `approval.headless: "never"` |
+| [`permissions`](/reference/configuration/sandbox-and-permissions/#permissions) | `approval`, `auto.context`, and `auto.allow` are user-only; the rest may only be kept or tightened | object | `mode: "auto"`, no entries, `approval.headless: "never"` |
 | [`<plugin id>`](/reference/configuration/plugin-settings/#plugin-and-built-in-blocks) | Trusted project only; host-owned `disabled`, `hook_timeout_s` are user-only; manifest-declared narrow rules apply | object | host-owned `disabled`, `hook_timeout_s`; plugin-owned settings |
 
 These plugins have settings of their own too:
@@ -490,7 +490,7 @@ Every plugin and built-in defaults to
   },
 
   "permissions": {
-    "mode": "all",
+    "mode": "auto",
     "commands": {},
     "files": {},
     "read_only_commands": true,

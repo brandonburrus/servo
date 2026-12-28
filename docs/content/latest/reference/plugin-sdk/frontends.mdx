@@ -647,6 +647,13 @@ it is. `OfferedModel::called` and `ProviderOffers::called` do the same for a lis
   permission mode `auto`. `used` names the models that are sent the commands today, as
   `provider/model`, and `also` one more model to list. The default is an error, for a host
   that cannot say.
+- `first_reviewers` takes the `ProviderSetup` of a person's first provider before you `add`
+  it, and answers the models to choose from. The one that reviews unless they choose comes
+  first. An empty answer means that there is nothing to ask, so skip the step. `sandboxed`
+  says whether edits can skip the review here.
+
+Pass the permission mode the person chose to `with_permissions` on the same `ProviderSetup`.
+`add` then writes it as `permissions.mode`.
 
 Each `ReviewerChoice` names who `receives` the commands with that model, in the order they
 go through, and which of them are `new_to` them. Say so before you make it the reviewer. One
@@ -656,8 +663,9 @@ with a `setup` needs its provider added first: pass its id to `with_reviewer` on
 `model.permissions` is unset.
 
 A slash command that wants the guided setup calls `set_up_provider` on its
-`FrontendServices`. It answers what the person set up, or `None` when they left it.
-The default is an error, for a surface with no guided setup.
+`FrontendServices`. It answers what the person set up, or `None` when they left it. `said`
+in the answer is a line to show them once their session is there. The default is an error,
+for a surface with no guided setup.
 
 ### Administration
 

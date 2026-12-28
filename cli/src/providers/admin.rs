@@ -201,14 +201,6 @@ fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
         SetupKey::Given(key) => (None, Some(key.clone())),
         _ => (None, None),
     };
-    if let (Some(default), Some(reviewer)) = (&setup.default_model, &setup.reviewer)
-        && default != reviewer
-    {
-        return Err(Fail::new(
-            "a provider is added with one model",
-            "add it for one of the two, and choose the other afterwards",
-        ));
-    }
     Ok(Adding {
         provider: NewProvider {
             name: setup.name.clone(),
@@ -216,10 +208,11 @@ fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
             api: setup.api.clone(),
             base_url: setup.base_url.clone(),
             api_key_env,
-            model: setup.default_model.clone().or(setup.reviewer.clone()),
+            model: setup.default_model.clone(),
             default: setup.default_model.is_some(),
             effort: setup.default_effort.clone(),
-            reviewer: setup.reviewer.is_some(),
+            reviewer: setup.reviewer.clone(),
+            permissions: setup.permissions,
         },
         key,
     })
@@ -236,7 +229,7 @@ pub(super) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
 /// Whether a key can be stored. The keychain is asked for one that is not there, because a
 /// machine without a desktop often has none, and that is better known before a key is typed
 /// than after.
-fn keeps_keys(plugins: &PluginSet) -> bool {
+pub(super) fn keeps_keys(plugins: &PluginSet) -> bool {
     crate::secrets::store_of(plugins).is_ok_and(|store| store.get("setup/none").is_ok())
 }
 
@@ -465,9 +458,17 @@ impl ProviderAdmin for Admin {
         let (used, also) = (used.to_vec(), also.map(str::to_owned));
         self.loaded("the look for reviewers", move |sources, setup, plugins| {
             let choices =
-                super::reviewers::choices(sources, setup, plugins, &used, also.as_deref())?;
+                super::reviewers::choices(sources, setup, plugins, &used, also.as_deref(), None)?;
             let adds = choices.iter().any(|choice| choice.setup.is_some());
             Ok(ReviewerChoices::new(choices, adds && keeps_keys(plugins)))
+        })
+        .await
+    }
+
+    async fn first_reviewers(&self, setup: &ProviderSetup) -> Result<ReviewerChoices> {
+        let setup = setup.clone();
+        self.beside("the look for reviewers", move |admin| {
+            super::reviewers::first(&(admin.sources)()?, &adding(&setup)?)
         })
         .await
     }

@@ -15,6 +15,7 @@ use servo_agent_sdk::{
 };
 
 use crate::automation::service::LOG_FILE;
+use crate::host::TOLD_FILE;
 
 /// The files right in the home.
 const FILES: &[&str] = &[
@@ -58,6 +59,7 @@ const FOLDERS: &[Folder] = &[
             "storage.lock",
             "models-dev.json",
             "update.json",
+            TOLD_FILE,
         ];
         matches!(name, "models" | "mcp") || of_any(name, &files)
     }),
@@ -204,6 +206,7 @@ mod tests {
         let home = tempfile::tempdir().expect("a home");
         let home = home.path();
         let servos = [
+            "cache/auto-mode-told",
             "cache/models/a.json",
             "cache/storage.lock",
             "cache/update.json",

@@ -521,7 +521,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 key,
             });
         }
-        None if auto && diagnosis.errors.is_empty() => {
+        None if auto && !extracted.permissions.mode_is_default() && diagnosis.errors.is_empty() => {
             diagnosis.errors.push(loaded::no_reviewer());
         }
         _ => {}

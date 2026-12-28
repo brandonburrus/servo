@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::providers::admin::Admin;
-use servo_agent_sdk::ProviderAdmin as _;
+use servo_agent_sdk::{ProviderAdmin as _, ProviderSetup};
 
 /// The reviewers a person with `config` and `env` is offered, whose commands `used` get.
 async fn offered(
@@ -163,5 +163,82 @@ fn a_version_of_jev_is_called_by_its_short_number() {
         ("other", "other"),
     ] {
         assert_eq!(title(model), called);
+    }
+}
+
+/// What a person is offered who has only chosen `model` of the provider `preset` so far.
+async fn first(config: Value, env: &[&str], preset: &str, model: &str) -> ReviewerChoices {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let path: PathBuf = dir.path().join("config.json");
+    std::fs::write(&path, config.to_string()).expect("writes");
+    let mut sources = Sources::new(dir.path())
+        .with_user_config(path)
+        .with_env("SERVO_HOME", &dir.path().display().to_string());
+    for name in env {
+        sources = sources.with_env(name, "a-key");
+    }
+    let setup = ProviderSetup::new(preset)
+        .with_preset(Some(preset.to_owned()))
+        .with_default_model(Some(model.to_owned()));
+    let admin = Admin::reading(sources);
+    admin.first_reviewers(&setup).await.expect("it reads")
+}
+
+#[tokio::test]
+async fn a_first_setup_recommends_the_small_model_and_offers_the_main_one_and_jev() {
+    let offered = first(json!({}), &[], "anthropic", "claude-opus-5-6").await;
+    let choices = &offered.choices;
+    assert_eq!(
+        models(choices),
+        [
+            "anthropic/claude-haiku-5-5",
+            "anthropic/claude-opus-5-6",
+            "typesafe/jev-1.16.0"
+        ]
+    );
+    assert!(choices[0].fallback && !choices[1].fallback);
+    assert!(choices[0].new_to.is_empty() && choices[1].new_to.is_empty());
+    assert_eq!(choices[2].new_to, ["TypeSafe"]);
+    assert!(choices[2].setup.is_some());
+}
+
+/// One key is enough where the gateway has Jev.
+#[tokio::test]
+async fn a_first_setup_of_a_gateway_offers_its_jev() {
+    let model = "anthropic/claude-opus-5.6";
+    let offered = first(json!({}), &[], "openrouter", model).await;
+    assert_eq!(
+        models(&offered.choices),
+        [
+            "openrouter/anthropic/claude-haiku-5.5",
+            "openrouter/anthropic/claude-opus-5.6",
+            "openrouter/typesafe/jev-1.16"
+        ]
+    );
+    assert!(offered.choices[2].setup.is_none());
+    assert_eq!(offered.choices[2].new_to, ["TypeSafe"]);
+}
+
+#[tokio::test]
+async fn a_local_model_reviews_itself() {
+    let offered = first(json!({}), &[], "ollama", "qwen3-coder").await;
+    assert_eq!(
+        models(&offered.choices),
+        ["ollama/qwen3-coder", "typesafe/jev-1.16.0"]
+    );
+    assert!(offered.choices[0].fallback);
+    assert!(offered.choices[0].receives.is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_offered_to_somebody_who_has_settled_it() {
+    for config in [
+        json!({"permissions": {"mode": "manual"}}),
+        json!({"permissions": {"mode": "auto"}}),
+        json!({"plugins": {"reviewer": {"disabled": true}}}),
+    ] {
+        let said = config.to_string();
+        let offered = first(config, &[], "anthropic", "claude-opus-5-6").await;
+        assert!(offered.choices.is_empty(), "{said}");
     }
 }

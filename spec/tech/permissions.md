@@ -59,7 +59,7 @@ The owner approved the config keys, flags, commands, events, and SDK names below
 ## How a command is decided
 
 With the mode `all` and no `ask`, `deny`, or file entry, nothing can be refused or asked about, so
-the line is not read at all and a session that sets no permissions runs as it would without this.
+the line is not read at all. The default is [`auto`](auto-permissions.md).
 
 The check runs on every `bash` call, after `tool_before` hooks, which may rewrite the
 command, and before anything starts. The line is parsed into a syntax tree and each simple

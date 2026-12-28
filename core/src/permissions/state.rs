@@ -147,6 +147,9 @@ pub(super) struct State {
     reviewing: Option<Arc<Reviewing>>,
     /// Why it could not be had when `auto` last needed it.
     problem: Option<String>,
+    /// Nobody set a mode, and the reviewer that the default needs cannot be had, so the
+    /// owner is asked until the config changes.
+    asks_instead: bool,
 }
 
 /// What decides the commands of a session and of every session it started.
@@ -226,6 +229,7 @@ impl Permissions {
                 source: None,
                 reviewing: None,
                 problem: None,
+                asks_instead: false,
             }),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
@@ -488,6 +492,8 @@ impl Permissions {
         state.source = Some(Arc::new(source));
         state.reviewing = None;
         state.problem = None;
+        state.asks_instead = false;
+        state.rebuild();
     }
 
     /// Whether a session that takes `config` and the reviewer of `source` could review
@@ -499,19 +505,42 @@ impl Permissions {
             held.check(&policy)?;
         }
         policy.mode = state.chosen.unwrap_or(policy.mode);
+        let by_default =
+            state.chosen.is_none() && policy.mode_source == PermissionModeSource::Default;
         let mode = state.holding(policy).mode;
-        if mode == PermissionMode::Auto {
+        // The default gives way to questions, which is no reason to refuse the config.
+        if mode == PermissionMode::Auto && !by_default {
             source.start(state.parent_review())?;
         }
         Ok(())
     }
 
     /// Get the reviewer ready when the session is in `auto`, as one is that was resumed.
+    /// After an error the session may [ask instead](Self::asks_instead).
+    ///
+    /// The default mode does not have a start wait for the keychain where the first message
+    /// would, so the reviewer is then made ready for the first command.
     pub fn ready(&self) -> Result<()> {
-        if self.policy().mode == PermissionMode::Auto {
+        if self.policy().mode != PermissionMode::Auto {
+            return Ok(());
+        }
+        let waits = {
+            let state = self.state();
+            let source = state.source.as_ref();
+            state.is_in_auto_by_default()
+                && source.is_some_and(|source| source.shares_a_stored_key())
+        };
+        if !waits {
             self.reviewing()?;
         }
         Ok(())
+    }
+
+    /// Whether the owner is asked because the reviewer of the default mode cannot be had.
+    #[must_use]
+    pub fn asks_instead(&self) -> bool {
+        let state = self.state();
+        state.asks_instead && state.is_in_auto_by_default()
     }
 
     /// The reviewer, or why there is none. The first call can wait for the keychain.
@@ -538,6 +567,10 @@ impl Permissions {
         {
             state.reviewing = reviewing.as_ref().ok().cloned();
             state.problem = reviewing.as_ref().err().map(plain_error);
+            if reviewing.is_err() && state.is_in_auto_by_default() {
+                state.asks_instead = true;
+                state.rebuild();
+            }
         }
         reviewing
     }
@@ -874,11 +907,20 @@ impl State {
         }
     }
 
+    /// Whether the config leaves the session in `auto` without saying so.
+    fn is_in_auto_by_default(&self) -> bool {
+        self.chosen.is_none()
+            && self.configured.mode == PermissionMode::Auto
+            && self.configured.mode_source == PermissionModeSource::Default
+    }
+
     fn rebuild(&mut self) {
         let mut policy = self.configured.clone();
         if let Some(mode) = self.chosen {
             policy.mode = mode;
             policy.mode_source = PermissionModeSource::Session;
+        } else if self.asks_instead && self.is_in_auto_by_default() {
+            policy.mode = PermissionMode::Manual;
         }
         policy.commands.extend(self.added.iter().cloned());
         policy.answers.extend(self.answers.iter().cloned());

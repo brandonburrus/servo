@@ -61,7 +61,7 @@ gh issue view 7 | servo run --from acme/app#7 -
 | `-W`, `--no-worktree` | Run in this directory even when `worktree.auto` is on. |
 | `-R`, `--read-only` | Let no command write to the project. See [Keep a run from writing](#keep-a-run-from-writing). |
 | `--approve never\|always` | How this run answers a request to rerun a command the sandbox refused. Overrides `permissions.approval.headless`; the default is `never`. `always` still requires the narrow write grant to lie within `permissions.approval.roots` and each host within `permissions.approval.hosts`; empty lists cover nothing. It never answers for a command that needs permission. |
-| `-P`, `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
+| `-P`, `--permissions all\|auto\|manual` | What happens to a command no `permissions.commands` entry decides: `all` runs it, `auto` (the default) has a [model review it](/docs/use/auto-review/), and `manual` needs permission. Overrides `permissions.mode` and is saved with the session, so a resume keeps it. See [Commands that need permission](#commands-that-need-permission). |
 | `--on-ask refuse\|fail\|wait` | What to do when a command needs permission: `refuse` it and go on (the default), or `fail` the run at the first one with exit code `5`. `wait` keeps the question for you and needs `--detach`. A detached run has [another default](#questions-in-a-detached-run), and the flag then covers every kind of question. |
 | `--allow <command>`, `--deny <command>` | Add one `permissions.commands` entry for this run. Repeatable. See [Allow or deny a command for one run](#allow-or-deny-a-command-for-one-run). |
 | `--trust` | Trust this project for this run and save nothing. See [Trust a project for one run](#trust-a-project-for-one-run). |
@@ -259,6 +259,9 @@ apply to a headless run, which has nobody to ask unless it is
 [detached](#questions-in-a-detached-run). A command that needs an answer
 is refused before it starts, and so is every other command on its line. The
 model reads why, with the entry or mode behind it, and may go on another way.
+
+In `auto` mode a model has to be able to review. If none can, the run exits `2` before
+it sends a request, and the hint names `--permissions`.
 
 stderr shows a `not run:` line for each refusal, which `-q` drops. When the run
 ends, stderr lists the commands that nobody could give permission for, once

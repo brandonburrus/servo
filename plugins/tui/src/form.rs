@@ -69,6 +69,12 @@ pub(crate) struct Choice {
     pub(crate) good: bool,
     /// Whether it is only there when it is searched for.
     pub(crate) searched: bool,
+    /// What is said in place of `note` where that does not fit beside the label.
+    brief: Option<String>,
+    /// The heading that it is the first one below.
+    under: Option<String>,
+    /// What is said of it below the list while the cursor is on it, each by what it is.
+    detail: Vec<(&'static str, String, Role)>,
 }
 
 impl Choice {
@@ -92,6 +98,53 @@ impl Choice {
     pub(crate) fn searched(mut self) -> Self {
         self.searched = true;
         self
+    }
+
+    pub(crate) fn brief(mut self, brief: impl Into<String>) -> Self {
+        self.brief = Some(brief.into());
+        self
+    }
+
+    pub(crate) fn under(mut self, heading: impl Into<String>) -> Self {
+        self.under = Some(heading.into());
+        self
+    }
+
+    /// Say `text` of it below the list. Nothing is said of an empty one.
+    pub(crate) fn detail(
+        mut self,
+        name: &'static str,
+        text: impl Into<String>,
+        role: Role,
+    ) -> Self {
+        let text = text.into();
+        if !text.is_empty() {
+            self.detail.push((name, text, role));
+        }
+        self
+    }
+
+    /// Its details in lines of at most `width` cells, the names in a column of their own.
+    fn details(&self, width: usize, palette: &Palette) -> Vec<Vec<Span<'static>>> {
+        let names = self.detail.iter().map(|(name, ..)| list::cells(name));
+        let column = match names.max().unwrap_or(0) {
+            0 => 0,
+            widest => widest + list::GAP,
+        };
+        let mut lines = Vec::new();
+        for (name, text, role) in &self.detail {
+            for (at, line) in wrap(text, width.saturating_sub(column))
+                .into_iter()
+                .enumerate()
+            {
+                let name = if at == 0 { *name } else { "" };
+                lines.push(vec![
+                    Span::styled(format!("{name:column$}"), palette.style(Role::Dim)),
+                    Span::styled(line, palette.style(*role)),
+                ]);
+            }
+        }
+        lines
     }
 }
 
@@ -145,6 +198,16 @@ impl Form {
     pub(crate) fn hint(mut self, text: impl Into<String>) -> Self {
         self.said.push((text.into(), Role::Dim));
         self
+    }
+
+    pub(crate) fn warn(mut self, text: impl Into<String>) -> Self {
+        self.said.push((text.into(), Role::Warn));
+        self
+    }
+
+    /// One point of a list.
+    pub(crate) fn item(self, text: &str) -> Self {
+        self.say(format!("• {text}"))
     }
 
     pub(crate) fn alert(mut self, text: impl Into<String>) -> Self {
@@ -509,13 +572,35 @@ pub(crate) fn draw(
 
     let shown = form.shown();
     let room = (height - 1).saturating_sub(lines.len());
+    // Headings and details are there when they leave every row its place. The details take
+    // the room of the longest, so that nothing moves while the cursor does.
+    let headings = shown.iter().filter(|&&row| form.rows[row].under.is_some());
+    let headings = 2 * headings.count();
+    let details = shown
+        .iter()
+        .map(|&row| form.rows[row].details(inner, palette).len())
+        .max()
+        .filter(|&most| most > 0)
+        .map_or(0, |most| most + 1);
+    let shows_headings = shown.len() + headings <= room;
+    let shows_details = details > 0 && shown.len() + headings + details <= room;
     let mut window = form.window;
     window.follow(|_| 1, room.max(1));
     // A field that has text answers with that, so no row is marked beside it.
     let typing = form.typed();
     for (index, &row) in shown.iter().enumerate().skip(window.first).take(room) {
         let choice = &form.rows[row];
-        let note = list::fit(&choice.note, inner / 2);
+        if let Some(heading) = choice.under.as_ref().filter(|_| shows_headings) {
+            lines.push(blank());
+            let heading = Span::styled(list::fit(heading, inner), dim);
+            lines.push(list::row(width, vec![heading], Vec::new(), false, palette));
+        }
+        let fits = |note: &str| list::cells(&choice.label) + list::GAP + list::cells(note) <= inner;
+        let note = match &choice.brief {
+            Some(brief) if !fits(&choice.note) => brief,
+            _ => &choice.note,
+        };
+        let note = list::fit(note, inner / 2);
         let label_room = inner.saturating_sub(list::cells(&note) + list::GAP);
         let tone = if choice.good { Role::User } else { Role::Dim };
         form.clicks.add_row(area, lines.len(), Zone::Row(index));
@@ -530,6 +615,19 @@ pub(crate) fn draw(
     if shown.is_empty() && !form.rows.is_empty() && room > 0 {
         let none = Span::styled(list::fit("Nothing matches that", inner), dim);
         lines.push(list::row(width, vec![none], Vec::new(), false, palette));
+    }
+    if let Some(&on) = shown.get(window.picked).filter(|_| shows_details) {
+        lines.push(picker::seam(
+            '├',
+            '┤',
+            Vec::new(),
+            Vec::new(),
+            width,
+            palette,
+        ));
+        for said in form.rows[on].details(inner, palette) {
+            lines.push(list::row(width, said, Vec::new(), false, palette));
+        }
     }
     while lines.len() < height - 1 {
         lines.push(blank());

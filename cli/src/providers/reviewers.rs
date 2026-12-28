@@ -3,13 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use servo_agent_core::{
-    Cutoff, LoadedConfig, PRESETS, PluginSet, Preset, PromptSetup, ResolvedModel, RuntimeSelection,
-    SYSTEMONE_API, Sources,
+    CHOSEN_BY_SERVO, ConfigOverride, Cutoff, LoadedConfig, PRESETS, PluginSet, Preset, PromptSetup,
+    ResolvedModel, RuntimeSelection, SYSTEMONE_API, Sources,
 };
-use servo_agent_sdk::{OfferedPrice, ProviderChoice, ReviewerChoice};
+use servo_agent_sdk::{OfferedPrice, ProviderChoice, ReviewerChoice, ReviewerChoices};
 
-use super::{key_state, stored_names, variables_set};
+use super::{Adding, key_state, stored_names, variables_set};
 use crate::args::Fail;
+use crate::verbs::Load;
+use crate::{app, sandbox};
 
 /// Who else is sent what goes through a gateway. Which one it is the gateway decides.
 const SOMEONE: &str = "a company that runs the model";
@@ -116,13 +118,69 @@ fn title(model: &str) -> String {
     format!("Jev {}", short.replace('-', " "))
 }
 
-/// Every model to offer, for a person whose commands `used` are sent today.
+/// What to offer a person who is about to add their first provider, as `adding` says: the
+/// model that reviews unless they choose, the one they start on, and Jev, with this key where
+/// that will do. Nothing when there is nothing to choose.
+pub(super) fn first(sources: &Sources, adding: &Adding) -> Result<ReviewerChoices, Fail> {
+    let provider = &adding.provider;
+    let Some(model) = &provider.model else {
+        return Ok(ReviewerChoices::default());
+    };
+    let main = format!("{}/{model}", provider.name);
+    let default = ConfigOverride {
+        key: vec!["model".to_owned(), "default".to_owned()],
+        value: main.clone().into(),
+    };
+    let sources = sources
+        .clone()
+        .with_overrides(&[provider.as_override(), default]);
+    let (sources, setup, plugins) = app::load_from(&sources, Load::Listing)?;
+    let loaded = LoadedConfig::read(&sources).map_err(app::fail_from)?;
+    let named = loaded.reviewer(true).map_err(app::fail_from)?;
+    let is_set = !loaded.permissions().mode_is_default()
+        || named.is_none_or(|reviewer| reviewer.chosen_by == "model.permissions");
+    if is_set || plugins.contributions().reviewers().is_empty() {
+        return Ok(ReviewerChoices::default());
+    }
+    let used = [main.clone()];
+    let mut choices = choices(
+        &sources,
+        &setup,
+        &plugins,
+        &used,
+        None,
+        Some(&provider.name),
+    )?;
+    let of_this = format!("{}/", provider.name);
+    let same_key = choices
+        .iter()
+        .any(|choice| choice.decides && choice.model.starts_with(&of_this));
+    choices.retain(|choice| {
+        let this = choice.model.starts_with(&of_this);
+        match choice.decides {
+            // TypeSafe's own needs one more key.
+            true => this || !same_key,
+            false => choice.fallback || choice.model == main,
+        }
+    });
+    choices.sort_by_key(|choice| (!choice.fallback, choice.decides));
+    let (sandboxed, _) = sandbox::containment(&sources, &loaded.sandbox_setup(), &plugins)?;
+    let adds = choices.iter().any(|choice| choice.setup.is_some());
+    Ok(
+        ReviewerChoices::new(choices, adds && super::admin::keeps_keys(&plugins))
+            .with_sandboxed(sandboxed),
+    )
+}
+
+/// Every model to offer, for a person whose commands `used` are sent today. The key of the
+/// provider called `keyed` is there, whatever is stored.
 pub(super) fn choices(
     sources: &Sources,
     setup: &PromptSetup,
     plugins: &PluginSet,
     used: &[String],
     also: Option<&str>,
+    keyed: Option<&str>,
 ) -> Result<Vec<ReviewerChoice>, Fail> {
     let loaded = LoadedConfig::read(sources).map_err(crate::app::fail_from)?;
     let named = loaded.reviewer(true).map_err(crate::app::fail_from)?;
@@ -133,6 +191,7 @@ pub(super) fn choices(
         .as_ref()
         .map(|reviewer| match reviewer.chosen_by.as_str() {
             "model.decision" => "Your decision model",
+            CHOSEN_BY_SERVO => "The small model beside yours",
             _ => "The model you start with",
         });
     let fallback = fallback.map(|reviewer| spec(&reviewer.model));
@@ -140,10 +199,11 @@ pub(super) fn choices(
     let runtime = &setup.runtime;
     let stored = stored_names(plugins);
     let has_key = |name: &str| {
-        runtime.provider_config(name).is_some_and(|provider| {
-            let key = key_state(&provider.key_source(name), &sources.env, stored.as_deref());
-            !matches!(key.state, "not set" | "not stored")
-        })
+        keyed == Some(name)
+            || runtime.provider_config(name).is_some_and(|provider| {
+                let key = key_state(&provider.key_source(name), &sources.env, stored.as_deref());
+                !matches!(key.state, "not set" | "not stored")
+            })
     };
     let today: BTreeSet<String> = used
         .iter()

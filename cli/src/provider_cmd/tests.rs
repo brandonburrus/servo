@@ -238,7 +238,7 @@ fn an_add_says_who_receives_the_commands_with_the_reviewer() {
         provider.base_url = url.map(str::to_owned);
         provider.api_key_env = Some("A_KEY".to_owned());
         provider.model = Some(model.to_owned());
-        provider.reviewer = true;
+        provider.reviewer = Some(model.to_owned());
         let added = Added {
             endpoint: provider.endpoint().expect("whole"),
             path: "/c.json".to_owned(),

@@ -4,27 +4,30 @@ description: "Let a second model check each command your rules leave open, so th
 order: 41
 ---
 
-In `auto` mode a second model, the reviewer, looks at each command that your
+In `auto` mode, which is the default, a second model, the reviewer, looks at each command that your
 [permission rules](/docs/use/permissions/) do not decide. Harmless commands run
 without a question. A risky one is refused, and you hear about it only when the
-model keeps trying. Use it when `manual` interrupts you too often and `all` lets
-too much through.
+model keeps trying. The other modes are `manual`, which asks you each time, and `all`,
+which checks nothing.
 
-## Turn it on
+## Turn it on or off
 
-To try it in the session you have open, type:
+You choose who checks commands when you [set up Servo](/docs/setup-provider/), and there is
+nothing else to turn on. To switch the session you have open, type the mode you want:
 
 <Prompt>
-  /permissions auto
+  /permissions all
 </Prompt>
 
-To use it for every new session, set the mode in your config:
+To change it for every new session, set the mode in your config:
 
 ```jsonc title="~/.servo/config.json"
 {
-  "permissions": { "mode": "auto" }
+  "permissions": { "mode": "all" }
 }
 ```
+
+`auto` in both places turns the review on again.
 
 Your `ask` and `deny` rules still come first, and no review can override them.
 Commands that [only read](/docs/use/permissions/#what-runs-without-a-question) run
@@ -40,8 +43,9 @@ never run in `permissions.commands` as `deny`, and keep the
 
 ## Choose the reviewer
 
-By default the model you start sessions with also does the reviews. A small, cheap
-model is often enough, and it answers faster. To choose one, open `/permissions`, go to
+Until you choose one, a small model of the provider you already use does the reviews. With
+Claude Opus as your model, that is Claude Haiku. Your own model takes over when the small one
+fails, and it does all reviews when Servo knows no small one. To choose another, open `/permissions`, go to
 `Auto` under `Mode`, and press `r`. The list shows what each model costs and
 [who receives your commands](/reference/slash-commands/permissions/#change-the-reviewer) with it.
 
@@ -168,6 +172,7 @@ has the full list.
 
 | What you see | What to do |
 |---|---|
+| A session starts in `manual`, and you never chose that | No model can review, and the warning says why. Often a key is missing. Fix it, or choose another reviewer in `/permissions`. |
 | Servo does not start in `auto`, or refuses to switch to it | The error names the cause, such as a missing key, or a cost limit with no known price for the reviewer. Fix it, or start with `--permissions manual`. |
 | Harmless commands are held back | Describe them in `auto.allow`, or add an `allow` rule for the command. |
 | You want to know why a command was flagged | `/permissions` has the last 20 reviews, with what the reviewer noticed. `Enter` on one makes a rule for its command. |
@@ -176,8 +181,9 @@ has the full list.
 
 ## Recap
 
-- `auto` reviews each command that no rule decides. `ask` and `deny` rules come first.
-- `model.permissions` names the reviewer. Its provider receives your messages and
+- `auto` is the default. It reviews each command that no rule decides. `ask` and `deny` rules come first.
+- A small model of your provider reviews, unless `model.permissions` names another. The
+  reviewer's provider receives your messages and
   commands.
 - `auto.allow` and `auto.flag` are advice in plain words, and `deny` is a rule.
 - A risky command is refused first, and you are asked if the model keeps trying or the
