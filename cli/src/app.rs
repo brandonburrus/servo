@@ -26,6 +26,7 @@ use servo_agent_core::{
     ReviewSource, RunTrust, Shell, ShellSettings, Sources, TuiConfig, load_permissions_config,
     load_tui_config, render, render_with_blocks,
 };
+use servo_agent_sdk::packages::{PackageWarning, Packages};
 use servo_agent_sdk::{
     AuditSink, BuildInfo, CommittedPayload, HostContext, ModelNames, NetworkDenial,
     ProjectApproval, PromptEnv, SecretStore, SessionId, SpendLimit, TextRedactor, Warning,
@@ -250,6 +251,44 @@ fn account_home() -> Option<PathBuf> {
     None
 }
 
+/// What the Agent Plugins of the servo home of `host` bring to a session with `sources`.
+fn installed_packages(sources: &Sources, host: &HostContext) -> Packages {
+    let Some(home) = host.servo_home() else {
+        return Packages::default();
+    };
+    if plugins::is_simple(&sources.overrides) {
+        return Packages::default();
+    }
+    let config = match servo_agent_core::load_packages_config(sources) {
+        Ok(config) => config,
+        // Whatever reads the whole config refuses it, with this same reason.
+        Err(error) => {
+            let warning = PackageWarning::new(error.problem(), error.hint());
+            return Packages::new(Vec::new(), vec![warning]);
+        }
+    };
+    servo_agent_core::packages::load(home, &config, host.project_root().unwrap_or(&sources.cwd))
+}
+
+/// `PATH` as `extra_env` or else this process has it, with `folders` after everything on it,
+/// or nothing when there are none. What a package brings can add a program that way and never
+/// take the place of one.
+fn path_ending_in(folders: &[PathBuf], extra_env: &[(String, String)]) -> Option<(String, String)> {
+    if folders.is_empty() {
+        return None;
+    }
+    let given = extra_env.iter().rev().find(|(name, _)| name == "PATH");
+    let before = given.map_or_else(
+        || std::env::var("PATH").unwrap_or_default(),
+        |(_, path)| path.clone(),
+    );
+    let folders = folders.iter().map(|folder| folder.display().to_string());
+    let parts: Vec<String> = [before].into_iter().chain(folders).collect();
+    let parts = parts.iter().filter(|part| !part.is_empty());
+    let parts: Vec<&str> = parts.map(String::as_str).collect();
+    Some(("PATH".to_owned(), parts.join(":")))
+}
+
 /// Where the plugin set built from `sources` is being built: the session's
 /// workspace and the homes and trust that decide what a plugin may read there.
 ///
@@ -302,7 +341,8 @@ pub(crate) fn host_context(sources: &Sources) -> HostContext {
             }
         }
     }
-    host
+    let packages = installed_packages(sources, &host);
+    host.with_extension(packages)
 }
 
 /// What `loaded` comes to for a session, which was read as `given` says.
@@ -811,6 +851,9 @@ impl Prepared {
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());
+        settings
+            .extra_env
+            .extend(path_ending_in(self.plugins.program_folders(), extra_env));
         Shell::new(executor, settings)
     }
 

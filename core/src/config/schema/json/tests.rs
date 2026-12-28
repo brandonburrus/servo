@@ -1,6 +1,7 @@
 use servo_agent_sdk::{Manifest, PluginConfig, Registry};
 
 use super::*;
+use crate::config::experimental::UNRELEASED;
 use crate::config::written_key;
 
 /// A plugin with nothing but an id and a schema.
@@ -68,6 +69,11 @@ fn every_key_of_the_tree_is_in_the_schema() {
     let schema = config_json_schema(&[]);
     let mut seen = 0;
     for entry in ROOTS {
+        // One of a feature that is not released is only under `experimental`.
+        if UNRELEASED.contains(&&[entry.name][..]) {
+            assert_eq!(schema["properties"].get(entry.name), None, "{}", entry.name);
+            continue;
+        }
         visit(entry, at(&schema, entry.name), entry.name, &mut seen);
     }
     assert!(seen > ROOTS.len(), "no key below a root was visited");

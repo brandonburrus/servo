@@ -134,6 +134,9 @@ getrandom = { version = "0.4", default-features = false }
 # users of those tools expect; the `log` feature is dropped, nothing here reads it
 # (`ignore` below turns it back on for itself).
 globset = { version = "0.4", default-features = false }
+# Two names of a package that differ only in how Unicode writes them are one file on macOS,
+# so a package with both is refused. It is built already, below `url`.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # `@` mentions complete from the files of the workspace, and its own `.gitignore`
 # decides which of them are worth offering: the build output and the dependencies
 # would otherwise be most of the list. `ignore` is the walker whose rules `git` and
