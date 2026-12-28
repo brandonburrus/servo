@@ -10625,6 +10625,36 @@ extension Servo {
         }
     }
 
+    /// How the terminal names the keys it teaches.
+    public enum KeyNames: RawRepresentable, Codable, Hashable, Sendable {
+        /// The way the keyboards of the platform have it: symbols on a Mac, else words.
+        case auto
+        /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+        case symbols
+        /// Modifiers in words, such as `Ctrl+Shift+Up`.
+        case words
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "auto": self = .auto
+            case "symbols": self = .symbols
+            case "words": self = .words
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .auto: "auto"
+            case .symbols: "symbols"
+            case .words: "words"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// Something that the owner of a session should hear of.
     public struct LastEvent: Codable, Hashable, Sendable {
         /// When it happened, as RFC 3339 UTC.
@@ -12778,6 +12808,9 @@ extension Servo {
         public var id: Swift.String
         /// The key that does it. One without a key is only in the list of all of them.
         public var key: Servo.PageKey?
+        /// Whether it lets something in or run, so that its key has to be pressed: a click on
+        /// the word for it does nothing. With `read_first` that is so anyway.
+        public var keyOnly: Swift.Bool
         /// What it does, in a word or two, such as `Stop`.
         public var label: Swift.String
         /// Whether it says yes to what the row's details say, so that the surface does it only
@@ -12787,11 +12820,13 @@ extension Servo {
         public init(
             id: Swift.String,
             key: Servo.PageKey? = nil,
+            keyOnly: Swift.Bool = false,
             label: Swift.String,
             readFirst: Swift.Bool = false
         ) {
             self.id = id
             self.key = key
+            self.keyOnly = keyOnly
             self.label = label
             self.readFirst = readFirst
         }
@@ -12799,6 +12834,7 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case id
             case key
+            case keyOnly = "key_only"
             case label
             case readFirst = "read_first"
         }
@@ -12807,6 +12843,7 @@ extension Servo {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             id = try box.decode(Swift.String.self, forKey: .id)
             key = try box.decodeIfPresent(Servo.PageKey.self, forKey: .key)
+            keyOnly = try box.decodeIfPresent(Swift.Bool.self, forKey: .keyOnly) ?? false
             label = try box.decode(Swift.String.self, forKey: .label)
             readFirst = try box.decodeIfPresent(Swift.Bool.self, forKey: .readFirst) ?? false
         }
@@ -12815,6 +12852,7 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(id, forKey: .id)
             try box.encodeIfPresent(key, forKey: .key)
+            if keyOnly != false { try box.encode(keyOnly, forKey: .keyOnly) }
             try box.encode(label, forKey: .label)
             if readFirst != false { try box.encode(readFirst, forKey: .readFirst) }
         }
@@ -14939,6 +14977,8 @@ extension Servo {
         public var diffTint: Swift.Bool
         /// How keys edit the line in the prompt field.
         public var editingMode: Servo.EditingMode
+        /// How the keys that the surface teaches are named.
+        public var keyNames: Servo.KeyNames
         /// The most options a completion list shows at once, or 0 for no list.
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
@@ -14959,6 +14999,7 @@ extension Servo {
             commands: Servo.CommandLevel,
             diffTint: Swift.Bool = true,
             editingMode: Servo.EditingMode,
+            keyNames: Servo.KeyNames = Servo.KeyNames.auto,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
             notifications: Servo.Notifications? = nil,
@@ -14970,6 +15011,7 @@ extension Servo {
             self.commands = commands
             self.diffTint = diffTint
             self.editingMode = editingMode
+            self.keyNames = keyNames
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
             self.notifications = notifications
@@ -14983,6 +15025,7 @@ extension Servo {
             case commands
             case diffTint = "diff_tint"
             case editingMode = "editing_mode"
+            case keyNames = "key_names"
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
             case notifications
@@ -14997,6 +15040,7 @@ extension Servo {
             commands = try box.decode(Servo.CommandLevel.self, forKey: .commands)
             diffTint = try box.decodeIfPresent(Swift.Bool.self, forKey: .diffTint) ?? true
             editingMode = try box.decode(Servo.EditingMode.self, forKey: .editingMode)
+            keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
@@ -15011,6 +15055,7 @@ extension Servo {
             try box.encode(commands, forKey: .commands)
             if diffTint != true { try box.encode(diffTint, forKey: .diffTint) }
             try box.encode(editingMode, forKey: .editingMode)
+            if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
             try box.encodeIfPresent(notifications, forKey: .notifications)

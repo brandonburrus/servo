@@ -70,7 +70,7 @@ impl Drop for SharedLogCell {
             .get_mut()
             .unwrap_or_else(|error| error.into_inner());
         if let Some(message) = take_pending_warning(state) {
-            crate::style::say(format_args!("warning: {message}"));
+            crate::style::say(crate::style::paths(&format!("warning: {message}")));
         }
     }
 }

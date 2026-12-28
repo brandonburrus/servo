@@ -1,13 +1,14 @@
 ---
 title: Context Files
-description: "The context_files built-in plugin: AGENTS.md and its relatives, Cursor and Copilot rule files, and nested files attached to command output."
+description: "The context_files built-in plugin: AGENTS.md and its relatives, your own files for every project, Cursor and Copilot rule files, and nested files attached to command output."
 order: 22
 ---
 
 `context_files` puts a repository's own instructions in front of the model:
 `AGENTS.md` and its relatives, Cursor-style `*.mdc` rule files, and
 Copilot-style `*.instructions.md` files. Root files and always-on rules are in
-the system prompt from the start.
+the system prompt from the start. So are your own `AGENTS.md` and `CONTEXT.md`
+from the Servo home, which apply to every project.
 
 Files that matter only in one place, such as a subdirectory's `AGENTS.md` or a
 rule scoped to `*.rs`, are attached to the output of the first command that
@@ -35,14 +36,30 @@ exists is shown under its own name, in list order.
   `AGENTS.md` is one file, and two different files with identical content count
   as one instruction. The first name in the list wins.
 - Missing, empty, binary, and non-UTF-8 files are skipped without an error.
-- A symlink is followed only when its target is inside the workspace. A link to
-  a file or directory outside it is skipped, for root files, nested files, and
-  rule files alike.
+- A symlink in the workspace is followed only when its target is inside the
+  workspace. A link to a file or directory outside it is skipped, for root files,
+  nested files, and rule files alike.
 - When a context file named in `files` without a `/` also exists in a subdirectory and
   `read_nested` is on, the prompt says how those files reach the model:
   `Context files in subdirectories are auto-attached to a bash command's output the first time it touches that directory.`
   With `read_nested` off the prompt says nothing about them. Hidden directories,
   `target`, and `node_modules` are not searched for this.
+
+### Your own files
+
+`~/.servo/AGENTS.md` and `~/.servo/CONTEXT.md` are read for every project, in
+that order, before the root files. With `SERVO_HOME` set, they are read from that
+directory instead. No other file outside the workspace is read.
+
+- They appear in their own section, each under its full path. The prompt tells the
+  model that the repository's files win where they differ, and that your request
+  wins over both.
+- The two read limits apply to each of them.
+- A root file with the same text as one of yours is shown once, under your file's
+  path.
+- They may be symlinks to files anywhere, such as a dotfiles folder.
+- `files` does not add to them or remove them. Delete a file to stop using it, or
+  turn the whole plugin off.
 
 ### Nested files
 
@@ -163,7 +180,7 @@ Rules for every entry in `files` and `directories`:
   `instruction_files`.
 
 To turn pieces off, set `read_nested: false`, `rule_files.enabled: false`, or
-`instruction_files.enabled: false`. `files: []` removes the root files too. The
+`instruction_files.enabled: false`. `files: []` removes the root files too, but not your own files in the Servo home. The
 `disabled` key (see
 [Configuration](/reference/configuration/plugin-settings/#context_files)) removes
 the whole plugin:
@@ -204,7 +221,8 @@ until the project root is trusted.
   of a rule file is read. A rule's listed description is cut at 200 bytes.
 - The search behind the prompt's note about subdirectory files stops after 20,000
   entries, and then the note is left out. Nested files still attach.
-- Nothing outside the workspace root is read.
+- Apart from your own two files in the Servo home, nothing outside the workspace
+  root is read.
 
 ## Related
 

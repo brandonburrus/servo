@@ -18,7 +18,9 @@ use servo_agent_sdk::protocol::rpc::{
     CreateWorkspace, EntryKind, FolderList, FolderRoot, ListFolders, ListWorkspaces, ListedFolder,
     OpenFolder, SetWorkspace, Workspace, Workspaces, WorkspacesChanged,
 };
-use servo_agent_sdk::{EmptyResult, Error, ErrorCode, RpcError, SessionMeta, Warning};
+use servo_agent_sdk::{
+    EmptyResult, Error, ErrorCode, PROJECT_MCP_FILE, RpcError, SessionMeta, Warning,
+};
 
 use super::{App, failure, refusal};
 use crate::app;
@@ -250,7 +252,9 @@ impl Places {
     pub(super) fn trust(&self, project: &NewProject) -> Result<bool> {
         let made = ProjectContent::resolve(&project.path);
         let made = made.map_err(|error| refusal(Error::Other(error.to_string())))?;
-        if made.root().as_path() != project.path || !made.files().is_empty() {
+        // Its servers are approved one by one, and yet a folder with one is asked about.
+        let has_servers = project.path.join(PROJECT_MCP_FILE).exists();
+        if made.root().as_path() != project.path || !made.files().is_empty() || has_servers {
             return Ok(false);
         }
         let trust = TrustStore::at(self.home.join(servo_agent_core::TRUST_FILE));
@@ -381,7 +385,7 @@ impl Places {
     fn stamps(&self, folder: &Path) -> Result<Vec<Stamp>> {
         let sources = app::process_sources();
         let sources = sources.map_err(|error| refusal(Error::Other(error.to_string())))?;
-        let files = sources.user_config.into_iter();
+        let files = sources.user_files().into_iter();
         let files = files.chain(project_config_files(folder));
         Ok(files.map(|file| stamp(&file)).collect())
     }

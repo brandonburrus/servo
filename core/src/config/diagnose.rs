@@ -134,7 +134,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
     let mut origins = Origins::new();
     let mut layer_sources = Vec::new();
 
-    if let Some(path) = &sources.user_config {
+    for path in &sources.user_files() {
         match files::read_layer(path, false) {
             Ok(Some((layer, _))) => {
                 let layer = super::experimental::apply(sources, &merged, layer, path);
@@ -147,12 +147,15 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 });
                 layer_sources.push(files::LayerSource {
                     scope: ConfigScope::User,
+                    shared: Some(path) != sources.user_config.as_ref(),
                     path: path.clone(),
                     value: layer.value.clone(),
                     origins: layer.origins.clone(),
                 });
                 files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
             }
+            // Nobody misses the shared file.
+            Ok(None) if Some(path) != sources.user_config.as_ref() => {}
             Ok(None) => diagnosis.layers.push(ConfigLayerDiagnosis {
                 scope: ConfigScope::User,
                 path: path.clone(),
@@ -268,6 +271,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         }
         layer_sources.push(files::LayerSource {
             scope: ConfigScope::Project,
+            shared: false,
             path: layer.path.clone(),
             value: layer.value.clone(),
             origins: layer.origins.clone(),
@@ -289,6 +293,7 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
                 });
                 layer_sources.push(files::LayerSource {
                     scope: ConfigScope::User,
+                    shared: false,
                     path: PathBuf::from(OVERRIDE_SOURCE),
                     value: layer.value.clone(),
                     origins: layer.origins.clone(),

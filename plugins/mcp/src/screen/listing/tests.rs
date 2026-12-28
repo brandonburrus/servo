@@ -271,3 +271,31 @@ fn an_empty_page_says_what_a_server_is_for() {
     assert!(text_of(&browser.empty).contains("You have no MCP servers yet."));
     assert_eq!(browser.actions[0].label, "Add the first one");
 }
+
+#[test]
+fn a_server_of_the_projects_file_names_what_it_reads_and_cannot_be_changed_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = json!({ "mcpServers": { "a": {
+        "url": "https://${HOST:-x.org}/mcp",
+        "headers": { "K": "Bearer ${TOKEN}" },
+    } } });
+    std::fs::write(dir.path().join(".mcp.json"), file.to_string()).unwrap();
+    let host = servo_agent_sdk::HostContext::new().with_project(dir.path(), true);
+    let config = servo_agent_sdk::PluginConfig::new(serde_json::Map::new()).with_host(host);
+    let mut resolved = crate::config::resolve(&config).unwrap();
+    let state = State::Ready(Arc::default());
+    let server = Shown {
+        entry: resolved.servers.remove("a").unwrap(),
+        ..shown("a", state)
+    };
+    let labels: Vec<String> = server.actions().into_iter().map(|it| it.label).collect();
+    assert_eq!(labels, ["Restart"]);
+    let page = behind(&listing(vec![server]), "server a");
+    assert!(page.contains("https://${HOST:-x.org}/mcp"), "{page}");
+    assert!(page.contains("K written in the file"), "{page}");
+    assert!(
+        page.contains("HOST and TOKEN from Servo's environment"),
+        "{page}"
+    );
+    assert!(!page.contains("Bearer"), "{page}");
+}

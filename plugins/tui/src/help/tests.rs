@@ -432,3 +432,29 @@ fn the_terminals_own_commands_have_topics() {
         assert!(command.help_topic().is_some(), "/{}", command.name());
     }
 }
+
+#[test]
+fn a_click_selects_a_topic_then_opens_it() {
+    let mut seen = Seen::wide();
+    let clicks = |seen: &mut Seen, words: &str| {
+        let (x, y) = crate::app::clicking::tests::place(&seen.rows(), words);
+        let clicked = seen.screen.click(x, y);
+        seen.draw();
+        clicked
+    };
+    assert_eq!(clicks(&mut seen, "Files and git"), Clicked::Moved);
+    assert!(seen.path().starts_with("Help › Files and git"));
+    let (x, y) = crate::app::clicking::tests::place(&seen.rows(), "Background work");
+    let again = seen.screen.click(x, y - 1);
+    assert_eq!(again, Clicked::code(KeyCode::Enter));
+    seen.go(&[KeyCode::Enter]);
+    let path = seen.path();
+    assert!(path.starts_with("Help › Files and git › "), "{path}");
+    assert_eq!(clicks(&mut seen, "Help"), Clicked::Moved);
+    assert_eq!(seen.path(), "Help › Files and git");
+    // What is beside the topic is in it.
+    clicks(&mut seen, "Sessions");
+    clicks(&mut seen, "/sessions");
+    let path = seen.path();
+    assert!(path.ends_with("› /sessions"), "{path}");
+}

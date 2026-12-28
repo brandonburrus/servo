@@ -1,11 +1,12 @@
 //! The parts that a screen with a list and the details of its row beside it is drawn from,
 //! as `/diff` and `/cost` are.
 
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use servo_agent_sdk::palette::{Palette, Role};
 
 pub(crate) use crate::changed::draw::{Drawn, Spans, bold, wrapped};
+use crate::clicks::Zone;
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::picker;
@@ -81,24 +82,58 @@ pub(crate) fn row_of(
             false => Style::new(),
         },
         picked: on,
+        zones: Vec::new(),
     }
 }
 
-/// Where the person is, the last part being the row under the cursor.
-pub(crate) fn trail(parts: Vec<String>, palette: &Palette) -> Spans {
+/// Where the person is, the last part being the row under the cursor. A click on another part
+/// goes back there.
+pub(crate) fn trail(parts: Vec<String>, palette: &Palette) -> Drawn {
     let last = parts.len() - 1;
-    let mut spans = Vec::new();
+    let mut row = Drawn::blank();
+    let mut at = 0;
     for (index, part) in parts.into_iter().enumerate() {
         if index > 0 {
-            spans.push(Span::styled(" › ", palette.style(Role::Faint)));
+            row.spans
+                .push(Span::styled(" › ", palette.style(Role::Faint)));
+            at += 3;
         }
         let style = match index == last {
             true => bold(palette.style(Role::Prose)),
             false => palette.style(Role::Dim),
         };
-        spans.push(Span::styled(part, style));
+        let end = at + cells(&part);
+        if index < last {
+            row.zones.push((at..end, Zone::Path(index)));
+        }
+        at = end;
+        row.spans.push(Span::styled(part, style));
     }
-    spans
+    row
+}
+
+/// The views by their names, with the one that is shown marked.
+pub(crate) fn tabs<'a>(
+    names: impl IntoIterator<Item = (&'a str, bool)>,
+    palette: &Palette,
+) -> Drawn {
+    let mut row = Drawn::blank();
+    let mut at = 0;
+    for (index, (name, shown)) in names.into_iter().enumerate() {
+        if index > 0 {
+            row.spans.push(Span::raw("  "));
+            at += 2;
+        }
+        let style = match shown {
+            true => bold(palette.style(Role::Prose)).add_modifier(Modifier::UNDERLINED),
+            false => palette.style(Role::Dim),
+        };
+        let end = at + cells(name);
+        row.zones.push((at..end, Zone::Tab(index)));
+        at = end;
+        row.spans.push(Span::styled(name.to_owned(), style));
+    }
+    row
 }
 
 /// A row over the list that says `text`, and `then` what to do about it.

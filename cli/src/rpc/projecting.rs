@@ -102,13 +102,15 @@ fn carry_over(
 mod tests {
     use std::os::unix::fs::symlink;
 
+    use servo_agent_sdk::PROJECT_MCP_FILE;
+
     use super::*;
     use crate::app::Given;
     use crate::projects::Projects;
 
     /// A command in the chat can leave a `.git` that leads to another repository.
     #[test]
-    fn git_is_not_set_up_through_a_link_of_the_chat() {
+    fn what_a_chat_left_neither_leads_git_away_nor_gets_trust() {
         let root = tempfile::tempdir().expect("a folder");
         let root = root.path().canonicalize().expect("a folder");
         let [home, elsewhere] = ["home", "elsewhere"].map(|name| {
@@ -130,5 +132,10 @@ mod tests {
         assert!(project.path.join(".git").is_symlink());
         let there = std::fs::read_dir(&elsewhere).expect("a folder").count();
         assert_eq!(there, 0, "nothing was written there");
+        std::fs::remove_file(project.path.join(".git")).expect("removed");
+        std::fs::write(project.path.join(PROJECT_MCP_FILE), "{}").expect("a file");
+        assert!(!places.trust(&project).expect("read"), "it is asked about");
+        std::fs::remove_file(project.path.join(PROJECT_MCP_FILE)).expect("removed");
+        assert!(places.trust(&project).expect("read"));
     }
 }

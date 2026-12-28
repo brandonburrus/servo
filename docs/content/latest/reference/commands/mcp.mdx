@@ -39,8 +39,8 @@ each, then closes them again. It prints one row per definition:
 
 ```text
 NAME    TYPE   SCOPE    STATUS       TOOLS  SOURCE
-github  stdio  user     ready        12     /home/me/.servo/config.json
-linear  http   user     needs login  -      /home/me/.servo/config.json
+github  stdio  user     ready        12     ~/.servo/config.json
+linear  http   user     needs login  -      ~/.servo/config.json
 docs    http   project  ready        4      /work/app/.servo.json
 ```
 
@@ -48,13 +48,14 @@ docs    http   project  ready        4      /work/app/.servo.json
 |---|---|
 | `NAME` | The server's name. |
 | `TYPE` | `stdio`, `http` (Streamable HTTP), or `sse` (legacy HTTP+SSE). |
-| `SCOPE` | `user` for the user config, `project` for a `.servo.json`. |
+| `SCOPE` | `user` for the user config, `project` for a `.servo.json` or the project's `.mcp.json`. |
 | `STATUS` | `ready`, `needs login`, `needs approval`, `failed: <reason>`, `disabled`, or `shadowed by <file>`. |
 | `TOOLS` | How many tools a ready server offers, otherwise `-`. |
 | `SOURCE` | The file that defines it. |
 
 A name defined in more than one file is in effect from the file nearest the
-working directory, with a project file beating the user config. The definitions
+working directory. A `.servo.json` beats the user config, and the user config beats
+`.mcp.json`. The definitions
 that lose are listed after the one that won, as `shadowed by <file>`. A server
 that fails to start or answer is a row with its reason, not a failed command:
 `ls` still exits 0. A long reason is cut to fit its cell, and `--json` carries

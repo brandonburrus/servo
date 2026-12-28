@@ -5,6 +5,11 @@
 
 /// Project configuration file at a repository root and its ancestors.
 pub const PROJECT_FILE: &str = ".servo.json";
+/// The MCP servers that Claude Code keeps at a project's root, which Servo reads too.
+pub const PROJECT_MCP_FILE: &str = ".mcp.json";
+/// The files of a project that can name programs Servo starts outside the sandbox, so no
+/// command in it writes them, wherever they are.
+pub const PROJECT_FILES: [&str; 2] = [PROJECT_FILE, PROJECT_MCP_FILE];
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
 /// Where a start last found the trust files of each project, in the servo home.
@@ -13,6 +18,9 @@ pub const TRUST_FILES_FILE: &str = "trust-files.json";
 pub const WORKSPACES_FILE: &str = "workspaces.json";
 /// User configuration file in the servo home.
 pub const CONFIG_FILE: &str = "config.json";
+/// User configuration that tools share, under the user's home: the lowest layer, which
+/// Servo reads and never writes.
+pub const SHARED_CONFIG_FILE: &str = ".agents/servo.json";
 /// User keybind file in the servo home.
 pub const KEYBINDS_FILE: &str = "keybinds.json";
 /// User secret store in the servo home.
@@ -192,9 +200,10 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.local/share/fish/fish_history",
 ];
 
-/// Relative paths under the user's home that hold keys. The sandbox always refuses
-/// them, and no configuration removes one.
-pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+/// Relative paths under the user's home that hold keys, or say what Servo starts outside
+/// the sandbox. The sandbox always refuses them, whether or not they exist, and no
+/// configuration removes one.
+pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains", SHARED_CONFIG_FILE];
 
 /// Relative paths under the user's home that say what the system starts for them, outside
 /// of any sandbox. The sandbox lets nothing write there, whatever else it is given.

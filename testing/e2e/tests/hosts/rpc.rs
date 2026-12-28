@@ -753,7 +753,7 @@ fn a_session_that_moves_keeps_its_handle() {
 #[test]
 fn a_chat_has_a_folder_of_its_own_and_can_become_a_project() {
     let home = Home::new();
-    std::fs::write(home.servo().join("AGENTS.md"), "Never read: above it.").expect("written");
+    std::fs::write(home.servo().join("AGENTS.md"), "Always read: the own file.").expect("written");
     let writes = "echo hello > note.txt; echo 'Never read: in it.' > AGENTS.md; pwd";
     let mock = Mock::start(vec![
         calls(writes),
@@ -786,6 +786,7 @@ fn a_chat_has_a_folder_of_its_own_and_can_become_a_project() {
     app.event(&handle, "turn.finished", "completed");
     let first = &mock.requests()[2]["messages"][0];
     assert!(!first.to_string().contains("Never read"), "{first}");
+    assert!(first.to_string().contains("Always read"), "{first}");
     let row = |app: &mut App, id: &str| {
         let listed = app.call("sessions.list", json!({}));
         let rows = listed["sessions"].as_array().expect("rows").clone();

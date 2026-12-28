@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use servo_agent_sdk::{
-    Completions, Error, Excerpt, NameSign, Reference, Result, SessionId, SlashCommandEntry,
-    Warning, mention_block, reference_block,
+    Completions, Error, Excerpt, NameNote, NameSign, Reference, Result, SessionId,
+    SlashCommandEntry, Warning, mention_block, reference_block,
 };
 
 mod excerpts;
@@ -225,7 +225,7 @@ pub(crate) struct Read {
     /// What to say of the names that were sent as the words they are.
     pub(crate) warning: Option<Warning>,
     /// What the model is told about the names beside the message.
-    pub(crate) notes: Vec<String>,
+    pub(crate) notes: Vec<NameNote>,
 }
 
 impl Read {
@@ -238,7 +238,7 @@ impl Read {
         }
     }
 
-    pub(crate) fn with_notes(self, notes: Vec<String>) -> Self {
+    pub(crate) fn with_notes(self, notes: Vec<NameNote>) -> Self {
         Self { notes, ..self }
     }
 }

@@ -9,6 +9,7 @@ use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserRowKind, BrowserSource, BrowserView, OpenPage, Page,
     PageAct, PageAction, PageAnswer, PageChoice, PageField, PageKey, PagePart, PageQuestion,
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Role, Sheet,
+    home_dir, shown_path,
 };
 use tokio::time::MissedTickBehavior;
 
@@ -167,7 +168,8 @@ impl Look {
             }
             Of::Orphan(orphan) => {
                 let adopt = PageAction::new(ADOPT, Some(PageKey::Enter), "Move here");
-                (orphan.was.display().to_string(), "", vec![adopt])
+                let was = shown_path(&orphan.was, home_dir().as_deref());
+                (was, "", vec![adopt])
             }
         };
         if of.session().is_some() {

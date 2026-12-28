@@ -13,7 +13,7 @@ use servo_agent_sdk::packages::{
 use servo_agent_sdk::{ConfigScope, HostContext, SecretsHandle};
 use url::Url;
 
-use crate::config::{Entry, Resolved, ServerDef, Start, Transport, ValueSource};
+use crate::config::{Address, Entry, Resolved, ServerDef, Start, Transport, ValueSource};
 use crate::connection::stored_secret;
 use crate::error::McpError;
 
@@ -84,6 +84,7 @@ fn entry(package: &Package, server: &PackageServer, name: &str) -> Result<Entry,
                     "check the variables in packages.overrides that it is made of",
                 )
             })?;
+            let url = Address::Ready(url);
             let (headers, oauth, insecure) = (sources(headers), None, false);
             match sse {
                 true => Transport::Sse {
@@ -113,11 +114,13 @@ fn entry(package: &Package, server: &PackageServer, name: &str) -> Result<Entry,
                 package: package.name.clone(),
                 transport,
             }),
+            template: None,
         },
         scope: ConfigScope::User,
         file: package.root.clone(),
         default_cwd: None,
         approved: true,
+        fixed: true,
     })
 }
 

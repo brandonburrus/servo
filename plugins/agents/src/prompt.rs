@@ -12,8 +12,7 @@ const ORDER: i32 = 120;
 /// The most of a description the prompt carries.
 const DESCRIPTION_WORDS: usize = 60;
 
-const INTRODUCTION: &str =
-    "`agent start` and `agent run` take `--agent <name>` with one of these definitions:";
+const INTRODUCTION: &str = "`agent start` takes `--agent <name>` with one of these definitions:";
 
 /// The block, or nothing when there is no definition to name.
 #[derive(Debug)]

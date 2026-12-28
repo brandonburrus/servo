@@ -5,9 +5,9 @@
 
 mod markdown;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 
+use servo_agent_sdk::tilde;
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, ContextOp, Event, EventPayload, LogReadError, Logged,
     Message, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
@@ -634,33 +634,6 @@ fn text_of(content: &[ContentPart]) -> String {
 fn minute(at: &str) -> String {
     let at: String = at.chars().take(16).collect();
     format!("{} UTC", at.replacen('T', " ", 1))
-}
-
-/// `text` with `~` wherever it names the folder `home` or something in it.
-fn tilde<'a>(text: &'a str, home: &str) -> Cow<'a, str> {
-    let home = home.trim_end_matches('/');
-    if home.is_empty() || !text.contains(home) {
-        return Cow::Borrowed(text);
-    }
-    let in_a_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
-    let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    for (at, _) in text.match_indices(home) {
-        let before = text[..at].chars().next_back();
-        let mut after = text[at + home.len()..].chars();
-        let ends = match after.next() {
-            // The end of a sentence, and not of a name.
-            Some('.') => !after.next().is_some_and(in_a_name),
-            next => !next.is_some_and(in_a_name),
-        };
-        if ends && !before.is_some_and(|c| in_a_name(c) || c == '/') {
-            out.push_str(&text[done..at]);
-            out.push('~');
-            done = at + home.len();
-        }
-    }
-    out.push_str(&text[done..]);
-    Cow::Owned(out)
 }
 
 #[cfg(test)]

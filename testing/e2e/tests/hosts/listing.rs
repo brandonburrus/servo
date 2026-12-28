@@ -100,11 +100,7 @@ fn only_what_runs_is_listed_from_any_folder() {
     eventually("it rests", || home.host().state == HostState::Idle);
     let running = printed(&home.servo_at(&elsewhere, &mock, &["session", "ls", "--running"]));
     assert_eq!(statuses(&running), says_of("run on", "idle"));
-    let folder = project.canonicalize().expect("a folder");
-    assert!(
-        running.contains(folder.to_str().expect("text")),
-        "{running}"
-    );
+    assert!(running.contains("  ~/project  "), "{running}");
     let all = printed(&home.servo_at(&elsewhere, &mock, &["session", "ls", "--all"]));
     let saved = ("be saved".to_owned(), String::new());
     assert_eq!(statuses(&all)[1], saved, "{all}");

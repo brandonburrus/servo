@@ -173,3 +173,19 @@ async fn each_action_can_have_a_key() {
         }
     }
 }
+
+/// What is deleted is gone, so it takes the key.
+#[tokio::test(start_paused = true)]
+async fn a_click_marks_the_answer_and_deletes_nothing() {
+    let mut surface = over(all()).await;
+    surface.does("Delete");
+    surface.until("These stay:").await;
+    for _ in 0..3 {
+        let done = surface.app.clicks_on("Yes, delete it", 100, 28);
+        assert_eq!(done, Some(Action::None));
+    }
+    assert!(!deleted(&surface));
+    surface.press(KeyCode::Enter);
+    surface.until("Deleted Theme colors").await;
+    assert!(deleted(&surface));
+}

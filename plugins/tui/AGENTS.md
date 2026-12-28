@@ -179,6 +179,10 @@ Every key is a row of `DEFS` in `keymap.rs`, and routing, hints and box edges al
 read the one `Keymap`, so a moved key is taught and answered everywhere. To add
 one:
 
+Draw a key with `Key::caps` or `keymap::caps`, never as a literal `Ctrl+…`, so that
+`tui.key_names` holds for it. `written.rs` finds the Markdown looks of the prompt field and of
+sent messages. It only gives ranges of the text as typed and never changes a character.
+
 1. Add the row to `DEFS`.
 2. Handle its `KeyAction` in `App::perform`, or where its context has the keyboard.
 3. Add it to the action table in

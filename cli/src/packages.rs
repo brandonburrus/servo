@@ -380,7 +380,10 @@ fn skipped(contents: &Contents) -> Vec<String> {
 
 fn origin_lines(origin: &Origin, date: Option<jiff::Timestamp>) -> Vec<(&'static str, String)> {
     let (address, at, commit, listed) = match origin {
-        Origin::Folder(folder) => return vec![("From", folder.display().to_string())],
+        Origin::Folder(folder) => {
+            let folder = folder.display().to_string();
+            return vec![("From", style::paths(&folder).into_owned())];
+        }
         Origin::Repository {
             address,
             at,
@@ -607,7 +610,10 @@ fn rm_in(
         return refuse(&fail(&error));
     }
     let kept = match (&data, with_data) {
-        (Some(folder), false) => format!(". What its programs saved is in {}", folder.display()),
+        (Some(folder), false) => {
+            let folder = folder.display().to_string();
+            format!(". What its programs saved is in {}", style::paths(&folder))
+        }
         _ => String::new(),
     };
     writeln!(
@@ -660,7 +666,7 @@ fn set_in(
     writeln!(
         out,
         "{said} in {}; takes effect after /reload",
-        edit.path.display()
+        style::paths(&edit.path.display().to_string())
     )
     .map_err(unwritten)?;
     Ok(Some(0))
@@ -705,7 +711,7 @@ pub(crate) fn listing(sources: &Sources, json: bool) -> Result<Vec<String>, Fail
             version_of(row),
             state_of(row),
             checked_of(row),
-            source_of(&row.installed.origin),
+            style::paths(&source_of(&row.installed.origin)).into_owned(),
         ]
     });
     Ok(vec![table::render(columns, body.collect())])

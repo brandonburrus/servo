@@ -51,6 +51,7 @@ impl App {
         self.edit_as(presentation.editing_mode);
         self.diff_tint = presentation.diff_tint;
         self.notifications = presentation.notifications;
+        crate::keymap::name_keys(presentation.key_names);
         self.look = Look::of(presentation);
     }
 

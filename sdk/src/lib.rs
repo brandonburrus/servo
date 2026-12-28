@@ -74,6 +74,8 @@ mod frontend;
 mod github;
 mod grouping;
 #[cfg(feature = "plugin")]
+mod home;
+#[cfg(feature = "plugin")]
 mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
@@ -244,12 +246,14 @@ pub use executor::{
 #[cfg(feature = "plugin")]
 pub use frontend::{
     CommandDoc, CommandLevel, Completion, CompletionKind, Completions, EditingMode, Frontend,
-    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, NewSession,
-    Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry, SlashCommandOptions,
-    SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity,
-    TranscriptVerbosity,
+    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, KeyNames,
+    NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
+    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
+    SlashCommandOptions, SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
+    ThinkingVerbosity, TranscriptVerbosity,
 };
+#[cfg(feature = "plugin")]
+pub use home::{home_dir, shown_path, tilde, tilde_said};
 #[cfg(all(test, not(feature = "host")))]
 pub use hooks::SessionState;
 #[cfg(feature = "plugin")]
@@ -290,7 +294,7 @@ pub use manifest::{
 #[cfg(feature = "plugin")]
 pub use mention::{MentionedFile, excerpt_block, mention_block, reference_block, split_mentions};
 #[cfg(feature = "plugin")]
-pub use name_source::{LineName, NameSign, NameSource, NamedLine, Reference};
+pub use name_source::{LineName, NameNote, NameSign, NameSource, NamedLine, Reference};
 #[cfg(feature = "protocol")]
 pub use names::ModelNames;
 #[cfg(feature = "plugin")]
@@ -312,12 +316,13 @@ pub use paths::{
     DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE,
     HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE, KEYBINDS_FILE,
     LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE, OUTPUTS_DIR,
-    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR,
-    SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE,
-    THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR,
-    WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
-    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
+    PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    SESSION_TMP_DIR, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE, THEMES_DIR, TRUST_FILE,
+    TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR, WORKSPACES_FILE, WORKTREES_DIR,
+    attachment_read_denied, default_read_deny, follow_links, lock_beside, network_denials_path,
+    resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{

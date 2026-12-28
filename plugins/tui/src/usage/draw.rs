@@ -3,7 +3,6 @@
 use jiff::civil::Date;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
@@ -12,12 +11,13 @@ use servo_agent_sdk::{Estimated, format_count};
 use super::sum::{Fact, Sum};
 use super::{Load, Place, SCOPES, Scope, Screen};
 use crate::app::plain;
+use crate::clicks::Zone;
 use crate::cost::{PRICING, one_line, tokens};
 use crate::list::{self, cells, fit};
 use crate::palette_style::PaletteStyle;
 use crate::panes::{
-    Around, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, Spans, asked, bold, counted, left_edge,
-    row_of, sides, text, trail, window,
+    Around, DOT, Drawn, MIN_HEIGHT, MIN_WIDTH, ROOMY, Spans, asked, counted, left_edge, row_of,
+    sides, tabs, text, trail, window,
 };
 use crate::picker;
 
@@ -68,7 +68,15 @@ pub(crate) fn draw(
     let (body, range) = page.body(room);
     rows.extend(body);
     let mut drawn = vec![page.title(width, around)];
-    drawn.extend(rows.into_iter().map(|row| {
+    screen.clicks.clear();
+    drawn.extend(rows.into_iter().enumerate().map(|(at, row)| {
+        let place = Rect {
+            x: area.x + 1,
+            y: area.y + 1 + at as u16,
+            width: inner as u16,
+            height: 1,
+        };
+        row.place(&screen.clicks, place);
         let mut spans = vec![left_edge(row.picked, palette)];
         spans.extend(row.at(inner));
         spans.push(Span::styled("│", palette.style(Role::Dim)));
@@ -135,7 +143,7 @@ impl Page<'_> {
 
     /// The rows over the table: where the person is, the scopes, and what is counted.
     fn head(&self, around: &Around<'_>, roomy: bool) -> Vec<Drawn> {
-        let mut rows = vec![Drawn::plain(self.crumbs())];
+        let mut rows = vec![self.crumbs()];
         if roomy {
             let rule = "─".repeat(self.width);
             let rule = Span::styled(rule, self.palette.style(Role::Faint));
@@ -145,20 +153,8 @@ impl Page<'_> {
             rows.push(asked(asks, self.width, self.palette));
         }
         if self.screen.inside.is_none() {
-            let mut tabs = Vec::new();
-            for scope in SCOPES {
-                if !tabs.is_empty() {
-                    tabs.push(Span::raw("  "));
-                }
-                let style = match scope == self.screen.scope {
-                    true => {
-                        bold(self.palette.style(Role::Prose)).add_modifier(Modifier::UNDERLINED)
-                    }
-                    false => self.palette.style(Role::Dim),
-                };
-                tabs.push(Span::styled(scope.name(), style));
-            }
-            rows.push(Drawn::plain(tabs));
+            let names = SCOPES.map(|scope| (scope.name(), scope == self.screen.scope));
+            rows.push(tabs(names, self.palette));
         }
         if let Some((what, when)) = self.counted() {
             let what = fit(&what, self.width.saturating_sub(cells(&when) + 2));
@@ -172,7 +168,7 @@ impl Page<'_> {
     }
 
     /// Where the person is, down to the row that was gone into.
-    fn crumbs(&self) -> Spans {
+    fn crumbs(&self) -> Drawn {
         let mut parts = vec!["Usage".to_owned(), self.screen.scope.name().to_owned()];
         if let Some(inside) = &self.screen.inside {
             let used: usize = parts.iter().map(|part| cells(part) + 3).sum();
@@ -263,10 +259,11 @@ impl Page<'_> {
                 at = rows.len();
             }
             let sum = self.sum(facts, place);
-            rows.push(match day {
+            let row = match day {
                 true => self.day(place, &sum, most, on),
                 false => self.model(place, &sum, on),
-            });
+            };
+            rows.push(row.takes(Zone::Row(index)));
         }
         let notes = self.notes(facts);
         // The first row brings what is above it, and the last one what is below.

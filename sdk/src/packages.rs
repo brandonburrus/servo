@@ -368,6 +368,56 @@ impl std::fmt::Display for PackageValue {
     }
 }
 
+/// A `${NAME}` or `${NAME:-default}` in a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Placeholder<'a> {
+    pub name: &'a str,
+    pub default: Option<&'a str>,
+    /// Where it starts, and where the text after it does.
+    pub from: usize,
+    pub to: usize,
+}
+
+/// The placeholders in `text`, in order. Anything else after a `$` is text.
+#[must_use]
+pub fn placeholders(text: &str) -> Vec<Placeholder<'_>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find("${").map(|start| at + start) {
+        let Some(end) = text[start..].find('}').map(|end| start + end) else {
+            break;
+        };
+        let inner = &text[start + 2..end];
+        let (name, default) = match inner.split_once(":-") {
+            Some((name, default)) => (name, Some(default)),
+            None => (inner, None),
+        };
+        if is_variable(name) {
+            found.push(Placeholder {
+                name,
+                default,
+                from: start,
+                to: end + 1,
+            });
+            at = end + 1;
+        } else {
+            at = start + 2;
+        }
+    }
+    found
+}
+
+/// Whether `name` can be the name of an environment variable.
+#[must_use]
+pub fn is_variable(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2075,6 +2075,22 @@ fn a_refresh_reads_the_branch_where_the_session_works() {
     let _ = std::fs::remove_dir_all(&worktree);
 }
 
+/// A `!` line may switch the branch, and so may any other program while nothing runs.
+#[test]
+fn the_branch_is_read_after_a_shell_line_and_once_a_second_at_rest() {
+    let old = || Instant::now().checked_sub(BRANCH).expect("a second ago");
+    let mut read = BranchRead::default();
+    assert!(!read.is_due(false, false), "it was just read");
+    read.at = old();
+    assert!(!read.is_due(true, true), "the line still runs");
+    assert!(read.is_due(false, true), "the line ended");
+    assert!(!read.is_due(false, false));
+    read.at = old();
+    assert!(!read.is_due(false, true), "a turn runs");
+    assert!(read.is_due(false, false));
+    assert!(!read.is_due(false, false));
+}
+
 /// A handle that cannot name its directory leaves the title's own to read,
 /// so a `git switch` there still shows.
 #[test]
@@ -2869,6 +2885,7 @@ pub(super) fn attended_on<'a>(
         resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
+        branch: BranchRead::default(),
         leaving: None,
         parting: None,
         pressed: None,

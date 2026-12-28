@@ -156,6 +156,7 @@ async fn attended<'a>(
         resolving: None,
         elsewhere: Elsewhere::default(),
         contributed: Contributed::default(),
+        branch: crate::frontend::BranchRead::default(),
         leaving: None,
         parting: None,
         pressed: None,

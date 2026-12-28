@@ -74,10 +74,11 @@ fn a_limit_reached_in_the_middle_of_a_script_stops_its_next_command() {
     // The limit of the session above holds in an agent.
     let world = two_commands(World::scripted(
         vec![
-            to("go", runs("agent run 'do it'")),
+            to("go", runs("agent start 'do it'")),
             to("do it", runs("sh ./both.sh")),
             to("do it", says("did it")),
             to("go", says("done")),
+            to("go", says("noted")),
         ],
         [],
     ));

@@ -274,8 +274,8 @@ servo run -d --name "Update dependencies" "Update the dependencies and fix what 
   nothing of that is at work or the owner sends something. The limits of an `--agent` definition count as
   the run's.
 - **The log has both ends of it**: `run.started` with the terms and `run.ended` with the outcome and the
-  checked answer ([events](protocols.md#event-schema)). The end is written before the session counts as
-  finished. A host that is stopped ends the run as interrupted. A run that a crash cut short stays open in
+  checked answer ([events](protocols.md#event-schema)). The end is written once nothing of the run holds the
+  session, and before the session counts as finished. A host that is stopped ends the run as interrupted. A run that a crash cut short stays open in
   the log until the next turn after it is over. Its time goes on meanwhile.
 - **What is said when such a session is opened again** stands in for what the run has of the same kind: a
   limit, a schema, `--approve`, or `--on-ask`.

@@ -31,7 +31,7 @@ pub(crate) fn status(
             )
         })?)?;
     } else {
-        out.text(report.human())?;
+        out.text(crate::style::paths(&report.human()))?;
     }
     Ok(0)
 }

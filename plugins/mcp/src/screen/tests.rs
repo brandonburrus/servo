@@ -709,7 +709,7 @@ async fn a_login_the_person_stops_waiting_for_stores_nothing() {
     let mut resolved = testing::resolved(&["linear"]);
     // Nobody answers there, so the login is still under way when the person stops.
     resolved.servers.get_mut("linear").unwrap().def.transport = crate::config::Transport::Http {
-        url: "https://192.0.2.1/mcp".parse().unwrap(),
+        url: crate::config::Address::Ready("https://192.0.2.1/mcp".parse().unwrap()),
         headers: BTreeMap::new(),
         oauth: None,
         insecure: false,

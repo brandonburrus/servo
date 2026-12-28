@@ -4,7 +4,7 @@ use std::io::{Read as _, Write as _};
 use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
-use servo_agent_e2e::common::agents::{Workspace, after, kinds, runs, says, stderr, to};
+use servo_agent_e2e::common::agents::{Workspace, after, asks, kinds, runs, says, stderr, to};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -353,7 +353,7 @@ fn a_run_that_ended_for_want_of_permission_is_not_checked() {
 #[test]
 fn agents_answer_in_words() {
     let mock = Mock::start(vec![
-        to("rate it", runs("agent run 'look closely'")),
+        to("rate it", asks("ask 'look closely'")),
         to("look closely", says("It looks low.")),
         to("rate it", says("{\"severity\":\"low\"}")),
     ]);

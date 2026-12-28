@@ -178,3 +178,21 @@ fn text_breaks_between_words_and_inside_one_that_is_too_long() {
         ["see", "https://", "example.", "com", "now"]
     );
 }
+
+#[test]
+fn a_click_selects_a_row_then_takes_it() {
+    let mut form = providers();
+    let clicks = |form: &mut Form, words: &str| {
+        let screen = drawn(form, 60, 12).0;
+        let rows: Vec<String> = screen.lines().map(|row| row.replace('"', "")).collect();
+        let (x, y) = crate::app::clicking::tests::place(&rows, words);
+        form.click(x, y)
+    };
+    assert_eq!(clicks(&mut form, "OpenAI"), Clicked::Moved);
+    assert_eq!(clicks(&mut form, "OpenAI"), Clicked::code(KeyCode::Enter));
+    assert_eq!(
+        clicks(&mut form, "/ to search"),
+        Clicked::code(KeyCode::Char('/'))
+    );
+    assert_eq!(clicks(&mut form, "Which one"), Clicked::Missed);
+}

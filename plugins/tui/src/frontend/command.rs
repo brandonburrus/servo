@@ -24,7 +24,8 @@ use tokio::time::Instant;
 use super::attaching::{Named, READING};
 use super::placing::{Next, OPENING, Outgoing, PLACING};
 use super::{
-    Attended, CLOSING, NOTICE, Unclosed, asked, panicked, refresh_branch, refresh_reasoning, route,
+    Attended, CLOSING, NOTICE, Unclosed, apply_presentation, asked, panicked, refresh_branch,
+    refresh_reasoning, route,
 };
 use crate::app::{App, Block, Compactor};
 use crate::calls::{Came, Kind};
@@ -35,6 +36,9 @@ use crate::mention::Mention;
 use crate::opening::see_out;
 use crate::seen::{self, Seen};
 use crate::surface::Shared;
+
+/// The commands that have the session read its config again.
+const READ_THE_CONFIG: [&str; 3] = ["reload", "config", "plugin"];
 
 /// The command that is at work, or what takes the place of one.
 pub(super) struct Running {
@@ -527,6 +531,8 @@ impl Attended<'_> {
     /// Show what `/name` came to, and send what it asked to send.
     fn command_ended(&mut self, line: String, name: &str, ran: Ran) {
         let opened = self.shared.take_switch();
+        let reread =
+            READ_THE_CONFIG.contains(&name) && matches!(ran, Ran::Finished { failure: None, .. });
         match ran {
             Ran::Finished {
                 failure,
@@ -559,6 +565,13 @@ impl Attended<'_> {
             _ => self.cancelled(name, opened.is_some()),
         }
         self.refresh_after_command();
+        // Before the first message there is no log, so no event says that the config was
+        // read again.
+        if reread {
+            let mut app = self.shared.app();
+            let workspace = app.workspace.clone();
+            apply_presentation(&mut app, self.caps.surfaces.as_deref(), &workspace);
+        }
         if self.shared.take_dictate() {
             self.dictate(false);
         }

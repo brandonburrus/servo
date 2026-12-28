@@ -14,7 +14,7 @@ use servo_agent_core::{
     project_config_files,
 };
 use servo_agent_sdk::protocol::rpc::TrustNeed;
-use servo_agent_sdk::{StartupQuestion, Warning};
+use servo_agent_sdk::{PROJECT_MCP_FILE, StartupQuestion, Warning};
 
 use crate::app;
 use crate::args::{Fail, TrustArgs};
@@ -126,7 +126,9 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
 
 /// Whether the project at `cwd` has anything that needs the owner's trust.
 pub(crate) fn asks_about(cwd: &Path) -> bool {
-    in_repository(cwd) || !project_config_files(cwd).is_empty()
+    in_repository(cwd)
+        || !project_config_files(cwd).is_empty()
+        || cwd.join(PROJECT_MCP_FILE).is_file()
 }
 
 pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
