@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::connection::{Call, Running, Tell};
 use crate::manager::WorktreeChoice;
 use crate::protocol::{EmptyResult, PermissionMode, ReasoningEffort, SessionId, SessionMeta};
+use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -80,6 +81,7 @@ methods! {
         Hello => "hello" -> Welcome,
         ListSessions => "sessions.list" -> SessionList,
         WatchSessions => "sessions.watch" -> RunningSessions,
+        ReadSession => "sessions.read" -> BlockPage,
         OpenSession => "sessions.open" -> Opening,
         CloseSession => "sessions.close" -> EmptyResult,
         StopSession => "sessions.stop" -> EmptyResult,
@@ -711,6 +713,24 @@ impl CloseSession {
         Self {
             handle: handle.into(),
         }
+    }
+}
+
+/// Read the conversation of a session from its log, as [blocks](crate::view). Nothing is started
+/// or run for it, so the folder of the session needs no trust.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSession {
+    pub id: SessionId,
+    #[serde(flatten)]
+    pub blocks: ReadBlocks,
+}
+
+impl ReadSession {
+    #[must_use]
+    pub fn new(id: SessionId, blocks: ReadBlocks) -> Self {
+        Self { id, blocks }
     }
 }
 

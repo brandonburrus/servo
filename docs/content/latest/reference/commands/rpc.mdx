@@ -36,6 +36,7 @@ call these:
 |---|---|
 | `sessions.list` | Lists stored sessions, newest first, a page at a time |
 | `sessions.watch` | Lists the sessions that are running, then reports each change |
+| `sessions.read` | Reads the conversation of a stored session without starting it |
 | `sessions.open` | Opens a stored session or starts a new one, and gives it a handle |
 | `session.*` | Passes a message to an open session, named by its handle |
 | `sessions.close` | Leaves a session, which goes on running |
@@ -44,6 +45,20 @@ call these:
 When a project is not trusted or no model is set up, `sessions.open` opens nothing
 and says what it needs. The app asks you, then opens the session again with your
 answer.
+
+## The conversation
+
+An app can have the conversation in blocks that are ready to draw, such as a message,
+a reply, a command with its output, or a question:
+
+| Method | What it does |
+|---|---|
+| `session.view.open` | Gives the newest 200 blocks of an open session, then reports each change |
+| `session.view.history` | Gives the blocks before, after, or around one of them |
+| `sessions.read` | Gives the same blocks from the log of a stored session |
+
+A block has the same ID each time it is read. It also has a plain line of text, which an
+app shows for a kind of block it does not know.
 
 ## What happens to sessions
 

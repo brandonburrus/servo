@@ -181,7 +181,9 @@ fn page(home: &Path, index: &SessionIndex, asked: &ListSessions) -> Result<Sessi
 }
 
 /// Read files away from the threads that pass messages on.
-async fn beside<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(super) async fn beside<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let done = tokio::task::spawn_blocking(work).await;
     done.map_err(|error| Error::Other(format!("the sessions could not be read: {error}")))?
 }

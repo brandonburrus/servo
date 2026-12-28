@@ -357,23 +357,17 @@ html[data-theme='dark']:has(.docs-shell, .standalone, .not-found-page) {
 
 .topography {
   --topography-opacity: 0.42;
+  --topography-mask: radial-gradient(
+    ellipse 78% 78% at 50% 44%,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.9) 62%,
+    #000 100%
+  );
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
   opacity: 0;
-  -webkit-mask-image: radial-gradient(
-    ellipse 78% 78% at 50% 44%,
-    rgba(0, 0, 0, 0.55) 0%,
-    rgba(0, 0, 0, 0.9) 62%,
-    #000 100%
-  );
-  mask-image: radial-gradient(
-    ellipse 78% 78% at 50% 44%,
-    rgba(0, 0, 0, 0.55) 0%,
-    rgba(0, 0, 0, 0.9) 62%,
-    #000 100%
-  );
 }
 
 .has-landing-entrance .topography {
@@ -381,14 +375,7 @@ html[data-theme='dark']:has(.docs-shell, .standalone, .not-found-page) {
 }
 
 body:has(.docs-shell) .topography {
-  -webkit-mask-image: linear-gradient(
-    90deg,
-    #000,
-    transparent max(0px, calc(50% - 600px)),
-    transparent min(100%, calc(50% + 600px)),
-    #000
-  );
-  mask-image: linear-gradient(
+  --topography-mask: linear-gradient(
     90deg,
     #000,
     transparent max(0px, calc(50% - 600px)),
@@ -423,6 +410,8 @@ body:has(.docs-shell) .topography {
   display: block;
   width: 100%;
   height: 100%;
+  -webkit-mask-image: var(--topography-mask);
+  mask-image: var(--topography-mask);
 }
 
 .topography-contours {
@@ -451,30 +440,52 @@ body:has(.docs-shell) .topography {
   stroke-opacity: 0.22;
 }
 
-.topography-light-edge {
-  stop-color: var(--accent);
-  stop-opacity: 0;
+/*
+ * A band of light that crosses the contours. The mask stays still and only the band inside it
+ * moves, by a transform, so no frame needs the page painted again. The fade of the lines is part
+ * of this mask, because a mask on `.topography` would be a second full-screen one in each frame.
+ */
+.topography-light {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: var(--topography-lines, linear-gradient(transparent, transparent)), var(--topography-mask);
+  mask-image: var(--topography-lines, linear-gradient(transparent, transparent)), var(--topography-mask);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
 
-.topography-light-core {
-  stop-color: var(--accent);
-  stop-opacity: 0.25;
+/* Two soft bars in a strip as wide as the slanted screen, drawn small and scaled up. */
+.topography-light-band {
+  --band-width: max(121.25vw, 194vh);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(var(--band-width) / 8);
+  height: calc(var(--band-width) / 6);
+  margin: calc(var(--band-width) / -12) 0 0 calc(var(--band-width) / -16);
+  background: linear-gradient(
+    90deg,
+    transparent 5%,
+    color-mix(in srgb, var(--accent) 25%, transparent) 25%,
+    transparent 45%,
+    transparent 55%,
+    color-mix(in srgb, var(--accent) 25%, transparent) 75%,
+    transparent 95%
+  );
+  transform: rotate(23.63deg) scale(8);
+  animation: topography-light 24s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
-.topography-pulse {
-  fill: none;
-  stroke: url(#topography-light);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-
-.topography-pulse--minor {
-  stroke-width: 1.8;
-}
-
-.topography-pulse--major {
-  stroke-width: 2.2;
+@keyframes topography-light {
+  from {
+    transform: rotate(23.63deg) scale(8) translateX(-105%);
+  }
+  to {
+    transform: rotate(23.63deg) scale(8) translateX(120%);
+  }
 }
 
 /* ---------- Glass materials ---------- */
@@ -1204,8 +1215,9 @@ body.has-no-chrome {
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 520px;
+  max-width: 32.5rem;
   margin-top: 30px;
+  container-type: inline-size;
 }
 
 .landing-actions .button {
@@ -1313,10 +1325,14 @@ body.has-no-chrome {
   }
 }
 
-/* Keeps the install command on one line in the narrowest two-column layout. */
-@media (min-width: 1024px) and (max-width: 1119px) {
-  .landing-actions .install-bar code {
-    font-size: 0.78rem;
+/*
+ * Keeps the install command, 30.2em wide, on one line. Below these widths it wraps, because
+ * the text would be too small for the size the visitor chose.
+ */
+@container (min-width: 442px) and (min-width: 24rem) {
+  .install-bar code {
+    font-size: min(calc((100cqi - 82px) / 30.2), 0.875rem);
+    white-space: nowrap;
   }
 }
 
@@ -2350,6 +2366,10 @@ body.has-no-chrome {
   white-space: nowrap;
 }
 
+.prose .is-term > code:has(wbr) {
+  white-space: normal;
+}
+
 .table--terms :is(th, td):first-child {
   /* A Geist Mono character is 8.4px wide at this size; the cap keeps the meaning readable. */
   width: calc(clamp(84px, var(--term-length) * 9px + 6px, 210px) + 24px);
@@ -2357,6 +2377,11 @@ body.has-no-chrome {
 
 .table--terms .is-term {
   white-space: nowrap;
+}
+
+/* Several names in one cell stand under each other sooner than push the meaning out. */
+.table--terms .is-list {
+  white-space: normal;
 }
 
 .table--pairs :is(th, td):first-child {
@@ -2448,7 +2473,7 @@ body.has-no-chrome {
   white-space: normal;
 }
 
-.prose .table--settings td[data-col='type'] {
+.prose .table--settings td:is([data-col='type'], [data-col='values']) {
   order: 1;
 }
 
@@ -3150,6 +3175,7 @@ details[open] > summary .ft-icon--open {
   width: 11px;
   height: 11px;
   border-radius: 50%;
+  corner-shape: round;
 }
 
 .tui-mock-light--close {
@@ -5766,7 +5792,7 @@ html.has-entrance-ready .has-landing-entrance .landing-areas .area-card {
     animation: none;
   }
 
-  .topography-pulse {
+  .topography-light {
     display: none;
   }
 

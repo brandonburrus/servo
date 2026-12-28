@@ -161,9 +161,9 @@ read-only list:
   change.
 - **A line that cannot be read is flagged without a review.** The model is told to write it
   more plainly. The next one before the owner's next message is asked about.
-- **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`,
-  `agent run`, and `agent send` are not: they change nothing themselves, and every command the
-  agent runs is checked.
+- **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
+  and `agent send` are not: they change nothing themselves, and every command the agent runs is
+  checked.
 - **A Servo command that a script calls** is reviewed when it is invoked, as rules are.
 - `!` commands are the owner's and are never reviewed.
 
