@@ -16,6 +16,9 @@ use crate::words::{field, note, past, plain, sections, spelled_out, warning, whe
 /// How many runs `show` has.
 const LAST_RUNS: usize = 5;
 
+/// How many entries of a log are listed unless more are asked for.
+pub const LOGGED: usize = 20;
+
 impl Automations {
     /// All of them, one on each line, or as one JSON document.
     ///

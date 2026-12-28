@@ -37,6 +37,8 @@ pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 pub const CACHE_DIR: &str = "cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
+/// Automations under the servo home: their files, and what the owner approved of them.
+pub const AUTOMATIONS_DIR: &str = "automations";
 /// Locks under the servo home for what is kept somewhere else.
 pub const LOCKS_DIR: &str = "locks";
 
@@ -100,6 +102,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOGS_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    AUTOMATIONS_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command
@@ -170,6 +173,10 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
 /// Relative paths under the user's home that hold keys. The sandbox always refuses
 /// them, and no configuration removes one.
 pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+
+/// Relative paths under the user's home that say what the system starts for them, outside
+/// of any sandbox. The sandbox lets nothing write there, whatever else it is given.
+pub const HOME_WRITE_PROTECTED: &[&str] = &["Library/LaunchAgents"];
 
 /// The paths that a file a person attaches in a terminal may not be read from: what the
 /// sandbox always protects, then `read_deny`, which is resolved already.

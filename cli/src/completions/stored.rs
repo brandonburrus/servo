@@ -15,7 +15,7 @@ use servo_agent_sdk::{HostContext, SessionMeta};
 use super::{Candidate, Context};
 use crate::args::HelpTopic;
 use crate::takes::Value;
-use crate::{app, docs, plugins, servo_paths, sessions, verbs, worktree_cmd};
+use crate::{app, automation, docs, plugins, servo_paths, sessions, verbs, worktree_cmd};
 
 /// The names of the kind `value` that may complete `typed`, or `None` where they
 /// cannot be read.
@@ -60,6 +60,7 @@ pub(super) fn find(value: Value, typed: &str, context: &Context) -> Option<Vec<C
             let verb = verbs::page(HelpTopic::WorktreeRm)?;
             described(worktree_cmd::removable(verb, &context.overrides).ok()?)
         }
+        Value::Automation => Some(words(automation::names().ok()?)),
         Value::Secret => read.secrets(),
         Value::ConfigKey => {
             let config = read_user_config(&read.sources()?).ok()?;

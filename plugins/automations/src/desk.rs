@@ -39,6 +39,15 @@ pub(crate) struct Desk {
     pub(crate) day_cost_micros: u64,
 }
 
+impl std::fmt::Debug for Desk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Desk")
+            .field("store", &self.store)
+            .field("day_cost_micros", &self.day_cost_micros)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Where an automation stands by its file and by what was approved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {

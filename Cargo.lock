@@ -3688,6 +3688,7 @@ dependencies = [
  "serde_json",
  "servo-agent-core",
  "servo-agent-plugin-agents",
+ "servo-agent-plugin-automations",
  "servo-agent-plugin-btw",
  "servo-agent-plugin-budgeting",
  "servo-agent-plugin-checkpoints",

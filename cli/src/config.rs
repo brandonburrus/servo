@@ -398,7 +398,7 @@ pub(crate) fn edit(sources: &Sources, editor: &str) -> Result<String, Fail> {
 }
 
 /// `$VISUAL`, else `$EDITOR`; an empty value counts as unset.
-fn editor(env: &BTreeMap<String, String>) -> Option<String> {
+pub(crate) fn editor(env: &BTreeMap<String, String>) -> Option<String> {
     ["VISUAL", "EDITOR"]
         .iter()
         .filter_map(|name| env.get(*name))
@@ -409,7 +409,7 @@ fn editor(env: &BTreeMap<String, String>) -> Option<String> {
 /// Run `editor` on `file` the way a shell would, so an editor configured with
 /// arguments (`code --wait`) works, while the path is passed as an argument and
 /// never pasted into the command text.
-fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
+pub(crate) fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
     std::process::Command::new("sh")
         .arg("-c")
         .arg(format!("{editor} \"$1\""))
@@ -418,7 +418,7 @@ fn open_editor(editor: &str, file: &Path) -> std::io::Result<ExitStatus> {
         .status()
 }
 
-fn exit(status: ExitStatus) -> String {
+pub(crate) fn exit(status: ExitStatus) -> String {
     match status.code() {
         Some(code) => format!("status {code}"),
         None => "a signal".to_owned(),

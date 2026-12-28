@@ -10,12 +10,10 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{LOCK_SUFFIX, LOCKS_DIR, SessionId, Sha256Hex};
+use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, SessionId, Sha256Hex};
 
 use crate::limits::Limits;
 
-/// The folder of the automations in Servo's home.
-pub(crate) const DIR: &str = "automations";
 const STATE_FILE: &str = "state.json";
 
 /// How many runs of an automation wait in line.
@@ -280,7 +278,7 @@ impl Store {
     }
 
     pub(crate) fn dir(&self) -> PathBuf {
-        self.home.join(DIR)
+        self.home.join(AUTOMATIONS_DIR)
     }
 
     /// The file of the automation `name`.

@@ -26,6 +26,7 @@ use servo_agent_sdk::{
     SlashCommandOptions,
 };
 
+pub use listing::LOGGED;
 pub use manage::{Automations, Proposal};
 
 /// The manifest id, which is also the top-level config key.

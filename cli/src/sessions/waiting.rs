@@ -219,6 +219,26 @@ impl View {
     }
 }
 
+/// What a session came to, for whoever started it and goes on by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Came {
+    /// It did what it was to do, and answered this.
+    Completed(Option<String>),
+    Stopped,
+    /// It failed, for this reason when it is known.
+    Failed(Option<String>),
+}
+
+/// What `session` came to by its `log`, once a wait for it came to `waited`.
+pub(crate) fn came_to(session: &SessionId, log: &[Event], waited: &Waited) -> Came {
+    let ending = ending::of(session, log, waited);
+    match ending.reason {
+        "completed" => Came::Completed(ending.answer),
+        "stopped" | "interrupted" => Came::Stopped,
+        _ => Came::Failed(ending.failure),
+    }
+}
+
 /// The question that `event` asks: its ID, and what it needs the owner for.
 fn question(event: &Event) -> Option<(String, OwnerNeed)> {
     match &event.payload {

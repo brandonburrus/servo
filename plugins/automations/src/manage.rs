@@ -130,6 +130,19 @@ impl Automations {
         Ok(self.store().file(name))
     }
 
+    /// Write the new automation `name`, which is off, for the owner who wrote `text`.
+    ///
+    /// # Errors
+    ///
+    /// When there is one of that name, or it cannot be written.
+    pub fn create(&self, name: &str, text: &str) -> Result<(), String> {
+        let file = self.file(name)?;
+        if fs::symlink_metadata(&file).is_ok() {
+            return Err(format!("there is an automation {name} already"));
+        }
+        self.store().write(&file, text.as_bytes()).map_err(said)
+    }
+
     /// What the file of a new automation begins as, for work in `cwd`.
     #[must_use]
     pub fn template(cwd: &str) -> String {
@@ -418,6 +431,22 @@ impl Automations {
     pub fn any_on(&self) -> Result<bool, String> {
         let state = self.state()?;
         Ok(state.automations.values().any(|entry| entry.on))
+    }
+
+    /// The folders that those which are on work in.
+    ///
+    /// # Errors
+    ///
+    /// When the state cannot be used.
+    pub fn folders(&self) -> Result<Vec<PathBuf>, String> {
+        let state = self.state()?;
+        let standing = state.automations.iter().filter_map(|(name, entry)| {
+            match self.desk.standing(name, Some(entry)) {
+                Some(Standing::On(automation)) => Some(automation.cwd),
+                _ => None,
+            }
+        });
+        Ok(standing.collect())
     }
 
     /// Keep others from starting the service twice, until what is returned is dropped. `None`

@@ -51,8 +51,8 @@ pub(crate) use hosted::Own;
 use keep::{Beside, Kept};
 pub(crate) use library::Library;
 use moving::{Mover, Next};
-pub(crate) use notify::by_name as notify_by_name;
 use notify::{Notify, Program, Telling};
+pub(crate) use notify::{by_name as notify_by_name, is_by_name, notify};
 pub(crate) use open::{CHECK_IT, Hosts, Joining};
 pub(crate) use run::{Run, StartedBy};
 use start::{Answer, Ready};
@@ -144,6 +144,35 @@ pub(crate) fn hosts() -> Result<Hosts, Fail> {
     Ok(Hosts::new(sessions::home()?, program))
 }
 
+/// The `servo` that this process is, for a host in place of the copy that it runs from.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the `servo` is that this process is, which is where an update puts the next one.
+pub(crate) fn program() -> io::Result<PathBuf> {
+    if let Some(program) = PROGRAM.get() {
+        return Ok(program.clone());
+    }
+    let program = std::env::current_exe()?;
+    // Linux says so of one that was replaced while it runs.
+    let replaced = program
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"));
+    let program = replaced.map_or(program.clone(), PathBuf::from);
+    // A link to it on `PATH` stays where it is when a package manager moves the program.
+    Ok(linked(&program).unwrap_or(program))
+}
+
+/// The path on `PATH` that leads to `program` by a link.
+fn linked(program: &Path) -> Option<PathBuf> {
+    let name = program.file_name()?;
+    let file = std::fs::canonicalize(program).ok()?;
+    let path = std::env::var_os("PATH")?;
+    let mut found = std::env::split_paths(&path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name));
+    found.find(|path| std::fs::canonicalize(path).is_ok_and(|there| there == file))
+}
+
 /// Be the host of the session that standard input names, until that session ends.
 pub(crate) fn run() -> ExitCode {
     if Access::from_env() == Access::AgentBash {
@@ -184,6 +213,9 @@ fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {
 
 async fn host(start: Start) -> Result<Option<Answer>, Fail> {
     let home = sessions::home()?;
+    if let Some(program) = &start.program {
+        let _ = PROGRAM.set(program.clone());
+    }
     // Held to the end, so that no other process clears it away as unused.
     let program = std::env::current_exe()
         .map_err(|error| failure("the session's process could not find its program", &error))?;

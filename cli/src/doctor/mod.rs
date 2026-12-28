@@ -12,9 +12,10 @@ use servo_agent_core::{ConfigOverride, ProjectRoot, Sources, diagnose_config, di
 
 use crate::args::{DoctorArgs, Fail};
 use crate::doctor::checks::{
-    capture_terminal, config_check, credentials_check, current_install, git_check, git_probe,
-    install_check, log_check, log_probe, logout_check, logout_probe, permissions_check,
-    plugins_check, storage_check, terminal_check, trust_check, trust_probe,
+    automations_check, automations_probe, capture_terminal, config_check, credentials_check,
+    current_install, git_check, git_probe, install_check, log_check, log_probe, logout_check,
+    logout_probe, permissions_check, plugins_check, storage_check, terminal_check, trust_check,
+    trust_probe,
 };
 use crate::doctor::render::{HomeNormalization, render_bundle, render_human, render_json};
 use crate::doctor::report::DoctorReport;
@@ -67,6 +68,7 @@ fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> 
         ),
         log_check(log_probe(sources)),
     ];
+    checks.extend(automations_check(automations_probe()));
     checks.extend(logout_check(logout_probe()));
     let report = DoctorReport::new(crate::version::line(), checks);
     let output = match mode {

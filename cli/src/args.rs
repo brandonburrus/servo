@@ -62,6 +62,7 @@ pub(crate) enum Command {
     Session(SessionArgs),
     Secret(SecretArgs),
     Trust(TrustArgs),
+    Automation(AutomationArgs),
     Worktree(WorktreeArgs),
     Permissions(PermissionsArgs),
     Provider(ProviderArgs),
@@ -643,6 +644,44 @@ pub(crate) enum WorktreeArgs {
     },
 }
 
+/// `servo automation`: the owner's automations.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutomationArgs {
+    Ls {
+        json: bool,
+    },
+    Show {
+        name: String,
+        json: bool,
+    },
+    Add {
+        name: String,
+    },
+    Enable {
+        name: String,
+    },
+    Disable {
+        name: String,
+    },
+    /// Start a run now.
+    Run {
+        name: String,
+    },
+    Log {
+        name: String,
+        /// `--limit`: only this many of the newest.
+        limit: Option<usize>,
+        json: bool,
+    },
+    Rm {
+        name: String,
+        /// Do not ask.
+        yes: bool,
+    },
+    /// Be the service.
+    Serve,
+}
+
 /// `servo permissions check`: what would decide a command here.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct PermissionsArgs {
@@ -883,6 +922,16 @@ pub(crate) enum HelpTopic {
     Worktree,
     WorktreeLs,
     WorktreeRm,
+    Automation,
+    AutomationLs,
+    AutomationShow,
+    AutomationAdd,
+    AutomationEnable,
+    AutomationDisable,
+    AutomationRun,
+    AutomationLog,
+    AutomationRm,
+    AutomationServe,
     Permissions,
     PermissionsCheck,
     Provider,
@@ -1636,6 +1685,81 @@ pub(crate) fn worktree_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
         )
     })?;
     Ok(Command::Worktree(WorktreeArgs::Rm { name, yes }))
+}
+
+/// `servo automation <cmd> <name>`, where `command` takes nothing but the name.
+pub(crate) fn automation_named(
+    line: &mut Line<'_>,
+    command: fn(String) -> AutomationArgs,
+) -> Result<Command, Fail> {
+    automation(line, &[], |name, _| command(name))
+}
+
+/// What may follow the name of an automation.
+#[derive(Debug, Default)]
+pub(crate) struct AutomationFlags {
+    json: bool,
+    yes: bool,
+    limit: Option<usize>,
+}
+
+pub(crate) fn automation_show(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["json"], |name, AutomationFlags { json, .. }| {
+        AutomationArgs::Show { name, json }
+    })
+}
+
+pub(crate) fn automation_log(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["json", "limit"], |name, flags| {
+        let AutomationFlags { json, limit, .. } = flags;
+        AutomationArgs::Log { name, limit, json }
+    })
+}
+
+pub(crate) fn automation_rm(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["yes"], |name, AutomationFlags { yes, .. }| {
+        AutomationArgs::Rm { name, yes }
+    })
+}
+
+/// The name of an automation, with those of the flags that are in `takes`.
+fn automation(
+    line: &mut Line<'_>,
+    takes: &[&str],
+    command: impl FnOnce(String, AutomationFlags) -> AutomationArgs,
+) -> Result<Command, Fail> {
+    let verb = line.verb.name;
+    let mut name = None;
+    let mut flags = AutomationFlags::default();
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("json") if takes.contains(&"json") => flags.json = true,
+            Long("yes") if takes.contains(&"yes") => flags.yes = true,
+            Long("limit") if takes.contains(&"limit") => {
+                session_limit(&mut flags.limit, line.parser)?;
+            }
+            Value(value) if name.is_none() => {
+                name = Some(value.into_string().map_err(|_| {
+                    Fail::new(
+                        "an automation's name has to be text",
+                        "see servo automation ls",
+                    )
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fail::new(
+            format!("automation {verb} needs an automation's name"),
+            match verb {
+                "add" => "such as servo automation add morning-issues",
+                _ => "servo automation ls lists them",
+            },
+        )
+    })?;
+    Ok(Command::Automation(command(name, flags)))
 }
 
 /// `servo permissions check "<command>" [--mode all|auto|manual] [--json]`.
@@ -2463,7 +2587,7 @@ fn since_day(since: &mut Option<Day>, parser: &mut lexopt::Parser) -> Result<(),
 
 /// Read the number after `--limit`, which is given once.
 fn session_limit(limit: &mut Option<usize>, parser: &mut lexopt::Parser) -> Result<(), Fail> {
-    const HINT: &str = "pass how many sessions to list, such as --limit 10";
+    const HINT: &str = "pass how many to list, such as --limit 10";
     let value = parser
         .value()
         .map_err(|_| Fail::new("--limit takes a number", HINT))?;
@@ -4770,6 +4894,104 @@ Aliases: `remove`, `delete`.
 
 Options:
   --yes    Do not ask. Refused when uncommitted work or commits would be lost
+";
+
+pub(crate) const AUTOMATION_HELP: &str = "\
+Usage: servo automation <cmd>
+
+Tasks that Servo starts by itself at set times. Without a command, list them. Each is
+one file in ~/.servo/automations, and it runs only once you have seen all of it and
+turned it on.
+
+Sub-commands:
+  ls [options]               List them, with when each runs next (alias: list)
+  show <name> [options]      Print one: its settings, its task, and its last runs
+  add <name>                 Write a new one in your editor, then turn it on
+  enable <name>              Show all of it, and turn it on when you say so
+  disable <name>             Turn it off
+  run <name>                 Start a run now, and print the ID of its session
+  log <name> [options]       List what it did
+  rm <name> [options]        Delete it. Its sessions stay (aliases: remove, delete)
+  serve                      Start the runs that are due, as the background service does
+";
+
+pub(crate) const AUTOMATION_LS_HELP: &str = "\
+Usage: servo automation ls [options]
+
+List your automations: whether each is on, when it runs next, how its last run ended,
+and what it cost today.
+Aliases: `list`.
+
+Options:
+  --json    Print one JSON object
+";
+
+pub(crate) const AUTOMATION_SHOW_HELP: &str = "\
+Usage: servo automation show <name> [options]
+
+Print an automation: its settings, its task, when it runs next, and its last runs.
+
+Options:
+  --json    Print one JSON object
+";
+
+pub(crate) const AUTOMATION_ADD_HELP: &str = "\
+Usage: servo automation add <name>
+
+Open a new automation in $VISUAL or $EDITOR, starting from a template that works in
+this folder. Once you save it, Servo shows what it will do and asks whether to turn it
+on. A name has small letters, digits, and hyphens.
+";
+
+pub(crate) const AUTOMATION_ENABLE_HELP: &str = "\
+Usage: servo automation enable <name>
+
+Show all of an automation, or what is different since you approved it, and turn it on
+when you say so. The first one that is on installs a small background service, which
+starts the runs while you are logged in.
+";
+
+pub(crate) const AUTOMATION_DISABLE_HELP: &str = "\
+Usage: servo automation disable <name>
+
+Turn an automation off. A run that is at work goes on. The background service goes with
+the last one that is on.
+";
+
+pub(crate) const AUTOMATION_RUN_HELP: &str = "\
+Usage: servo automation run <name>
+
+Start a run of an automation now, inside its limits, and print the ID of its session.
+You must have turned it on once, and its file must be as you approved it.
+";
+
+pub(crate) const AUTOMATION_LOG_HELP: &str = "\
+Usage: servo automation log <name> [options]
+
+List what an automation did, oldest first: its runs, how each ended and what it cost,
+and the times at which it did not start and why.
+
+Options:
+  --limit <n>    Only the newest <n> entries (default: 20)
+  --json         Print one JSON object on each line
+";
+
+pub(crate) const AUTOMATION_RM_HELP: &str = "\
+Usage: servo automation rm <name> [options]
+
+Delete an automation and its log, after asking. The sessions of its runs stay.
+Aliases: `remove`, `delete`.
+
+Options:
+  --yes    Do not ask
+";
+
+pub(crate) const AUTOMATION_SERVE_HELP: &str = "\
+Usage: servo automation serve
+
+Start the runs of your automations when they are due, until none is on. This is what
+the background service runs, so you need it only where Servo cannot install one. A
+second one ends at once.
 ";
 
 pub(crate) const PERMISSIONS_HELP: &str = "\
