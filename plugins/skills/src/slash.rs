@@ -4,7 +4,7 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand, neutralised};
 
 use crate::arguments::filled_in;
 use crate::catalog::Skill;
@@ -110,42 +110,14 @@ fn turn(name: &str, loaded: &str, args: &str) -> String {
 /// The tag is how a surface knows the turn is a skill being loaded, including one
 /// it reads back from a stored session, so it can draw a line saying which skill
 /// instead of the whole of its text. The model reads it as the skill's own
-/// boundary, so the loaded text has its `skill` tags neutralised and cannot close
-/// or forge the block. A name here is lowercase letters, digits, and `-_.:`, so
+/// boundary, so the loaded text has the tags of such blocks neutralised and cannot close
+/// or forge one. A name here is lowercase letters, digits, and `-_.:`, so
 /// it needs no escaping.
 pub(crate) fn wrapped(name: &str, loaded: &str) -> String {
     format!(
         "<skill name=\"{name}\">\n{}\n</skill>",
         neutralised(loaded.trim_end())
     )
-}
-
-/// `text` with its `<skill` and `</skill` tags turned into text that is not one,
-/// in whatever letter case they are written: the model reads tags whatever case
-/// they have.
-fn neutralised(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tag = &rest[at..];
-        let starts = |name: &str| {
-            tag.get(..name.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(name))
-        };
-        if starts("</skill") {
-            out.push_str("<\\/");
-            rest = &tag[2..];
-        } else if starts("<skill") {
-            out.push_str("<\\");
-            rest = &tag[1..];
-        } else {
-            out.push('<');
-            rest = &tag[1..];
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 #[async_trait]

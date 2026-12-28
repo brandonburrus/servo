@@ -45,7 +45,7 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
 ```
 
 - **The sidebar** has every session, below.
-- **`Cmd+N` starts a session**, in the workspace of the one in view. So does the button over the
+- **`⌘N` starts a session**, in the workspace of the one in view. So does the button over the
   sidebar. [A new session](#a-new-session) says what it shows.
 - **The conversation** is drawn from [blocks](rpc.md#the-conversation-as-blocks).
 - **The panel** on the right shows `Changes`, `Files`, and `Agents`, each with an icon, and can be closed and made
@@ -55,7 +55,7 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   agent that was entered or the inspector, and a click on a part goes back to it. An agent has its diamond before its
   name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
   list to switch, to start a new one, and to move into a worktree.
-- **Back and forward** stand before the way, also as `Cmd+[` and `Cmd+]`. They go through what this window showed: sessions, agents, the
+- **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
   inspector, and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
 - **Model, effort, and permission mode** are under the message field, at its left. Cost and how full
   the context is are at its right. Each opens its choices.
@@ -196,7 +196,7 @@ own shortcuts. Each new session shows the next one, and a setting turns them off
 
 ### Search everything
 
-`Cmd+K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
+`⌘K`, or the button over the sidebar, opens a field over the window that finds sessions, files of
 the workspace in view, commands, and settings. With nothing typed it lists the sessions that need the
 owner and those used last. What was said in a session is searched once `F23` ships, and a match shows its line and
 opens the session there. The arrows and
@@ -212,6 +212,9 @@ opens the session there. The arrows and
   those of macOS.
 - **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
   in the settings.
+- **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
+  (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
+  quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
 - **The colors are the terminal's**, in dark and in light ([DESIGN](../DESIGN.md)). The theme is
   light, dark, or the system's. How solid the window is can be set, and `Reduce transparency` makes
   it solid.
@@ -256,18 +259,18 @@ How these pages work:
   colors. A picture is shown, and a link opens in the browser after the app shows where it leads when the
   text says otherwise.
 - **[Markdown](#markdown) is drawn in full**, diagrams included.
-- **`Cmd+F` finds text** in the whole conversation, older blocks included.
+- **`⌘F` finds text** in the whole conversation, older blocks included.
 - **The empty field asks something**, in the words that the terminal uses: by time of day and on weekends in a new
   session, `Where to from here?` and its like between turns, and `Anything to add?` while one runs. A chat has its own.
   The words change with a turn and never while the owner looks at them.
 - **The field** is one line and grows to half the window. A `+` at its left attaches files and
-  inserts mentions, skills, and commands. `Return` sends, `Shift+Return` starts a new line, and
-  `Cmd+Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
+  inserts mentions, skills, and commands. `Return` sends, `⇧Return` starts a new line, and
+  `⌘Return` does the other of steering and queueing while a turn runs. Undo, spelling, and
   dictation are the system's own. A draft is kept for each session, also through an update or a
   crash.
 - **`Esc` does one thing at a time**, the first that applies: ends what an input method is
   composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
-  stops the turn. `Cmd+.` always stops the turn. `Return` while an input method is composing never
+  stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
 - **`@` and `/` complete** files, skills, and commands. Every slash command works, and what one
   shows is drawn as a sheet, a list, or a page of text. `/help`, `/copy`, `/new`, `/sessions`,
@@ -366,7 +369,7 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` is alone at the
   left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
-- **A card never takes the keyboard by itself.** `Cmd+J` moves there, to `No`, and `Tab` and `Space`
+- **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **While the model waits for an answer to its question**, the field says `Answering: Which
   database?`, and what is sent there is the answer. A button switches it to an ordinary message.
@@ -419,7 +422,7 @@ panel, and reads only. It shows as much as the terminal's:
 
 ## Settings
 
-`Cmd+,` opens a window of its own, with a field that finds a setting on any page. A change applies at
+`⌘,` opens a window of its own, with a field that finds a setting on any page. A change applies at
 once, and one that waits for the next session says so.
 
 The pages:
@@ -547,7 +550,7 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 - **A shortcut that works in every app** opens a small window. The owner chooses it the first time,
   because every likely default belongs to macOS, VoiceOver, or another app.
 - **The quick window always says where a line will go**: a new session in the folder used last, or a
-  session picked from the list that `Down` opens. `Return` sends and closes it, and `Cmd+Return`
+  session picked from the list that `Down` opens. `Return` sends and closes it, and `⌘Return`
   also opens the session. When something is in the way, such as a folder that is not trusted or no
   model, it stays open with the text and says what to do. A session that waits for an approval
   offers `Open` there, and cannot be approved from it.
@@ -654,7 +657,7 @@ Measured on an M1 with 8 GB, with the app's own signposts, in a test that runs f
 | A key to its letter in the field while a reply is written | p95 at most 16 ms |
 | Memory with one long session open | At most 250 MB, Servo's processes left out |
 | A file of 1 MB opened in `Files`, or the tree's next folder | p95 at most 100 ms |
-| `Cmd+K` to its field taking keys | The next frame |
+| `⌘K` to its field taking keys | The next frame |
 | Processor use with nothing working | At most 0.1% |
 
 The list of blocks is AppKit's table with SwiftUI inside each row, because SwiftUI's own lists guess
@@ -701,11 +704,11 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
 | The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
-| Servo can only read on GitHub | The owner's choice. A login that shows an icon should not be able to write |
+| The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
 | Providers are global, and a project's defaults are in its `.servo.json` | The owner's choice. A key belongs to a person, and a project's defaults to everyone who works on it |
 | A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
-| No default for the global shortcut | `Ctrl+Option+Space` and its like are taken by VoiceOver and by switching keyboards |
+| No default for the global shortcut | `⌃⌥Space` and its like are taken by VoiceOver and by switching keyboards |
 | macOS 26 and later | One look and one set of system calls. The owner's Mac runs it |
 | Its own `servo` inside | Nothing to install first, and an app and a protocol that always fit |
 | Released with every Servo version | One version to think about |

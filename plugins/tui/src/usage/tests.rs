@@ -6,8 +6,8 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::{Palette, Theme};
 use servo_agent_sdk::{
-    MsgId, REVIEW_PURPOSE, SessionId, Skipped, SpendingCost, SpendingEntry, SpendingMessage,
-    SpendingSession, Usage, UsageRow,
+    Estimated, MsgId, REVIEW_PURPOSE, SessionId, Skipped, SpendingCost, SpendingEntry,
+    SpendingMessage, SpendingSession, Usage, UsageRow,
 };
 
 use super::*;
@@ -193,6 +193,22 @@ async fn it_opens_on_this_session_with_its_agents() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn it_says_how_much_is_an_estimate() {
+    let cut = |requests, cents| Estimated::new(requests, Some(cents * CENT));
+    let mut rows = rows();
+    rows[5].estimated = cut(9, 130);
+    rows[6].estimated = cut(5, 8);
+    let mut surface = Surface::over(of(rows));
+    surface.hear().await;
+    assert!(!surface.wide().contains("cut off"), "not this session");
+    surface.press(KeyCode::BackTab);
+    surface.hear().await;
+    let frame = surface.wide();
+    let note = "14 requests were cut off. Their $1.38 is an estimate.";
+    assert!(frame.contains(note), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn enter_on_this_session_goes_on_to_cost() {
     let mut surface = Surface::over(Vec::new());
     surface.hear().await;
@@ -359,6 +375,22 @@ async fn what_is_not_counted_is_said() {
     surface.press(KeyCode::Up);
     let frame = surface.frame(120, 16);
     assert!(frame.contains("left out"), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn deleted_sessions_are_counted_beside_the_stored_ones() {
+    for (deleted, said) in [
+        (38, "12 sessions and 38 deleted ones, agents included"),
+        (1, "12 sessions and 1 deleted one, agents included"),
+        (0, "12 sessions, agents included"),
+    ] {
+        let report = UsageReport::new(12, rows()).with_deleted(deleted);
+        let mut surface = Surface::over(vec![UsageNews::Report(report)]);
+        surface.press(KeyCode::BackTab);
+        surface.hear().await;
+        let frame = surface.wide();
+        assert!(frame.contains(said), "{frame}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

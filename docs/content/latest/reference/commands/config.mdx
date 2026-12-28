@@ -93,7 +93,7 @@ you are in, with the value in force and its source:
 KEY                   SOURCE                                   VALUE
 bash.max_timeout_s    /work/app/.servo.json                    300
 mcp.servers.docs.url  /work/app/.servo.json (waits for trust)  "https://docs.example.com/mcp"
-model.default         $SERVO_MODEL                             "openai/gpt-5"
+model.default         $SERVO_MODEL                             "openai/gpt-6.2-sol"
 tui.bash_verbosity    -c                                       "output"
 ```
 
@@ -285,7 +285,7 @@ in force:
 
 ```sh
 servo -c tui.bash_verbosity=output run "explain the failing test"
-servo -c model.default=openai/gpt-5-mini
+servo -c model.default=openai/gpt-6.2-sol
 ```
 
 - It takes the same key and value syntax as `servo config set`, split at the

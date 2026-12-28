@@ -116,7 +116,7 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Install a release binary, complete first run, and update it.
 - [ ] **M14 — Mac app.** Work in Servo all day from a native Mac app, with GitHub in it and in the terminal. **Requires:** `F27`, `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158`.
   The designs are the [Mac app](../tech/mac-app.md) and [`servo rpc`](../tech/rpc.md), which every later app uses too. Their tests are the acceptance test. The session connection (`F65`) ships earlier, with detached sessions.
-  [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. Auto-merge (`F59`) needs a design before it is built.
+  [GitHub sign-in and mentions](../tech/github.md) (`F95`) come before the app, which offers the sign-in. [Auto-merge](../tech/auto-merge.md) (`F59`) builds on them.
   **Exit gate:**
   - [ ] Start, steer, interrupt, and finish a real change in the app, with the same session open in the terminal.
   - [ ] See every session that needs an answer, and answer one from a notification.
@@ -152,13 +152,14 @@ renumbered, so a document that is not part of the roadmap cites an `F` ID instea
   - [ ] Update it to the next version while a session works.
   - [ ] Show that a page that tries to send something away cannot, in the Linux app.
 - [ ] **M19 — Agent Plugins and editors.** Install Agent Plugins, and run inside an editor. **Requires:** `F51`, `F73`, `F80`, `F184`, `F183`.
-  Cross-session memory (`F131`) and programmatic tool calling (`F132`) are proposals assigned here, after the rest, and do not gate the milestone.
+  Memory (`F131`) and programmatic tool calling (`F132`), which is a proposal, are assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [x] Invoke a user hook at documented points. ([E2E](../../testing/e2e/tests/hooks.rs))
   - [ ] Install one package in the Agent Plugins format and one in Claude Code's, and use a skill, an MCP server, and a hook of each.
   - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
 - [ ] **M20 — Workflows and web search.** Run reviewable workflows, and search the web. **Requires:** `F56`, `F58`.
-  Web search needs a design before it is built.
+  Reflection (`F194`), which also suggests workflows, is assigned here, after them, and does not gate the milestone.
+  Search is [designed](../tech/web-search.md). Reading a page (`S152`) needs a design before it is built.
   Goals (`F175`) and loops (`F176`) are proposals assigned here, after the rest, and do not gate the milestone.
   **Exit gate:**
   - [ ] Show a recorded workflow outcome.

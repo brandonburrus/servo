@@ -8,6 +8,7 @@ import {
   appendPluginSdkApiLink,
   baseForVersion,
   breadcrumbs,
+  candidatesOf,
   changelogAnchor,
   compareVersions,
   docsRsAvailable,
@@ -26,6 +27,7 @@ import {
   switchVersionTarget,
   validateManifest,
   versionedEntryId,
+  upcomingCandidates,
   versionOptions,
 } from '../src/lib/versioning.ts';
 import { rehypeDocEnhance, remarkVersionLinks } from '../src/lib/markdown.ts';
@@ -275,7 +277,7 @@ test('changelog anchors, docs.rs links, and publication gating', () => {
 test('plugin sdk navigation links the published Rust API below its pages', () => {
   const sdk = {
     slug: 'reference/plugin-sdk',
-    title: 'Plugin SDK',
+    title: 'Servo SDK',
     description: '',
     area: 'reference',
     order: 60,
@@ -376,6 +378,67 @@ test('heading enhancement adds accessible anchors and avoids duplicate ids', () 
   assert.equal(first.properties['data-heading'], 'Getting Started');
 });
 
+const withCandidates = {
+  current: '0.2.0',
+  releases: [
+    ...manifest.releases,
+    { version: '0.2.0-rc.1', released: '2026-05-20', archived: true, cratesPublished: true },
+    { version: '0.2.0-rc.2', released: '2026-05-25', archived: true, cratesPublished: true },
+    { version: '0.3.0-rc.1', released: '2026-06-20', archived: false, cratesPublished: true },
+    { version: '0.3.0-rc.2', released: '2026-06-25', archived: false, cratesPublished: true },
+  ],
+};
+
+test('a candidate is upcoming until its release is out, then belongs to that release', () => {
+  const versions = (releases) => releases.map(({ version }) => version);
+  assert.deepEqual(versions(upcomingCandidates(withCandidates)), ['0.3.0-rc.2', '0.3.0-rc.1']);
+  assert.deepEqual(versions(candidatesOf(withCandidates, '0.2.0')), ['0.2.0-rc.1', '0.2.0-rc.2']);
+  assert.deepEqual(upcomingCandidates(manifest), []);
+  assert.deepEqual(candidatesOf(withCandidates, '0.1.0'), []);
+});
+
+test('a candidate is never the current version', () => {
+  assert.equal(validateManifest(withCandidates), withCandidates);
+  assert.throws(() => validateManifest({ ...withCandidates, current: '0.3.0-rc.1' }), /release candidate/);
+});
+
+test('version options leave candidates out, except the edition being read', () => {
+  const versions = (active) => versionOptions(withCandidates, active, 'home', new Map()).map(({ version }) => version);
+  assert.deepEqual(versions('0.2.0'), ['0.2.0', '0.1.0']);
+  assert.deepEqual(versions('0.2.0-rc.1'), ['0.2.0', '0.2.0-rc.1', '0.1.0']);
+});
+
+const element = (tagName, ...children) => ({ type: 'element', tagName, properties: {}, children });
+const words = (value) => ({ type: 'text', value });
+
+test('breaking entries are listed above the first category and link to their entry', () => {
+  const entry = element('li', element('strong', words('Breaking: new keys in '), element('em', words('lists.'))), words(' Tab moves.'));
+  const loose = element('li', words('\n'), element('p', element('strong', words('Breaking: `paste` is gone.'))));
+  const other = element('li', element('strong', words('A new command.')));
+  const tree = { type: 'root', children: [element('p', words('Intro')), element('h2', words('Changed')), element('ul', entry, other, loose)] };
+
+  rehypeDocEnhance()(tree, { path: 'content/changelog/0-9-0.md' });
+
+  assert.deepEqual(tree.children.map((node) => node.tagName), ['p', 'section', 'h3', 'ul']);
+  const links = tree.children[1].children[1].children.map((item) => item.children[0]);
+  assert.deepEqual(links.map((link) => link.properties.href), ['#v0-9-0-breaking-1', '#v0-9-0-breaking-2']);
+  assert.equal(links[0].children[0].value, 'New keys in ');
+  assert.equal(links[1].children[0].value, '`paste` is gone');
+  assert.equal(entry.properties.id, 'v0-9-0-breaking-1');
+  assert.equal(other.properties.id, undefined);
+  assert.equal(entry.children[0].children[0].value, 'Breaking: new keys in ');
+});
+
+test('a release without breaking entries, or a page that is not a release, gets no list', () => {
+  const tree = (headline) => ({ type: 'root', children: [element('h2', words('Added')), element('ul', element('li', element('strong', words(headline))))] });
+  const quiet = tree('A new command.');
+  rehypeDocEnhance()(quiet, { path: 'content/changelog/0-9-0.md' });
+  assert.equal(quiet.children.length, 2);
+  const page = tree('Breaking: a word.');
+  rehypeDocEnhance()(page, { path: 'content/latest/start/install.mdx' });
+  assert.equal(page.children.length, 2);
+});
+
 test('changelog headings are prefixed and demoted so release headings stay unique', () => {
   const heading = (tagName, value) => ({
     type: 'element',
@@ -415,7 +478,7 @@ const referenceNav = [
     label: 'Reference',
     items: [
       page('reference/architecture', 'Architecture', [page('reference/architecture/agent-loop', 'Agentic Loop')]),
-      page('reference/plugin-sdk', 'Plugin SDK', [page('reference/plugin-sdk/hooks', 'Hooks')]),
+      page('reference/plugin-sdk', 'Servo SDK', [page('reference/plugin-sdk/hooks', 'Hooks')]),
     ],
   },
 ];
@@ -423,7 +486,7 @@ const referenceNav = [
 test('breadcrumbs lead from the section through the parent to the page', () => {
   assert.deepEqual(breadcrumbs(referenceNav, 'reference', 'reference/plugin-sdk/hooks'), [
     { name: 'Reference', href: '/reference/architecture/' },
-    { name: 'Plugin SDK', href: '/reference/plugin-sdk/' },
+    { name: 'Servo SDK', href: '/reference/plugin-sdk/' },
     { name: 'Hooks', href: '/reference/plugin-sdk/hooks/' },
   ]);
 });

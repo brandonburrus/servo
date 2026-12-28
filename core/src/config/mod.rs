@@ -85,6 +85,7 @@ pub use error::{ConfigError, ProjectTrustGate};
 pub use experimental::PluginsCheck;
 pub use facts::KnownFacts;
 pub(crate) use facts::published;
+pub(crate) use files::servo_home;
 pub use keys::{display as key_text, parse_value};
 pub(crate) use listings::Rejections;
 pub use listings::{ModelListing, ModelListings};

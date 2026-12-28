@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::protocol::Usage;
+use crate::protocol::{CacheTtl, Usage};
 
 const MICROS_PER_USD: f64 = 1_000_000.0;
 /// `tokens * micros_per_mtok` is in micro-USD times a million tokens, so a cost in
@@ -33,6 +33,9 @@ pub struct Rates {
     /// Micro-USD charged per million input tokens written into the provider's prompt
     /// cache; `None` charges them at the input rate.
     pub cache_write_micros_per_mtok: Option<u64>,
+    /// Whether the owner stated the cache write rate, which then holds however long a
+    /// write lasts.
+    pub cache_write_stated: bool,
 }
 
 impl Rates {
@@ -56,6 +59,7 @@ impl Rates {
             cache_write_micros_per_mtok: cache_write_usd
                 .map(|usd| micros("cache write", usd))
                 .transpose()?,
+            cache_write_stated: false,
         })
     }
 
@@ -67,10 +71,16 @@ impl Rates {
             .unwrap_or(self.input_micros_per_mtok)
     }
 
-    /// What a cache write is charged, in micro-USD per million tokens: its own rate,
-    /// or the input rate when it has none.
+    /// What a cache write that lasts `ttl` is charged, in micro-USD per million tokens:
+    /// its own rate, or the input rate when it has none.
+    ///
+    /// One that lasts an hour is charged twice the input rate, which is what Anthropic
+    /// asks. A catalog has only the rate of the short one.
     #[must_use]
-    pub fn cache_write_micros(&self) -> u64 {
+    pub fn cache_write_micros(&self, ttl: Option<CacheTtl>) -> u64 {
+        if ttl == Some(CacheTtl::OneHour) && !self.cache_write_stated {
+            return self.input_micros_per_mtok.saturating_mul(2);
+        }
         self.cache_write_micros_per_mtok
             .unwrap_or(self.input_micros_per_mtok)
     }
@@ -107,12 +117,14 @@ impl Rates {
             output_micros_per_mtok,
             cache_read_micros_per_mtok: None,
             cache_write_micros_per_mtok: None,
+            cache_write_stated: false,
         }
     }
 
     with_fields!(
         with_cache_read_micros_per_mtok => cache_read_micros_per_mtok: Option<u64>,
         with_cache_write_micros_per_mtok => cache_write_micros_per_mtok: Option<u64>,
+        with_cache_write_stated => cache_write_stated: bool,
     );
 }
 
@@ -191,6 +203,7 @@ impl CacheRates {
             cache_write_micros_per_mtok: self
                 .write_micros_per_mtok
                 .or(rates.cache_write_micros_per_mtok),
+            cache_write_stated: self.write_micros_per_mtok.is_some() || rates.cache_write_stated,
             ..rates
         }
     }
@@ -303,13 +316,14 @@ impl Pricing {
     /// The request pays the rates of the tier its `input_tokens` falls in, output
     /// included. `cached_tokens` and `cache_write_tokens` are parts of `input_tokens`,
     /// not additions to it, so each is priced at its own rate and only the remainder at
-    /// the input rate; a cache rate the price does not state is the input rate.
+    /// the input rate; a cache rate the price does not state is the input rate. `ttl` is
+    /// how long the request asked for its cache writes to be kept.
     ///
     /// Saturates rather than wrapping: two `u64` token counts at two `u64` rates fit a
     /// `u128` apart, and only their sum could overflow it.
     #[must_use]
-    pub fn cost_of(&self, usage: Usage) -> u128 {
-        self.parts_of(usage)
+    pub fn cost_of(&self, usage: Usage, ttl: Option<CacheTtl>) -> u128 {
+        self.parts_of(usage, ttl)
             .into_iter()
             .fold(0, u128::saturating_add)
     }
@@ -318,8 +332,8 @@ impl Pricing {
     /// largest one that fits.
     #[cfg(feature = "plugin")]
     #[must_use]
-    pub fn spending_of(&self, usage: Usage) -> crate::SpendingCost {
-        let parts = self.parts_of(usage);
+    pub fn spending_of(&self, usage: Usage, ttl: Option<CacheTtl>) -> crate::SpendingCost {
+        let parts = self.parts_of(usage, ttl);
         let [_, reads, writes, _] = parts;
         let rate = self.rates_for(usage.input_tokens).input_micros_per_mtok;
         let (cached, written) = cached_and_written(usage);
@@ -337,7 +351,7 @@ impl Pricing {
 
     /// The cost of the plain input, of what was read from the cache, of what was written
     /// into it, and of the output.
-    fn parts_of(&self, usage: Usage) -> [u128; 4] {
+    fn parts_of(&self, usage: Usage, ttl: Option<CacheTtl>) -> [u128; 4] {
         let rates = self.rates_for(usage.input_tokens);
         let (cached, written) = cached_and_written(usage);
         let at = |tokens: u64, rate: u64| u128::from(tokens) * u128::from(rate);
@@ -347,7 +361,7 @@ impl Pricing {
                 rates.input_micros_per_mtok,
             ),
             at(cached, rates.cache_read_micros()),
-            at(written, rates.cache_write_micros()),
+            at(written, rates.cache_write_micros(ttl)),
             at(usage.output_tokens, rates.output_micros_per_mtok),
         ]
     }
@@ -367,13 +381,14 @@ impl Pricing {
 
 /// What a reply with `usage` cost, in trillionths of a dollar: what the provider says
 /// it charged, else what its tokens come to at `price`. `None` when neither is known.
+/// `ttl` is how long its request asked for its cache writes to be kept.
 #[must_use]
-pub fn cost_of_reply(usage: Usage, price: Option<&Pricing>) -> Option<u128> {
+pub fn cost_of_reply(usage: Usage, ttl: Option<CacheTtl>, price: Option<&Pricing>) -> Option<u128> {
     const UNITS_PER_NANO_USD: u128 = 1_000;
     usage
         .charged_nano_usd
         .map(|charged| u128::from(charged) * UNITS_PER_NANO_USD)
-        .or_else(|| price.map(|price| price.cost_of(usage)))
+        .or_else(|| price.map(|price| price.cost_of(usage, ttl)))
 }
 
 /// The input that was read from the cache and that was written into it.

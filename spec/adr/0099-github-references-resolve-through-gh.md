@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # ADR-0099: A GitHub reference is resolved through gh by a plugin, and its text is data
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-25
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0017](0017-project-trust-store.md)

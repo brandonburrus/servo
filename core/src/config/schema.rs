@@ -1537,7 +1537,7 @@ const PERMISSIONS: Node = Node::Object(&[
                 Reload,
                 doc(
                     Json(r#""never""#),
-                    "How a request to [rerun a command the sandbox refused](/docs/use/sandbox-and-permissions/#approve-a-rerun-of-a-refused-command) \
+                    "How a request to [rerun a command the sandbox refused](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command) \
                      is answered when there is nobody to ask: `servo run` and child sessions. \
                      `always` reruns once with a narrow grant only when it lies within \
                      `approval.roots` and `approval.hosts`; it never opens the network or runs \

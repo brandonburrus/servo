@@ -37,8 +37,7 @@ const BAR: usize = 40;
 const SAID: usize = 3;
 
 /// Where a price is set.
-pub(crate) const PRICING: &str =
-    "https://getservo.dev/reference/configuration/config-json/#pricing";
+pub(crate) const PRICING: &str = "https://getservo.dev/reference/configuration/models/#pricing";
 
 /// The least columns for the details beside the list.
 pub(super) const ROOM: u16 = BESIDE as u16;
@@ -373,6 +372,10 @@ impl Details<'_> {
         rows.extend(self.parts(&sum));
         rows.extend(self.tokens(&sum));
         rows.extend(self.shares());
+        if let Some(said) = sum.estimated.note() {
+            rows.push(Drawn::blank());
+            rows.extend(self.text(&said, Role::Dim));
+        }
         rows
     }
 

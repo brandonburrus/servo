@@ -2362,7 +2362,8 @@ fn check_configured_ids(
 
 /// Refuse project layers that loosen a setting whose manifest marks it narrow-only.
 ///
-/// User layers establish the effective value unchecked; each project layer is
+/// User layers establish the effective value unchecked, but for a setting that only a
+/// project may make; each project layer is
 /// compared against what is in effect so far, then merged recursively. `-c` arrives
 /// as a user layer and is exempt for the same reason.
 fn apply_narrowing(
@@ -2381,10 +2382,33 @@ fn apply_narrowing(
         };
         let mut effective = Value::Object(Map::new());
         for layer in settings_layers(layers) {
-            if layer.scope == ConfigScope::Project {
-                apply_layer_narrowing(manifest, &layer, &effective)?;
+            match layer.scope {
+                ConfigScope::Project => apply_layer_narrowing(manifest, &layer, &effective)?,
+                _ => refuse_project_only(manifest, &layer)?,
             }
             merge_value(&mut effective, &Value::Object(layer.settings));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a user layer that makes a setting only a project may make.
+fn refuse_project_only(
+    manifest: &Manifest,
+    layer: &SettingsLayer,
+) -> std::result::Result<(), PluginError> {
+    let only = manifest.narrow.iter();
+    for rule in only.filter(|rule| rule.check == NarrowCheck::ProjectOnly) {
+        let components: Vec<&str> = rule.key.split('.').collect();
+        if value_at_in_settings(&layer.settings, &components).is_some() {
+            return Err(PluginError::new(
+                format!(
+                    "sets {}.{}, which only a project may set",
+                    manifest.id, rule.key
+                ),
+                "remove it from this file, or set it in the .servo.json of the project",
+            )
+            .with_source(&*layer.file.display().to_string()));
         }
     }
     Ok(())
@@ -2499,6 +2523,8 @@ fn check_rule(
             )
             .with_source(source))
         }
+        // Checked where a user layer is read.
+        NarrowCheck::ProjectOnly => Ok(()),
         _ => Err(PluginError::new(
             format!("{full_key} has an unknown narrow check"),
             NARROW_HINT,

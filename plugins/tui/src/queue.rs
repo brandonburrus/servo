@@ -22,7 +22,9 @@ use servo_agent_sdk::{
     display_safe,
 };
 
-use crate::app::{accepted, skill_turns};
+use servo_agent_sdk::skill_turns;
+
+use crate::app::accepted;
 use crate::held::Line;
 use crate::input::{Draft, label};
 use taken::{Taken, TakenLine};
@@ -566,6 +568,27 @@ impl Queue {
         for sent in &mut self.sent {
             sent.hidden = Some(Hidden::GivenUp);
         }
+    }
+
+    /// The line that the next turn begins with, if it is one from here.
+    pub(crate) fn next_line(&self) -> Option<&Line> {
+        let mut listed = self.waiting.iter().filter(|waits| !self.steers(waits));
+        if listed
+            .next()
+            .is_some_and(|waits| !self.mine.contains(&waits.input.id))
+        {
+            return None;
+        }
+        let sent = self.on_the_way(false);
+        let sent = sent.map(|sent| (!sent.front, sent.ticket, &sent.line));
+        let taken = self
+            .taken
+            .opening()
+            .map(|line| (true, line.ticket, &line.line));
+        let next = sent
+            .chain(taken)
+            .min_by_key(|(behind, ticket, _)| (*behind, *ticket));
+        next.map(|(.., line)| line)
     }
 
     /// Whether the session owes a turn for what waits.

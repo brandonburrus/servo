@@ -1,42 +1,42 @@
 ---
 type: Technical Spec
 title: Usage records
-description: "The planned records that bring /usage closer to a provider's bill: side questions, titles, and requests that were cut off, the price of one-hour cache writes, and what stays when a session is deleted."
+description: "The records that bring /usage closer to a provider's bill: side questions, titles, and requests that were cut off, the price of one-hour cache writes, and what stays when a session is deleted."
 tags: [spec, tech, sessions, budgeting, providers]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
 # Usage records
 
-**Status**: Planned, not built. The owner asked for it on 2026-12-27 · **Owner**: @brandonburrus
+**Status**: The owner asked for it on 2026-12-27. All of it is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F188`, `F189`) · **Decisions**: [ADR-0115](../adr/0115-every-request-leaves-a-usage-record.md), [ADR-0116](../adr/0116-usage-outlives-its-session.md)
 
 Someone who uses one provider only through Servo should find about the same cost in `/usage` as on the provider's bill.
-Today `/usage` can be lower, because some requests leave no record and a deleted session takes its records with it.
+So every request leaves a record, and the record outlives its session.
 
 This page owns what is recorded for each request. [Agent visibility](visibility.md#usage) owns the screens that show it, and
 [config](config.md) how a price is found.
 
 ## Which requests are counted
 
-| Request | Today | Planned |
-|---|---|---|
-| A turn's, an agent's, or a fork's own | Counted | The same |
-| A compaction summary | Counted when it finishes | Every try |
-| A permission review | Tokens and cost, and no request | Every try |
-| A `/btw` question | Not counted | Tokens and cost, and no request |
-| A session's title | Not counted | Tokens and cost, and no request |
-| One that was cut off: interrupted, failed after it began, or tried again | A request without tokens | [An estimate](#requests-that-were-cut-off) |
-| `servo provider test --probe` | Not counted | [Counted, in no session](#what-is-kept) |
-| All those of a deleted session, or of a `--no-session` run | Gone with the session | [Kept](#usage-that-outlives-its-session) |
-| The list of a provider's models | Not counted | The same: it is not billed |
+| Request | How it is counted |
+|---|---|
+| A turn's, an agent's, or a fork's own | Tokens, cost, and one request, however many tries it takes |
+| A compaction summary | Tokens and cost of every try, and one request when it finishes |
+| A permission review | Tokens and cost of every try, and no request |
+| A `/btw` question | Tokens and cost, and no request |
+| A session's title | Tokens and cost, and no request |
+| One that was cut off: interrupted, failed after it began, or tried again | [An estimate](#requests-that-were-cut-off) |
+| `servo provider test --probe` | [An estimate](#what-is-kept), in no session and no project |
+| All those of a deleted session, or of a `--no-session` run | As before the deletion, from [what is kept](#usage-that-outlives-its-session) |
+| The list of a provider's models | Not counted, because it is not billed |
 
 "No request" means that `requests` leaves it out, in reports and in limits, as for a [review](auto-permissions.md#cost). That
 number measures the working model, and a run with `--max-requests 1` must not be used up by its own title. Tokens and cost
-always count, toward limits too. The rule for `review` is in three places today, which all get the two new purposes: the live
-count of the session's tree, the count after a resume, and the reports. A try that was cut off is never a request of its own: a turn's
-tries are one, and a summary is one when it finishes, as today.
+always count, toward limits too. `counts_as_request` in the SDK is the one rule, for the live count of the session's tree, the
+count after a resume, and the reports. A try that was cut off is never a request of its own: a turn's
+tries are one, and a summary is one when it finishes.
 
 ## Side questions and titles
 
@@ -47,11 +47,11 @@ Both are recorded as [`model.side_request`](protocols.md), with the purpose `btw
 - **It counts toward the limits of that session and those above it**, but a limit does not stop it, since the owner asks it.
   The next request of the session is what the limit stops.
 - **`/cost` puts it with the owner's latest message**, and a title with the first one.
-- **The in-memory copy gets a link to its session**, through which its counts reach that log and account. Today it has none. It
+- **The in-memory copy gets a link to its session**, through which its counts reach that log and account. It
   carries counts only, and does not keep the session open.
 - **A session that ends** cancels a side question or a title that is still out, and records it before its log is closed.
 
-`model.side_request` also gains `cache_ttl?`, for [the price of a cache write](#one-hour-cache-writes).
+`model.side_request` also has `cache_ttl?`, for [the price of a cache write](#one-hour-cache-writes).
 
 ## Requests that were cut off
 
@@ -90,19 +90,18 @@ followed by another, one by one.
 **How it is estimated:**
 
 - **Input** is what the reply already said. The `messages` API sends its count, with cache reads and writes, when a reply
-  starts, and `generate_content` can send one with any part. The decoders keep it to themselves until the end today, so a
-  `ModelDelta::Usage` passes it on.
+  starts, and `generate_content` can send one with any part. A `ModelDelta::Usage` passes it on before the reply ends.
 - **Otherwise input is a quarter of the request's bytes**, scaled by how far that was off for the last finished reply of the same model in this
-  session. Core makes this estimate for every session. The `budgeting` plugin has the same one for predictive stopping, and takes it from core then. When the last finished reply of the same model read from the cache or wrote to it, what
+  session. Core makes this estimate for every session. The scaling is in the SDK, where the `budgeting` plugin takes it from for predictive stopping. When the last finished reply of the same model read from the cache or wrote to it, what
   that request sent counts as read from the cache, and only the rest as new.
 - **Output** is a quarter of the bytes of text, thinking, and tool calls that arrived. Thinking that the provider keeps to
   itself is not seen, so this can be low.
 
-**The estimate is the record**, and nothing corrects it later. `model.response` of an interrupted reply stays as it is, with no
+**The estimate is the record**, and nothing corrects it later. `model.response` of an interrupted reply has no
 tokens, and a reader adds the two and does not list that
 reply under those that reported no tokens. A try that did get the provider's count has no `model.unfinished`, so nothing counts twice.
 
-**Limits count it.** A series of failing tries reaches a token or cost limit, where today it passes unseen.
+**Limits count it**, so a series of failing tries reaches a token or cost limit.
 
 **A process that is killed** records nothing for a request that was out. Its resume adds an estimate of the input, from the
 `body_len` of `model.request`, as it closes the turn that was left open. A deletion does the same in [what it keeps](#what-is-kept), since a
@@ -113,24 +112,22 @@ reply under those that reported no tokens. A try that did get the provider's cou
 Figures include estimates and look the same. A note under the table says how much of them is estimated:
 
 ```text
-14 requests were cut off. Their $0.38 is an estimate.
+14 requests were cut off. Their $0.3800 is an estimate.
 ```
 
 `/cost` and `/usage` show it among their notes in `DIM`, and `servo usage` below its table. `--json` gains `estimated_requests` and
-`estimated_cost_usd` beside `unpriced_requests`. With an unknown price the note gives only the number of requests.
+`estimated_cost_usd` beside `unpriced_requests`. `/inspect` says it at the step the try belongs to. With an unknown price the note gives only the number of requests.
 
 ## One-hour cache writes
 
 `caching.ttl` can be `1h` on the `messages` API. Anthropic
 [charges](https://docs.anthropic.com/en/docs/about-claude/pricing) twice the input price for such a write, and 1.25 times for five minutes. The models.dev
-catalog has only the second, so the [documentation](../../docs/content/latest/reference/configuration/config-json.mdx) asks people to set
-`caching.write_per_mtok` themselves, and the cost is too low for those who do not.
+catalog has only the second.
 
 - **A write that lasts an hour costs twice the input rate** of the tier it falls in, unless the config states
-  `caching.write_per_mtok`. A stated rate is for every write, as it is today. There is no new key.
-- **This also holds for a stated `pricing`** without cache rates, whose writes cost the plain input rate today. Five-minute ones
-  still do.
-- **A price remembers whether its write rate was stated.** Today a stated one and the catalog's look the same once they are merged.
+  `caching.write_per_mtok`. A stated rate is for every write. There is no other key.
+- **This also holds for a stated `pricing`** without cache rates. Its five-minute writes cost the plain input rate.
+- **A price remembers whether its write rate was stated**, since a stated one and the catalog's are merged.
 - **The lifetime comes from the request**: `cache_ttl` on `model.request`, which logs already have. So what is stored gets the right
   price too.
 - `cost_of_reply`, `Pricing::cost_of`, `Pricing::spending_of`, and the bills that core adds up for limits take the lifetime beside the
@@ -183,14 +180,14 @@ and the end of a [`--no-session`](visibility.md#runs-that-are-not-saved) run or 
 - **All sessions** includes every line, and **this project** those whose `root`, or else `folder`, belongs to it, also when
   that folder is gone by now.
 - **The first line says so**: `Usage across all 212 sessions and 38 deleted ones`, and with `--here`
-  `Usage across 12 sessions and 3 deleted ones in <main checkout>`. With none deleted it is as today. `--json` gains `scope.deleted_sessions`, and
+  `Usage across 12 sessions and 3 deleted ones in <main checkout>`. With none deleted it has only the first number. `--json` has `scope.deleted_sessions`, and
   `UsageReport` a field `deleted`.
 - **A model's own `servo usage`** counts them like the rest, with the cache figures withheld as always.
 - `servo usage --session <id>` still refuses the ID of a deleted session.
-- **The question before a deletion** says `Its cost stays in servo usage.` where it now says that it leaves.
-- `servo storage` adds the file to `other`, which only has files of sessions today. Nothing trims it.
+- **The question before a deletion** says `Its cost stays in servo usage.`
+- `servo storage` adds the file to `other`, beside the files of sessions that nothing trims. Nothing trims it either.
 
-**To forget it**, delete the file. Servo starts a new one. `servo uninstall --data` removes it with the sessions, so `usage/` joins the
+**To forget it**, delete the file. Servo starts a new one. `servo uninstall --data` removes it with the sessions, so `usage/` is on the
 list of what that deletes. The
 documentation of deletion and of `--no-session` says what stays and how to remove it.
 
@@ -198,10 +195,10 @@ documentation of deletion and of `--no-session` says what stays and how to remov
 
 | Failure | What happens |
 |---|---|
-| `kept.jsonl` cannot be read | The report goes on without it, and names it as it does a log |
+| `kept.jsonl` cannot be read | The report goes on without it, and names it as it does a log: `usage/kept.jsonl` in `skipped_sessions`, below the table, and in a warning |
 | One line of it is broken, or from a newer Servo | It is skipped and counted in the same note |
 | Two processes delete at once | The file's lock lets one write at a time |
-| An older Servo deletes a session | Its usage is gone, as today |
+| An older Servo deletes a session | Its usage is gone |
 | An older Servo opens a session with `model.unfinished` | It refuses it as a [newer log](sessions.md), so the schema version goes up by one |
 
 ## Testing
@@ -234,4 +231,4 @@ End-to-end tests must cover every row. They are the acceptance test for `F188` a
 - **OpenRouter's own cost for a request.** It could be read as [Copilot's](copilot.md#cost) is, and is worth a look later.
 - **Tools that run at the provider**, such as web search. Servo turns none on.
 - **Asking a provider for its bill.** That needs another key, and reports ask nobody.
-- **Sessions that were deleted before this is built.**
+- **Sessions that a Servo without this deleted.**

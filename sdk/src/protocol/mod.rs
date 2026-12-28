@@ -40,7 +40,8 @@ mod session;
 mod snapshot;
 mod text;
 mod tool;
-mod transcript;
+pub(crate) mod transcript;
+pub mod view;
 
 pub use agent::{AgentDefinition, AgentState, AgentWorktree, ReportedAgent, SpendLimits};
 pub use answer::{AnswerError, AnswerResult};
@@ -63,6 +64,8 @@ pub use event::{
     TurnId, TurnReason, WakeTrigger, log_schema,
 };
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words};
+#[cfg(feature = "plugin")]
+pub(crate) use log::open_regular;
 pub use log::{LogReadError, visit_committed};
 pub use message::{
     AssistantBlock, CacheTtl, ContentPart, Dialect, FinishReason, Media, Message, ModelDelta,

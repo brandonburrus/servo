@@ -38,7 +38,7 @@ list. In a narrower one, `Enter` shows them, and `Esc` goes back.
 | Limits | How much of each [budget](/docs/use/budgets/) is used. An agent that was started with a limit of its own shows that one. From 80% on, the bar changes color. |
 | What it went on | The cost of output, cache reads, cache writes, and new input. **As billed** is what a provider that states its own charge, such as GitHub Copilot, took in all. |
 | Tokens | Tokens in and out, the share of the input that came from the provider's cache, and what the cache saved. |
-| Models | The models that the session or the agent used, with their requests and [permission reviews](/docs/use/sandbox-and-permissions/). |
+| Models | The models that the session or the agent used, with their requests and [permission reviews](/docs/use/auto-review/). |
 | Who worked on it | For a message or a model, which agents it was split between. |
 
 **Cache saved** is what the cached input would have cost at the plain input price, less
@@ -62,7 +62,7 @@ how to change it.
 
 A model with no known price makes the total `Unknown`, because a sum without it would
 look like the real cost. The details name the model. Set its price in your config, as
-described under [pricing](/reference/configuration/config-json/#pricing). Rows that
+described under [pricing](/reference/configuration/models/#pricing). Rows that
 used only priced models still show their cost, and a price of `0` is a known price.
 
 The total is also `Unknown` when the log of an agent cannot be read. The details say
@@ -75,8 +75,13 @@ session logs, at the prices in force now. They are the same figures that
 [`servo usage`](/reference/commands/usage/) gives for each session. With the plugin
 disabled, `/cost` says that it needs it.
 
-The requests that title a session and the questions you ask with
-[`/btw`](/reference/slash-commands/btw/) are not counted.
+A session's title and the questions you ask with [`/btw`](/reference/slash-commands/btw/) are in
+the tokens and the cost, and not in the number of requests. The title is with your first message,
+and a question is with the latest message before it.
+
+When you interrupt a request or its reply breaks off, the provider doesn't say what it used, and
+may bill it. The figures then have [an estimate](/reference/commands/usage/#requests-that-were-cut-off),
+and a note in the details says how much of them it is.
 
 ## Related
 

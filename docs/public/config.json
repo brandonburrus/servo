@@ -549,6 +549,38 @@
       "properties": {},
       "type": "object"
     },
+    "github": {
+      "additionalProperties": false,
+      "description": "Brings in the issues and pull requests a prompt names.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "include_body": {
+          "default": true,
+          "description": "Whether the model is given the text of an issue or pull request with its title.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "repo": {
+          "description": "The repository on github.com whose issues and pull requests `#123` names, as `owner/name`, in place of the one that the git remote names. Only a project may set it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "hooks": {
       "additionalProperties": false,
       "description": "Runs your own scripts when something happens in a session.",

@@ -103,8 +103,9 @@ open it again. To stop the question instead, press `Ctrl+C`.
 
 Neither your question nor the answer joins the
 conversation. No command is run for it, so ask about what the conversation
-already holds. Your provider still bills the request, though Servo leaves it out
-of usage and budgets.
+already holds. Your provider bills the request, so its tokens and cost count in
+[`/cost`](/reference/slash-commands/cost/), `/usage`, and your
+[budgets](/docs/use/budgets/).
 
 ## Interrupt or scroll
 
@@ -142,7 +143,7 @@ To be told only when something waits for you or went wrong, leave `finished` out
 ```
 
 If nothing appears, check that your system allows notifications from the terminal, or set
-`"method": "bell"`. The [reference](/reference/configuration/config-json/#notifications) lists
+`"method": "bell"`. The [reference](/reference/configuration/terminal/#notifications) lists
 every setting.
 
 ## Use slash commands
@@ -183,7 +184,7 @@ Nothing asks until you set it up. Press `Ctrl+P` until Servo says
 `Permission mode: manual` to be asked about every command that does more than read. In
 `auto`, a model reviews those commands and you are asked about the risky ones it
 cannot settle. You can also list the commands you care about in your config. See
-[Ask before a command runs](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs).
+[Ask before a command runs](/docs/use/permissions/#ask-before-a-command-runs).
 
 ## Approve a refused command
 
@@ -202,8 +203,8 @@ The question ignores `Enter` briefly after it opens, so a stray keystroke cannot
 approve anything by accident. `Esc` denies, and `Ctrl+C` interrupts the turn.
 Transcript keys still scroll while the question is up.
 
-See [Sandbox and Permissions](/docs/use/sandbox-and-permissions/) for what each
-choice allows.
+See [Permissions](/docs/use/permissions/#answer-a-permission-question) and
+[Sandbox](/docs/use/sandbox/#approve-a-rerun-of-a-refused-command) for what each choice allows.
 
 ## Answer a model question
 
@@ -245,5 +246,6 @@ while keeping your draft, chosen options, and context.
 ## Next
 
 - [Leaving a Session Running](/docs/use/detach/)
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Background Jobs](/docs/use/background-jobs/)

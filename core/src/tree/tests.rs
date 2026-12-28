@@ -137,6 +137,7 @@ fn bill(name: &str, input: u64, output: u64) -> Bill {
     Bill {
         model: ModelRef::new("mock", name),
         usage: Usage::new(input, output, None, None),
+        cache_ttl: None,
     }
 }
 

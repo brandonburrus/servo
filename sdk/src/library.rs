@@ -12,7 +12,7 @@ use crate::attention::AttentionKind;
 use crate::manager::Listing;
 use crate::protocol::{SessionId, SessionMeta, Usage};
 use crate::session::{HistoryPage, SessionHandle};
-use crate::{Input, Result};
+use crate::{Estimated, Input, Result};
 
 /// What a running session does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,6 +490,8 @@ pub struct UsageRow {
     /// ([`COST_UNITS_PER_USD`](crate::COST_UNITS_PER_USD)). Absent when the model has no
     /// known price.
     pub cost: Option<u64>,
+    /// What of all this is an estimate.
+    pub estimated: Estimated,
 }
 
 impl UsageRow {
@@ -503,6 +505,7 @@ impl UsageRow {
             requests: 0,
             usage: Usage::default(),
             cost: None,
+            estimated: Estimated::default(),
         }
     }
 
@@ -511,6 +514,7 @@ impl UsageRow {
         with_requests => requests: u64,
         with_usage => usage: Usage,
         with_cost => cost: Option<u64>,
+        with_estimated => estimated: Estimated,
     );
 }
 
@@ -520,6 +524,8 @@ impl UsageRow {
 pub struct UsageReport {
     /// How many sessions were read.
     pub sessions: usize,
+    /// How many deleted sessions are counted beside them, from what was kept of each.
+    pub deleted: usize,
     /// By day, the earliest first, and then by model.
     pub rows: Vec<UsageRow>,
     /// The sessions whose log could not be read, which count for nothing.
@@ -540,6 +546,7 @@ impl UsageReport {
     }
 
     with_fields!(
+        with_deleted => deleted: usize,
         with_unread => unread: Vec<Skipped>,
         with_unplaced => unplaced: usize,
     );

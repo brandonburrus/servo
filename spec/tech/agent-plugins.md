@@ -155,7 +155,7 @@ Planned, except for `overrides.<package>.disabled` and `env`. Until the first re
 | Part | Name |
 |---|---|
 | Skill | `<package>:<skill>`, for `skill` and as a slash command |
-| Agent | `<package>:<agent>`, for `agent run --agent` and `@` |
+| Agent | `<package>:<agent>`, for `agent start --agent` and `@` |
 | Command | `/<package>:<command>` |
 | MCP server | The command `mcp-<package>-<server>`, or `mcp-<package>` when both have the same name |
 

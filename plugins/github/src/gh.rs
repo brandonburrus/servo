@@ -1,0 +1,196 @@
+//! Asking GitHub through `gh`, which holds the owner's login.
+//!
+//! It runs on the host, outside the sandbox, so what is asked is fixed here: requests that
+//! only read, to the host and the repository that were found, with no shell. What `gh` prints
+//! about a failure is read for its kind and never shown.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::process::Command;
+
+use crate::repository::Repository;
+
+/// The most that is read of an answer, in bytes.
+const ANSWER_MAX: u64 = 1024 * 1024;
+/// The most that is read of what went wrong.
+const PROBLEM_MAX: u64 = 64 * 1024;
+/// What `gh` exits with when it has no login for a host.
+const NOT_SIGNED_IN: i32 = 4;
+
+/// Why GitHub did not answer, in the words the owner is told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    NoSuch,
+    RateLimit,
+    NotInstalled,
+    NotSignedIn(String),
+    Unreachable,
+    TimedOut,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
+            Self::RateLimit => f.write_str("GitHub rate limit reached"),
+            Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
+            Self::Unreachable => f.write_str("couldn't reach GitHub"),
+            Self::TimedOut => f.write_str("timed out"),
+        }
+    }
+}
+
+/// The `gh` program.
+#[derive(Clone, Debug)]
+pub(crate) struct Gh {
+    program: OsString,
+}
+
+impl Default for Gh {
+    fn default() -> Self {
+        Self {
+            program: "gh".into(),
+        }
+    }
+}
+
+impl Gh {
+    #[cfg(test)]
+    pub(crate) fn at(program: impl Into<OsString>) -> Self {
+        Self {
+            program: program.into(),
+        }
+    }
+
+    /// What `path` under `repository` holds, with only what the `jq` expression `keep` takes.
+    pub(crate) async fn get(
+        &self,
+        folder: &Path,
+        repository: &Repository,
+        path: &str,
+        keep: &str,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let Repository { host, owner, name } = repository;
+        let path = format!("repos/{owner}/{name}/{path}");
+        let args = [
+            "api",
+            "--method",
+            "GET",
+            "--hostname",
+            host,
+            &path,
+            "--jq",
+            keep,
+        ];
+        self.run(folder, host, &args, limit).await
+    }
+
+    /// Whether `gh` has a login for `host`, which makes it one of GitHub's.
+    pub(crate) async fn knows(&self, folder: &Path, host: &str, limit: Duration) -> bool {
+        let args = [
+            "auth",
+            "status",
+            "--hostname",
+            host,
+            "--json",
+            "hosts",
+            "--jq",
+            // One that could not be checked in time is still a login.
+            r#"[.hosts[][] | select(.state != "error")] | length"#,
+        ];
+        let answer = self.run(folder, host, &args, limit).await;
+        let count = answer.ok().and_then(|it| String::from_utf8(it).ok());
+        count.is_some_and(|count| count.trim().parse().is_ok_and(|count: u32| count > 0))
+    }
+
+    async fn run(
+        &self,
+        folder: &Path,
+        host: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<Vec<u8>, Problem> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args)
+            .current_dir(folder)
+            // Nothing sends the request somewhere else, and nothing asks or adds to what is
+            // printed.
+            .env_remove("GH_HOST")
+            .env_remove("GH_REPO")
+            .env_remove("GH_DEBUG")
+            .env_remove("GH_FORCE_TTY")
+            .env_remove("DEBUG")
+            .env_remove("CLICOLOR_FORCE")
+            .env("NO_COLOR", "1")
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            // A wait that is given up ends it.
+            .kill_on_drop(true);
+        let asked = async {
+            let mut child = command.spawn().map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Problem::NotInstalled,
+                _ => Problem::Unreachable,
+            })?;
+            let (said, problem) = tokio::join!(
+                bounded(child.stdout.take(), ANSWER_MAX),
+                bounded(child.stderr.take(), PROBLEM_MAX)
+            );
+            let ended = child.wait().await.map_err(|_| Problem::Unreachable)?;
+            match (ended.success(), said) {
+                (true, Some(said)) => Ok(said),
+                (true, None) => Err(Problem::Unreachable),
+                (false, _) => {
+                    let problem = problem.unwrap_or_default();
+                    let problem = String::from_utf8_lossy(&problem);
+                    Err(kind_of(&problem, ended.code(), host))
+                }
+            }
+        };
+        match tokio::time::timeout(limit, asked).await {
+            Ok(answer) => answer,
+            Err(_) => Err(Problem::TimedOut),
+        }
+    }
+}
+
+/// All that `from` holds, or `None` when that is more than `most` or cannot be read. It stops
+/// reading there, so whoever writes on is told that nobody listens.
+async fn bounded(from: Option<impl AsyncRead + Unpin>, most: u64) -> Option<Vec<u8>> {
+    let mut read = Vec::new();
+    let mut from = from?.take(most + 1);
+    from.read_to_end(&mut read).await.ok()?;
+    (read.len() as u64 <= most).then_some(read)
+}
+
+/// What kind of failure `gh` reports with `said`, such as `gh: Not Found (HTTP 404)`.
+fn kind_of(said: &str, code: Option<i32>, host: &str) -> Problem {
+    let status = said
+        .split("HTTP ")
+        .skip(1)
+        .find_map(|rest| rest.get(..3)?.parse::<u16>().ok());
+    if code == Some(NOT_SIGNED_IN) || status == Some(401) {
+        return Problem::NotSignedIn(host.to_owned());
+    }
+    if status == Some(429) || said.to_ascii_lowercase().contains("rate limit") {
+        return Problem::RateLimit;
+    }
+    match status {
+        // Issues can be turned off, deleted, or behind a sign-in of an organization.
+        Some(403 | 404 | 410 | 451) => Problem::NoSuch,
+        _ => Problem::Unreachable,
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

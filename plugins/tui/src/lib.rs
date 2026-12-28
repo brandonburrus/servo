@@ -50,6 +50,7 @@ mod menu;
 mod models;
 mod notice;
 mod notify;
+mod numbers;
 mod offers;
 mod opening;
 mod pager;

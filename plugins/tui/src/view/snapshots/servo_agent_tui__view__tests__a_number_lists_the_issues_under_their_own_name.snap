@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view/tests.rs
+expression: drawn
+---
+ ~/src/servo ⤷ agents/tui-visual-design
+
+
+
+
+
+
+ ╭─ Issues and PRs ───────────────────────────────────────────────────────────╮
+ │ #123: Crash on startup                                               issue │
+ │ #45: Add retry                                                          PR │
+ │ #7: Rename the flag                                              closed PR │
+ ├────────────────────────────────────────────────────────────────────────────┤
+ │ fix #                                                                    → │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+ Sonnet 5                                     ↑/↓ Move  Enter Select  Esc Close

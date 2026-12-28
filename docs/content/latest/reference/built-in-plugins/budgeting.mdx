@@ -34,7 +34,7 @@ name.
 | Point | Wire name | Phase | Does |
 |---|---|---|---|
 | `TurnStart` (limits only) | `turn_start` | `Normal` | Seeds the totals from the session log on the first call after the session starts or reloads, then stops the turn if `turns`, `requests`, `tokens`, or `cost` is already reached. |
-| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. Stops if `requests`, `tokens`, or `cost` is reached, if a `cost` limit cannot be checked because the model has no known price, or, with `predictive_stopping`, if the request's estimated input would cross `tokens` or `cost`. Otherwise counts the request, and the turn if it is the turn's first. |
+| `ModelRequest` (limits only) | `model_request` | `Late` | Runs after the plugins that rewrite the request, so it measures what will be sent. [Stops the turn](#when-a-request-is-stopped), or counts the request, and the turn if it is the turn's first. |
 | `ModelResponse` (always) | `model_response` | `Normal` | Adds the reply's tokens and cost to the totals, learns how the estimate compared with the provider's count, and warns once for a model whose reply reports no tokens when `tokens` or `cost` is set. |
 
 A hook stops a turn with `Stop`, which core records as `turn.finished` with the
@@ -64,6 +64,14 @@ can stop being recorded while `turns` and `requests` remain enforced.
 stderr, and the terminal interface warns in the transcript. A fail-closed stop
 ends a headless run with exit `1`; the terminal interface shows the stop and
 stays open.
+
+### When a request is stopped
+
+`model_request` stops the turn in any of these cases:
+
+- `requests`, `tokens`, or `cost` is reached.
+- A `cost` limit cannot be checked because the model has no known price.
+- With `predictive_stopping`, the request's estimated input would cross `tokens` or `cost`.
 
 ## Settings
 
@@ -111,7 +119,7 @@ The prices a cost limit uses are not settings of this plugin. They are
 `providers.<name>.pricing` and `providers.<name>.models.<id>.pricing`, with the
 cache rates `providers.<name>.caching.read_per_mtok` and `write_per_mtok` (and
 the same under a model), in USD per million tokens, user-only, described under
-[pricing](/reference/configuration/config-json/#pricing). A model none of them
+[pricing](/reference/configuration/models/#pricing). A model none of them
 prices takes the price in the cached models.dev catalog, when there is one.
 
 A trusted project's `.servo.json` may set the block only as a tightening: it may
@@ -178,19 +186,21 @@ is a floor, and the next check stops a request whose reply overshot.
 
 ## How cost is counted
 
-A provider that says what it charged, as
-[GitHub Copilot](/reference/built-in-plugins/copilot/#cost) does, has the last word: that
-amount is the cost of the reply. For every other one, a reply's cost is worked out from its usage and the model's price. The price's
-rates are those of the tier the request's `input_tokens` falls in: the highest
-tier whose size the input is more than, else the base rates. Tiers come from the
-catalog only, and a tier charges every token of the request at its rates, not
-only the ones past its size.
+A provider that says what it charged, as [GitHub
+Copilot](/reference/built-in-plugins/copilot/#cost) does, has the last word: that amount
+is the cost of the reply. For every other one, a reply's cost is worked out from its
+usage and the model's price.
+
+The price's rates are those of the tier the request's `input_tokens` falls in: the
+highest tier whose size the input is more than, else the base rates. Tiers come from the
+catalog only, and a tier charges every token of the request at its rates, not only the
+ones past its size.
 
 | Part | Tokens | Rate |
 |---|---|---|
 | Fresh input | `input_tokens` less the cached and written tokens | Input rate. |
 | Cache reads | `usage.cached_tokens`, at most the input | Cache read rate, else the input rate. |
-| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. |
+| Cache writes | `usage.cache_write_tokens`, at most the input left after the reads | Cache write rate, else the input rate. Twice the input rate with `caching.ttl` `"1h"`, unless you state a write rate. |
 | Output | `output_tokens` | Output rate. |
 
 The cached and written tokens are parts of `input_tokens`, not additions to it,
@@ -209,7 +219,7 @@ under a `tokens` or `cost` limit, which an endpoint that ignores the request to
 include usage does:
 
 ```text
-warning: openai/gpt-5 reported no token usage, so budgeting.limits.tokens and budgeting.limits.cost cannot count its replies; turns and requests are still enforced
+warning: openai/gpt-6.2-sol reported no token usage, so budgeting.limits.tokens and budgeting.limits.cost cannot count its replies; turns and requests are still enforced
 ```
 
 The warning needs the session's model to be known. A reply that reports any
@@ -224,8 +234,8 @@ first `TurnStart` or `ModelRequest` of a session, and again on the first after
 each `/reload`, it seeds them from `<servo home>/sessions/<id>/events.jsonl`,
 the session's own log, so a limit holds across a resume and across a reload that
 took the limits out for a while. It reads only `session.created`,
-`model.request`, `model.response`, and `model.side_request` records and ignores
-the rest, including record types a newer Servo adds.
+`model.request`, `model.response`, `model.side_request`, and `model.unfinished` records
+and ignores the rest, including record types a newer Servo adds.
 
 - A missing file is a session that has not written anything: zero.
 - A file that cannot be read, or a line that ends in a newline and is not a
@@ -240,10 +250,11 @@ the rest, including record types a newer Servo adds.
   even when it would parse.
 - A fork's copied records, up to the `seq` its `session.created` names, are
   skipped, so a session's totals are the requests it sent.
-- A `model.side_request` with the purpose `review` adds its tokens and cost and is
-  not counted as a request.
-- Retries of one round are one request. A round with no reply counts as a
-  request with no tokens.
+- A `model.side_request` with the purpose `review`, `title`, or `btw` adds its tokens and
+  cost and is not counted as a request.
+- Retries of one round are one request. A `model.unfinished` adds the estimated tokens and
+  cost of a try that was cut off, and no request. A round that the provider refused counts as
+  a request with no tokens.
 - A request is priced at the prices the plugin took when it registered, so a
   price change reaches a running session with `/reload`, which also prices what
   the session already spent at the new prices. A catalog refreshed in the
@@ -257,8 +268,7 @@ the rest, including record types a newer Servo adds.
   session whose limit was reached when it is one above. `turns` is counted for each
   session alone.
 
-The requests that title a session and the side questions asked with `/btw` are not
-recorded. A compaction's summarizer requests are recorded in the session's log and
+A compaction's summarizer requests are recorded in the session's log and
 count toward `requests`, `tokens`, and `cost` at once, and never as turns.
 [Limits of the guardrail](/docs/use/budgets/#limits-of-the-guardrail) lists
 what the budget does not cover.
@@ -270,15 +280,17 @@ what the budget does not cover.
 keyed on the kind, not on the plugin id or the reason's text, so another plugin's
 limit exits `4` too. It prints the reason and the plugin's hint on stderr first.
 
-For a reached limit the hint says to raise or remove it under `budgeting.limits`
-and resume with `servo run -r`; for an unreadable log it says to check that the
-session log is readable or remove the limits; for an unpriced model under a cost
-limit it says to price the model or remove `budgeting.limits.cost`, then resume. For a
-`servo run --max-*` limit it says to run again with a higher one or without it.
+| The run stopped for | The hint says to |
+|---|---|
+| A reached limit | Raise or remove it under `budgeting.limits` and resume with `servo run -r`. |
+| An unreadable log | Check that the session log is readable or remove the limits. |
+| An unpriced model under a cost limit | Price the model or remove `budgeting.limits.cost`, then resume. |
+| A `servo run --max-*` limit | Run again with a higher one or without it. |
+
 The terminal interface shows the stop and exits `0` when you quit. See
 [`servo run`](/reference/commands/run/).
 
-## Plugin SDK pieces it uses
+## Servo SDK pieces it uses
 
 - `TurnStartHook`, `ModelRequestHook`, and `ModelResponseHook`, stopping with
   `TurnStartAnswer::stop_for` and `ModelRequestAnswer::stop_for` under
@@ -300,5 +312,5 @@ Nothing is capped, and `servo usage` exits 2 saying to run
 - [Budgets concept](/docs/use/budgets/)
 - [`servo usage`](/reference/commands/usage/)
 - [`servo run`](/reference/commands/run/)
-- [config.json reference](/reference/configuration/config-json/)
+- [`budgeting` settings](/reference/configuration/plugin-settings/#budgeting)
 - [Hooks](/reference/plugin-sdk/hooks/)

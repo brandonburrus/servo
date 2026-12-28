@@ -30,6 +30,7 @@ use crate::protocol::{
 use crate::spending::{SpendingReport, SpendingTotals};
 use async_trait::async_trait;
 
+use crate::view::{BlockPage, BlocksFrom, ViewChange, ViewMoment};
 use crate::warning::Warning;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -548,6 +549,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot complete the name of a file".to_owned(),
         ))
     }
+
+    /// What the project numbers, such as its issues, that finishes `typed`, the digits a
+    /// person typed after a `#`.
+    ///
+    /// Each value is a number without its `#`. The answer waits for nothing that has to be
+    /// fetched, as for [`complete`](Self::complete), and is [`absent`](Completions::absent)
+    /// where a `#` names nothing.
+    async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
+        Ok(Completions::default().with_absent(true))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for
@@ -726,6 +737,13 @@ pub trait SessionDriver: SessionOps {
     async fn history(&self, _before: u64, _limit: usize) -> Result<HistoryPage> {
         Err(crate::Error::Invalid(
             "this session handle cannot read its history".to_owned(),
+        ))
+    }
+    /// The conversation as blocks that a surface can draw as they are: about `limit` of the
+    /// newest, and what changes after that.
+    async fn view(&self, _limit: usize) -> Result<Viewed> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot give its conversation as blocks".to_owned(),
         ))
     }
     /// Take back a message that is queued and not yet read, or unsent, with its files.
@@ -1352,6 +1370,64 @@ impl fmt::Debug for Watched {
     }
 }
 
+/// A conversation as blocks, from [`SessionHandle::view`].
+#[non_exhaustive]
+pub struct Viewed {
+    pub moment: ViewMoment,
+    /// Every change after that moment.
+    pub changes: ViewStream,
+    pub pages: Arc<dyn ViewPages>,
+}
+
+impl Viewed {
+    #[must_use]
+    pub fn new(moment: ViewMoment, changes: ViewStream, pages: Arc<dyn ViewPages>) -> Self {
+        Self {
+            moment,
+            changes,
+            pages,
+        }
+    }
+}
+
+impl fmt::Debug for Viewed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Viewed")
+            .field("moment", &self.moment)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The other blocks of a conversation that is [viewed](Viewed).
+pub trait ViewPages: Send + Sync {
+    /// About `limit` blocks, as of the last change that was taken from
+    /// [`changes`](Viewed::changes). It may read the log.
+    fn page(&self, from: BlocksFrom, limit: usize) -> BlockPage;
+}
+
+/// The changes of a conversation. It ends when the session does.
+pub type ViewStream = BoxStream<'static, ViewItem>;
+
+/// One change of a conversation.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ViewItem {
+    pub change: ViewChange,
+    /// When the session made what it comes from, in microseconds since the Unix epoch. `None`
+    /// for what is told again because the reader fell behind.
+    pub made_at_unix_us: Option<u64>,
+}
+
+impl ViewItem {
+    #[must_use]
+    pub fn new(change: ViewChange, made_at_unix_us: Option<u64>) -> Self {
+        Self {
+            change,
+            made_at_unix_us,
+        }
+    }
+}
+
 /// A session's events, from wherever the caller asked to start.
 pub type EventStream = BoxStream<'static, StreamItem>;
 
@@ -1520,6 +1596,25 @@ pub enum ReplyEnd {
 
 /// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
 pub const COMPACTION_PURPOSE: &str = "compaction";
+
+/// The purpose of a request that answers a question asked beside the conversation.
+pub const BTW_PURPOSE: &str = "btw";
+
+/// The purpose of a request for the session's title.
+pub const TITLE_PURPOSE: &str = "title";
+
+/// Whether a request made for `purpose` counts as one of the session's requests, in
+/// reports and toward limits. What it used counts either way.
+///
+/// That number is about the model at work, so what it leaves out is what nobody asked of
+/// that model: a review, a title, and a side question.
+#[must_use]
+pub fn counts_as_request(purpose: Option<&str>) -> bool {
+    !matches!(
+        purpose,
+        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | TITLE_PURPOSE)
+    )
+}
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

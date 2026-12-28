@@ -937,7 +937,7 @@ fn cache_rates_reach_the_config_and_the_price_table_by_provider_and_by_model() {
     let other = table.get("openai", "other").expect("priced").rates();
     assert_eq!(other.cache_read_per_mtok(), Some(0.2));
     assert_eq!(
-        other.cache_write_micros(),
+        other.cache_write_micros(None),
         2_000_000,
         "a rate nobody states is the input rate"
     );
@@ -1044,7 +1044,7 @@ fn a_stated_price_with_no_cache_rates_prices_the_cache_at_its_input_rate() {
         "not the catalog's 0.125"
     );
     assert_eq!(rates.cache_read_micros(), 4_000_000);
-    assert_eq!(rates.cache_write_micros(), 4_000_000);
+    assert_eq!(rates.cache_write_micros(None), 4_000_000);
 }
 
 #[test]
@@ -4939,6 +4939,24 @@ impl Plugin for BudgetingStub {
     }
 }
 
+/// A stand-in with a setting that only a project may make.
+struct NamesRepository;
+
+#[async_trait::async_trait]
+impl Plugin for NamesRepository {
+    fn manifest(&self) -> Manifest {
+        const RULES: &[NarrowRule] = &[
+            NarrowRule::project_only("repo"),
+            NarrowRule::user_only("include_body"),
+        ];
+        Manifest::new("github", "0.0.0", "github stub").with_narrow(RULES)
+    }
+
+    async fn register(&self, _: &mut Registry, _: &PluginConfig) -> SdkResult<()> {
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 enum Refusal {
     Config(ConfigError),
@@ -5044,6 +5062,43 @@ fn an_arbitrary_manifest_rule_narrows_any_plugin_id_and_limit_key() {
     grant_project(&dir);
     let config = load_with_plugin(&sources, std::sync::Arc::new(ThrottleStub)).expect("tightened");
     assert_eq!(config.plugins["throttle"]["limits"]["burst"], json!(2));
+}
+
+/// The error of a config whose layers set `github` so, with the file it names.
+fn naming(user: Value, project: Value) -> Result<Value, (String, String)> {
+    let mut config: Value = serde_json::from_str(user_config_with_model()).expect("json");
+    config["github"] = user;
+    let dir = tree(&[
+        ("home/config.json", &config.to_string()),
+        (".git/HEAD", ""),
+        (".servo.json", &json!({ "github": project }).to_string()),
+    ]);
+    grant_project(&dir);
+    load_with_plugin(&project_sources(&dir), std::sync::Arc::new(NamesRepository))
+        .map(|config| {
+            let mut block = config.plugins["github"].clone();
+            block.remove(crate::config::PLUGIN_LAYERS_KEY);
+            Value::Object(block)
+        })
+        .map_err(|refused| {
+            let source = refused.source().unwrap_or_default().to_owned();
+            assert!(!refused.hint().is_empty());
+            (refused.problem().to_owned(), source)
+        })
+}
+
+/// Which repository a project is of is for that project to say. A user's file would say it
+/// for all of them.
+#[test]
+fn a_setting_can_be_the_projects_alone() {
+    let set = json!({"repo": "acme/api"});
+    assert_eq!(naming(json!({}), set.clone()), Ok(set.clone()));
+    let (problem, source) = naming(set.clone(), json!({})).expect_err("a user's file set it");
+    assert_eq!(problem, "sets github.repo, which only a project may set");
+    assert!(source.ends_with("home/config.json"), "{source}");
+    // Also when the project sets it too, and when it is set to nothing.
+    assert!(naming(set.clone(), set).is_err());
+    assert!(naming(json!({"repo": null}), json!({})).is_err());
 }
 
 struct CappedStub;

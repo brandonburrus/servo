@@ -44,6 +44,8 @@ mod pages;
 mod permissions;
 #[path = "tui/providers.rs"]
 mod providers;
+#[path = "tui/references.rs"]
+mod references;
 #[path = "tui/usage.rs"]
 mod usage;
 #[cfg(target_os = "linux")]
@@ -5600,16 +5602,17 @@ fn wait_for_edits(surface: &mut Surface, home: &Path, count: usize) {
 #[test]
 fn the_title_line_says_how_full_the_context_is() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
-    // The path of the scratch folder can leave no room for the right side.
     std::fs::create_dir_all(scratch.path().join(".servo")).expect("a servo home");
     std::fs::write(
         scratch.path().join(".servo/config.json"),
-        r#"{"tui": {"components": {"titleline": {"left": []}}},
-            "providers": {"mock": {"models": {"scenario": {"context_window": 2}}}}}"#,
+        r#"{"providers": {"mock": {"models": {"scenario": {"context_window": 2}}}}}"#,
     )
     .expect("a user config");
+    // Alone it is wider than the terminal, and the figure still has its place.
+    let folder = scratch.path().join("a-long-folder-name-".repeat(5));
+    std::fs::create_dir(&folder).expect("a long folder");
     let mock = Mock::start(vec![says("an answer")]);
-    let mut surface = Surface::start(scratch.path(), &mock);
+    let mut surface = Surface::start_in(&folder, scratch.path(), &[], &mock);
     surface.wait_until_ready();
     turn(&mut surface, "a question", "an answer");
     surface.wait_for("50% context");
@@ -8482,6 +8485,11 @@ fn a_side_question_is_answered_in_a_box_and_leaves_no_trace() {
         !logs.contains("you asked whether the build is green"),
         "the answer is in a log"
     );
+    assert_eq!(
+        logs.matches(r#""purpose":"btw""#).count(),
+        1,
+        "what the question used is recorded: {logs}"
+    );
     only_session(scratch.path());
 }
 
@@ -9119,17 +9127,17 @@ fn a_model_question_is_answered_on_the_surface_and_returns_to_the_model() {
 
     surface.wait_for("╭─ Checks");
     surface.wait_for("Which checks should run?");
-    surface.wait_for("› [ ] Lint");
+    surface.wait_for("› ○ Lint");
     surface.wait_for("Space Toggle");
     surface.wait_for("Tab Context");
     surface.type_at("j");
-    surface.wait_for("› [ ] Docs");
+    surface.wait_for("› ○ Docs");
     surface.type_at(" ");
-    surface.wait_for("› [x] Docs");
+    surface.wait_for("› ✓ Docs");
     surface.type_at("k");
-    surface.wait_for("› [ ] Lint");
+    surface.wait_for("› ○ Lint");
     surface.type_at(" ");
-    surface.wait_for("› [x] Lint");
+    surface.wait_for("› ✓ Lint");
     surface.press_until_gone("\r", "╭─ Checks");
 
     surface.wait_for("╭─ Banner text");
