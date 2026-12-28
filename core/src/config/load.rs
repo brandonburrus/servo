@@ -391,7 +391,9 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     if given.any(names_directories)
         || (sources.overrides.iter()).any(|item| item.key.iter().any(|name| name == PROJECT_DIRS))
     {
-        sources.start = Start::Not;
+        if sources.start != Start::Not {
+            sources.start = Start::WithoutList;
+        }
         sources.walk = ProjectWalk::default();
     }
 

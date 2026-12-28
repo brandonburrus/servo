@@ -109,6 +109,17 @@ impl KnownFiles {
         Some(Claim { mark, roots })
     }
 
+    /// Drop what is known of the project at `root`, which a start has just found untrusted. A
+    /// search that has it claimed then leaves no list either: it may have read a folder before
+    /// the file was there that this start asks about.
+    pub(crate) fn forget(&self, root: &ProjectRoot) {
+        if self.read().projects.contains_key(root.as_path()) {
+            let _ = self.change(LOCK_PATIENCE, |lists| {
+                lists.projects.remove(root.as_path()).map(drop)
+            });
+        }
+    }
+
     /// End `claim` with what its search found, or with `None` for one that did not find the
     /// project trusted, which leaves no list. What was claimed anew since is left alone.
     fn settle(&self, claim: &Claim, review: Option<&TrustReview>) {

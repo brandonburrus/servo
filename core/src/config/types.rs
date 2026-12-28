@@ -2103,6 +2103,8 @@ pub(super) enum Start {
     FromKnown,
     /// A search of the whole project alone.
     InFull,
+    /// The same, and no list is made of it, because config has a plugin look elsewhere.
+    WithoutList,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -2381,8 +2383,9 @@ impl Sources {
         }
         let root = ProjectRoot::resolve(&self.cwd).ok()?;
         let store = TrustStore::for_env(&self.env).ok()?;
+        let known = KnownFiles::beside(&store);
         if start == Start::FromKnown
-            && let Some((walk, claim)) = KnownFiles::beside(&store).claim(&root)
+            && let Some((walk, claim)) = known.claim(&root)
             && let Some(held) = self.of_kept(&root, &walk)
         {
             return Some(Arc::new(Held {
@@ -2392,11 +2395,15 @@ impl Sources {
         }
         let started = Instant::now();
         let mut held = self.of_walk(root.clone(), &ProjectWalk::default());
-        if started.elapsed() >= SLOW_SEARCH
-            && let Ok(review) = &held.outcome
-            && review.is_settled()
-        {
-            held.search = Some(PendingSearch::anew(store, root, review.roots()));
+        let is_slow = started.elapsed() >= SLOW_SEARCH;
+        match &held.outcome {
+            Ok(review) if review.is_settled() => {
+                if is_slow && start != Start::WithoutList {
+                    held.search = Some(PendingSearch::anew(store, root, review.roots()));
+                }
+            }
+            // The next start is to ask as well, whatever a list or a search under way says.
+            _ => known.forget(&root),
         }
         Some(Arc::new(held))
     }

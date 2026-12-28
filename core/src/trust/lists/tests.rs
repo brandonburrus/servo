@@ -462,3 +462,42 @@ fn a_list_without_its_project_is_dropped() {
     project.list(&project.main());
     assert!(!project.known().read().projects.contains_key(&gone));
 }
+
+/// Once a start has asked, so does the next one, whatever had the first search in full.
+#[test]
+fn a_start_that_asks_leaves_no_list() {
+    let project = Project::new();
+    let main = project.main();
+    project.list(&main);
+    write(&main.join("other/.servo.json"), "{}");
+    let dirs = crate::config::Override {
+        key: vec!["skills".to_owned(), "project_dirs".to_owned()],
+        value: serde_json::json!(["tools"]),
+    };
+    let elsewhere = project.sources(&main).with_override(dirs).of_a_start();
+    assert_eq!(project.read(elsewhere).outcome(), ((1, 0), false));
+    assert!(project.entry(&main).is_none());
+    assert_eq!(project.start(&main).outcome(), ((1, 0), false));
+}
+
+/// The search of the first start passed the folder before the file was there, and ends after
+/// the second start has asked about it.
+#[test]
+fn a_search_under_way_leaves_no_list_once_a_start_has_asked() {
+    let project = Project::new();
+    let main = project.main();
+    project.list(&main);
+    let first = project.start(&main);
+    let Claimed::Already(claim) = first.search().claimed else {
+        panic!("it claimed the list");
+    };
+    let content = ProjectContent::resolve(&main).expect("content");
+    let old = project.store().review(content).expect("a review");
+    write(&main.join("other/.servo.json"), "{}");
+
+    assert_eq!(project.start(&main).outcome(), ((1, 0), false));
+    project.known().settle(&claim, Some(&old));
+
+    assert!(project.entry(&main).is_none());
+    assert_eq!(project.start(&main).outcome(), ((1, 0), false));
+}

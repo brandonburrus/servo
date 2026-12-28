@@ -517,10 +517,12 @@ fn is_opened(relative: &Path, cwd: &Path) -> bool {
     cwd.starts_with(relative) || (is_hidden && relative.components().count() <= 3)
 }
 
-/// Whether `files` has each skill that a start opens through a link to a folder above it.
+/// Whether `files` has each skill that a start opens by a path that [`opened_files`] does not
+/// list.
 ///
-/// A walk leaves such a link out and finds the skill where it is, which can be a folder that
-/// [`opened_files`] does not look in.
+/// A walk leaves out a link to a folder above it, and finds the skill where it is. The default
+/// folders are looked up by name too, because a file system can ignore characters of a listed
+/// name.
 fn knows_linked_skills(root: &Path, files: &[String]) -> bool {
     let knows = |folder: &Path| {
         let file = folder.join(SKILL_FILE);
@@ -533,14 +535,17 @@ fn knows_linked_skills(root: &Path, files: &[String]) -> bool {
     let Ok(entries) = fs::read_dir(root) else {
         return false;
     };
-    entries.into_iter().all(|entry| {
-        let Ok(name) = entry.map(|entry| entry.file_name()) else {
-            return false;
-        };
-        if !name.as_encoded_bytes().starts_with(b".") {
-            return true;
-        }
-        let folder = Path::new(&name).join(SKILLS);
+    let Ok(names) = entries
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let listed = names.iter().map(std::ffi::OsString::as_os_str);
+    let hidden = listed.filter(|name| name.as_encoded_bytes().starts_with(b"."));
+    let mut folders = hidden.chain(servo_agent_sdk::SKILL_PARENTS.iter().map(OsStr::new));
+    folders.all(|name| {
+        let folder = Path::new(name).join(SKILLS);
         let skills = match fs::read_dir(root.join(&folder)) {
             Ok(skills) => skills,
             Err(error) => {
@@ -1222,8 +1227,9 @@ fn read_directory(
         }));
     }
     // Looked for only beside a dot name, because this runs for every directory of
-    // the project. No filesystem folds another character to a dot.
-    if hidden {
+    // the project. In the root, where a start opens them, they are always looked for: a
+    // filesystem can ignore a character before the dot.
+    if hidden || directory.parent.is_none() {
         add_agent_files(root, &directory.relative, files)?;
     }
     Ok(found)

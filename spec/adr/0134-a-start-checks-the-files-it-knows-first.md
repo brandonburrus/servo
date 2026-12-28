@@ -31,7 +31,8 @@ A trusted project's list of files is kept from one start to the next, in `trust-
    file, and asks the trust store. `.servo.json` files, agent definitions, and the files of a `SKILL.md` in the root
    count by their bytes, and skills [by their names](0131-skills-are-trusted-by-name.md). It also looks for new
    files where a start opens them: config from the root down to the current folder, and skills and agents in hidden
-   folders of the root, also through a link that leads upwards.
+   folders of the root, also through a link that leads upwards. The default skill and agent folders are looked up by
+   name as well, because a file system can ignore characters of a listed one.
 2. **It can only say yes.** The project has to be trusted by its own grant, or as a worktree through its main checkout.
    With any other answer, a listed file that is gone, or an unlisted one where the start opens files, the whole project
    is searched before anything of it loads.
@@ -40,7 +41,8 @@ A trusted project's list of files is kept from one start to the next, in `trust-
    its main checkout's together.
 4. **The whole project is searched once the session is ready.** If the start's mark is still there and the project is
    still trusted, the search writes what it found and takes the mark off. With any other result it deletes the list, so
-   the next start searches in full and asks.
+   the next start searches in full and asks. A start whose search in front does not find the project trusted deletes the
+   list too, whoever's mark it has.
 5. **Only such a search makes a list.** A full search in front of the session writes nothing. When it took 50 ms or more
    and found the project trusted, one more follows in the background. That one first writes its mark, in place of any
    other and also when there is no list, and only then reads a folder.
