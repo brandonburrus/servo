@@ -83,8 +83,8 @@ branch switched since the session ran shows the new branch, and a session in a
 `--json` prints one JSON object per line, not an array:
 
 ```json
-{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0","branch":"agents/fix-login"}
-{"id":"01K...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T11:59:40.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","depth":0,"forked_from":{"session_id":"01J...","turn":2,"seq":41},"status":"idle","servo_version":"0.5.0"}
+{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-6.2-sol","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.2.0","branch":"agents/fix-login"}
+{"id":"01K...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T11:59:40.000Z","model":"gpt-6.2-sol","provider":"openai","api":"chat_completions","depth":0,"forked_from":{"session_id":"01J...","turn":2,"seq":41},"status":"idle","servo_version":"0.5.0"}
 ```
 
 | Field | Notes |
@@ -221,13 +221,14 @@ the list and exits 2. The question comes before the terminal interface is drawn,
 
 ### Name a session
 
-Words are matched against the titles of this repository's sessions, its
-worktrees included, or of this directory's sessions outside a repository. The
-match ignores case and is the one `/sessions` makes: the exact title first, then a
-title that holds the words in that order, then one that holds each of them, then
-one with words they abbreviate. An id is looked up among every stored session.
-Every command that takes a session id takes the start of one too, in upper or lower
-case.
+Words are matched against the titles of this repository's sessions, its worktrees
+included, or of this directory's sessions outside a repository. The match ignores case
+and is the one `/sessions` makes: the exact title first, then a title that holds the
+words in that order, then one that holds each of them, then one with words they
+abbreviate.
+
+An id is looked up among every stored session. Every command that takes a session id
+takes the start of one too, in upper or lower case.
 
 Words that match several titles equally well open nothing. The command lists the
 sessions and exits 2:
@@ -384,7 +385,7 @@ While such a message waits, it can be dropped but not taken back to be changed, 
 would be sent again as yours.
 
 This makes it less likely that the model follows a stranger's instructions. What stops a
-command is still the [permission](/docs/use/sandbox-and-permissions/) that applies to it.
+command is still the [permission](/docs/use/permissions/) that applies to it.
 
 ## `servo session wait <id>`
 
@@ -584,7 +585,7 @@ Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
 - Submodules and `.servo.json` files are not taken. They are named, so you can change them yourself.
 
 Git applies the changes in the sandbox of the original's folder, and under its
-[`permissions.files`](/reference/configuration/config-json/#command-and-file-globs) entries.
+[`permissions.files`](/reference/configuration/sandbox-and-permissions/#command-and-file-globs) entries.
 
 ### When a take is refused
 
@@ -785,7 +786,7 @@ It says what goes and what stays, then asks. Several sessions are shown and agre
 ```text
 $ servo session rm 01K1
 "Rate limiter for the API" (01K1QM...)
-  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost leaves servo usage.
+  41 messages, 3 agents, 12 MiB, last used 2 days ago. Its cost stays in servo usage.
   Stays: its worktree, with uncommitted work   ~/.servo/worktrees/api/rate-limiter
   Stays: the branch agents/parser, not merged
 Delete it for good? [y/N]
@@ -796,7 +797,7 @@ Delete it for good? [y/N]
 | The session and its agents, with everything stored in them | Forks of it, which are copies |
 | Its prompts, which `Up` and `Ctrl+R` no longer find | A worktree with uncommitted, unmerged, or ignored files in it, one that another session works in, and one Servo did not make |
 | An empty worktree that Servo made for it, with its trust | Branches that are not merged, its agents' included |
-| The Git refs Servo kept for its agents and forks | |
+| The Git refs Servo kept for its agents and forks | The number of tokens it used, for `servo usage`, with nothing that was said. [Deleted sessions](/reference/commands/usage/#deleted-sessions) says what is kept and how to remove it |
 
 A folder that Git ignores as a whole, such as `target/`, does not keep a worktree.
 

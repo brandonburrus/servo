@@ -77,14 +77,25 @@ class RunTests(unittest.TestCase):
         return commands
 
     def test_a_release_archives_the_docs_and_records_a_log(self) -> None:
-        commands = self.main("1.3.0-rc.1")
-        order = ["notes", "git fetch", "archive.mjs 1.2.2", "release.mjs", "v1.3.0-rc.1 true"]
+        commands = self.main("1.3.0")
+        order = ["notes", "git fetch", "archive.mjs 1.2.2", "release.mjs", "v1.3.0 false"]
         order += ["cargo build", "record-golden-log", "nextest", "git add", "git status"]
         self.assertEqual(len(commands), len(order))
         for command, part in zip(commands, order, strict=True):
             self.assertIn(part, command)
-        for file in ("1-3-0-rc-1.md", "1.3.0-rc.1.jsonl", "docs/content/versions/1.2.2"):
+        for file in ("1-3-0.md", "1.3.0.jsonl", "docs/content/versions/1.2.2"):
             self.assertIn(file, commands[-2])
+
+    def test_a_candidate_archives_nothing(self) -> None:
+        commands = "\n".join(self.main("1.3.0-rc.1"))
+        self.assertNotIn("archive.mjs", commands)
+        self.assertIn("release.mjs 1.3.0-rc.1", commands)
+        self.assertIn("v1.3.0-rc.1 true", commands)
+
+    def test_the_archive_belongs_to_the_stable_release_before_a_candidate(self) -> None:
+        names = ("1.2.2", "1.3.0-rc.1", "1.3.0")
+        versions = {"releases": [{"version": name} for name in names]}
+        self.assertEqual(prepare.previous(versions, "1.3.0"), "1.2.2")
 
     def test_run_again_it_skips_the_archive_and_the_log(self) -> None:
         self.main("1.3.0")

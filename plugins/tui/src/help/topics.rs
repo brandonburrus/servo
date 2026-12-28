@@ -103,7 +103,7 @@ pub(super) struct Sign {
     pub(super) role: Role,
 }
 
-pub(super) const SIGNS: [Sign; 4] = [
+pub(super) const SIGNS: [Sign; 5] = [
     Sign {
         sign: "@",
         does: "Mention a file, anywhere in a message",
@@ -115,6 +115,12 @@ pub(super) const SIGNS: [Sign; 4] = [
         does: "Mention one of your agents to give it a task",
         also: "agent subagent delegate",
         role: Role::Agent,
+    },
+    Sign {
+        sign: "#",
+        does: "Mention a GitHub issue or PR by its number",
+        also: "pull request reference",
+        role: Role::GithubOpen,
     },
     Sign {
         sign: "!",

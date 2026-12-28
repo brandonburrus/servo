@@ -213,7 +213,9 @@ impl Palette {
             Role::Heading => Tone::LightGreen,
             Role::Key => Tone::LightGreen,
             Role::Paste => Tone::LightMagenta,
-            Role::Agent => Tone::Magenta,
+            Role::Agent | Role::GithubMerged => Tone::Magenta,
+            Role::GithubOpen => Tone::Green,
+            Role::GithubClosed => Tone::Red,
             Role::Shell => Tone::Yellow,
             Role::Band | Role::Selected | Role::Page => Tone::Reset,
         }

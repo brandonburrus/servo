@@ -456,6 +456,7 @@ struct Contributed {
     commands: Vec<Arc<SlashCommandEntry>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    name_sources: Vec<Arc<dyn servo_agent_sdk::NameSource>>,
     /// What decides the commands, for a session whose owner is asked.
     permissions: Option<PermissionsConfig>,
     config: Option<Arc<dyn ConfigAdmin>>,
@@ -534,6 +535,7 @@ impl Host {
         session.share_change_sources(&contributed.changes);
         session.share_spending_sources(&contributed.accounts);
         session.set_slash_commands(contributed.commands.clone());
+        session.set_name_sources(contributed.name_sources);
         if let Some(first) = contributed.first {
             session.set_first_names(first);
         }

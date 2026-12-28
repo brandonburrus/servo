@@ -19,9 +19,10 @@ const { previous, next } = Astro.props;
       </a>
     )}
     {next && (
-      <a class="pager-link pager-link--next" href={next.href} style={previous ? undefined : 'grid-column: 1 / -1;'}>
-        <span class="dir">Next <Icon name="arrow-right" size={15} /></span>
+      <a class="pager-link pager-link--next" href={next.href}>
+        <span class="dir">Next</span>
         <span class="title">{next.title}</span>
+        <Icon name="arrow-right" size={15} />
       </a>
     )}
   </nav>

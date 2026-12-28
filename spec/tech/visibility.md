@@ -189,7 +189,7 @@ the owner's index.
 **A model with no known price makes the total unknown.** A partial sum would look like the
 real cost, so none is given. Priced rows still show their cost. Requests, tokens, and the cache
 rate are still given, and savings are not. Every model without a price is named, with
-https://getservo.dev/reference/configuration/config-json/#pricing. A price of `0` is a known price.
+https://getservo.dev/reference/configuration/models/#pricing. A price of `0` is a known price.
 A log that cannot be read makes the total unknown too, and is named.
 
 ## `/usage`
@@ -215,8 +215,10 @@ The owner approved this on 2026-12-24, and a mock of it with days and periods on
 - **What is not counted is said**: sessions that cannot be read, by ID, and for a project how many have no folder any
   more to tell their project by.
 
-**A provider's bill can be higher**: side questions, titles, requests that were cut off, and deleted sessions are not in it.
-[Usage records](usage-records.md) is the plan for them.
+- **A note says how much is an estimate**, because [requests were cut off](usage-records.md#how-it-is-shown).
+
+**Deleted sessions are counted**, in this project and in all sessions, and the line above the table says how many:
+`212 sessions and 38 deleted ones, agents included`. [Usage records](usage-records.md#usage-that-outlives-its-session) has what is kept of them.
 
 This session uses `SessionDriver::spending_report`, asked again as for `/cost`. The other scopes ask the library:
 
@@ -354,7 +356,7 @@ meaning they have on [`agent start`](subagents.md#the-agent-command). Giving one
   that is due to be fetched has been. If an agent then uses such a model, that request is
   stopped, as a configured cost limit does today.
 - Requests are exact. Tokens and cost can pass a limit by what the requests in flight use, as
-  configured ones can. The request for a session's title is not counted, and a `servo run` that
+  configured ones can. The request for a session's title counts toward tokens and cost and is not a request, and a `servo run` that
   the model starts has limits of its own.
 
 ### Structured answers
@@ -409,7 +411,7 @@ from standard input, when the task does not come from there.
 - **While it runs**, the session is an ordinary one in the session store, with a file `unsaved`
   that names the run's top session. Its agents' sessions have the same mark. The sandbox
   protects them, limits read them, and a lock shows that the run is live, all as for others.
-- **Nobody else sees it.** It is in no list and no total of `servo usage` (planned: [what it used is
+- **Nobody else sees it.** It is in no list and no total of `servo usage` ([what it used is
   counted](usage-records.md#usage-that-outlives-its-session) once it has ended), and its id cannot be
   resumed, forked, renamed, or inspected. It asks for no title. What it works in still counts as
   in use: `/worktree` names it there while it is live, and its worktree is not removed under

@@ -23,6 +23,12 @@ colors:
   alert-red-paper: "#b3261e"
   warn-amber: "#e0b050"
   warn-amber-paper: "#7d5c0a"
+  github-open: "#3fb950"
+  github-open-paper: "#1a7f37"
+  github-merged: "#a371f7"
+  github-merged-paper: "#8250df"
+  github-closed: "#f85149"
+  github-closed-paper: "#cf222e"
   heading-green: "#70b950"
   heading-green-paper: "#446c1d"
   turn-band: "#231f29"
@@ -193,17 +199,20 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 | Role | `dark` | `light` | Says |
 |---|---|---|---|
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
-| `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode |
+| `Dim` | `#989898` | `#5f5a66` | a command, a state word, a verb in a hint, the prompt field's border outside shell mode, the number of a draft pull request and of an issue closed as not planned |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question, a typed leading `/` command or mid-prompt skill in the prompt and in the turn it became, a command or skill `/name` on a completion row, the `/` shortcut, and the label of a row moved off its default on the `/keybinds` screen |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it, and the field's border while a queued message is open in it |
-| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file in the prompt, a file `@path` on a completion row and an `@` in inline code |
+| `Steer` | `#24adff` | `#0d5f8f` | the `→` that starts or steers a turn outside shell mode, the `Steering Messages` dock, odd headings (H1, H3, H5), a typed `@` mention of a file and a typed `#123` in the prompt until it is known how it stands, a file `@path` on a completion row and an `@` in inline code |
 | `Alert` | `#ff5050` | `#b3261e` | a failure: the `▲` and `Error:` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning: the `■` of a stopped tool, a retry, the `▲` and `Warning:` of a problem the surface carried on past, the `◆` and `Not sent` of a message nobody has sent, and the field's border while one is open in it |
 | `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Key` | `#7ed957` | `#33701c` | the key caps on the `/keybinds` screen and in an inline key chord |
 | `Agent` | `#b58bff` | `#7d3fb5` | the name of an agent: a mention in the prompt and in the turn it became, its completion row, the note that says who got a line, the send arrow of a line for an agent, and its name on a page |
+| `GithubOpen` | `#3fb950` | `#1a7f37` | the number of an issue or a pull request that is open on GitHub: in the prompt, on its completion row, in the turn it became, and in the row under it |
+| `GithubMerged` | `#a371f7` | `#8250df` | the same of a pull request that is merged, and of an issue that is closed because it is done |
+| `GithubClosed` | `#f85149` | `#cf222e` | the same of a pull request that was closed and not merged |
 | `Paste` | `#c3b8dc` | `#6d6287` | text held as a paste in the prompt |
 | `Shell` | `#ff9d2e` | `#9e4700` | the typed leading `!` of a shell line, its border and send control, and a `!` in inline code |
 | `Band` | `#231f29` | `#f7f1e1` | the fill behind a turn |
@@ -214,17 +223,18 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
 heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, paste 9.66 / 5.20,
-shell 8.72 / 5.80. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
+shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
 the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
-faint to 3:1. The band holds a lower light than the page it sits beside by design:
+faint to 3:1. GitHub's three are held to 4:1 on the selected row (the lowest are 4.18 / 4.03): they are GitHub's own values, by owner
+decision, and the words at the right of the row say the same. The band holds a lower light than the page it sits beside by design:
 it is a grouping hint, so it is the page plus a step (1.12 / 1.05 against it), not a
 second surface competing with the words on it.
 
 ### Themes
 
-A theme is a complete table: sixteen role tones, fourteen code-group tones (see
+A theme is a complete table: nineteen role tones, fourteen code-group tones (see
 [Markdown](#markdown)), and a page that may be absent. Five are built in, and their
 names are reserved.
 
@@ -242,7 +252,7 @@ the page, the band and the selected row (the lowest is 7.30 in `dark` and 7.06 i
 4.5:1 against all three (4.73 and 4.74), and every code group holds 7:1 against the
 page (7.30 and 7.32). Prose is 21.00 against the page. The fills sit a step off it:
 the band `#151515` and the selected row `#2a2a2a` on black, `#f0f0f0` and
-`#d9d9d9` on white.
+`#d9d9d9` on white. GitHub's hues are moved as the others are: open `#2bd853` / `#024c1a`, merged `#d3abff` / `#512598`, closed `#ffa19f` / `#86061d`.
 
 **Code tones.** `light` clears 4.58:1 against its page
 for every code group. `dark` keeps the editor scheme's hues exactly and is not held
@@ -275,7 +285,7 @@ and the `✓` of a command that exited 0. Blue is the send
 control, odd headings and mentions. Cyan is the model's `$`, the spinner, inline code, a typed
 slash command and the `/` shortcut, never a command's outcome. Orange is a queued
 send and shell mode. Purple is an agent, and a gray
-lavender a held paste.
+lavender a held paste. The number of an issue or a pull request has GitHub's own green, purple, and red, which nothing else takes.
 
 **The Two Fill Rule.** There are two fills over the page: the turn band and the
 selected completion row. Only `/diff` has another, the tint of a changed line, which
@@ -293,7 +303,7 @@ no page painted, both are the terminal's.
 (`Prose` → `White` (`Black` for a theme made for paper, the terminal's default ink
 for `ansi`), `Accent` → `Cyan`, `User` → `Green`, `Queued` → `Yellow`, `Steer` →
 `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`, `Heading` → `LightGreen`,
-`Key` → `LightGreen`, `Agent` → `Magenta`, `Paste` → `LightMagenta`, `Shell` →
+`Key` → `LightGreen`, `Agent` → `Magenta`, `GithubOpen` → `Green`, `GithubMerged` → `Magenta`, `GithubClosed` → `Red`, `Paste` → `LightMagenta`, `Shell` →
 `Yellow`, `Dim` → `Gray`, `Faint` → `DarkGray`). The hues keep their names on either
 background, and only the ink flips. Where a slot cannot carry the job at all, a band
 and a selected row become an attribute instead of a different hue, and the page
@@ -446,7 +456,7 @@ is a glyph.
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
-| `✓` / `○` | a done / open task list item — `ACCENT` / `DIM` |
+| `✓` / `○` | a done / open task list item, or a checked / unchecked choice — `ACCENT` / `DIM` |
 | `→` | the send control, and in `DIM` a command that goes on as a background job |
 | `•` / `1. ` | an unordered / ordered list item |
 | `│` | a quote spine, one per quote level, in `FAINT` |
@@ -576,7 +586,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   long for the row is cut in the middle so the line count survives, and one line
   reads `1 line`. A mention that could not be read is a warning under the turn,
   with `▲ Warning:` in `WARN` saying it was sent as typed and why, and a
-  `✦ Hint:` in `DIM` saying how to fix the mention.
+  `✦ Hint:` in `DIM` saying how to fix the mention. An issue or a pull request is a row of the same kind, `Issue · #123 Crash on startup`
+  or `PR · #45 Add retry`, after the files, and its title is cut to fit.
 
 ### Field and send control
 
@@ -671,11 +682,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   one dim row saying so, and Up/Down go on walking the history while it is
   there. The row says what happened (`no command matches`, `no skill matches`,
   `no file matches`, or `reading the workspace` while the first read of the files
-  runs) with `enter sends it as text` against the right edge.
+  runs) with `enter sends it as text` against the right edge. For an issue it is `no issue or PR matches`,
+  `Fetching from GitHub... ◜` in `DIM` with the wedge turning, by owner decision, or why GitHub did not answer, with `enter sends it as typed`.
 - **Its top edge names where the rows come from.** `╭─ Commands and skills ─╮`
   over command and skill names after a leading `/`, `╭─ Skills ─╮` over skills
   after a later `/` that begins a word, and `╭─ Files ─╮` or `╭─ Agents and files ─╮` over names after a typed
-  `@`, in `DIM`; the seam below carries no name. A box too narrow for its name
+  `@`, and `╭─ Issues and PRs ─╮` over what a typed `#` can name, in `DIM`; the seam below carries no name. A box too narrow for its name
   draws the plain edge, because a name that does not fit is worth less than an
   edge that is the box's own width.
 - **A file row is `@path`.** The whole path is `STEER`, with the typed part
@@ -689,6 +701,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   field.
 - **An agent row is `@name`.** Agents stand above the files. At the right is the description, or `running · agent 3` while one of that name
   works.
+- **An issue row is `#123: Crash on startup`**, by owner decision with only the number in color, and the title in `PROSE`. The color is
+  GitHub's for how it stands: `GITHUB_OPEN`, `DIM` for a draft and for an issue closed as not planned, `GITHUB_MERGED` for a merged pull request and an
+  issue that is done, and `GITHUB_CLOSED`. The typed digits are `BOLD`. At the right is `issue`, `PR`, `draft PR`, `merged PR`,
+  `closed issue`, or `closed PR`, so nothing is said by color alone. A long title is cut before the kind is. Open ones come first, and taking one leaves `#123` and a space. In a
+  project without a GitHub repository, or one that is not trusted, no list opens and a `#` is drawn as any character.
 - **An argument row is what the command offers.** From the space after a
   command's name, the list is headed `╭─ Arguments ─╮` and each row shows the
   command's label or value in `ACCENT`, the typed words `BOLD` where they occur,
@@ -698,10 +715,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   before that and the first `Down` or `Tab` selects the first one. The list is gone when the command
   offers nothing.
 - **It stays while a longer name starts with what is typed.** `@echo` keeps the list when there is an `echo2`, with
-  `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes.
+  `echo` first and picked, because the name that is whole may not be the one meant. With nothing longer it closes. The list of issues stays for a
+  number that is whole, by owner decision: a number is most often typed to its end, and `Enter` confirms it rather than sending. One that GitHub has not
+  answered for yet is a row as it was typed, with `Fetching from GitHub... ◜` at the right.
 - **`Tab` moves and `Enter` takes**, as in an editor, by owner decision. `Tab` and `Shift+Tab` go round as `Down` and `Up` do. With
   one row there is nowhere to go, so `Tab` puts it in the line.
-- **What `Enter` does depends on what comes next.** An agent, a skill, and a file are words of a message that goes on: the name
+- **What `Enter` does depends on what comes next.** An agent, a skill, a file, and an issue are words of a message that goes on: the name
   goes into the line with a space, the list closes, and the next `Enter` sends. A command runs, also with an argument that was picked. One
   that needs an argument (its usage starts with `<`, as `/rename <name>`) goes into the line with a space instead.
 
@@ -791,7 +810,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **An empty conversation has one tip**, on the row where the first reply will start: `⟡ Tip:` in `DIM` and the tip in `DIM`,
   with what a person can type in its own tone, as it is drawn elsewhere: a key in `PROSE`, a slash command or a shell command
-  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
+  in `ACCENT`, `@` in `STEER`, the `@name` of an agent in `AGENT`, `#` in `GITHUB_OPEN`, and `!` in `SHELL`. It is there from the first frame, while the project still loads, and the
   first message takes it away.
 - **They go from first steps to advanced ones**, `/help` first, and after the last to any of them. Each is shown once. One about something
   that the person has used, or that this Servo does not have, is passed over.
@@ -1051,9 +1070,10 @@ the turn's ordinary status, unless an OS keychain wait takes the row with
   as fit and scrolls around the caret.
 - **A choice question lists one-line choices and optional context.** A single-select
   question marks the current row with `› ` in the accent tone and submits it on
-  `Enter`. A multi-select question draws a pointer and checkbox (`› [x] ` or
-  `› [ ] `), toggles the current row with `Space`, keeps the pointer and checked
-  rows in the accent tone, and submits every checked choice in offered order on
+  `Enter`. A multi-select question draws the pointer and then the mark of a
+  [task list item](#markdown) (`› ✓ ` in the accent tone or `› ○ ` with the circle
+  dim), toggles the current row with `Space`, keeps the pointer's row and checked rows
+  in the accent tone, and submits every checked choice in offered order on
   `Enter`. `j`/`k` and the arrow keys move the choice. Choices are clamped to their
   row and scroll around the pointer. A multi-select submit with nothing checked
   stays in the box with the alert `Select at least one choice.` when there is room.
@@ -1507,7 +1527,7 @@ page's box and its rules hold here, with these of its own:
   The commands of the chosen topic are to the right of ` │ ` in `FAINT`, each a name and its
   summary on one line, cut with `…`.
 - **What a topic is about is at the foot of the pane**, a sentence or two in `DIM` under a
-  `FAINT` rule. Conversation adds `@` in `STEER`, `!` in `SHELL` and `/` in `ACCENT`, each
+  `FAINT` rule. Conversation adds `@` in `STEER`, `#` in `GITHUB_OPEN`, `!` in `SHELL` and `/` in `ACCENT`, each
   with what it does. It gives way when fewer than four rows of the list would be left.
 - **Enter goes into a topic**: its commands on the left, and all that is known of the chosen
   one on the right. That is its name in bold and its arguments in `DIM`, its summary, its other
@@ -1695,7 +1715,8 @@ page's box and its rules hold here, with these of its own:
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
   `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
-  `started <N> agents`, and `<N> agents completed`, each component singular at one.
+  `started <N> agents`, and `<N> agents completed`, each component singular at one
+  (planned: `saved <N> memories`, after the skills, as in [memory](tech/memory.md#in-the-transcript)).
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when

@@ -7486,6 +7486,54 @@ async fn a_turn_cancelled_while_the_model_is_talking_keeps_what_it_said() {
         ),
         "the part the model said is kept: {replies:?}"
     );
+    assert_eq!(cut_off(&keeps), [(None, 1)], "six bytes arrived");
+}
+
+/// What each try that was cut off is said to have been for and to have written.
+fn cut_off(keeps: &Keeps) -> Vec<(Option<String>, u64)> {
+    let cut = committed_of(keeps, |payload| {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::ModelUnfinished { .. }
+        )
+    });
+    let told = cut.iter().map(|event| match event {
+        servo_agent_sdk::EventPayload::ModelUnfinished { purpose, usage, .. } => {
+            (purpose.clone(), usage.output_tokens)
+        }
+        other => panic!("{other:?}"),
+    });
+    told.collect()
+}
+
+/// The provider may bill each of them, and only this record says that they were.
+#[tokio::test]
+async fn a_try_that_breaks_off_or_takes_too_long_is_recorded_before_the_next() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let provider = Plays::new([
+        vec![
+            Ok(ModelDelta::Text(TextDelta::new("eight by".to_owned()))),
+            Err(super::Error::Stream("the line dropped".to_owned())),
+        ],
+        vec![Err(super::Error::Timeout("no answer".to_owned()))],
+        vec![Err(super::Error::Connect("refused".to_owned()))],
+        saying("done", FinishReason::STOP),
+    ]);
+    let mut session = session_with(&cwd, &keeps, provider);
+    let turn = session.send("hello", &CancellationToken::new()).await;
+    let reason = turn.expect("a turn").reason;
+    assert_eq!(reason, servo_agent_sdk::TurnReason::Completed);
+    assert_eq!(cut_off(&keeps), [(None, 2), (None, 0)]);
+    let order = committed_of(&keeps, |payload| {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::ModelUnfinished { .. }
+        ) || on_retry(payload)
+    });
+    let order: Vec<_> = order.iter().map(|event| event.event_type()).collect();
+    let (cut, retry) = ("model.unfinished", "model.retry");
+    assert_eq!(order, [cut, retry, cut, retry, retry]);
 }
 
 /// A failure worth another attempt is retried and the retry is on the wire, so a
@@ -13591,6 +13639,7 @@ async fn closing_during_title_generation_cancels_the_title_task() {
         session.emitter().failure().is_none(),
         "a cancelled title request leaves the closed session clean"
     );
+    assert_eq!(cut_off(&keeps), [(Some("title".to_owned()), 0)]);
 }
 
 /// The first message goes to the summarizer, whose few words become the title
@@ -13613,6 +13662,14 @@ async fn the_first_message_is_titled_by_the_summarizer() {
     until_titled(&keeps).await;
 
     assert_eq!(generated(&keeps), vec!["Parser rewrite".to_owned()]);
+    let used = committed_of(&keeps, |payload| {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::ModelSideRequest { purpose, .. } if purpose == "title"
+        )
+    });
+    assert_eq!(used.len(), 1);
+    assert!(!format!("{used:?}").contains("rewrite the parser"));
     let asked = summarizer.asked();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].system_prompt, crate::titler::SYSTEM_PROMPT);

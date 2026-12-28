@@ -6,8 +6,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_agent_sdk::format_count;
 use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{Estimated, format_count};
 
 use super::sum::{Fact, Sum};
 use super::{Load, Place, SCOPES, Scope, Screen};
@@ -202,7 +202,13 @@ impl Page<'_> {
             Some(Load::Reading { done, of }) => format!("Reading {done} of {of} sessions"),
             Some(Load::Done(report)) => {
                 let sessions = counted(report.sessions, "session", "sessions");
-                format!("{sessions}, agents included")
+                match report.deleted {
+                    0 => format!("{sessions}, agents included"),
+                    deleted => {
+                        let deleted = counted(deleted, "deleted one", "deleted ones");
+                        format!("{sessions} and {deleted}, agents included")
+                    }
+                }
             }
             Some(Load::Failed(_)) => return None,
         };
@@ -427,6 +433,13 @@ impl Page<'_> {
                 Drawn::plain(vec![Span::styled(part, self.palette.style(Role::Accent))])
             }));
             notes.push(rows);
+        }
+        let mut estimated = Estimated::default();
+        for fact in facts {
+            estimated.add(&fact.estimated);
+        }
+        if let Some(said) = estimated.note() {
+            notes.push(note(&said, Role::Dim));
         }
         let unread: Vec<String> = match (self.screen.scope, self.screen.report()) {
             (Scope::Session, _) => {

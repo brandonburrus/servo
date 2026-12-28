@@ -133,7 +133,7 @@ approves a sandbox rerun, and an approval decision never answers it.
 ## What a command says about permission
 
 The host holds every command to the owner's
-[permission entries and mode](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs),
+[permission entries and mode](/docs/use/permissions/#ask-before-a-command-runs),
 by its name and arguments, and checks it again when a script invokes it. Two
 methods let a command say more. Neither can lift an `ask` or `deny` entry.
 
@@ -183,13 +183,14 @@ server reports once connected. The host asks every command, with the
 - `Err` fails the call the way a failed `invoke` does. It does not fall back to
   the spec's text.
 
-`help` runs on the same task as `invoke` would, so the session that hosts the
-command is in scope for it. Only a lone flag reaches `help`: `--help` or `-h`
-beside any other argument, such as `<tool> --help`, is an ordinary call to
-`invoke`, unless it follows a subcommand that the spec has a help text for. The
-call is recorded as `command.invoked` and `command.finished` with
-the exit code it ended with, whichever side chose it. External executable
-commands cannot override `help`; the host answers theirs from the spec.
+`help` runs on the same task as `invoke` would, so the session that hosts the command is
+in scope for it. Only a lone flag reaches `help`: `--help` or `-h` beside any other
+argument, such as `<tool> --help`, is an ordinary call to `invoke`, unless it follows a
+subcommand that the spec has a help text for.
+
+The call is recorded as `command.invoked` and `command.finished` with the exit code it
+ended with, whichever side chose it. External executable commands cannot override
+`help`; the host answers theirs from the spec.
 
 ## External executable commands
 
@@ -223,7 +224,7 @@ path.
 
 ## Related
 
-- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo SDK](/reference/plugin-sdk/)
 - [Registration](/reference/plugin-sdk/registration/)
 - [Servo Protocol](/reference/servo-protocol/)
 - [Errors](/reference/plugin-sdk/errors/)

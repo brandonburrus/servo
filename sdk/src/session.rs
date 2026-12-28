@@ -566,6 +566,16 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot complete the name of a file".to_owned(),
         ))
     }
+
+    /// What the project numbers, such as its issues, that finishes `typed`, the digits a
+    /// person typed after a `#`.
+    ///
+    /// Each value is a number without its `#`. The answer waits for nothing that has to be
+    /// fetched, as for [`complete`](Self::complete), and is [`absent`](Completions::absent)
+    /// where a `#` names nothing.
+    async fn complete_reference(&self, _typed: &str) -> Result<Completions> {
+        Ok(Completions::default().with_absent(true))
+    }
 }
 
 /// Operations that drive a session: a frontend runs them, a slash command does for
@@ -1545,6 +1555,25 @@ pub enum ReplyEnd {
 
 /// The purpose of a [`SummarizerRequest`] whose answer takes the place of older messages.
 pub const COMPACTION_PURPOSE: &str = "compaction";
+
+/// The purpose of a request that answers a question asked beside the conversation.
+pub const BTW_PURPOSE: &str = "btw";
+
+/// The purpose of a request for the session's title.
+pub const TITLE_PURPOSE: &str = "title";
+
+/// Whether a request made for `purpose` counts as one of the session's requests, in
+/// reports and toward limits. What it used counts either way.
+///
+/// That number is about the model at work, so what it leaves out is what nobody asked of
+/// that model: a review, a title, and a side question.
+#[must_use]
+pub fn counts_as_request(purpose: Option<&str>) -> bool {
+    !matches!(
+        purpose,
+        Some(crate::REVIEW_PURPOSE | BTW_PURPOSE | TITLE_PURPOSE)
+    )
+}
 
 /// One request for [`SessionOps::ask_summarizer`].
 #[derive(Clone, Debug, PartialEq, Eq)]

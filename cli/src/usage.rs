@@ -14,9 +14,10 @@ use servo_agent_core::{
 use servo_agent_plugin_budgeting::usage::{
     Day, Query, Report, Row, Scope, SessionSource, Unreadable, report, report_while,
 };
+use servo_agent_sdk::kept::{self, KeptUsage};
 use servo_agent_sdk::{
-    PriceTable, Result as Answer, SessionId, Skipped, Usage, UsageNews, UsageReport, UsageRow,
-    Warning, grouped, joined, resume,
+    KEPT_FILE, PriceTable, Result as Answer, SessionId, Skipped, USAGE_DIR, Usage, UsageNews,
+    UsageReport, UsageRow, Warning, grouped, joined, resume,
 };
 
 use crate::app::sources_for;
@@ -32,6 +33,8 @@ const SESSION_ID_ENV: &str = "SERVO_SESSION_ID";
 /// What `usage` is about to report on, and what it passed over to get there.
 struct Gathered {
     scope: Scope,
+    /// What is kept of the deleted sessions in it.
+    deleted: Vec<KeptUsage>,
     /// One line each, without the `warning:` label.
     warnings: Vec<Warning>,
     /// The sessions the store could not list, for the report to say it left out.
@@ -57,13 +60,7 @@ pub(crate) struct Project {
 impl Project {
     pub(crate) fn of(cwd: &Path) -> Self {
         let checkouts = resume::checkouts(cwd);
-        // The main checkout is the one whose `.git` is the repository itself. A
-        // submodule and a bare repository have none, and answer with their own.
-        let root = checkouts
-            .iter()
-            .find(|root| root.join(".git").is_dir())
-            .cloned()
-            .or_else(|| resume::checkout(cwd))
+        let root = resume::main_checkout(cwd)
             .unwrap_or_else(|| cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()));
         Self { root, checkouts }
     }
@@ -73,6 +70,15 @@ impl Project {
             return dir.canonicalize().is_ok_and(|dir| dir == self.root);
         }
         resume::checkout_of(dir, &self.checkouts).is_some()
+    }
+
+    /// Whether the deleted session `usage` is of worked here, also in a folder that is gone.
+    fn held(&self, usage: &KeptUsage) -> bool {
+        let folder = usage.root.as_ref().or(usage.folder.as_ref());
+        folder.is_some_and(|folder| {
+            let folder = Path::new(folder);
+            folder == self.root || self.holds(folder)
+        })
     }
 }
 
@@ -128,7 +134,8 @@ fn gather(
     }
 
     let Some(id) = wanted else {
-        let scope = match project {
+        let here_holds = |usage: &KeptUsage| project.as_ref().is_some_and(|it| it.held(usage));
+        let scope = match &project {
             Some(project) => Scope::Here {
                 root: project.root.display().to_string(),
                 sessions: found,
@@ -136,6 +143,42 @@ fn gather(
             None => Scope::All(found),
         };
         let mut warnings = sessions::skipped_warnings(&listed.skipped);
+        let mut skipped: Vec<_> = listed
+            .skipped
+            .iter()
+            .map(|skipped| Unreadable {
+                id: skipped.id.to_string(),
+                reason: skipped.error.to_string(),
+            })
+            .collect();
+        // Read after the listing, so a session that is deleted meanwhile is not missed.
+        let (kept, unread) = kept_beside(store);
+        if let Some(unread) = unread {
+            warnings.push(Warning::new(
+                format!(
+                    "what some deleted sessions used could not be read and is not counted, in {}: {}",
+                    unread.id, unread.reason
+                ),
+                "delete that line, or the file to forget all of them",
+            ));
+            skipped.push(unread);
+        }
+        // The log of a session that is still stored says more.
+        let stored: HashSet<&SessionId> = listed
+            .entries
+            .iter()
+            .chain(&listed.unsaved)
+            .map(|meta| &meta.id)
+            .chain(listed.skipped.iter().map(|skipped| &skipped.id))
+            .collect();
+        let deleted = kept
+            .into_iter()
+            .filter(|usage| !usage.session.as_ref().is_some_and(|id| stored.contains(id)))
+            .filter(|usage| match &scope {
+                Scope::Here { .. } => here_holds(usage),
+                _ => true,
+            })
+            .collect();
         if gone > 0 {
             let counted = match gone {
                 1 => "1 session whose folder is gone cannot be placed and is".to_owned(),
@@ -149,14 +192,8 @@ fn gather(
         return Ok(Gathered {
             scope,
             warnings,
-            skipped: listed
-                .skipped
-                .iter()
-                .map(|skipped| Unreadable {
-                    id: skipped.id.to_string(),
-                    reason: skipped.error.to_string(),
-                })
-                .collect(),
+            skipped,
+            deleted,
             gone,
         });
     };
@@ -165,6 +202,7 @@ fn gather(
     if let Some(source) = found.into_iter().find(|source| source.id == id.as_str()) {
         return Ok(Gathered {
             scope: Scope::Session(source),
+            deleted: Vec::new(),
             warnings: Vec::new(),
             skipped: Vec::new(),
             gone: 0,
@@ -177,6 +215,26 @@ fn gather(
             "servo session ls shows what is stored",
         )),
     }
+}
+
+/// What is kept of deleted sessions beside `store`, and what of it does not read.
+fn kept_beside(store: &SessionStore) -> (Vec<KeptUsage>, Option<Unreadable>) {
+    let home = store.root().parent().unwrap_or(Path::new("."));
+    let unread = |reason| Unreadable {
+        id: format!("{USAGE_DIR}/{KEPT_FILE}"),
+        reason,
+    };
+    let kept = match kept::read(home) {
+        Ok(kept) => kept,
+        Err(error) => return (Vec::new(), Some(unread(error.to_string()))),
+    };
+    let lines: Vec<String> = kept.unread.iter().map(usize::to_string).collect();
+    let why = match lines.as_slice() {
+        [] => return (kept.usage, None),
+        [line] => format!("line {line} is broken, or from a newer Servo"),
+        lines => format!("lines {} are broken, or from a newer Servo", joined(lines)),
+    };
+    (kept.usage, Some(unread(why)))
 }
 
 /// What `servo usage` says: the report for stdout, and what it passed over.
@@ -210,6 +268,7 @@ fn say(
     let outcome = report(
         &Query {
             scope: gathered.scope,
+            deleted: gathered.deleted,
             since,
             // What the cache served moves the cost and the hit rate, and a
             // model that read them would read something that depends on whether
@@ -281,6 +340,7 @@ pub(crate) fn stream(
     };
     let query = Query {
         scope: gathered.scope,
+        deleted: gathered.deleted,
         since: None,
         cache_visible: true,
     };
@@ -318,12 +378,15 @@ fn told(report: &Report) -> UsageReport {
             .with_requests(figures.requests())
             .with_usage(usage)
             .with_cost(cost)
+            .with_estimated(figures.estimated())
     });
     let unread = report
         .skipped()
         .iter()
         .map(|unread| Skipped::new(SessionId::from(unread.id.clone()), unread.reason.clone()));
-    UsageReport::new(report.sessions(), rows.collect()).with_unread(unread.collect())
+    UsageReport::new(report.sessions(), rows.collect())
+        .with_deleted(report.deleted())
+        .with_unread(unread.collect())
 }
 
 /// The servo home a session command was started under, read from the session's own

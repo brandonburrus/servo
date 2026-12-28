@@ -993,6 +993,12 @@ pub enum Complete {
         /// What was typed after the `@`, without the quotes around it.
         typed: String,
     },
+    /// What the project numbers: see
+    /// [`SessionOps::complete_reference`](crate::SessionOps::complete_reference).
+    Reference {
+        /// The digits typed after the `#`.
+        typed: String,
+    },
     /// The arguments of a slash command, as the command offers them.
     Arguments {
         /// The name or an alias, without the slash.
@@ -1006,6 +1012,13 @@ impl Complete {
     #[must_use]
     pub fn file(typed: impl Into<String>) -> Self {
         Self::File {
+            typed: typed.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn reference(typed: impl Into<String>) -> Self {
+        Self::Reference {
             typed: typed.into(),
         }
     }

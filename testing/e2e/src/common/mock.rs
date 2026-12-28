@@ -528,7 +528,11 @@ fn answer(reply: &Reply, streamed: bool) -> Response {
         .map(|event| format!("data: {}\n\n", served_by(event, reply)))
         .collect();
     lines.push("data: [DONE]\n\n".to_owned());
-    let pause = Duration::from_millis(reply.piece_ms);
+    event_stream(lines, Duration::from_millis(reply.piece_ms))
+}
+
+/// A streamed body of `lines`, with `pause` before each.
+fn event_stream(lines: Vec<String>, pause: Duration) -> Response {
     let body = if pause.is_zero() {
         Body::from(lines.concat())
     } else {

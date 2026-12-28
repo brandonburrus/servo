@@ -630,6 +630,12 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// Whether it counts no tokens, which is how a provider that reported none reads.
+    #[must_use]
+    pub fn says_nothing(&self) -> bool {
+        self.input_tokens == 0 && self.output_tokens == 0
+    }
+
     #[must_use]
     pub fn new(
         input_tokens: u64,
@@ -1358,6 +1364,9 @@ pub enum ModelDelta {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opaque: Option<ProviderOpaque>,
     },
+    /// What the request has used so far, from a provider that says it before the reply is
+    /// over. It is no part of the reply, and counts only when no `Finish` follows.
+    Usage(Usage),
     Finish {
         finish_reason: FinishReason,
         usage: Usage,

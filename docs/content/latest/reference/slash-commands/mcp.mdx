@@ -93,13 +93,14 @@ definition:
   </TuiOutput>
 </TuiMock>
 
-The columns and the `ready`, `needs login`, `needs approval`, `failed: <reason>`,
-and `shadowed by <file>` statuses are those of
-[`servo mcp ls`](/reference/commands/mcp/), and a long reason is cut to fit its
-cell. Unlike the command, `/mcp ls` reports the session's own connections and
-starts any that have not started, so a server that will not start is reported
-where it is listed. Each server gets ten seconds to answer. With nothing
-configured it says so and shows how to add a server.
+The columns and the `ready`, `needs login`, `needs approval`, `failed: <reason>`, and
+`shadowed by <file>` statuses are those of [`servo mcp ls`](/reference/commands/mcp/),
+and a long reason is cut to fit its cell.
+
+Unlike the command, `/mcp ls` reports the session's own connections and starts any that
+have not started, so a server that will not start is reported where it is listed. Each
+server gets ten seconds to answer. With nothing configured it says so and shows how to
+add a server.
 
 The table shows the definitions the session uses. An edit you made to a config
 file by hand appears after `/reload`.
@@ -182,13 +183,14 @@ still list the access it gave Servo, which only its own settings can revoke.
 
 ## Errors
 
-A failure is reported as one message with its hint in parentheses, and the hint
-names the `/mcp` form of the fix where the command line would name a `servo mcp`
-one. `tools` or `login` on a project's server that is not approved says to open
-`/mcp`, where you can review it. There is no `/mcp approve`. `/mcp`
-is a slash command a person types, not a command the model runs, so the
-`SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, `logout`, and `approve`
-do not apply to it. There is no `/mcp add-json`; use `servo mcp add-json`.
+A failure is reported as one message with its hint in parentheses, and the hint names
+the `/mcp` form of the fix where the command line would name a `servo mcp` one. `tools`
+or `login` on a project's server that is not approved says to open `/mcp`, where you can
+review it.
+
+There is no `/mcp approve`. `/mcp` is a slash command a person types, not a command the
+model runs, so the `SERVO_BASH` refusals of `servo mcp add`, `rm`, `login`, `logout`,
+and `approve` do not apply to it. There is no `/mcp add-json`; use `servo mcp add-json`.
 
 ## See also
 

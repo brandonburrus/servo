@@ -74,6 +74,8 @@ pub mod host;
 mod inspection;
 pub mod json;
 #[cfg(feature = "plugin")]
+pub mod kept;
+#[cfg(feature = "plugin")]
 mod library;
 #[cfg(feature = "plugin")]
 mod manager;
@@ -262,9 +264,11 @@ pub use manifest::{
     PluginPriority, negotiate_api_version,
 };
 #[cfg(feature = "plugin")]
-pub use mention::{MentionedFile, mention_block, reference_block, split_mentions};
+pub use mention::{
+    GithubState, MentionKind, MentionedFile, mention_block, reference_block, split_mentions,
+};
 #[cfg(feature = "plugin")]
-pub use name_source::{LineName, NameSource, NamedLine, Reference};
+pub use name_source::{LineName, NameSign, NameSource, NamedLine, Reference};
 #[cfg(feature = "protocol")]
 pub use names::ModelNames;
 #[cfg(feature = "plugin")]
@@ -282,12 +286,13 @@ pub use palette::Palette;
 pub use paths::{
     BIN_DIR, BLOBS_DIR, CACHE_DIR, CONFIG_FILE, CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR,
     DROPPED_FILE, ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, JOBS_DIR,
-    KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
+    KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE,
+    NETWORK_DENIALS_FILE,
     OUTPUTS_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE,
     SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSIONS_DIR, STORAGE_FILE, THEMES_DIR, TRUST_FILE, TURN_LOCK_FILE,
-    UNSAVED_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
-    lock_beside, network_denials_path, resolve_links, resolve_read_deny,
+    UNSAVED_FILE, USAGE_DIR, WORKTREES_DIR, attachment_read_denied, default_read_deny,
+    follow_links, lock_beside, network_denials_path, resolve_links, resolve_read_deny,
 };
 #[cfg(feature = "plugin")]
 pub use permissions::{
@@ -358,11 +363,11 @@ pub use secrets::{
 };
 #[cfg(feature = "plugin")]
 pub use session::{
-    Activity, ApprovalReport, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery, EventStream,
-    HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport, PromptSection,
-    PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle, SessionOps,
-    SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest, TurnOutcome,
-    WatchFrom, Watched,
+    Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
+    EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, PromptReport,
+    PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StoredRecord, StreamItem, SummarizerReply, SummarizerRequest,
+    TITLE_PURPOSE, TurnOutcome, WatchFrom, Watched, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -371,8 +376,8 @@ pub use spend::{
 };
 #[cfg(feature = "plugin")]
 pub use spending::{
-    SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage, SpendingReport,
-    SpendingSession, SpendingSource, SpendingTotals,
+    Estimated, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
+    SpendingReport, SpendingSession, SpendingSource, SpendingTotals,
 };
 #[cfg(feature = "plugin")]
 pub use status::StatusContribution;
@@ -384,4 +389,4 @@ pub use storage::{
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
-pub use tokens::estimate_tokens;
+pub use tokens::{calibration, estimate_tokens, scaled};

@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agents::{AgentTable, AgentWork};
 use crate::events::{Emitter, Fanout};
+use crate::metering::Meter;
 use crate::permissions::{Permissions, Surroundings};
 use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
@@ -1427,9 +1428,11 @@ impl SessionOps for CurrentSession {
         ask_summarizer(
             &summarizer,
             &hosting.redaction(),
-            &self.lineage.emitter,
-            |model| hosting.place().tree.counts_cost(&hosting.id, model),
-            |bill| hosting.place().tree.beside(&hosting.id, bill),
+            &Meter::new(
+                self.lineage.emitter.clone(),
+                hosting.place().tree.clone(),
+                hosting.id.clone(),
+            ),
             request,
         )
         .await

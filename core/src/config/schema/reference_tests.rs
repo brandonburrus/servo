@@ -1,7 +1,8 @@
-//! Holds the configuration reference page to the key tree.
+//! Holds the configuration reference pages to the key tree.
 //!
 //! The tables between `{/* config:<root> */}` and `{/* /config */}` are written
-//! from the tree here; `task docs:config` rewrites them.
+//! from the tree here; `task docs:config` rewrites them. A table can be on any page
+//! of the configuration reference, and is on exactly one.
 
 use super::super::extract::ECHO_TOKENS;
 use super::super::{
@@ -28,13 +29,35 @@ const TABLES: [&str; 10] = [
 
 const END: &str = "{/* /config */}";
 
-fn page_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/content/latest/reference/configuration/config-json.mdx")
+/// Every page of the configuration reference, with its path.
+fn pages() -> Vec<(PathBuf, String)> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/content/latest/reference/configuration");
+    let mut pages: Vec<_> = std::fs::read_dir(folder)
+        .expect("the configuration reference")
+        .map(|entry| entry.expect("a page").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "mdx"))
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).expect("a reference page");
+            (path, text)
+        })
+        .collect();
+    pages.sort();
+    pages
 }
 
-fn page() -> String {
-    std::fs::read_to_string(page_path()).expect("the reference page")
+/// The roots of [`TABLES`] whose marker is not on the pages exactly once, with how
+/// often it is there.
+fn misplaced<'p>(pages: impl IntoIterator<Item = &'p str> + Clone) -> Vec<(&'static str, usize)> {
+    TABLES
+        .into_iter()
+        .map(|root| {
+            let marker = format!("{{/* config:{root} */}}");
+            let found = pages.clone().into_iter();
+            (root, found.map(|page| page.matches(&marker).count()).sum())
+        })
+        .filter(|(_, count)| *count != 1)
+        .collect()
 }
 
 /// `page` with the table inside every `config:<root>` marker rebuilt.
@@ -280,26 +303,56 @@ fn fields_of(node: &'static Node) -> &'static [Entry] {
 
 #[test]
 fn the_reference_tables_match_the_key_tree() {
-    let page = page();
-    for root in TABLES {
-        assert_eq!(
-            page.matches(&format!("{{/* config:{root} */}}")).count(),
-            1,
-            "the reference page needs exactly one `config:{root}` marker"
+    let pages = pages();
+    assert_eq!(
+        misplaced(pages.iter().map(|(_, page)| page.as_str())),
+        [],
+        "the reference pages together need exactly one `config:<root>` marker for each of these"
+    );
+    for (path, page) in pages {
+        let fresh = regenerate(&page).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        if page == fresh {
+            continue;
+        }
+        if std::env::var_os("UPDATE_CONFIG_DOCS").is_some() {
+            std::fs::write(&path, fresh).expect("rewrite the reference page");
+            continue;
+        }
+        let stale = page
+            .lines()
+            .zip(fresh.lines())
+            .find(|(old, new)| old != new);
+        panic!(
+            "a table in {} is stale; run `task docs:config`. First difference: {stale:#?}",
+            path.display()
         );
     }
-    let fresh = regenerate(&page).expect("well-formed markers");
-    if std::env::var_os("UPDATE_CONFIG_DOCS").is_some() {
-        std::fs::write(page_path(), fresh).expect("rewrite the reference page");
-        return;
-    }
-    let stale = page
-        .lines()
-        .zip(fresh.lines())
-        .find(|(old, new)| old != new);
-    assert!(
-        page == fresh,
-        "a reference table is stale; run `task docs:config`. First difference: {stale:#?}"
+}
+
+#[test]
+fn a_table_on_no_page_or_on_two_is_named() {
+    let markers = |roots: &[&str]| -> String {
+        roots
+            .iter()
+            .map(|root| format!("{{/* config:{root} */}}\n{END}\n"))
+            .collect()
+    };
+    let (first, rest) = TABLES.split_at(4);
+    let (first, rest) = (markers(first), markers(rest));
+    assert_eq!(misplaced([first.as_str(), rest.as_str()]), []);
+    assert_eq!(
+        misplaced([rest.as_str()]),
+        [
+            ("budgets", 0),
+            ("sandbox", 0),
+            ("permissions", 0),
+            ("bash", 0)
+        ]
+    );
+    let again = markers(&["tui"]);
+    assert_eq!(
+        misplaced([first.as_str(), rest.as_str(), again.as_str()]),
+        [("tui", 2)]
     );
 }
 
@@ -442,11 +495,16 @@ fn a_key_with_listed_values_is_still_reported_as_a_string() {
 
 #[test]
 fn every_provider_and_model_field_is_documented() {
-    let page = page();
+    let pages = pages();
     for (heading, root) in [("## `providers`", "providers"), ("## `model`", "model")] {
         let node = &find(ROOTS, root).expect("a core root").node;
+        let mut with_heading = pages
+            .iter()
+            .filter(|(_, page)| page.lines().any(|line| line == heading));
+        let (_, page) = with_heading.next().expect("a page with the heading");
+        assert!(with_heading.next().is_none(), "{heading} is on two pages");
         assert_eq!(
-            undocumented(&page, heading, fields_of(node)),
+            undocumented(page, heading, fields_of(node)),
             Vec::<&str>::new(),
             "add a table row under {heading}"
         );

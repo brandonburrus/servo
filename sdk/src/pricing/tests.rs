@@ -164,6 +164,7 @@ fn a_cost_of_the_most_tokens_at_the_highest_rate_is_finite_not_wrapped() {
         output_micros_per_mtok: u64::MAX,
         cache_read_micros_per_mtok: None,
         cache_write_micros_per_mtok: None,
+        cache_write_stated: false,
     });
     let cost = pricing.cost_usd(u64::MAX, u64::MAX);
     assert!(cost.is_finite());
@@ -175,12 +176,12 @@ fn a_cost_of_the_most_tokens_at_the_highest_rate_is_finite_not_wrapped() {
 fn a_cache_rate_left_out_is_the_input_rate() {
     let plain = rates(2.0, 8.0, None, None);
     assert_eq!(plain.cache_read_micros(), 2_000_000);
-    assert_eq!(plain.cache_write_micros(), 2_000_000);
+    assert_eq!(plain.cache_write_micros(None), 2_000_000);
     assert_eq!(plain.cache_read_per_mtok(), None);
 
     let stated = rates(2.0, 8.0, Some(0.2), Some(2.5));
     assert_eq!(stated.cache_read_micros(), 200_000);
-    assert_eq!(stated.cache_write_micros(), 2_500_000);
+    assert_eq!(stated.cache_write_micros(None), 2_500_000);
     assert_eq!(stated.cache_read_per_mtok(), Some(0.2));
     assert_eq!(stated.cache_write_per_mtok(), Some(2.5));
 }
@@ -189,7 +190,7 @@ fn a_cache_rate_left_out_is_the_input_rate() {
 fn a_free_cache_read_is_stated_not_left_out() {
     let free = rates(2.0, 8.0, Some(0.0), None);
     assert_eq!(free.cache_read_micros(), 0, "0 is a rate, not an absence");
-    assert_eq!(free.cache_write_micros(), 2_000_000);
+    assert_eq!(free.cache_write_micros(None), 2_000_000);
 }
 
 #[test]
@@ -426,7 +427,7 @@ fn stated_cache_rates_refine_a_stated_price_and_leave_the_rest_at_the_input_rate
 
     let got = table.get("local", "any").unwrap().rates();
     assert_eq!(got.cache_read_micros(), 200_000);
-    assert_eq!(got.cache_write_micros(), 2_000_000, "the input rate");
+    assert_eq!(got.cache_write_micros(None), 2_000_000, "the input rate");
 }
 
 #[test]
@@ -652,9 +653,45 @@ fn a_usage_costs_each_part_of_it_at_its_own_rate_in_exact_units() {
     let price = Pricing::new(rates(1.0, 10.0, Some(0.1), Some(2.0)));
     // 0.5M fresh at $1, 0.4M cached at $0.10, 0.1M written at $2, and 0.1M out at $10.
     let usage = Usage::new(1_000_000, 100_000, Some(400_000), Some(100_000));
-    assert_eq!(price.cost_of(usage), 1_740_000_000_000);
-    assert_eq!(price.cost_of(Usage::default()), 0);
+    assert_eq!(price.cost_of(usage, None), 1_740_000_000_000);
+    assert_eq!(price.cost_of(Usage::default(), None), 0);
     // More cached than was sent is all of it cached.
     let bad = Usage::new(1_000_000, 0, Some(9_000_000), Some(9_000_000));
-    assert_eq!(price.cost_of(bad), 100_000_000_000);
+    assert_eq!(price.cost_of(bad, None), 100_000_000_000);
+}
+
+#[test]
+fn a_write_that_lasts_an_hour_costs_twice_the_input_unless_a_rate_is_stated() {
+    let write = |price: &Pricing, ttl| {
+        let usage = Usage::new(1_000_000, 0, None, Some(1_000_000));
+        price.cost_of(usage, ttl) / 1_000_000
+    };
+    let hour = Some(CacheTtl::OneHour);
+    let five = Some(CacheTtl::FiveMinutes);
+
+    let listed = Pricing::new(rates(2.0, 8.0, Some(0.2), Some(2.5)));
+    let both = (write(&listed, five), write(&listed, hour));
+    assert_eq!(both, (2_500_000, 4_000_000));
+    let without_cache_rates = price(2.0, 8.0);
+    let both = (
+        write(&without_cache_rates, five),
+        write(&without_cache_rates, hour),
+    );
+    assert_eq!(both, (2_000_000, 4_000_000));
+
+    let stated = PriceTable::new()
+        .with_provider("local", listed)
+        .with_provider_cache("local", CacheRates::per_mtok(None, Some(3.0)).unwrap());
+    let stated = stated.get("local", "any").unwrap();
+    let both = (write(&stated, five), write(&stated, hour));
+    assert_eq!(both, (3_000_000, 3_000_000));
+}
+
+#[test]
+fn an_hour_costs_twice_the_input_of_the_tier_the_request_is_in() {
+    let tier = Tier::new(1_000, rates(6.0, 9.0, None, Some(7.5)));
+    let price = Pricing::new(rates(3.0, 9.0, None, Some(3.75))).with_tiers([tier]);
+    let usage = Usage::new(2_000, 0, None, Some(2_000));
+    let cost = price.cost_of(usage, Some(CacheTtl::OneHour));
+    assert_eq!(cost, 2_000 * 12_000_000);
 }

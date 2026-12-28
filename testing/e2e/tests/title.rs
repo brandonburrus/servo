@@ -246,3 +246,24 @@ fn bidi_controls_in_a_stored_session_reach_no_cli_surface() {
         assert!(!text.contains(OVERRIDE), "{args:?}: {text:?}");
     }
 }
+
+/// The title's tokens are the session's, and its request is not: a run allowed one
+/// request still answers.
+#[test]
+fn a_title_is_paid_for_and_takes_no_request_from_a_limit() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![reply("the answer")]).answering_titles("Parser rewrite");
+
+    run(
+        scratch.path(),
+        &mock,
+        &["run", "--max-requests", "1", "rewrite the parser"],
+    );
+    assert_eq!(mock.titles().len(), 1);
+
+    let report = run(scratch.path(), &mock, &["usage", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&report.stdout).expect("a report");
+    assert_eq!(report["total"]["requests"], 1, "{report}");
+    assert_eq!(report["total"]["input_tokens"], 2, "{report}");
+    assert_eq!(report["total"]["output_tokens"], 2, "{report}");
+}

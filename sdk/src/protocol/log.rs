@@ -98,6 +98,20 @@ fn open_inspected<E>(path: &Path, named: &Metadata) -> Result<File, LogReadError
     Ok(file)
 }
 
+/// Open the regular file at `path` to read, never through a symbolic link.
+#[cfg(feature = "plugin")]
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    let named = std::fs::symlink_metadata(path)?;
+    let refused = |why| io::Error::new(io::ErrorKind::InvalidInput, why);
+    if !named.is_file() && !named.is_symlink() {
+        return Err(refused("it is not a regular file"));
+    }
+    open_inspected::<std::convert::Infallible>(path, &named).map_err(|error| match error {
+        LogReadError::Io(error) => error,
+        _ => refused("it is a symbolic link, which is not followed"),
+    })
+}
+
 /// Visit every committed record line of the log at `path`, without the
 /// trailing newline.
 ///

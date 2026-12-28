@@ -73,15 +73,15 @@ A wait for all your jobs leaves a server out when the model started it as one th
 until it is stopped.
 
 On macOS the sandbox does not let an ordinary command open a network port. Ask for a job
-with a port, `job start --port 5173 -- npm run dev`: the first time, Servo asks whether
-this job may listen there. A port in `sandbox.network.listen`, in your own config, needs no
+with a port, `job start --port 5173 -- npm run dev`: the first time, Servo asks whether this
+job may listen there. A port in `sandbox.network.listen`, in your own config, needs no
 question. Servo ends a job at once if its server listens somewhere other than loopback,
-because other computers on your network could reach it. [Sandbox and
-Permissions](/docs/use/sandbox-and-permissions/#local-servers) explains the rules.
+because other computers on your network could reach it. [Sandbox](/docs/use/sandbox/#local-servers)
+explains the rules.
 
 ## When a job needs your permission
 
-A [permission entry](/docs/use/sandbox-and-permissions/#ask-before-a-command-runs) holds
+A [permission entry](/docs/use/permissions/#ask-before-a-command-runs) holds
 for a command in the background too. With `"npm install": "ask"`, Servo asks you before
 a job runs `npm install`. A file you already allowed for the session is open to the job.
 
@@ -146,5 +146,6 @@ the model to start the ones you still need. A fork of the session starts without
 ## Next
 
 - [Agents](/docs/use/agents/)
-- [Sandbox and Permissions](/docs/use/sandbox-and-permissions/)
+- [Permissions](/docs/use/permissions/)
+- [Sandbox](/docs/use/sandbox/)
 - [Jobs reference](/reference/built-in-plugins/jobs/)

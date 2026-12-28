@@ -17,6 +17,7 @@ use crate::names::index::bounded;
 pub(super) async fn complete(shared: Arc<Shared>, asked: Complete) -> Result<Completions> {
     match asked {
         Complete::File { typed } => shared.session.complete(&typed).await,
+        Complete::Reference { typed } => shared.session.complete_reference(&typed).await,
         Complete::Arguments { command, typed } => {
             let Some(command) = shared.surfaces.command(&command) else {
                 return Err(Error::Invalid(format!("there is no /{command}")));

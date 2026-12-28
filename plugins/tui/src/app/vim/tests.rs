@@ -127,6 +127,7 @@ fn escape_closes_the_list_first_and_normal_has_none() {
         aliases: Vec::new(),
         kind: crate::menu::Kind::Command,
         label: None,
+        state: None,
     }];
     keys(&mut app, "/he");
     assert!(app.list().is_some());

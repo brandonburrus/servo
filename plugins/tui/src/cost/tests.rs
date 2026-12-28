@@ -5,8 +5,8 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use servo_agent_sdk::palette::{Palette, Theme};
 use servo_agent_sdk::{
-    ModelNames, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind, SpendingMessage,
-    SpendingSession, Usage,
+    Estimated, ModelNames, SpendingCost, SpendingEntry, SpendingLimit, SpendingLimitKind,
+    SpendingMessage, SpendingSession, Usage,
 };
 
 use super::*;
@@ -205,6 +205,27 @@ async fn an_agent_has_its_own_figures_its_limit_and_what_it_started() {
         "{frame}"
     );
     assert!(!frame.contains("it started"), "{frame}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_details_say_how_much_is_an_estimate_and_titles_are_no_requests() {
+    let mut report = report();
+    let before = Surface::over(Ok(Some(report.clone()))).await.wide();
+    let requests = |frame: &str| {
+        let line = frame.lines().find(|line| line.contains(" requests"));
+        line.map(str::to_owned)
+    };
+    report.entries[0].estimated = Estimated::new(2, Some(4 * CENT));
+    let title = entry("top", Some("m1"), "anthropic/claude-haiku-5", Some(0));
+    report
+        .entries
+        .push(title.with_purpose(Some("title".to_owned())));
+    let mut surface = Surface::over(Ok(Some(report))).await;
+    let frame = surface.wide();
+    assert!(requests(&frame).is_some());
+    assert_eq!(requests(&frame), requests(&before));
+    assert!(frame.contains("2 requests were cut off. Their"), "{frame}");
+    assert!(frame.contains("is an estimate."), "{frame}");
 }
 
 #[tokio::test(start_paused = true)]
