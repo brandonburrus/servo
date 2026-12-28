@@ -1,5 +1,11 @@
 # Log
 
+## 2026-12-28
+
+- [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
+  `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
+  record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
+
 ## 2026-12-27
 
 - [Merging the release pull request starts the release](adr/0121-merging-the-release-pull-request-releases.md) (`F193`), and the owner's approval is the one gate

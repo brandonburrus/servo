@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Agent Plugins
-description: "The planned support for Agent Plugins: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
+description: "Support for Agent Plugins, built but for hooks, updates, and `/plugin`: installing plugins made for coding agents, in the format of the Agent Plugins specification and in Claude Code's, how the owner approves and updates them, and how their skills, MCP servers, hooks, agents, and commands run in Servo."
 tags: [spec, tech, plugins, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # Agent Plugins
 
-**Status**: Approved by the owner on 2026-12-26, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-26. Installing from the command line and every part but hooks are built (`S842`, `S843`, `S845`); hooks (`S844`), updates (`S847`), and `/plugin` (`S846`) are planned · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F183`) · **Decisions**: [ADR-0103](../adr/0103-packages-in-the-formats-of-other-agents.md)
 
 An **Agent Plugin** is a folder of skills, MCP servers, hooks, agents, and commands that somebody published for a coding agent, in one of the
@@ -22,10 +22,12 @@ its own.
 | Format | Manifest | Parts |
 |---|---|---|
 | [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec) 1.0.0 and 1.1.0 | `plugin.json` in the root, with a `$schema` of that standard | `skills/`, `mcp.json`, `hooks.json` |
-| Claude Code | `.claude-plugin/plugin.json`, or the plugin's entry in a list | `skills/`, `.mcp.json`, `hooks/hooks.json`, `agents/`, `commands/`, and the paths that the manifest gives for them |
+| Claude Code | `.claude-plugin/plugin.json`, the plugin's entry in a list, or none | `skills/`, `.mcp.json`, `hooks/hooks.json`, `agents/`, `commands/`, `bin/`, and the paths that the manifest gives for them |
 
 - **The first that is there is read, in this order, and only that one.** A root `plugin.json` of an unknown version of the standard
   is passed over with a warning when the folder has Claude Code's manifest too, and is refused when it has not.
+- **A folder without a manifest is a package** when it has a `skills`, `agents`, or `commands` folder, an `.mcp.json`, or a `SKILL.md`. It takes the name of its folder or
+  repository.
 - **A path in a package never leaves it.** A package with a link that leads out, a device or a pipe, or two names that differ only
   in case or in how Unicode writes them, is refused whole.
 - **What Servo does not know is named and skipped**, and never stops the rest.
@@ -34,12 +36,12 @@ its own.
 
 | Command | What it does |
 |---|---|
-| `servo plugin add <source> [<name>] [--yes]` | Install a package, after the owner approved it |
-| `servo plugin update [<name>] [--latest] [--yes]` | Bring one or every package to the version it may have |
-| `servo plugin rm <name>` | Remove a package. Its data folder goes too, after a question |
+| `servo plugin add <source> [<name>] [--yes] [--install-packages]` | Install a package, after the owner approved it |
+| `servo plugin update [<name>] [--latest] [--yes]` | Planned. Bring one or every package to the version it may have |
+| `servo plugin rm <name> [--yes]` | Remove a package and its settings. Its data folder goes too, after a question when it holds something |
 | `servo plugin ls\|enable\|disable` | As for built-in plugins. A package's row has its version, source, and state |
 
-`/plugin add|update|rm` do the same in a session, for the owner only.
+`/plugin add|update|rm` will do the same in a session, for the owner only.
 
 | `<source>` | Installs | Follows updates |
 |---|---|---|
@@ -70,31 +72,48 @@ its own.
   One that is taken by a package or a built-in plugin is refused.
 - Without a terminal, and without `--yes`, `add` and `update` change nothing and exit `2`. All three are refused under `SERVO_BASH`.
 
-**In a session it is there at once.** `/plugin add` ends with the reload that every change made in a session gets. While a turn runs
+**In a session it is there at once** (planned). `/plugin add` ends with the reload that every change made in a session gets. While a turn runs
 the reload waits for its end, and the answer says so. The changed system prompt starts a new cached prefix.
+
+**npm and Bun packages are fetched only after a question of their own.** A package whose `package.json` has `dependencies`, and that came
+without a `node_modules`, needs them. Its programs would otherwise fail or fetch code at each start.
+
+- **`--yes` does not answer it, `--install-packages` does.** Without a yes the package is installed without them, and `ls` says so.
+- **Only what a lockfile pins is offered**: `bun.lock`, `npm-shrinkwrap.json`, or `package-lock.json`, where every entry comes from a registry
+  at an exact version with a checksum. Otherwise the approval says why they cannot be installed.
+- **None of their code runs.** `npm ci` or `bun install --frozen-lockfile` runs with `--ignore-scripts`, a cleared environment, and a
+  minute at most, in a folder with the list and the lockfile alone, so an `.npmrc` of the package has no say.
+- When it fails, nothing is installed.
 
 ## Approval
 
 Servo writes the files to a private folder first and reads them there. Then the owner sees, and says yes to:
 
 - the source, the commit, and its date as the repository gives it;
-- every program the package runs, with its arguments: its MCP servers and hooks. A remote server is shown by its address;
+- every program the package runs, with its arguments: its MCP servers and hooks. A remote server is shown by its address. The programs in
+  its `bin/` are named;
 - every variable the package names. One that the environment has is given to the package only after a question of its own;
 - the names of its skills, agents, and commands;
 - what Servo skips, and why, with a hook that can never fire here first.
 
 A line warns of a program that fetches code when it starts, such as `npx name@latest`: approving it does not fix what it runs.
 
+**Only the parts that were shown load.** The record keeps each one with a SHA-256 of how it is run. A newer Servo that knows more kinds of parts, or reads
+one another way, does not run what the owner never saw: the part is left out with a warning that says to add the package again.
+
 **What was shown is what is installed.** The copy that was read is moved into place, and Servo keeps a SHA-256 over the path, the
 kind, the executable bit, and the content of each file and the target of each link. It checks it when a session starts or reloads,
 before anything of the package loads. What programs leave behind in a `node_modules` or `__pycache__` that the package did not come
-with is not counted. If anything else differs the package is off, with a warning. `servo plugin update <name>` then shows the
+with is not counted. If anything else differs the package is off, with a warning to remove and add it again. `servo plugin update <name>` (planned) then shows the
 difference and puts the recorded commit back, for a pinned package too. It never approves the changed files.
 
 The `macos` sandbox lets commands read the packages and not write them. Without a sandbox the check notices an accident, and not
 somebody who means it: such a command runs with the owner's rights, and could rewrite the record as well.
 
 ## Updates
+
+Planned, except for `overrides.<package>.disabled` and `env`. Until the first release with Agent Plugins, `packages` is taken under
+[`experimental`](config.md#experimental-settings) alone.
 
 ```jsonc
 "packages": {                    // user config only
@@ -142,8 +161,8 @@ somebody who means it: such a command runs with the owner's rights, and could re
 
 - A package's name is always there, so installing one never renames or hides anything else, and texts that name
   `superpowers:brainstorming` are right here too.
-- **This needs longer names than Servo takes today.** Slash commands, skills, and agents of packages take one colon with up to 64
-  characters on each side, and either side may start with a digit. A command `mcp-` of a package may have 64 in all. Dots, capitals, and
+- **This needs longer names than Servo takes today.** Slash commands, skills, and agents of packages take a colon with up to 64
+  characters on each side, and either side may start with a digit. A command in a subfolder has the names of the folders between, as in `demo:db:migrate`. A command `mcp-` of a package may have 64 in all. Dots, capitals, and
   underscores of a server's name become lower case and hyphens there.
 - **Two parts that meet never stop a start.** A skill goes before a command of its package, the owner's own MCP server before a package's,
   and otherwise the package that was installed first. The other part is skipped with a warning.
@@ -165,12 +184,16 @@ reviewer that must not write would otherwise seem to be held to it.
 **Commands** are prompts that only the owner can send, with a slash. They exist here for packages alone: Servo has no folder for them,
 because a skill does the same.
 
-- `$ARGUMENTS` and `$1` to `$9` are replaced by what was typed. When the text has none of them, the arguments follow it, as for a skill.
+- `$ARGUMENTS`, `$ARGUMENTS[N]`, and `$1` to `$9` are replaced by what was typed. `$ARGUMENTS[0]` is the first word. So is `$1`, unless the text has `$0`
+  too, which then is the first: both ways of counting are in use. One that nothing was typed for stays as it is, and `\$1` is never replaced. When the text has none of them, the arguments follow it, as for a skill.
 - A command that Claude Code would run while it reads the text (`` !`git status` ``) is not run. The text tells the model to run it, so that it goes
   through `bash`, the sandbox, and the owner's permissions.
 - `description` and `argument-hint` are shown in `/help`. `allowed-tools` and `model` are ignored.
 
-**Hooks** become [configured handlers](plugin-system.md#hooks) after the owner's own, in the order the packages were installed.
+**Programs in `bin/`** are on the `PATH` of the session's `bash`, after everything else on it, so a package adds a name and never takes one over. They run
+in the sandbox as any command does.
+
+**Hooks** (planned; the approval names them as skipped) become [configured handlers](plugin-system.md#hooks) after the owner's own, in the order the packages were installed.
 
 | Servo | Agent Plugins | Claude Code |
 |---|---|---|
@@ -221,7 +244,7 @@ of the approved ones to the plugins through an extension of `HostContext`, as co
 `hooks` plugins each load their kind as they load the owner's, and `skills` has the commands too. A disabled plugin loads none.
 So no plugin depends on another, and none runs a package by itself.
 
-`servo plugin` and `/plugin` share one implementation, which today only turns built-in plugins on and off. `PluginAdmin` gets two
+`servo plugin` and `/plugin` will share one implementation for packages too, which today are the command line's alone. `PluginAdmin` will get two
 steps for `add` and `update`: one that fetches and answers what there is to approve, and one that installs exactly that. `disable` writes the
 package's override. In a session whose terminal is a client, the session's process fetches, and the terminal shows and answers.
 
@@ -248,6 +271,7 @@ End-to-end tests cover each row, with repositories made in the test and no netwo
 | Updates | Off, on, too young, removed, pinned, `--latest`; one that changes a program; an override; a session open across one |
 | Hooks | Each event in each format; `allow`, `ask`, changed input, exit 2, a failure |
 | Commands | Arguments, none, positions; a line that would run a command; a name that does not fit |
+| npm and Bun | No, `--yes`, `--install-packages`; no lockfile, one of another tool, an entry from elsewhere; an install that fails or hangs |
 | Environment | A variable that was not granted stays out, also with `--yes`; a secret; a missing one; a server started in a repository with its own `node_modules` |
 
 ## Out of scope

@@ -556,7 +556,7 @@ Servers run outside the executor ([ADR-0025](../adr/0025-mcp-client.md)): a
 stdio server can do anything its user can, and remote traffic leaves from the
 host rather than through the egress broker, so `sandbox.network` does not
 apply to it. A stdio server also inherits Servo's environment, as any program a
-person starts from a shell does. The boundary is configuration:
+person starts from a shell does. A server of an [Agent Plugin](agent-plugins.md#environment-and-secrets) gets a cleared one. The boundary is configuration:
 
 - Read-only is decided by the tags a server puts on its own tools, so it stops an honest
   server's write tools and does not contain a dishonest one. It does not limit what a
