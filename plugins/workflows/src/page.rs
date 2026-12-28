@@ -173,6 +173,7 @@ impl Screen {
             Err(_) => BrowserCell::new("▲", Role::Warn),
         };
         let row = BrowserRow::new(workflow_title(&found.name), sign, vec![0])
+            .with_tone(Some(Role::Workflow))
             .with_id(format!("{WORKFLOW}{}", found.name))
             .with_under(Some(label));
         self.add(row, About::Workflow(at));
@@ -184,10 +185,14 @@ impl Screen {
         let state = standing(moment.run.state());
         let title = workflow_title(&moment.run.workflow().name);
         let says = match moment.goes_on() {
+            true if state == WorkflowState::Blocked => {
+                format!("needs your input, {}", show::progress(&moment.run))
+            }
             true => show::progress(&moment.run),
             false => format!("{state}, {}", self.lasted(moment)),
         };
         let row = BrowserRow::new(title, run_mark(state), vec![0])
+            .with_tone(Some(Role::Workflow))
             .with_id(id(moment, None))
             .with_under(Some(label))
             .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
@@ -213,7 +218,7 @@ impl Screen {
         let waits = step.work.is_some_and(|work| failed.contains(&work));
         let time = step.work.and_then(|work| self.took(moment, work));
         let (says, tone) = match (step.state, time) {
-            _ if waits => ("needs a decision".to_owned(), Role::Alert),
+            _ if waits => ("needs your input".to_owned(), Role::Warn),
             (Progress::Failed, _) => ("failed".to_owned(), Role::Alert),
             (Progress::Running | Progress::Finished, Some(time)) => (time, Role::Dim),
             _ => (String::new(), Role::Dim),
@@ -375,7 +380,10 @@ impl Screen {
         let state = standing(run.state());
         let mut parts = vec![PagePart::Field {
             name: "State".to_owned(),
-            value: capitalized(&state.to_string()),
+            value: match state {
+                WorkflowState::Blocked => "Needs your input".to_owned(),
+                _ => capitalized(&state.to_string()),
+            },
             tone: run_mark(state).tone,
         }];
         if let Some(reason) = run.reason() {

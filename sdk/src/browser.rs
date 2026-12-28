@@ -218,6 +218,10 @@ pub struct BrowserRow {
     pub kind: BrowserRowKind,
     /// What it says, on one line.
     pub text: String,
+    /// The tone of `text`, here and wherever it is a title, for a name that is known by its
+    /// color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Role>,
     /// Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub numbered: bool,
@@ -277,6 +281,7 @@ impl BrowserRow {
             id: String::new(),
             kind: BrowserRowKind::Item,
             text: text.into(),
+            tone: None,
             numbered: false,
             other: None,
             name: None,
@@ -299,6 +304,7 @@ impl BrowserRow {
     with_fields!(
         with_id => id: String,
         with_kind => kind: BrowserRowKind,
+        with_tone => tone: Option<Role>,
         with_numbered => numbered: bool,
         with_other => other: Option<String>,
         with_name => name: Option<String>,

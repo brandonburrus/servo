@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures::future::join_all;
 use serde_json::Value;
-use servo_agent_sdk::protocol::{WorkflowRepair, workflow_title};
+use servo_agent_sdk::protocol::WorkflowRepair;
 use servo_agent_sdk::{
     ChildHandle, Diagram, Error, FrontendServices, Message, OpenPage, Page, PageAct, PageAnswer,
     PageChoice, PagePart, PageQuestion, Result, SessionHandle, SessionOps, ToolCall, Transcript,
@@ -334,8 +334,7 @@ impl<'a> Up<'a> {
 
     async fn stop(&self, page: &dyn OpenPage) -> Result<String> {
         let live = current(self.session.as_ref())?;
-        let name = workflow_title(&live.name);
-        let question = PageQuestion::new(format!("Stop the {name} workflow?"))
+        let question = PageQuestion::new("Stop the workflow?")
             .with_text(vec![PagePart::note(
                 "This stops the whole run, with every agent and command in it.",
             )])
@@ -346,12 +345,12 @@ impl<'a> Up<'a> {
         if page.ask(question).await != Some(PageAnswer::Chosen(1)) {
             return Ok(String::new());
         }
-        page.say(&format!("Stopping the {name} workflow"));
+        page.say("Stopping the workflow");
         // It can have ended while the question was up, or another one can have started.
         if live.is_over() {
-            return Ok(format!("The {name} workflow ended by itself"));
+            return Ok("The workflow ended by itself".to_owned());
         }
         live.stop_for_owner().await;
-        Ok(format!("Stopped the {name} workflow"))
+        Ok("Stopped the workflow".to_owned())
     }
 }

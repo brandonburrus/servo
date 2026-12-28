@@ -4,8 +4,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::args::Fail;
 use async_trait::async_trait;
-use servo_agent_core::{PluginSettings, ProjectContent, Sources, TrustStore, plugin_config};
+use servo_agent_core::{
+    MACOS_SANDBOX_MODE, PluginSettings, ProjectContent, Sources, TrustStore, default_sandbox_mode,
+    plugin_config,
+};
 use servo_agent_plugin_agents::PLUGIN_ID as AGENTS;
 use servo_agent_plugin_skills::{PLUGIN_ID as SKILLS, preload_from};
 use servo_agent_sdk::{
@@ -35,6 +39,7 @@ pub(crate) fn support(
         trusted: Mutex::new(trusted),
         cwd: sources.cwd.clone(),
         store: TrustStore::for_env(&sources.env).ok(),
+        sources: sources.clone(),
     }))
 }
 
@@ -46,6 +51,7 @@ struct Steps {
     trusted: Mutex<BTreeSet<String>>,
     cwd: PathBuf,
     store: Option<TrustStore>,
+    sources: Sources,
 }
 
 fn off(plugin: &str) -> Error {
@@ -109,6 +115,22 @@ impl WorkflowHost for Steps {
         let mut trusted = self.trusted.lock().unwrap_or_else(PoisonError::into_inner);
         trusted.insert(name.to_owned());
         Ok(())
+    }
+
+    fn sandbox(&self) -> Option<&str> {
+        let mode = default_sandbox_mode();
+        // The only one that a build of Servo has by itself.
+        (mode == MACOS_SANDBOX_MODE).then_some(mode)
+    }
+
+    fn turn_sandbox_on(&self) -> Result<()> {
+        let mode = self
+            .sandbox()
+            .ok_or_else(|| Error::Invalid("this machine has no sandbox to turn on".to_owned()))?;
+        let toggle = |_: &str, _: bool| Err(Fail::new("it is no plugin", "set sandbox.mode"));
+        crate::config::set(&self.sources, "sandbox.mode", mode, toggle)
+            .map(|_| ())
+            .map_err(|fail| Error::Invalid(fail.message().to_owned()))
     }
 }
 

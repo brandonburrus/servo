@@ -33,10 +33,15 @@ fn stage() -> Arc<Stage> {
 
 async fn start(stage: &Arc<Stage>, name: &str, pairs: &[(&str, &str)]) -> Result<Arc<Live>> {
     let session: Arc<dyn SessionOps> = Arc::clone(stage) as _;
-    stage
+    let who = Who::Person("/count");
+    match stage
         .workflows
-        .start(session, Who::Person, name, &given(pairs))
-        .await
+        .start(session, who, name, &given(pairs))
+        .await?
+    {
+        Begun::Runs(live) => Ok(live),
+        _ => panic!("it did not start"),
+    }
 }
 
 async fn refused(stage: &Arc<Stage>, name: &str, pairs: &[(&str, &str)]) -> String {

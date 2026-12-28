@@ -1522,6 +1522,22 @@ impl SessionOps for CurrentSession {
         hosting.place.own.start(turn, &hosting.redaction())
     }
 
+    fn apply_config_later(&self) -> Result<()> {
+        self.lineage.hosting.place.own.apply_config()
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        let hosting = &self.lineage.hosting;
+        // A log opens with the session's own record.
+        hosting.identity.ensure_created(&self.lineage.emitter);
+        self.lineage.emitter.commit(CommittedPayload::PluginEvent {
+            plugin: plugin.to_owned(),
+            kind: kind.to_owned(),
+            data,
+        });
+        Ok(())
+    }
+
     async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
         let hosting = &self.lineage.hosting;
         // A log opens with the session's own record.

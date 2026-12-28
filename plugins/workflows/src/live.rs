@@ -40,6 +40,8 @@ pub(crate) struct Begin {
     pub(crate) dir: PathBuf,
     pub(crate) host: WorkflowSupport,
     pub(crate) session: Arc<dyn SessionOps>,
+    /// Whether its read-only agents are only told not to write, as the owner said for this run.
+    pub(crate) only_told: bool,
 }
 
 /// A run and the work of its steps.
@@ -48,6 +50,7 @@ pub(crate) struct Live {
     pub(crate) number: u32,
     dir: PathBuf,
     host: WorkflowSupport,
+    only_told: bool,
     /// Gone once the run is over, so that it does not keep the session open.
     session: Mutex<Option<Arc<dyn SessionOps>>>,
     post: OnceLock<Arc<dyn JobPost>>,
@@ -113,6 +116,7 @@ impl Live {
             dir,
             host,
             session,
+            only_told,
         } = begin;
         let slots = Semaphore::new(host.at_once().max(1));
         let stored = Stored::new(number, &run);
@@ -121,6 +125,7 @@ impl Live {
             number,
             dir,
             host,
+            only_told,
             session: Mutex::new(Some(session)),
             post: OnceLock::new(),
             held: Mutex::new(Held {

@@ -299,9 +299,10 @@ impl Pen<'_> {
                 });
             }
             used += taken;
+            let tone = row.and_then(|row| browser.page.rows[row].tone);
             spans.push(match at == last {
-                true => self.bold(text, Role::Prose),
-                false => self.span(text, Role::Dim),
+                true => self.bold(text, tone.unwrap_or(Role::Prose)),
+                false => self.span(text, tone.unwrap_or(Role::Dim)),
             });
             if used + 3 >= width {
                 break;
@@ -578,13 +579,14 @@ impl Pen<'_> {
             let whose = &browser.page.rows[level];
             let whose = fit(&format!("{}: ", called(whose)), room / 2);
             room -= cells(&whose);
-            line.push(self.span(whose, whose_tone()));
+            let tone = browser.page.rows[level].tone;
+            line.push(self.span(whose, tone.unwrap_or_else(whose_tone)));
         }
         let text = self.says(row, view.other);
         let tone = if row.quiet || row.faded {
             Role::Dim
         } else {
-            Role::Prose
+            row.tone.unwrap_or(Role::Prose)
         };
         let mut style = self.palette.style(tone);
         if head {
@@ -775,7 +777,11 @@ impl Pen<'_> {
             at => format!(" {at}"),
         };
         let line = lay::rule(cells(&title), width.saturating_sub(cells(&clock)));
-        layout.push(vec![(title, lay::bold(lay::HEADED)), line, (clock, faint)]);
+        layout.push(vec![
+            (title, lay::bold(row.tone.unwrap_or(lay::HEADED))),
+            line,
+            (clock, faint),
+        ]);
         if row.within != browser.within
             && let Some(level) = row.within
         {

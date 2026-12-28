@@ -10,6 +10,7 @@ use servo_agent_sdk::{
     format_count, format_usd,
 };
 
+use crate::ask::{self, Allowed, Answer, Findings};
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
 use crate::folder::{FILE, Found, Listed, Scope, Shelves, copy, missing};
@@ -39,8 +40,8 @@ pub(crate) struct Workflows {
 
 /// Whose wish a start is.
 pub(crate) enum Who<'a> {
-    /// Somebody typed it. That is their yes, also for a workflow that is new.
-    Person,
+    /// Somebody typed this line. That is their yes, also for a workflow that is new.
+    Person(&'a str),
     /// The model. Its owner says yes first.
     Model {
         call: Option<&'a CallId>,
@@ -133,26 +134,42 @@ impl Workflows {
     /// Everything that is wrong with the workflow in `folder`, which has the text of `read`.
     pub(crate) async fn problems(&self, workflow: &Workflow, folder: &Path) -> Vec<Problem> {
         let mut problems = check(workflow);
-        problems.extend(missing(workflow, folder));
-        if let Some(host) = &self.host {
-            let mut steps: Vec<&Step> = workflow.steps.iter().collect();
-            while let Some(step) = steps.pop() {
-                steps.extend(step.steps());
-                if !matches!(step.kind, Kind::Agent { .. }) {
-                    continue;
-                }
-                let wanted = wanted(step, folder.to_path_buf());
-                if let Err(error) = host.agent(&wanted).await {
-                    problems.push(Problem {
-                        line: step.line,
-                        step: Some(step.name.clone()),
-                        text: error.message().to_owned(),
-                    });
-                }
-            }
-        }
+        problems.extend(self.around(workflow, folder).await.wrong);
         problems.sort();
         problems
+    }
+
+    /// What is wrong around a workflow that is right by itself: what its steps name and is not
+    /// there, and steps that should only read and are not held to it by their own config.
+    async fn around(&self, workflow: &Workflow, folder: &Path) -> Findings {
+        let mut found = Findings {
+            wrong: missing(workflow, folder),
+            ..Findings::default()
+        };
+        let Some(host) = &self.host else {
+            return found;
+        };
+        found.has_sandbox = host.sandbox().is_some();
+        let mut steps: Vec<&Step> = workflow.steps.iter().rev().collect();
+        while let Some(step) = steps.pop() {
+            steps.extend(step.steps().iter().rev());
+            if !matches!(step.kind, Kind::Agent { .. }) {
+                continue;
+            }
+            match host.agent(&wanted(step, folder.to_path_buf())).await {
+                Ok(spec) if spec.read_only && !spec.allow_unenforced_read_only => {
+                    found.loose.push(step.name.clone());
+                }
+                Ok(_) => {}
+                Err(error) => found.wrong.push(Problem {
+                    line: step.line,
+                    step: Some(step.name.clone()),
+                    text: error.message().to_owned(),
+                }),
+            }
+        }
+        found.wrong.sort();
+        found
     }
 
     /// Start `name` in `session` with what was `given` for its inputs.
@@ -166,7 +183,7 @@ impl Workflows {
         who: Who<'_>,
         name: &str,
         given: &Given,
-    ) -> Result<Arc<Live>> {
+    ) -> Result<Begun> {
         let host = self.host.clone().ok_or_else(no_host)?;
         self.can_start(session.as_ref())?;
         let Ok(_starting) = self.starting.try_lock() else {
@@ -180,12 +197,24 @@ impl Workflows {
         })?;
         let (number, dir) = store::next(&store::runs(&state))
             .map_err(|error| Error::Other(format!("the run has no folder: {error}")))?;
-        let begun = self
-            .begin(&session, who, (&found, given), host, (number, &dir))
-            .await;
-        if begun.is_err() {
+        let new = New {
+            found: &found,
+            given,
+            host,
+            number,
+            dir: &dir,
+            state: &state,
+        };
+        let begun = self.begin(&session, who, new).await;
+        match &begun {
+            Ok(Begun::Runs(_)) => Allowed::forget(&state),
             // Only this start has put anything there.
-            let _ = fs::remove_dir_all(&dir);
+            other => {
+                let _ = fs::remove_dir_all(&dir);
+                if let Ok(Begun::Cancelled) = other {
+                    Allowed::forget(&state);
+                }
+            }
         }
         begun
     }
@@ -194,55 +223,180 @@ impl Workflows {
         &self,
         session: &Arc<dyn SessionOps>,
         who: Who<'_>,
-        (found, given): (&Found, &Given),
-        host: WorkflowSupport,
-        (number, dir): (u32, &PathBuf),
-    ) -> Result<Arc<Live>> {
+        new: New<'_>,
+    ) -> Result<Begun> {
+        let New { found, given, .. } = new;
         // Everything from here on goes by the copy, so what is checked and shown is what runs.
-        let folder = store::folder(dir);
+        let folder = store::folder(new.dir);
         let denied = session.read_denied().unwrap_or_default();
         copy(&found.at, &folder, &denied).map_err(Error::Invalid)?;
-        let workflow = self.checked(&folder, &found.name).await?;
+        let workflow = match read(&folder)? {
+            Ok(workflow) => workflow,
+            Err(wrong) => {
+                let findings = Findings {
+                    wrong,
+                    is_broken: true,
+                    ..Findings::default()
+                };
+                return self.settle(session, &who, &new, &findings, None).await;
+            }
+        };
+        let mut findings = self.around(&workflow, &folder).await;
+        let holds = session.sandbox().is_none_or(|it| it.keeps_read_only);
+        if holds {
+            findings.loose.clear();
+        }
+        if let Who::Model { .. } = who
+            && !findings.wrong.is_empty()
+        {
+            // It can repair that by itself, and the owner need not hear of it.
+            return Err(refused(&found.name, &findings.wrong));
+        }
         let inputs = inputs(&workflow, given, session.as_ref(), &denied).map_err(|wrong| {
             let wrong = wrong.into_iter().map(|wrong| wrong.text);
             Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
         })?;
-        let is_new = found.scope == Scope::Project && !host.is_trusted(&found.name);
-        if let Who::Model { call, cancel } = who {
+        let is_new = found.scope == Scope::Project && !new.host.is_trusted(&found.name);
+        if let Who::Model { call, cancel } = who
+            && !Allowed::covers(new.state, &found.name, given)
+        {
             let request = question(&workflow, &inputs, found, is_new);
             session.allow_start(request, call, cancel).await?;
         }
+        let only_told = !findings.loose.is_empty();
+        if only_told || !findings.wrong.is_empty() {
+            let settled = self.settle(session, &who, &new, &findings, Some(given));
+            match settled.await? {
+                Begun::Anyway => {}
+                other => return Ok(other),
+            }
+        }
         if is_new {
-            host.trust(&found.name)?;
+            new.host.trust(&found.name)?;
         }
         is_free(session.as_ref())?;
         let limits = workflow.limits.spend;
         let title = workflow.name.clone();
         let live = Live::new(Begin {
             run: Run::new(workflow, inputs),
-            number,
-            dir: dir.clone(),
-            host,
+            number: new.number,
+            dir: new.dir.to_path_buf(),
+            host: new.host,
             session: Arc::clone(session),
+            only_told,
         });
         let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))));
         let post = session.host_job(job.with_limits(limits)).await?;
         live.go(post);
-        Ok(live)
+        Ok(Begun::Runs(live))
     }
 
-    /// The workflow in `folder`, when nothing is wrong with it.
-    async fn checked(&self, folder: &Path, name: &str) -> Result<Workflow> {
-        let text = fs::read_to_string(folder.join(FILE))
-            .map_err(|error| Error::Invalid(format!("{FILE} cannot be read: {error}")))?;
-        let workflow = parse(&text).map_err(|wrong| refused(name, &wrong))?;
-        let problems = self.problems(&workflow, folder).await;
-        if problems.is_empty() {
+    /// Ask the owner what to do about the `findings`, and see to it.
+    async fn settle(
+        &self,
+        session: &Arc<dyn SessionOps>,
+        who: &Who<'_>,
+        new: &New<'_>,
+        findings: &Findings,
+        given: Option<&Given>,
+    ) -> Result<Begun> {
+        let name = &new.found.name;
+        let (line, cancel) = match who {
+            Who::Person(line) => (Some(*line), None),
+            Who::Model { .. } if findings.is_broken => return Err(refused(name, &findings.wrong)),
+            Who::Model { cancel, .. } => (None, Some(*cancel)),
+        };
+        let session = session.as_ref();
+        match findings.ask(name, session, line.is_some(), cancel).await {
+            Answer::Run => return Ok(Begun::Anyway),
+            Answer::Cancel => return Ok(Begun::Cancelled),
+            Answer::Nobody => {
+                return Err(match findings.wrong.is_empty() {
+                    true => Error::Invalid(findings.said()),
+                    false => refused(name, &findings.wrong),
+                });
+            }
+            Answer::Fix => {}
+        }
+        let has_setting = !findings.loose.is_empty() && findings.has_sandbox;
+        if has_setting {
+            if !findings.may_turn_on(name, session, cancel).await {
+                return Ok(Begun::Cancelled);
+            }
+            let host = new.host.clone();
+            tokio::task::spawn_blocking(move || host.turn_sandbox_on())
+                .await
+                .map_err(|error| Error::Other(format!("the sandbox stays off: {error}")))??;
+            if findings.wrong.is_empty() {
+                Allowed::new(name, given).keep(new.state)?;
+                return Ok(Begun::SandboxOn);
+            }
+            session.apply_config_later()?;
+        }
+        Allowed::new(name, given).keep(new.state)?;
+        let first = format!(
+            "The check before the start found this:\n\n{}\n\nThey chose that you fix it. The \
+             workflow is in {}. Repair that, and see that `workflow check {name}` finds nothing \
+             more.",
+            told(name, &findings.wrong),
+            new.found.at.path().display()
+        );
+        ask::hand_over(session, name, line.unwrap_or_default(), &first).await?;
+        Ok(Begun::Fixing)
+    }
+
+    /// Have the start that `line` asked for go on once the session has taken in its config,
+    /// which is after the turn that runs.
+    pub(crate) async fn after_turn(
+        &self,
+        session: &dyn SessionOps,
+        name: &str,
+        line: &str,
+    ) -> Result<()> {
+        session.apply_config_later()?;
+        let first = "The sandbox was off, and they just turned it on. It is on by now.";
+        ask::hand_over(session, name, line, first).await
+    }
+}
+
+/// A start that is being made.
+struct New<'a> {
+    found: &'a Found,
+    given: &'a Given,
+    host: WorkflowSupport,
+    number: u32,
+    /// The folder of the run.
+    dir: &'a Path,
+    /// The folder of the plugin in the session.
+    state: &'a Path,
+}
+
+/// What came of a start.
+pub(crate) enum Begun {
+    Runs(Arc<Live>),
+    /// The owner would rather start nothing.
+    Cancelled,
+    /// The model repairs the workflow in a turn of its own and starts it then.
+    Fixing,
+    /// The owner has turned the sandbox on. The session has yet to take that in, and then the
+    /// same start has their yes.
+    SandboxOn,
+    /// It goes on as it is.
+    Anyway,
+}
+
+/// The workflow in `folder`, or what is wrong with its file.
+fn read(folder: &Path) -> Result<std::result::Result<Workflow, Vec<Problem>>> {
+    let text = fs::read_to_string(folder.join(FILE))
+        .map_err(|error| Error::Invalid(format!("{FILE} cannot be read: {error}")))?;
+    Ok(parse(&text).and_then(|workflow| {
+        let wrong = check(&workflow);
+        if wrong.is_empty() {
             Ok(workflow)
         } else {
-            Err(refused(name, &problems))
+            Err(wrong)
         }
-    }
+    }))
 }
 
 fn no_host() -> Error {

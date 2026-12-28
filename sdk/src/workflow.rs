@@ -65,6 +65,24 @@ pub trait WorkflowHost: Send + Sync {
     ///
     /// The trust store could not be changed.
     fn trust(&self, name: &str) -> Result<()>;
+
+    /// The `sandbox.mode` of this machine that keeps an agent from writing to the project, when
+    /// there is one.
+    fn sandbox(&self) -> Option<&str> {
+        None
+    }
+
+    /// Set `sandbox.mode` to [`sandbox`](Self::sandbox) in the owner's config, as they just
+    /// said. The session has to take that in afterwards.
+    ///
+    /// # Errors
+    ///
+    /// There is none, or the config could not be written.
+    fn turn_sandbox_on(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this machine has no sandbox to turn on".to_owned(),
+        ))
+    }
 }
 
 /// A [`WorkflowHost`], as an [extension](crate::HostContext::extension) of the host.

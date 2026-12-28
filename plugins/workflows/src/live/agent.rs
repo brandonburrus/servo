@@ -78,6 +78,7 @@ impl Live {
             told.task = Some(text.clone());
         }
         spec.task = text;
+        spec.allow_unenforced_read_only |= self.only_told;
         let assigner = StepOf {
             live: Arc::downgrade(self),
             work,

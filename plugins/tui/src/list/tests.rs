@@ -1,4 +1,7 @@
+use super::naming;
 use super::{cells, fit, fit_at_word, mid};
+use crate::palette_style::PaletteStyle as _;
+use servo_agent_sdk::palette::{Palette, Role};
 
 /// The room a row has is in cells, and a wide label spends two of them per
 /// character: a cut counted in characters pushed the row's right edge off the
@@ -60,4 +63,27 @@ fn a_single_long_word_is_cut_where_it_is() {
         format!("a {}…", "b".repeat(17)),
         "a short first word is not all that is kept"
     );
+}
+
+/// The name of a workflow has its color in a title, also when the title was cut inside it.
+#[test]
+fn a_title_colors_the_workflow_that_it_begins_with() {
+    let palette = Palette::default();
+    let prose = palette.style(Role::Prose);
+    let named = |title: &str| {
+        let spans = naming(title, Some("Fix Tests"), prose, &palette);
+        let parts = spans.into_iter();
+        let parts = parts.map(|span| (span.content.into_owned(), span.style.fg));
+        parts.collect::<Vec<_>>()
+    };
+    let workflow = palette.style(Role::Workflow).fg;
+    assert_eq!(
+        named("Fix Tests workflow"),
+        [
+            ("Fix Tests".to_owned(), workflow),
+            (" workflow".to_owned(), prose.fg)
+        ]
+    );
+    assert_eq!(named("Fix T…"), [("Fix T…".to_owned(), workflow)]);
+    assert_eq!(named("Else"), [("Else".to_owned(), prose.fg)]);
 }

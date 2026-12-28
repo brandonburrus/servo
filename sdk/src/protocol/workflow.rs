@@ -120,6 +120,15 @@ impl RunningWorkflow {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum WorkflowNews {
+    /// The check before a start found something, and the owner said what to do about it.
+    #[non_exhaustive]
+    Checked {
+        workflow: String,
+        /// What it found.
+        wrong: String,
+        /// The owner's choice, in the words that they read.
+        answer: String,
+    },
     /// A run began.
     #[non_exhaustive]
     Started {
@@ -196,6 +205,19 @@ pub const WORKFLOW_STARTED: [&str; 2] = [
 ];
 
 impl WorkflowNews {
+    #[must_use]
+    pub fn checked(
+        workflow: impl Into<String>,
+        wrong: impl Into<String>,
+        answer: impl Into<String>,
+    ) -> Self {
+        Self::Checked {
+            workflow: workflow.into(),
+            wrong: wrong.into(),
+            answer: answer.into(),
+        }
+    }
+
     #[must_use]
     pub fn started(workflow: impl Into<String>, run: u32, steps: Vec<String>) -> Self {
         Self::Started {
@@ -289,6 +311,13 @@ impl WorkflowNews {
             }
         };
         match self {
+            Self::Checked {
+                workflow, wrong, ..
+            } => vec![
+                name(workflow),
+                plain(" workflow, before the start: "),
+                (Wrong, sentence(wrong)),
+            ],
             Self::Started {
                 workflow, steps, ..
             } => vec![
@@ -357,6 +386,16 @@ impl WorkflowNews {
                 }
                 line
             }
+        }
+    }
+
+    /// The remarks that belong to the line, which stand below it.
+    #[must_use]
+    pub fn below(&self) -> Vec<&str> {
+        match self {
+            Self::Checked { answer, .. } => vec![answer],
+            Self::Started { .. } => WORKFLOW_STARTED.to_vec(),
+            _ => Vec::new(),
         }
     }
 

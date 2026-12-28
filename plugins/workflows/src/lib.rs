@@ -4,6 +4,7 @@
 //! Neither runs anything. A [`Run`] decides which step starts next and what a name stands for,
 //! and leaves the work itself to whoever holds it.
 
+mod ask;
 mod check;
 mod command;
 mod condition;

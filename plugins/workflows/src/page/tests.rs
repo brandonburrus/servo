@@ -129,7 +129,7 @@ async fn the_page_opens_on_the_step_that_needs_a_decision() {
             "  ✓   Test: a.js",
             "  ◆ Convert: b.js",
             "  ✓   Rewrite: b.js",
-            "  ✕   Test: b.js needs a decision",
+            "  ✕   Test: b.js needs your input",
             "  ◆ Convert: c.js",
             "  ◆   Rewrite: c.js",
             "  ○   Test",
@@ -209,10 +209,10 @@ async fn the_person_repairs_opens_and_stops() {
     let said = seen.said.lock().unwrap().clone();
     assert!(said[0].starts_with("Skipped Test #"), "{said:?}");
     assert!(said[1].contains("does not wait for a repair"), "{said:?}");
-    assert_eq!(said.last().unwrap(), "Stopped the Convert Files workflow");
+    assert_eq!(said.last().unwrap(), "Stopped the workflow");
     assert_eq!(
         seen.questions.lock().unwrap()[0].title,
-        "Stop the Convert Files workflow?"
+        "Stop the workflow?"
     );
     let logged = stage.logged();
     assert!(

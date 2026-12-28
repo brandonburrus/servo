@@ -8292,6 +8292,37 @@ fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
     assert!(!hints.contains("Context"), "{hints}");
 }
 
+/// What each choice does stands beside it, and the cursor is where the question wants it.
+#[test]
+fn a_question_about_a_workflow_explains_its_choices() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let choices = ["Run anyway", "Fix it"];
+    let q = owner_question(
+        "It has a problem",
+        Some("Fix Tests workflow"),
+        &choices,
+        false,
+    );
+    let mut look = q.look.clone();
+    look.only_choices = true;
+    look.workflow = Some("Fix Tests".to_owned());
+    look.about = vec!["Only this time".to_owned(), "Servo changes it".to_owned()];
+    look.first = 1;
+    let q = q.with_look(look);
+    let mut screen = view(&blocks, &status);
+    screen.question = Some(&q);
+    let frame = probe_at(&screen, 80, 24);
+    let (x, y) = frame.find("Fix Tests");
+    assert_eq!(frame.hue(x, y), hue(Role::Workflow));
+    assert_eq!(frame.hue(x + 10, y), hue(Role::Accent));
+    let (first, y) = frame.find("Only this time");
+    assert_eq!(frame.hue(first, y), hue(Role::Dim));
+    assert_eq!(frame.find("Servo changes it").0, first);
+    assert_eq!(frame.hue(first, y + 1), hue(Role::Dim));
+    frame.find("› Fix it");
+}
+
 /// A multi-select question marks its choices like a Markdown task list, keeps the
 /// pointer apart from a check, requires a selection, and teaches Space and Submit.
 #[test]
@@ -9550,6 +9581,23 @@ fn plain_rows(lines: &[Line<'_>]) -> Vec<String> {
     lines.iter().map(|line| line.to_string()).collect()
 }
 
+/// The check before a start is said with what the person chose joined to it.
+#[test]
+fn a_checked_workflow_is_joined_to_the_answer() {
+    let news = WorkflowNews::checked("fix-tests", "the sandbox is off", "Run anyway");
+    let lines = news_rows(news, 120);
+    let rows = plain_rows(&lines);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(
+        rows[0].starts_with(" ❯  Fix Tests workflow, before the start: "),
+        "{rows:?}"
+    );
+    assert_eq!(rows[1], " └→ Run anyway");
+    let palette = Palette::default();
+    let answer = lines[1].spans.last().expect("the answer");
+    assert_eq!(answer.style, palette.style(Role::Prose));
+}
+
 /// The line that starts a run and the two rows about it are one block: a line goes down the
 /// gutter from the mark and ends in an arrow at the last remark.
 #[test]
@@ -9563,8 +9611,14 @@ fn a_started_workflow_is_joined_to_what_is_said_of_it() {
         " ❯  Started Convert Files workflow: Find, Convert, Merge"
     );
     assert_eq!(rows.len(), 3);
-    assert_eq!(rows[1], format!(" │  {}", WORKFLOW_STARTED[0]));
-    assert_eq!(rows[2], format!(" └→ {}", WORKFLOW_STARTED[1]));
+    assert_eq!(
+        rows[1],
+        format!(" │  {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[0])
+    );
+    assert_eq!(
+        rows[2],
+        format!(" └→ {}", servo_agent_sdk::protocol::WORKFLOW_STARTED[1])
+    );
     let palette = Palette::default();
     let style = |row: usize, text: &str| {
         let span = lines[row]

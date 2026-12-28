@@ -65,12 +65,12 @@ impl Screen {
             let key = Some(PageKey::Letter('x'));
             actions.push(PageAction::new(STOP, key, "Stop the run"));
         }
-        (chart.done().with_actions(actions), folds)
+        (chart.done(workflow).with_actions(actions), folds)
     }
 
     /// The diagram of a workflow that does not run.
     pub(crate) fn outline(&self, workflow: &Workflow) -> Diagram {
-        self.drawn(workflow, None, true).done()
+        self.drawn(workflow, None, true).done(workflow)
     }
 
     fn drawn<'a>(
@@ -96,7 +96,7 @@ impl Screen {
 }
 
 impl Chart<'_> {
-    fn done(self) -> Diagram {
+    fn done(self, workflow: &Workflow) -> Diagram {
         // Where the person most likely wants to look.
         let state = |wanted: Role, sign: &str| {
             let mut boxes = self.boxes.iter();
@@ -108,7 +108,9 @@ impl Chart<'_> {
         let start = state(Role::Alert, "✕")
             .or_else(|| state(Role::Agent, "◆"))
             .or_else(|| state(Role::User, "●"));
-        Diagram::new(self.boxes, self.groups, self.links).with_start(start.unwrap_or(0))
+        Diagram::new(self.boxes, self.groups, self.links)
+            .with_start(start.unwrap_or(0))
+            .with_workflow(Some(workflow_title(&workflow.name)))
     }
 
     /// Add `steps`, whose stages are among `stages`, and give back what each one became.

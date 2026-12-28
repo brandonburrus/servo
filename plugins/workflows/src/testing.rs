@@ -1,8 +1,10 @@
 //! A session to run workflows in, whose agents answer from a script and whose commands
 //! are real.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -10,11 +12,12 @@ use async_trait::async_trait;
 use servo_agent_sdk::protocol::SessionId;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, CallId, CancellationToken,
-    ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions, Error, EventStream,
-    ExitStatus, HostedJob, HostedWork, Input, Invocation, JobNews, JobPost, JobSpent, LineOutcome,
-    LineRan, ModelInfo, PluginLine, Result, SessionDriver, SessionOps, SessionRef, SessionSnapshot,
-    Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost, WorkflowState,
-    WorkflowSupport,
+    ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions, ConfigApplied, Error,
+    EventStream, ExitStatus, HostedJob, HostedWork, Input, Invocation, JobNews, JobPost, JobSpent,
+    LineOutcome, LineRan, ModelInfo, NetworkPolicy, OwnTurn, PluginLine, QuestionReply,
+    QuestionRequest, ReloadReport, Result, SandboxPosture, SessionDriver, SessionOps, SessionRef,
+    SessionSnapshot, Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost,
+    WorkflowState, WorkflowSupport,
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -52,6 +55,23 @@ pub(crate) struct Stage {
     pub(crate) read_only: std::sync::atomic::AtomicBool,
     pub(crate) trusted: Arc<Mutex<Vec<String>>>,
     pub(crate) assignment: Mutex<Option<Assignment>>,
+    /// What the owner says to each question. Without one nobody is there.
+    pub(crate) answers: Mutex<VecDeque<&'static str>>,
+    pub(crate) questions: Mutex<Vec<QuestionRequest>>,
+    pub(crate) turns: Mutex<Vec<OwnTurn>>,
+    pub(crate) sandbox: Arc<Sandbox>,
+}
+
+/// The sandbox of the machine, and what the session has taken in of it.
+#[derive(Default)]
+pub(crate) struct Sandbox {
+    pub(crate) is_missing: AtomicBool,
+    /// Whether the config has it on.
+    pub(crate) is_set: AtomicBool,
+    /// Whether the session runs without it.
+    pub(crate) is_off: AtomicBool,
+    /// Whether a turn runs, after which a config applies.
+    pub(crate) is_busy: AtomicBool,
 }
 
 /// Everything that the session was told.
@@ -96,14 +116,14 @@ impl JobPost for Heard {
     }
 }
 
-struct Host(Arc<Mutex<Vec<String>>>);
+struct Host(Arc<Mutex<Vec<String>>>, Arc<Sandbox>);
 
 #[async_trait]
 impl WorkflowHost for Host {
     async fn agent(&self, step: &StepAgent) -> Result<ChildSpec> {
         match step.definition.as_deref() {
             Some("nobody") => Err(Error::Invalid("no agent is called nobody".to_owned())),
-            _ => Ok(ChildSpec::new("")),
+            _ => Ok(ChildSpec::new("").with_read_only(step.read_only)),
         }
     }
 
@@ -117,6 +137,15 @@ impl WorkflowHost for Host {
 
     fn trust(&self, name: &str) -> Result<()> {
         self.0.lock().expect("a lock").push(name.to_owned());
+        Ok(())
+    }
+
+    fn sandbox(&self) -> Option<&str> {
+        (!self.1.is_missing.load(Relaxed)).then_some("test")
+    }
+
+    fn turn_sandbox_on(&self) -> Result<()> {
+        self.1.is_set.store(true, Relaxed);
         Ok(())
     }
 }
@@ -135,7 +164,9 @@ impl Stage {
         std::fs::create_dir_all(at.join("session/tmp")).expect("a folder");
         std::fs::write(folder.join("WORKFLOW.md"), text).expect("a file");
         let trusted = Arc::new(Mutex::new(vec![name.to_owned()]));
-        let host = WorkflowSupport::new(Arc::new(Host(Arc::clone(&trusted))));
+        let sandbox = Arc::<Sandbox>::default();
+        let host = Host(Arc::clone(&trusted), Arc::clone(&sandbox));
+        let host = WorkflowSupport::new(Arc::new(host));
         let shelves = Shelves {
             project: Some(at.join("project")),
             home: Some(at.join("home")),
@@ -154,6 +185,10 @@ impl Stage {
             read_only: std::sync::atomic::AtomicBool::new(false),
             trusted,
             assignment: Mutex::default(),
+            answers: Mutex::default(),
+            questions: Mutex::default(),
+            turns: Mutex::default(),
+            sandbox,
         })
     }
 
@@ -332,6 +367,23 @@ impl SessionRef for Stage {
         Some(vec![self.path("project/secret")])
     }
 
+    fn sandbox(&self) -> Option<SandboxPosture> {
+        let posture = SandboxPosture::new(
+            "test".to_owned(),
+            true,
+            true,
+            String::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            NetworkPolicy::default(),
+            None,
+            false,
+            0,
+        );
+        Some(posture.with_keeps_read_only(!self.sandbox.is_off.load(Relaxed)))
+    }
+
     fn assignment(&self) -> Option<Assignment> {
         self.assignment.lock().expect("a lock").clone()
     }
@@ -438,6 +490,35 @@ impl SessionOps for Stage {
         }
     }
 
+    async fn ask_owner(&self, question: QuestionRequest) -> Result<Option<QuestionReply>> {
+        let question = question.validate()?;
+        let answer = self.answers.lock().expect("a lock").pop_front();
+        self.questions.lock().expect("a lock").push(question);
+        Ok(answer.map(|answer| match answer {
+            "" => QuestionReply::Declined,
+            answer => QuestionReply::AnsweredChoices {
+                choices: vec![answer.to_owned()],
+                context: None,
+            },
+        }))
+    }
+
+    async fn start_turn(&self, turn: OwnTurn) -> Result<TurnId> {
+        self.turns.lock().expect("a lock").push(turn);
+        Ok(TurnId::from("turn".to_owned()))
+    }
+
+    fn apply_config_later(&self) -> Result<()> {
+        let is_set = self.sandbox.is_set.load(Relaxed);
+        self.sandbox.is_off.store(!is_set, Relaxed);
+        Ok(())
+    }
+
+    fn log_event(&self, _plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        self.heard.log(kind, data);
+        Ok(())
+    }
+
     fn leave_note(&self, line: &str) -> Result<()> {
         self.heard.note(line);
         Ok(())
@@ -474,6 +555,16 @@ impl SessionDriver for Stage {
 
     async fn interrupt(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn apply_config(&self) -> Result<ConfigApplied> {
+        if self.sandbox.is_busy.load(Relaxed) {
+            return Ok(ConfigApplied::AfterTurn);
+        }
+        self.apply_config_later()?;
+        let hash = servo_agent_sdk::Sha256Hex::new("0");
+        let blob = servo_agent_sdk::BlobRef::new("0");
+        Ok(ConfigApplied::Now(ReloadReport::new(hash, blob)))
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {

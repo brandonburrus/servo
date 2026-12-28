@@ -26,6 +26,9 @@ pub struct Diagram {
     /// What can be done whatever box the person is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PageAction>,
+    /// The workflow that the title of its page begins with, as it is written there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 /// One box.
@@ -162,12 +165,14 @@ impl Diagram {
             links,
             start: 0,
             actions: Vec::new(),
+            workflow: None,
         }
     }
 
     with_fields!(
         with_start => start: usize,
         with_actions => actions: Vec<PageAction>,
+        with_workflow => workflow: Option<String>,
     );
 
     /// The diagram in Mermaid, which other programs draw too.

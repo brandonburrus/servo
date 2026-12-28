@@ -766,6 +766,7 @@ impl Fold {
                 asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
+                asked.look.about = look.about.iter().map(|about| safe(about)).collect();
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);

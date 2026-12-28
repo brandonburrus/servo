@@ -587,7 +587,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, flow: &Flow, palette: &Pal
     let (left, above) = flow.before();
     let boxed = |line| list::row(width, line, Vec::new(), false, palette);
 
-    let mut drawn = vec![list::top(width, &flow.title, "", palette)];
+    let mut drawn = vec![list::top_with(
+        width,
+        &flow.title,
+        flow.diagram.workflow.as_deref(),
+        "",
+        palette,
+    )];
     let text = flow.laid.is_none().then(|| flow.diagram.mermaid());
     let source: Vec<&str> = text.iter().flat_map(|text| text.lines()).collect();
     drawn.extend((0..above).map(|_| boxed(Vec::new())));

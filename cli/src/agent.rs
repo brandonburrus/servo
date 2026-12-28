@@ -229,8 +229,9 @@ fn check_read_only(prepared: &app::Prepared, allow_unenforced: bool) -> Result<b
             "sandbox.mode is {}, which cannot keep an agent from writing to the project",
             prepared.config.sandbox.mode
         ),
-        "set sandbox.mode to one that can, or set agents.allow_unenforced_read_only in your own \
-         config to only tell the agent not to",
+        "the owner can set sandbox.mode to one that can, or agents.allow_unenforced_read_only in \
+         their own config to only tell the agent not to; both protect them, so ask before you \
+         change either",
     ))
 }
 

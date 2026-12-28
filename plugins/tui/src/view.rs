@@ -66,9 +66,7 @@ use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::SubmitWhileRunning;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
-use servo_agent_sdk::protocol::{
-    RunningWorkflow, TurnReason, WORKFLOW_STARTED, WorkflowInk, WorkflowNews,
-};
+use servo_agent_sdk::protocol::{RunningWorkflow, TurnReason, WorkflowInk, WorkflowNews};
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
 use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
 
@@ -4601,7 +4599,17 @@ fn question_choice(view: &View<'_>, index: usize, inner: usize) -> Vec<(String, 
             ("○ ", Role::Dim)
         });
     }
+    // What each does stands in a column of its own beside them.
+    let label = |choice: &str| cells(&servo_agent_sdk::without_escapes(choice));
+    let widest = question.choices.iter().map(|it| label(it)).max();
+    let about = question.look.about.get(index).filter(|it| !it.is_empty());
+    let about = about.map(|about| {
+        let gap = widest.unwrap_or_default().saturating_sub(cells(&choice)) + 3;
+        let about = servo_agent_sdk::without_escapes(about);
+        format!("{}{about}", " ".repeat(gap))
+    });
     parts.push((&choice, role));
+    parts.extend(about.as_deref().map(|about| (about, Role::Dim)));
     let mut room = inner;
     parts
         .into_iter()
@@ -4659,16 +4667,23 @@ fn question_drawn_line(lines: &[String], index: usize, shown: usize, inner: usiz
 }
 
 /// The top edge of the owner-question box, carrying its title when there is room.
-fn question_edge(width: usize, label: &str, border: Style, accent: Style) -> Line<'static> {
+fn question_edge(
+    width: usize,
+    label: &str,
+    workflow: Option<&str>,
+    palette: &Palette,
+) -> Line<'static> {
+    let border = palette.style(Role::Dim);
+    let accent = palette.style(Role::Accent);
     let room = width.saturating_sub(5);
     let label = one_line(label, room);
     if !label.is_empty() && cells(&label) + 5 <= width {
         let fill = width - cells(&label) - 5;
-        Line::from(vec![
-            Span::styled("╭─ ", border),
-            Span::styled(label, accent),
-            Span::styled(format!(" {}{}", "─".repeat(fill), "╮"), border),
-        ])
+        let mut spans = vec![Span::styled("╭─ ", border)];
+        spans.extend(crate::list::naming(&label, workflow, accent, palette));
+        let end = format!(" {}{}", "─".repeat(fill), "╮");
+        spans.push(Span::styled(end, border));
+        Line::from(spans)
     } else {
         field_edge('╭', '╮', width, border)
     }
@@ -4784,8 +4799,8 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     drawn.push(question_edge(
         width,
         &label,
-        border,
-        palette.style(Role::Accent),
+        question.look.workflow.as_deref(),
+        palette,
     ));
     for y in 0..rows {
         let mut spans = vec![Span::styled("│", border), Span::raw(" ")];
@@ -6364,11 +6379,10 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
         text.chars().map(|char| (char, style)).collect::<Vec<_>>()
     });
     let words: Vec<(char, Style)> = spans.flatten().collect();
-    let below: &[&str] = match news {
-        WorkflowNews::Started { .. } => &WORKFLOW_STARTED,
-        _ => &[],
-    };
-    let below: Vec<Vec<String>> = below.iter().map(|text| prompt_lines(text, body)).collect();
+    let below = news.below().into_iter();
+    let below: Vec<Vec<String>> = below
+        .map(|text| prompt_lines(&plain_feedback(text), body))
+        .collect();
     let joined = below.iter().map(Vec::len).sum::<usize>();
     // Every row down to the first one of the last remark is part of the line.
     let arrow = joined.saturating_sub(below.last().map_or(0, Vec::len));
@@ -6387,7 +6401,11 @@ fn workflow_lines(out: &mut Vec<Line<'static>>, news: &WorkflowNews, width: usiz
             Ordering::Equal => gutter(JOINED_LAST, ink.dim),
             Ordering::Greater => gutter("", ink.dim),
         };
-        line.push(Span::styled(text, ink.dim));
+        let style = match news {
+            WorkflowNews::Checked { .. } => ink.prose,
+            _ => ink.dim,
+        };
+        line.push(Span::styled(text, style));
         out.push(Line::from(line));
     }
 }

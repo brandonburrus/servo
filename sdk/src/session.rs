@@ -643,6 +643,19 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot start a turn".to_owned(),
         ))
     }
+    /// Have a config that was just changed apply once the work that runs is over, and before
+    /// the next turn, one of [`start_turn`](Self::start_turn) included.
+    fn apply_config_later(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot apply a config".to_owned(),
+        ))
+    }
+    /// Write an event of `plugin` into the log, from which a surface draws a line.
+    fn log_event(&self, _plugin: &str, _kind: &str, _data: serde_json::Value) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep an event".to_owned(),
+        ))
+    }
     /// Ask the owner something that belongs to no command, and wait for what they say.
     ///
     /// `None` when nobody was there to answer. Dropping the future takes the question

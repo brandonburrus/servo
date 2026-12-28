@@ -11,7 +11,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use crate::folder::Found;
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
-use crate::start::{Who, Workflows, told};
+use crate::start::{Begun, Who, Workflows, told};
 use crate::{ID, given, graph, show, store};
 
 /// Neutral on purpose: it says what the command does and never when to use a workflow.
@@ -163,8 +163,9 @@ impl WorkflowCommand {
             Request::Start(name, words) => {
                 let given = given::read(&words, invocation.stdin.as_deref())
                     .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
+                let line = format!("workflow start {name} {}", words.join(" "));
                 let who = match invocation.by_person() {
-                    true => Who::Person,
+                    true => Who::Person(&line),
                     false => Who::Model {
                         call: invocation.call_id.as_ref(),
                         cancel: &invocation.cancel,
@@ -172,13 +173,34 @@ impl WorkflowCommand {
                 };
                 // The question takes as long as its owner does.
                 let _paused = invocation.pause_timeout();
-                let session = Arc::clone(session);
-                let live = self.workflows.start(session, who, &name, &given).await?;
-                format!(
-                    "Started {}. You are told when a step needs you and when it ends, so end your \
-                     turn.",
-                    live.name
-                )
+                let begun = self
+                    .workflows
+                    .start(Arc::clone(session), who, &name, &given);
+                match begun.await? {
+                    Begun::Runs(live) => format!(
+                        "Started {}. You are told when a step needs you and when it ends, so end \
+                         your turn.",
+                        live.name
+                    ),
+                    Begun::Fixing => {
+                        "It has not started. It is repaired first, in a turn of its own.".to_owned()
+                    }
+                    Begun::SandboxOn => {
+                        let session = session.as_ref();
+                        self.workflows.after_turn(session, &name, &line).await?;
+                        "It has not started yet. The user turned the sandbox on for it, which \
+                         applies once your turn ends, and then you are told to start it. End your \
+                         turn now."
+                            .to_owned()
+                    }
+                    Begun::Cancelled | Begun::Anyway => {
+                        return Err(Error::Invalid(format!(
+                            "{name} did not start: the user was told what is wrong and cancelled \
+                             it. Do not start it again, and change no setting for it, unless they \
+                             ask"
+                        )));
+                    }
+                }
             }
             Request::Show { step, run, json } => {
                 let moment = moment(session.as_ref(), run)?;

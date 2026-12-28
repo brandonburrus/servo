@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
-    CommandDoc, Completion, CompletionKind, Error, FrontendServices, HelpEntry, HelpSection,
-    InputForm, Result, SessionHandle, SessionOps, SlashCommand,
+    CommandDoc, Completion, CompletionKind, ConfigApplied, Error, FrontendServices, HelpEntry,
+    HelpSection, InputForm, Result, SessionHandle, SessionOps, SlashCommand,
 };
 
 use crate::command::{current, list};
@@ -14,7 +14,7 @@ use crate::file::Workflow;
 use crate::given::Given;
 use crate::page;
 use crate::show;
-use crate::start::{Who, Workflows, limits, outline};
+use crate::start::{Begun, Who, Workflows, limits, outline};
 use crate::typed::{self, Typing};
 
 /// The longest list of inputs that `/help` shows after a name.
@@ -85,6 +85,7 @@ async fn start(
     services: &dyn FrontendServices,
     session: Arc<dyn SessionHandle>,
 ) -> Result<()> {
+    let driver = Arc::clone(&session);
     let session: Arc<dyn SessionOps> = session;
     workflows.can_start(session.as_ref())?;
     let found = workflows.find(name, Some(session.as_ref()))?;
@@ -129,8 +130,33 @@ async fn start(
             filled = true;
         }
     }
-    workflows.start(session, Who::Person, name, &given).await?;
-    Ok(())
+    let line = format!("/{} {args}", command.trim());
+    let begin = |session| workflows.start(session, Who::Person(&line), name, &given);
+    let mut begun = begin(Arc::clone(&session)).await?;
+    if let Begun::SandboxOn = begun {
+        begun = match driver.apply_config().await? {
+            ConfigApplied::Now(_) => match begin(Arc::clone(&session)).await? {
+                Begun::SandboxOn => {
+                    return Err(Error::Invalid(
+                        "the sandbox is still off, so the workflow did not start".to_owned(),
+                    ));
+                }
+                begun => begun,
+            },
+            _ => {
+                workflows.after_turn(session.as_ref(), name, &line).await?;
+                Begun::Fixing
+            }
+        };
+    }
+    match begun {
+        // Their line may name inputs that the form has filled in since.
+        Begun::Cancelled => services.fill_prompt(&match &found.read {
+            Ok(workflow) => typed::line(command, workflow, &given),
+            Err(_) => line,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// The rows that finish what is typed after the name of `workflow`.

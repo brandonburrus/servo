@@ -800,7 +800,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 
 ### In the conversation
 
-`❯` marks every line of a workflow, in a dark violet that nothing else has: its start, a step that failed, a question, what the owner did, and its end. Steps that go well leave no line.
+`❯` marks every line of a workflow, in a blue indigo that nothing else has: its start, a step that failed, a question, what the owner did, and its end. Steps that go well leave no line.
 
 ```
 ❯  Started Convert workflow: Find, Convert, Approve, Merge
