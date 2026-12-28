@@ -4757,7 +4757,7 @@ html.has-liquid-glass .area-card {
 .changelog-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 18px 24px;
 }
@@ -4766,6 +4766,8 @@ html.has-liquid-glass .area-card {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* Centers the picker on the title line instead of the whole header. */
+  margin-top: 5px;
 }
 
 .changelog-picker-label {
