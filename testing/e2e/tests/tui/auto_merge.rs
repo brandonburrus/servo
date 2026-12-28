@@ -76,6 +76,11 @@ impl Desk {
     /// A trusted project on the branch `retry`. With a `number` GitHub has the branch too, and a
     /// pull request for it.
     fn new(number: Option<u32>, replies: Vec<Reply>) -> Self {
+        Self::of(Workspace::repo(), number, replies)
+    }
+
+    /// The same for `workspace`, a repository with a commit.
+    fn of(workspace: Workspace, number: Option<u32>, replies: Vec<Reply>) -> Self {
         let hub = tempfile::TempDir::new().expect("a folder");
         for (name, text) in [("gh", GH), ("ssh", SSH)] {
             let program = hub.path().join(name);
@@ -83,7 +88,6 @@ impl Desk {
             let mode = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(&program, mode).expect("a mode");
         }
-        let workspace = Workspace::repo();
         workspace.git(&["branch", "-M", "main"]);
         let folder = hub.path().join("hub.git");
         let folder = folder.to_str().expect("a path");
@@ -228,6 +232,37 @@ fn a_pull_request_is_opened_for_work_without_one() {
     assert!(!opened.contains("@sam"), "it calls nobody: {opened}");
     surface.type_at("/auto-merge stop\r");
     surface.wait_for("Auto-Merge is off for #312");
+    desk.leave(surface);
+}
+
+/// Servo's own repository names its objects by SHA-256. What failed in the turn of `/auto-merge`
+/// works in the one of the owner's next message.
+#[test]
+fn one_that_failed_in_a_sha256_project_is_opened_when_the_owner_says_so() {
+    let workspace = Workspace::new();
+    workspace.git(&["init", "--quiet", "--object-format=sha256"]);
+    workspace.git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
+    let open = "auto-merge open --title 'Retry an upload' --body-file";
+    let fails = format!("{COMMIT} && {open} none");
+    let works = format!("text=$(mktemp) && echo 'It tries again.' > \"$text\" && {open} \"$text\"");
+    let replies = vec![
+        runs(&fails),
+        says("It could not be opened."),
+        runs(&works),
+        says("It is open."),
+    ];
+    let desk = Desk::of(workspace, None, replies);
+    std::fs::write(desk.workspace.project.join("retry.txt"), "again\n").expect("a file");
+    let mut surface = desk.open(&[]);
+    surface.type_at("/auto-merge ci\r");
+    surface.wait_for("✓ Fix failed checks");
+    confirm(&mut surface);
+    surface.wait_for("the turn ended without a pull request");
+    surface.wait_until_idle();
+    surface.type_at("try it again\r");
+    surface.wait_for("PRs: #312 ✓");
+    let [ours, theirs] = desk.heads();
+    assert_eq!((ours.len(), &ours), (64, &theirs), "the work was pushed");
     desk.leave(surface);
 }
 

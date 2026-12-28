@@ -366,7 +366,8 @@ pub(crate) fn to_open(repository: &GitHubRepository, base: &str) -> String {
          template for pull requests, if it has one.\n\
          4. Run `auto-merge open --title TITLE --body-file FILE` in the checkout.\n\n\
          That command has Servo push the branch and open the pull request under the owner's name. \
-         It works once, and only in this turn. Don't push or open anything yourself. If there is \
+         It works once. If it fails, put right what it says and run it again, in this turn or once \
+         the owner has written again. Don't push or open anything yourself. If there is \
          nothing that belongs in a pull request, say so instead.",
         quoted(base)
     )
