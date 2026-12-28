@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use servo_agent_core::{SessionStore, StoreError};
 use servo_agent_sdk::protocol::rpc::{
-    Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, Shown, StartSession,
-    TrustAnswer, TrustNeed, Which,
+    Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
+    StartSession, TrustAnswer, TrustNeed, Which,
 };
 use servo_agent_sdk::{
-    Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _, Warning,
+    EmptyResult, Error, ErrorCode, ProviderAdmin as _, RpcError, SessionId, SessionLibrary as _,
+    Warning,
 };
 
-use super::passing::Raw;
+use super::passing::{Raw, Stance};
 use super::{App, SESSIONS_MOST, failure, refusal};
 use crate::host::{Asked, Hosts, Start};
 use crate::projects::Projects;
@@ -34,7 +35,7 @@ impl Drop for Room<'_> {
 /// A session that was reached and that the app has not heard of yet.
 struct Ready {
     opened: OpenedSession,
-    preview: bool,
+    stance: Stance,
     host: Raw,
 }
 
@@ -48,12 +49,12 @@ impl App {
         match self.reach(asked).await {
             Ok(Ok(Ready {
                 opened,
-                preview,
+                stance,
                 host,
             })) => {
                 let handle = opened.handle.clone();
                 // The app has to know the handle before it hears of the session.
-                self.opened(handle, preview, host, || {
+                self.opened(handle, stance, host, || {
                     self.answer(call, Ok(Opening::Opened(opened)));
                 });
             }
@@ -108,7 +109,10 @@ impl App {
             .with_notes(reached.notes);
         Ok(Ok(Ready {
             opened,
-            preview,
+            stance: Stance {
+                on_lost: asked.on_lost,
+                ..Stance::of(asked.shown)
+            },
             host: reached.session,
         }))
     }
@@ -185,7 +189,7 @@ impl App {
     }
 
     /// Fail unless a session `id` is stored.
-    async fn stored(&self, id: &SessionId) -> Result<()> {
+    pub(super) async fn stored(&self, id: &SessionId) -> Result<()> {
         let (store, wanted) = (SessionStore::new(&self.home), id.clone());
         let found = tokio::task::spawn_blocking(move || store.resolve(wanted.as_str())).await;
         match found {
@@ -230,6 +234,16 @@ impl App {
             _ => Err(refusal(error)),
         }
     }
+}
+
+pub(super) async fn present(app: Arc<App>, asked: PresentSession) -> Result<EmptyResult> {
+    let link = app.link(&asked.handle)?;
+    link.present(asked.shown, asked.in_view).await?;
+    if asked.shown != Shown::Preview && asked.in_view {
+        // As when it is opened: what its work came to is seen now.
+        let _ = app.library.mark_seen(&link.session()).await;
+    }
+    Ok(EmptyResult::new())
 }
 
 fn trusted(projects: &Projects, dir: &Path, reply: Option<TrustAnswer>) -> Result<Trusted> {

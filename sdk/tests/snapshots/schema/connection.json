@@ -2022,6 +2022,29 @@
       ],
       "type": "object"
     },
+    "CheckGlob": {
+      "description": "Ask whether a glob would cover what a permission question that waits asks about, before\nit is answered with that glob. Nothing is remembered.",
+      "properties": {
+        "glob": {
+          "type": "string"
+        },
+        "item": {
+          "default": 0,
+          "description": "Which of the `items` of the question, counted from 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        }
+      },
+      "required": [
+        "permission_id",
+        "glob"
+      ],
+      "type": "object"
+    },
     "CheckPermissions": {
       "description": "Ask what would happen to a line if the model ran it now. Nothing of it is run.",
       "properties": {
@@ -5630,6 +5653,10 @@
               "description": "Whether the choices are all there is to answer, so that no field offers more.",
               "type": "boolean"
             },
+            "own_words": {
+              "description": "Whether the owner may answer in their own words instead of with a choice.",
+              "type": "boolean"
+            },
             "page": {
               "anyOf": [
                 {
@@ -6167,7 +6194,31 @@
     "FailureBlock": {
       "description": "What to do about the failure that [`Block::text`] has.",
       "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What went wrong with the model, in the words of `error_kind` in `model.error`:\n`invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,\n`no_model`, and others. Absent when it was not the model that failed."
+        },
         "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "The provider and the model that it is about.",
           "type": [
             "string",
             "null"
@@ -6828,6 +6879,26 @@
           "type": "string"
         }
       ]
+    },
+    "GlobCheck": {
+      "description": "How a glob stands to one item of a permission question.",
+      "properties": {
+        "covers": {
+          "description": "Whether the item would run without a question once the glob is allowed. A glob that\ndoes not cover it can still be remembered, for other commands.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why it is not a glob that an answer takes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "covers"
+      ],
+      "type": "object"
     },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
@@ -8260,6 +8331,16 @@
         {
           "const": "fail",
           "description": "It ends the run.",
+          "type": "string"
+        }
+      ]
+    },
+    "OnLost": {
+      "description": "What the end of a connection means when nobody said that it would end.",
+      "oneOf": [
+        {
+          "const": "detach",
+          "description": "The same as [`Leave`].",
           "type": "string"
         }
       ]
@@ -9933,6 +10014,45 @@
       ],
       "type": "object"
     },
+    "Present": {
+      "description": "Say how much it counts from here on that this client is connected. One that goes from a\nsurface to something else leaves, as with [`Leave`], and stays connected.",
+      "properties": {
+        "as": {
+          "$ref": "#/$defs/ClientKind"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceEnv"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As in [`Hello`], for a client that becomes a surface."
+        },
+        "in_view": {
+          "description": "Whether its owner has the session in view, which only a surface can say. A surface\nthat never said has it in view.",
+          "type": "boolean"
+        },
+        "on_lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnLost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it means when the connection ends without a word. `session.on_disconnect` says\nso when this does not."
+        }
+      },
+      "required": [
+        "as",
+        "in_view"
+      ],
+      "type": "object"
+    },
     "Presentation": {
       "description": "How a frontend should present a workspace's session.\n\nA resumed session runs where it was stored, so its surface reads the\npresentation settings of that workspace rather than those of the directory the\nresume was typed in.",
       "properties": {
@@ -10389,6 +10509,10 @@
           ],
           "description": "Absent while it waits."
         },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
         "page": {
           "anyOf": [
             {
@@ -10608,7 +10732,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The owner's chosen offered choices and optional non-blank free-form\ncontext. Choices are distinct and in the order submitted.",
+          "description": "The owner's chosen offered choices and optional non-blank free-form\ncontext. Choices are distinct and in the order submitted. With no choice, the\ncontext is the whole answer, which only a question that takes\n[`own_words`](QuestionRequest::own_words) accepts.",
           "properties": {
             "answered_choices": {
               "properties": {
@@ -11220,6 +11344,10 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "RetryTurn": {
+      "description": "Go on with the newest turn, which failed, as a turn of its own and without a new message.\nIt asks the model that is chosen now, with what the log has. Refused as `busy` while a turn\nruns, and as `not_available` when the newest turn did not fail.",
+      "type": "object"
     },
     "ReviewAnswer": {
       "description": "How a reviewer answered one question about a line.",
@@ -14179,6 +14307,15 @@
         "$ref": "#/$defs/DetailText"
       }
     },
+    "permission.covers": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/CheckGlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/GlobCheck"
+      }
+    },
     "permissions.check": {
       "from": "client",
       "params": {
@@ -14201,6 +14338,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Settled"
+      }
+    },
+    "present": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/Present"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "queue.drop": {
@@ -14358,6 +14504,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "turn.retry": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/RetryTurn"
+      },
+      "reply": {
+        "$ref": "#/$defs/Sent"
       }
     },
     "ui.aside": {

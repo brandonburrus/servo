@@ -87,6 +87,7 @@ fn questions_fold_into_the_snapshot_and_never_the_transcript() {
         choices: vec!["Staging".to_owned(), "Production".to_owned()],
         multiple: true,
         allow_blank: false,
+        own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     };
@@ -1149,6 +1150,7 @@ fn an_owner_question_is_cleaned_where_a_surface_reads_it() {
                 choices: vec!["\u{202e}No".to_owned(), "Yes\u{1b}[31m".to_owned()],
                 multiple: false,
                 allow_blank: false,
+                own_words: false,
                 look: servo_agent_sdk::QuestionLook::default(),
                 page: None,
             },

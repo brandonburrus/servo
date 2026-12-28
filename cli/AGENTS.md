@@ -92,7 +92,8 @@ each surface does is in `spec/tech/surfaces.md`.
 - **A host ends after its owner is told** (`Serving::kept`). What the session ended with can
   come after the last look at it, and a program that is still starting ends with the host.
 - **The first host is handed the terminal's walk** (`Manager::startup_walk`, `after_walk`).
-  It says where trust files were and is good for that one start, so nothing may keep it:
+  It says where trust files were and is good for that one start, so nothing here may keep it
+  (core keeps a list for the next start, under a claim, in `core/src/trust/lists.rs`):
   a later open or reload in a host walks the project itself. What the terminal asks of the
   config in the same start is handed it too: whether a provider has to be set up
   (`walk_so_far`), and once what to call the models. A new config read in a start needs it as

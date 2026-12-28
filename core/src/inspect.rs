@@ -19,7 +19,7 @@ use servo_agent_sdk::{
 use crate::events::Fanout;
 use crate::fold::{fold, sized};
 use crate::prompt::estimate_tokens;
-use crate::store::{SessionStore, raw_records};
+use crate::store::{SessionStore, StoreError, raw_records};
 
 mod steps;
 
@@ -43,6 +43,20 @@ pub(crate) async fn inspect_fanout(fanout: &Fanout) -> Inspection {
             inspection
         }
     }
+}
+
+/// What the session `id` of `store` committed, with the lines behind it and what each agent
+/// below it did. It only reads.
+pub(crate) fn inspect_stored(
+    store: &SessionStore,
+    id: &SessionId,
+) -> Result<Inspection, StoreError> {
+    let log = store.dir(id)?.join(EVENTS_FILE);
+    let events = Arc::new(store.committed(id)?);
+    if events.is_empty() {
+        return Err(StoreError::NotFound(id.clone()));
+    }
+    Ok(inspect_log(&events, Some(&log)))
 }
 
 /// `events` taken apart, with the lines of the log at `path`.

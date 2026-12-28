@@ -11,6 +11,7 @@
 
 mod builtins;
 pub(crate) mod charset;
+mod covering;
 mod disk;
 mod entries;
 mod examine;
@@ -41,6 +42,7 @@ mod tools;
 mod walk;
 mod word;
 
+pub(crate) use covering::check_glob;
 #[cfg(test)]
 pub(crate) use examine::Unsettled;
 pub(crate) use examine::{

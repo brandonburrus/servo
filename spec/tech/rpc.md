@@ -28,9 +28,9 @@ The owner approved the command, its methods, and the form of a block, as below. 
 
 ## What is built
 
-`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`. `sessions.open` does not take `on_lost`,
-`mcp_servers`, or `chat` yet, a row has no `attended`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
+`hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, search, names, marks, deletion, exports, and forks of [stored sessions](#about-sessions), every `session.*`
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, [the records of a session](#about-a-sessions-records), and [voice](#voice). `sessions.open` does not take
+`mcp_servers` or `chat` yet, a row has no `source` or `chat`, and `sessions.make_project` is
 planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
 
@@ -97,7 +97,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 
 | Method | Params | Answer |
 |---|---|---|
-| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
+| `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
 | `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
@@ -105,9 +105,12 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
 | `sessions.stop` | `id` | `{}` |
-| `sessions.search` | as `servo session search` | The same results |
-| `sessions.rename`, `sessions.seen`, `sessions.keep`, `sessions.archive`, `sessions.unarchive` | `id`, and the new name or `false` | `{}` |
-| `sessions.delete` | `id`, `confirm?` | Without `confirm`, what would go and what stays, with a token. With that token, `{}` |
+| `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
+| `sessions.rename` | `id`, `name` | `title`, the name as it is kept |
+| `sessions.seen` | `id` | `{}`. Its row has no `ended` any more |
+| `sessions.keep`, `sessions.archive` | `id`, and `kept` or `archived` | `{}` |
+| `sessions.deletion` | `id` | What would go with the session and what stays. It changes nothing |
+| `sessions.delete` | `agreed`, that answer as it was shown | What is `left` for the next start and what a hook `kept`. Refused with `changed` when something else would go now |
 
 | Notification | When |
 |---|---|
@@ -121,7 +124,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   being there. An app that answers from a notification, or shows a session that the owner is not in
   front of, opens it as a preview, so `session.on_ask_detached` keeps its meaning.
 - **`sessions.present` changes that later**, and says whether the owner has the session in view. A
-  change to `preview` is leaving, as with `/detach`.
+  change to `preview` is leaving, as with `/detach`. A surface that never says has it in view.
 - **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
   `session.on_disconnect` says.
 
@@ -152,22 +155,24 @@ For the [Mac app](mac-app.md):
   - Until the move is in the log nothing has changed for the chat, and a failure removes the folder that was made.
   - The project is trusted, unless a copied file is one that trust covers. Then the next start asks, as for
     any project.
-- **`sessions.pin`** takes `id` and `true` or `false`, and a row says `pinned`. It is only for
+- **`sessions.pin`** takes `id` and `pinned`, and a row says `pinned`. It is only for
   showing: `keep` is what protects a session from [trimming](storage.md). It is kept beside the log, as
   `keep` is, so pinning does not count as using a session.
-- **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`, and answers the new `id`, its `cwd`, `branch`, and
-  which `files` it has. When the files differ and `files` is left out it makes nothing, and answers `changed`: each path with
-  its lines, or why the files of that turn are not known. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
-- **`sessions.take`** takes the `id` of a fork. It answers the `files` it would bring, each with its lines and whether it `fits`, the
-  `branch`, and a token when all fit. With that token as `confirm` it brings them, and is refused with `changed` when the files are no longer
-  those. `undo: true` reverses the last one. A row of `sessions.list` says `fork_of`.
-- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out`, a file that does not exist, and answers its
-  size. It writes what `servo session export` does.
+- **`sessions.fork`** takes `id`, `turn?`, `files?` (`turn` or `now`), and `here?`. The answer's `kind` is `made`, with the new `id`, its `worktree`,
+  `branch`, which `files` it has, and `notes`, or `choose`. That comes when the files differ and `files` is left out: nothing is made, and it
+  has what `changed`, each path with its lines, or why the files of that turn are `unknown`. This is the question of [`/fork`](fork-worktrees.md#which-files-it-starts-with).
+- **`sessions.fork_changes`** takes the `id` of a fork. It answers the `files` that are new in it, each with its lines, the `misfits`, which
+  keep all of it from being taken, what is `left_out`, the `branch`, where they go `to`, and `seen`, a token. `sessions.fork_file` takes
+  `id`, `seen`, and a `path`, and answers how that file differs.
+- **`sessions.take`** takes `id` and `seen` and brings those files. It is refused with `changed` when they are no longer
+  the same. `sessions.untake` puts the last ones back. A row of `sessions.list` says `forked_from`.
+- **`sessions.export`** takes `id`, `format` (`markdown` or `json`), `thinking?`, and `out?`, an absolute path where there is no
+  file, and answers `path` and `bytes`. Without `out` it goes to the `exports` of the Servo home, named after the title. It writes what `servo session export` does.
 - **A row has `root`**, by which surfaces group: the main checkout of its repository, as in the
   [sessions screen](sessions-screen.md), or its folder.
-- **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text`, the start
-  of the last answer or message with `from` (`user` or `assistant`), `model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
-  `added`, `removed`}, and `jobs`, how many run. What is not known is left out. It reads the log, starts no host, and does not mark the session as seen.
+- **`sessions.card`** takes `id`, and answers what [the card about a session](mac-app.md#a-card-about-a-session) needs beyond its row: `text` {`from`, `text`}, the start
+  of the last answer or message with who said it (`user` or `assistant`), `model` as `provider/model`, `effort`, `context` as a percentage, `cost`, `changes` {`files`,
+  `added`, `removed`}, and `jobs`, how many run. What is not known is left out, and `changes` is only known of a session that runs. It reads the log, asks the host if there is one, starts none, and does not mark the session as seen.
 - **A row has `source`**: `app`, `terminal`, `run`, or `automation`, which `session.created` gains too. It
   is left out for a session that was made before.
 
@@ -248,13 +253,15 @@ and to no session.
 
 | Method | Params | Answer |
 |---|---|---|
-| `voice.status` | none | `ready`, `not_installed` with the files, their sizes, sources, and licenses, `in_use`, or `off` when the plugin is |
-| `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way |
-| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level` at most 20 times a second |
-| `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them |
+| `voice.status` | none | `state`: `ready`, `not_installed` with the `files`, their sizes, sources, and licenses, `installing` with how far it is, `in_use` by another Servo, `off` when the plugin is, or `unsupported` on a machine without a speech program |
+| `voice.install`, `voice.remove` | none | `{}` when done, with `voice.progress` on the way to installed. The app shows the files and asks the person first |
+| `voice.start` | none | `{}`. Then `voice.text` with `settled`, which is added to, and `pending`, which is replaced, and `voice.level`, from 0 to 100 in even steps of decibels, at most 20 times a second |
+| `voice.stop`, `voice.cancel` | none | `stop` settles the last words first. `cancel` drops them, and stops a download, which goes on from there next time |
 
-`voice.ended` says why a recording ended, the time limit and a refused microphone included. Audio stays
-in the helper, which has to gain the level that `voice.level` reports.
+`voice.warning` says what the person should know while it goes on, a microphone that gives only silence and the
+time limit included. `voice.ended` comes last, with the `problem` when the recording could not go on. A process has
+one recording at a time and refuses another with `busy`. The settings are read again at each start. Audio stays in
+the helper, which reports how loud it is only to `servo rpc`.
 
 **It is only for an app on the same machine.** `voice.*` is refused with `not_available` unless `hello`
 had `local_voice: true`, and always when `SSH_CONNECTION` is set. [`servo web`](web.md) never says it and
@@ -364,11 +371,11 @@ shows the same conversation.
 | `shell` | A `!` command, as `command` |
 | `agent` | An agent that ended, how, and what it said. One that starts is in the `counts` of the command that started it |
 | `hook` | What a hook gave the model, and which hook |
-| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, the [page](automations.md#making-one) that has to be read first, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
+| `question` | The request's ID, what is asked, a line of warning, the choices and whether they are all there is to answer, whether it takes an answer in the owner's `own_words` instead of one, the [page](automations.md#making-one) that has to be read first, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
 | `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
-| `warning`, `failure` | The text, its hint, and whether it can be tried again |
+| `warning`, `failure` | The text, its hint, and whether it can be tried again. A failure of the model has its `cause` too, which is the [`error_kind`](protocols.md#event-schema) of the log: `invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`, `no_model`, or another word that an app treats as unknown. With it come the `provider` and `model` it is about. A budget is no failure: the `turn_end` says in `stopped_by` that a `limit` stopped the turn |
 | `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
 
 - **The host goes through the whole log when a client opens the view** and keeps an index of the blocks, not the blocks, because
@@ -406,13 +413,16 @@ shows the same conversation.
 |---|---|
 | `output.read` | A command's full output, in ranges, up to the end of a line. `seq` is the `saved` of the block's output, which only one that is complete has. The terminal reads the file itself today |
 | `blob.read` | An attached file or an image, to show it, in parts of 2 MiB |
-| `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
+| `present` | `as`, `surface` or `preview`, `in_view`, whether the owner has it in view, and `on_lost?`, what its loss means. A client that becomes a surface gives its `env` as in `hello`. The terminal reports its focus with it. An app calls `sessions.present`, which also reaches a session that took the place of this one |
 | `send_id?` in `send` and `steer` | An ID the client made. A second message with it is not sent, and gets the answer of the first, also after the session was closed. The message has it as its `queue_id`, in the log, in the queue, and in its block. Its files have to be uploaded again |
+| `turn.retry` | [Goes on with the newest turn](protocols.md#session-connection), which failed, from what the log has and without a new message, with the model and settings chosen by then. Refused with `busy` while a turn runs, and with `not_available` when the newest turn did not fail. To compact first, an app runs `/compact` with `slash.run` |
+| `permission.covers` | Takes the `permission_id`, which `item` of it, and a `glob`. Answers whether the glob `covers` it, by the rules that will use it, or the `problem` with the glob. An app does not match globs itself |
+| `answer` to a question with choices, in the owner's own words | `context` without a choice, where the question says `own_words`. The model hears that none was chosen, and the words |
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
 
-`output.read`, `blob.read`, and `send_id` are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `turn.retry`, `permission.covers`, and answers in the owner's own words are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
@@ -478,6 +488,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Workspaces | Named, renamed, and back; two processes; an unknown icon; a folder that is gone; a command that tries to write the file |
 | Files | A folder of 100,000; ignored and denied; a link out, and a file swapped for one while it is read; a root that nobody chose; not UTF-8; watching while Git switches a branch |
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |
+| Failures | Each `cause`; `turn.retry` after a fixed key, a restart, and a second failure, with every message in the log once; refused in each case |
 | Voice | Each status; two processes; the helper killed; a closed input while it records |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |

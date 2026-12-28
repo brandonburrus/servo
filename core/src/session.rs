@@ -873,6 +873,10 @@ impl Drop for QuestionCleanup {
     }
 }
 
+/// What the model is told when a turn goes on after a reply of its that broke off.
+const BROKEN_OFF: &str =
+    "The connection failed before your last reply was complete. Go on from where it stopped.";
+
 /// Who supplied the input a turn runs.
 ///
 /// A person's turn is a user message, with `UserMessage` hooks and title
@@ -899,6 +903,8 @@ pub(crate) enum TurnOrigin {
     },
     /// What the session's agents answered, read from its mail.
     Mail,
+    /// Nothing: it goes on with the turn before it, which failed.
+    Retry,
 }
 
 impl TurnOrigin {
@@ -906,7 +912,7 @@ impl TurnOrigin {
     fn queue_id(&self) -> Option<&QueueId> {
         match self {
             Self::User { queue_id, .. } => queue_id.as_ref(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 
@@ -914,7 +920,7 @@ impl TurnOrigin {
     fn from(&self) -> Option<&str> {
         match self {
             Self::User { from, .. } => from.as_deref(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 
@@ -922,7 +928,7 @@ impl TurnOrigin {
     fn refused(&self) -> Option<Error> {
         match self {
             Self::User { refused, .. } => refused.clone(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 }
@@ -3301,6 +3307,28 @@ impl Session {
             .await
     }
 
+    /// Whether the newest turn failed, so that another one can go on with it.
+    pub(crate) fn can_retry(&self) -> Result<()> {
+        if self.emitter.newest_turn() == Some(TurnReason::Error) && !self.entries().is_empty() {
+            return Ok(());
+        }
+        Err(Error::NotAvailable(
+            "the newest turn did not fail, so there is nothing to try again".to_owned(),
+        ))
+    }
+
+    /// Go on with the turn that failed as the turn `turn_id`, from what the log has.
+    ///
+    /// Nobody typed anything, so it runs no `UserMessage` hooks.
+    pub(crate) async fn retry_as(
+        &mut self,
+        turn_id: TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, "", Vec::new(), TurnOrigin::Retry, cancel)
+            .await
+    }
+
     async fn begin_turn(
         &mut self,
         turn_id: TurnId,
@@ -4378,15 +4406,18 @@ impl Session {
         mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.turn.begin();
-        // What a plugin starts a turn with can hold a stranger's comment.
-        let from_plugin = matches!(
-            &origin,
+        let outside = match &origin {
+            // What a plugin starts a turn with can hold a stranger's comment.
             TurnOrigin::Developer {
-                trigger: Some(WakeTrigger::Plugin { .. })
-            }
-        );
-        self.place.outside.store(from_plugin, Ordering::SeqCst);
+                trigger: Some(WakeTrigger::Plugin { .. }),
+            } => true,
+            // It has what the turn before it had, which is not known of one that ran
+            // before the session was opened again.
+            TurnOrigin::Retry => !self.turn.any_began || self.place.outside.load(Ordering::SeqCst),
+            _ => false,
+        };
+        self.turn.begin();
+        self.place.outside.store(outside, Ordering::SeqCst);
         // A turn cancelled before it starts asks nothing of the provider, so nobody knows
         // the key that a person's message may have in it. What the harness says is recorded
         // all the same, because nobody would say it again.
@@ -4650,6 +4681,13 @@ impl Session {
             }
             // Read from the mail instead, by the caller.
             TurnOrigin::Mail => {}
+            // Some models refuse a request that ends with their own words.
+            TurnOrigin::Retry => {
+                let broken = self.transcript.entries().last();
+                if broken.is_some_and(|it| matches!(it.message, Message::Assistant { .. })) {
+                    self.record_quietly(BROKEN_OFF.to_owned(), false);
+                }
+            }
         }
     }
 
@@ -5763,7 +5801,9 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// while the reply is on its way, so where the reply stands in the log does not say;
 /// a request that is not there counts as having carried none, which makes the
 /// reading a stale one as soon as the log holds an edit.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+pub(crate) fn standing_usage(
+    events: &[servo_agent_sdk::Event],
+) -> Option<(servo_agent_sdk::Usage, usize)> {
     let (req_id, usage) = events
         .iter()
         .rev()

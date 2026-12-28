@@ -5,8 +5,8 @@ use super::*;
 use crate::child::Hosting;
 use crate::session::Identity;
 use servo_agent_sdk::{
-    AutomationRun, ContextEdit, ContextOp, EventPayload, OpeningText, SessionOps, TurnReason,
-    WorkOrigin,
+    AutomationRun, ContextEdit, ContextOp, Error, EventPayload, OpeningText, SessionOps,
+    TurnReason, WakeTrigger, WorkOrigin,
 };
 
 /// Says whatever it holds now, and what it was asked in.
@@ -165,4 +165,42 @@ async fn a_conversation_that_began_without_a_text_gets_none_later() {
     sent(&mut session, "third").await;
     assert_eq!(last_asked(&model), ["go", "one", "more", "two", "third"]);
     assert_eq!(notes.times(), 1);
+}
+
+/// Trying a failed turn again has the words that the turn had, so it is as little the
+/// owner's as that one was.
+#[tokio::test]
+async fn a_turn_tried_again_is_as_little_the_owners_as_the_one_before() {
+    let cwd = std::env::temp_dir();
+    let keeps = Keeps::default();
+    let fails = || vec![Err(Error::Invalid("no".to_owned()))];
+    let model = Plays::new([fails(), fails(), fails(), fails()]);
+    let provider = Arc::clone(&model) as Arc<dyn Provider>;
+    let mut session = session_with_settings(&cwd, &keeps, settings(&cwd), provider);
+    let place = crate::Place::default();
+    session.join(place.clone());
+    let outside = || place.outside.load(Ordering::SeqCst);
+    let cancel = CancellationToken::new();
+
+    let _ = session.send("go", &cancel).await;
+    let _ = session.retry_as("turn_a".into(), &cancel).await;
+    assert!(!outside(), "the owner typed it");
+
+    let trigger = WakeTrigger::Plugin {
+        plugin: "watcher".to_owned(),
+        cause: "a comment".to_owned(),
+    };
+    let words = "Fix it.";
+    let _ = session
+        .send_developer_as("turn_b".into(), words, Some(trigger), &cancel)
+        .await;
+    let _ = session.retry_as("turn_c".into(), &cancel).await;
+    assert!(outside(), "a plugin started it");
+
+    let model = Plays::new([fails()]);
+    let mut session = resumed(&cwd, &model, keeps.events(), Vec::new());
+    let place = crate::Place::default();
+    session.join(place.clone());
+    let _ = session.retry_as("turn_d".into(), &cancel).await;
+    assert!(place.outside.load(Ordering::SeqCst), "it is not known");
 }

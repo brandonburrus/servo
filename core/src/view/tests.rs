@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
-use servo_agent_sdk::{EventPayload, MemoryDid, MemoryTouch, TurnReason, memory_annotation};
+use servo_agent_sdk::{
+    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, memory_annotation,
+};
 
 use super::*;
 
@@ -510,6 +512,29 @@ fn what_an_attempt_wrote_goes_when_the_next_one_starts() {
     );
     let blocks = script.blocks();
     assert!(matches!(&blocks[1].kind, BlockKind::Failure(it) if it.retryable && it.hint.is_some()));
+}
+
+#[test]
+fn a_failure_says_what_went_wrong_and_which_model_it_is_about() {
+    let mut script = Script::new();
+    script.says("Go");
+    script.turn("t");
+    script.asks();
+    script.log(json!({
+        "type": "model.error", "req_id": script.request(), "error_kind": "invalid_key",
+        "status": 401, "message": "no such key",
+    }));
+    script.log(json!({"type": "turn.finished", "turn_id": "t", "reason": "error"}));
+    let blocks = script.blocks();
+    let BlockKind::Failure(failure) = &blocks[1].kind else {
+        panic!("{:?}", blocks[1]);
+    };
+    assert_eq!(
+        failure.cause.as_ref().map(ErrorKind::as_str),
+        Some("invalid_key")
+    );
+    assert!(failure.provider.is_some() && failure.model.is_some());
+    assert!(!failure.retryable);
 }
 
 #[test]

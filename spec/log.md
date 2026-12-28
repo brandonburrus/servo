@@ -2,6 +2,21 @@
 
 ## 2026-12-28
 
+- For an app, [a failure says its cause, `turn.retry` goes on with a turn that failed, and `permission.covers` checks an edited glob](tech/rpc.md#what-the-session-connection-gains)
+  (`S965`). The owner can answer a choice question of `ask-user` in their own words. `no_model` is a new `error_kind`.
+- [`sessions.card` and `sessions.pin`](tech/rpc.md#about-sessions) are built. A card has no changes of a session that does not run, since only its host
+  can compare files.
+- An app says with [`sessions.present`](tech/rpc.md#about-sessions) whether its owner is at a session and has it in view, and with `on_lost` that losing
+  the app is only a detach. The terminal reports its focus the same way, and a row of the listing has `attended`.
+- An app can [search, name, keep, archive, delete, export, and fork](tech/rpc.md#about-sessions) stored sessions over `servo rpc`, and bring a fork's changes
+  over. Deleting takes back what `sessions.deletion` showed, in place of a token, `archived` and `kept` are values and not calls of their own, and a
+  fork's changes are read with `sessions.fork_changes` before `sessions.take`.
+- An app can [read the records of a session](tech/rpc.md#about-a-sessions-records) over `servo rpc`, as `/inspect` shows them, without starting it.
+- An app on the same machine can [record speech](tech/rpc.md#voice) over `servo rpc` and hears how loud it is. New beside what was specified: the states
+  `installing` and `unsupported`, `voice.warning`, and `voice.cancel` for a download.
+- A start of the terminal in a large trusted project checks [the files it knows first](tech/config.md) and walks the rest once the session is ready
+  ([ADR-0134](adr/0134-a-start-checks-the-files-it-knows-first.md)). A new file where the start opens nothing is asked about one start later, which the owner accepted
+  after a security review of the design.
 - [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
   `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
   through the `github` plugin. What an app needs (`S915`) is still open.

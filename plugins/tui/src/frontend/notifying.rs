@@ -11,6 +11,8 @@ use super::Attended;
 pub(super) struct Telling {
     notices: OwnerNotices,
     sent: usize,
+    /// Whether the session was told that nobody looks at it here.
+    away: bool,
 }
 
 impl Attended<'_> {
@@ -33,10 +35,15 @@ impl Attended<'_> {
         }
     }
 
-    /// Say what has waited long enough, unless the person has come back.
+    /// Say what has waited long enough, unless the person has come back, and have the session
+    /// know whether they are here.
     pub(super) fn follow_notices(&mut self) {
         let now = Instant::now();
-        if self.shared.away(now) {
+        let away = self.shared.away(now);
+        if std::mem::replace(&mut self.telling.away, away) != away {
+            self.session.set_in_view(!away);
+        }
+        if away {
             let due = self.telling.notices.due(now);
             self.tell(due);
         } else {

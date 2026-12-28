@@ -489,7 +489,8 @@ of an interrupted reply has a `usage` of zero tokens, so add the two.
 | `quota` | The account is out of credit or over a spending limit, such as a `402`, or a `429` whose error says `insufficient_quota`. Never retried |
 | `invalid_key` | The endpoint did not accept the API key |
 | `context_length` | The request is longer than the model's context window |
-| `invalid_request` | Any other refusal of the request, such as a `400` or a `404`. A `408` and a `409` are retried |
+| `no_model` | The provider has no model by that name, or not for this account |
+| `invalid_request` | Any other refusal of the request, such as a `400`. A `408` and a `409` are retried |
 | `stream`, `decode` | The reply broke off, or could not be read |
 | `http_status` | An error status from a plugin's provider that did not say which kind it is, or any error status in a log written before these kinds were told apart |
 | `other` | None of these |
@@ -983,10 +984,9 @@ never answers it. A build that predates these events cannot open a log that hold
 | `choices?` | One-line choices. Absent for a free-form question. |
 | `multiple` | Whether more than one choice may be picked. It requires `choices`. |
 | `allow_blank?` | `true` when a free-form answer may be blank. An MCP elicitation sets it for a text field with no minimum length. |
+| `own_words?` | `true` when a choice question can be answered without a choice, in the owner's own words. Each choice question of `ask-user` can. |
 | `warning?` | One line on what is not as usual, which the terminal shows in its warning color. |
 | `only_choices?` | `true` when only a choice answers it, and no text can be added. |
-| `warning?` | One line on what is unusual about it, which stands out. |
-| `only_choices?` | `true` when the choices are all there is to answer. |
 
 `title` and `choices` are redacted too. They are trimmed, single-line, and not blank, and
 the choices are distinct. Records from before `title`, `choices`, and `multiple` existed
@@ -994,7 +994,7 @@ read as free-form questions with no title.
 
 A free-form question takes a text, which must not be blank unless `allow_blank` is set. A
 choice question takes one offered choice, or one or more when `multiple` is `true`, and
-can add context in the owner's words.
+can add context in the owner's words. When `own_words` is set, that context can be the whole answer.
 
 #### `question.resolved`
 

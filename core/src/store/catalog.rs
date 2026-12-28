@@ -300,6 +300,12 @@ impl SessionStore {
         Ok(read_log(&self.dir(id)?)?.events)
     }
 
+    /// What a session did, read as [`SessionStore::committed`] reads its log, with that of
+    /// its agents.
+    pub fn inspection(&self, id: &SessionId) -> Result<servo_agent_sdk::Inspection, StoreError> {
+        crate::inspect::inspect_stored(self, id)
+    }
+
     /// How long the log of a session is, in bytes.
     pub fn log_bytes(&self, id: &SessionId) -> Result<u64, StoreError> {
         let path = self.dir(id)?.join(EVENTS_FILE);

@@ -1324,6 +1324,7 @@ impl Conversation {
                 allow_blank,
                 look,
                 page,
+                ..
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {

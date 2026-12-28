@@ -7,6 +7,8 @@
 pub const PROJECT_FILE: &str = ".servo.json";
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
+/// Where a start last found the trust files of each project, in the servo home.
+pub const TRUST_FILES_FILE: &str = "trust-files.json";
 /// What the owner calls their projects.
 pub const WORKSPACES_FILE: &str = "workspaces.json";
 /// User configuration file in the servo home.
@@ -108,6 +110,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     SECRETS_FILE,
     CREDENTIALS_FILE,
     TRUST_FILE,
+    TRUST_FILES_FILE,
     GRANTS_FILE,
     WORKSPACES_FILE,
     SESSIONS_DIR,
