@@ -198,8 +198,8 @@ pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
-    TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
+    PendingSearch, ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk,
+    RunTrust, Standing, TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
 pub use view::StoredConversation;
 pub use wake::has_something_to_wake_on;
