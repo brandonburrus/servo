@@ -149,7 +149,8 @@ async fn the_owner_can_save_it_for_later_or_say_no() {
     let desk = Desk::new(Some(SAVE));
     let (code, said) = desk.run("propose news.md").await;
     assert_eq!(code, 0);
-    assert!(said.contains("did not turn it on"), "{said}");
+    // They have just seen all of it, and are not to be shown the same page again.
+    assert!(said.contains("do not ask them again"), "{said}");
     assert!(desk.office.desk.store.file("news").exists());
     for says in [Some(NO), None] {
         let desk = Desk::new(says);

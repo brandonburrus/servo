@@ -167,6 +167,8 @@ pub(super) enum Form {
     Width,
     /// A list of templates and programs.
     RowEntries,
+    /// A text, a secret, or a variable of the environment, for a program of a package.
+    Grant,
 }
 
 /// The `reasoning.echo` tokens, held to the extractor's by a test.
@@ -1225,6 +1227,37 @@ const UPDATE: Node = Node::Object(&[entry(
     Node::Bool,
 )]);
 
+const PACKAGES: Node = Node::Object(&[entry(
+    "overrides",
+    UserOnly,
+    Reload,
+    doc(Unset, "Settings of single Agent Plugins, by name."),
+    Node::Map(&Node::Object(&[
+        entry(
+            "disabled",
+            UserOnly,
+            Reload,
+            doc(
+                Json("false"),
+                "Turns the Agent Plugin off, and keeps it installed.",
+            ),
+            Node::Bool,
+        ),
+        entry(
+            "env",
+            UserOnly,
+            Reload,
+            doc(
+                Unset,
+                "Variables that its programs get besides the few that every program does. Each is \
+                 text, `{ \"secret\": \"name\" }` for a stored secret, or `{ \"env\": \"NAME\" }` for \
+                 a variable of the environment that Servo runs in.",
+            ),
+            Node::Map(&Node::Any(Form::Grant)),
+        ),
+    ])),
+)]);
+
 /// What a storage pass does over the limit, held to
 /// [`OverLimit`](super::OverLimit) by a test.
 pub(super) const OVER_LIMIT: &[&str] = &["trim", "delete", "warn"];
@@ -1627,6 +1660,13 @@ const ROOTS: &[Entry] = &[
         Restart,
         doc(Unset, "Looking for newer versions of Servo."),
         UPDATE,
+    ),
+    entry(
+        "packages",
+        UserOnly,
+        Reload,
+        doc(Unset, "Settings of the Agent Plugins that are installed."),
+        PACKAGES,
     ),
     entry(
         "trust",

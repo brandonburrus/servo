@@ -43,6 +43,10 @@ pub const CACHE_DIR: &str = "cache";
 pub const RUN_DIR: &str = "run";
 /// Automations under the servo home: their files, and what the owner approved of them.
 pub const AUTOMATIONS_DIR: &str = "automations";
+/// Installed Agent Plugins under the servo home, with the record of them.
+pub const PACKAGES_DIR: &str = "packages";
+/// What the programs of Agent Plugins write, under the servo home.
+pub const PACKAGES_DATA_DIR: &str = "packages-data";
 /// Locks under the servo home for what is kept somewhere else.
 pub const LOCKS_DIR: &str = "locks";
 
@@ -108,6 +112,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     RUN_DIR,
     LOCKS_DIR,
     AUTOMATIONS_DIR,
+    PACKAGES_DATA_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command

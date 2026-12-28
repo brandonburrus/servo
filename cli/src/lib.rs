@@ -30,6 +30,7 @@ mod manager;
 mod mcp;
 mod memory;
 mod out;
+mod packages;
 mod permissions_cmd;
 mod plan;
 mod plugins;
@@ -400,6 +401,14 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
                 Err(fail) => usage(fail),
             }
         }
+        Command::Plugin(PluginArgs::Add(asked)) => match packages::add(&asked) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Plugin(PluginArgs::Rm { name, yes }) => match packages::rm(&name, yes) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Config(config_args) => match config::run(config_args, needs, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

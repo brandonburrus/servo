@@ -92,7 +92,8 @@ const ENABLE: &str = "usage: automation enable <name>
 
 Ask the owner to turn on an automation that is off or was changed, and wait for their
 answer. They see all of it first, or what is different since they approved it. Use this
-when they want one on: they answer here, and need no other command.
+when they want one on: they answer here, and need no other command. It is not a step
+after `automation propose`, which has asked them that already.
 
 Exit codes: 0 when it is on, 1 when the owner said no or for another failure, 2 when it
 cannot be turned on.";
@@ -177,8 +178,8 @@ impl AutomationCommand {
             Some(SAVE) => {
                 self.automations.save(&proposal).map_err(Error::Other)?;
                 Ok(format!(
-                    "The owner saved {name}, and did not turn it on. When they want it on, \
-                     use automation enable {name}.\n"
+                    "The owner saved {name} and chose not to turn it on now, so do not ask them \
+                     again. If they say later that they want it on, use automation enable {name}.\n"
                 ))
             }
             _ => Err(Error::Other(REFUSED.to_owned())),

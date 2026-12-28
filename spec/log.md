@@ -10,6 +10,9 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
+  `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
+  record keeps which parts were approved, so that a newer Servo does not run one that was never shown.
 - Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
   pull request, so `S910` and `S911` are delivered, and with them `F193`.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what

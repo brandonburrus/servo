@@ -29,6 +29,8 @@ pub(crate) enum Value {
     McpServer,
     /// A plugin that can be turned off.
     Plugin,
+    /// An Agent Plugin that is installed.
+    Package,
     /// A worktree Servo made.
     Worktree,
     /// One of the owner's automations.

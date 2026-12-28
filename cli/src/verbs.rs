@@ -327,6 +327,11 @@ const PLUGIN_TOGGLE: Needs = Needs {
     writes_config: true,
     ..PLUGIN_ADMIN
 };
+/// Installing and removing Agent Plugins, which no project has a say in.
+const PACKAGES: Needs = Needs {
+    writes_config: true,
+    ..NOTHING
+};
 const SKILL_COMMAND: Needs = Needs {
     runtime: true,
     ..PLUGIN_ADMIN
@@ -1499,6 +1504,33 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: PLUGIN_TOGGLE,
         plugin: None,
         takes: takes(&[Value::Plugin], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
+        name: "add",
+        aliases: &[],
+        topic: HelpTopic::PluginAdd,
+        access: denied(Denial::PluginToggle),
+        parse: args::plugin_add,
+        help: args::PLUGIN_ADD_HELP,
+        needs: PACKAGES,
+        plugin: None,
+        takes: takes(
+            &[Value::Dir, Value::Text],
+            &[switch(&["--yes", "-y"]), switch(&["--install-packages"])],
+        ),
+    },
+    Verb {
+        parent: HelpTopic::Plugin,
+        name: "rm",
+        aliases: REMOVE,
+        topic: HelpTopic::PluginRm,
+        access: denied(Denial::PluginToggle),
+        parse: args::plugin_rm,
+        help: args::PLUGIN_RM_HELP,
+        needs: PACKAGES,
+        plugin: None,
+        takes: takes(&[Value::Package], &[switch(&["--yes", "-y"])]),
     },
     Verb {
         parent: HelpTopic::Sandbox,

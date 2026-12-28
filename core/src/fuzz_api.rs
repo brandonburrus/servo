@@ -74,3 +74,21 @@ pub fn jsonc_parse(data: &[u8]) -> Result<String, String> {
 pub fn torn_tail(data: &[u8]) -> Result<(usize, u64), String> {
     crate::store::fuzz_torn_tail(data)
 }
+
+/// Read whatever is in the folder `root` as an Agent Plugin, and hash it.
+///
+/// # Panics
+///
+/// When the name it comes to is not a valid one.
+pub fn package(root: &std::path::Path) {
+    crate::packages::fuzz::read(root);
+}
+
+/// Take `source` as what the owner typed to install an Agent Plugin.
+///
+/// # Panics
+///
+/// When it comes to an address that is not `https`.
+pub fn package_source(source: &str) {
+    crate::packages::fuzz::source(source);
+}
