@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Automations
 
-**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24, with changes on 2026-12-26 and 2026-12-28, nothing is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F100`) · **Decisions**: [ADR-0083](../adr/0083-automations-run-from-a-small-service.md), [ADR-0104](../adr/0104-an-automation-can-use-auto.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md)
 
 An automation starts work without the owner: every morning, when CI breaks, or when a script the
@@ -65,7 +65,7 @@ If the failure is a flaky test, say so and change nothing.
 
 | Trigger | Starts a run |
 |---|---|
-| `cron: "0 9 * * 1-5"`, `every: 2h`, `once: 2027-01-04T09:00` | At that time, in the machine's own time zone. `every` is at least 5 minutes |
+| `cron: "0 9 * * 1-5"`, `every: 2h`, `once: 2027-01-04T09:00` | At that time, in the machine's own time zone. `every` is at least 5 minutes. A `cron` line with both a day of the month and a weekday runs when either fits |
 | `check: watch-prices.py` | For each new item that a script prints |
 | `github: {...}` | When a check fails (`ci_failed`), a review is asked for (`review_requested`), an issue or pull request gets a label (`labeled`), or a comment is written (`commented`) |
 | `git: { branch: main }` | When a branch in `cwd` has new commits |
@@ -98,14 +98,15 @@ write it.
   nothing else in the owner's home or the project. So it cannot import code that something else can
   change.
 - **Its interpreter is fixed when it is approved**: the program that `#!` leads to, by its whole
-  path. `env` is resolved then. One inside a project or another folder that commands can write is
-  refused.
+  path. `env` and shims are resolved then. One inside a project or another folder that commands can
+  write is refused. An upgrade within one Homebrew package, such as Python 3.14.11 to 3.14.12, is the
+  same interpreter. A move to another package, such as `python@3.15`, is a change.
 - **It has no network and no secrets** unless the automation names them: `hosts: [api.example.com]`,
   which means port 443, and `secrets: [shop-token]`, each as a variable of the same name in
   capitals. The owner's own denied hosts still win. A script with a host can send that host anything
   it can read, and the page says so.
-- **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more. Servo adds its own for the notes, the secrets, and the
-  hosts.
+- **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more. Servo adds its
+  own for the notes, the secrets, and the hosts, and [what the interpreters need](#what-an-interpreter-needs).
 - **After 5 failures in a row** the automation is turned off, and the owner is told with the
   script's last line of error.
 
@@ -283,8 +284,11 @@ not start.
 **In a conversation.** The owner asks for it, and the model writes the file and any script in the
 session's own temporary folder, tries the script there, and calls `automation propose <file>`.
 **Servo reads both once, and everything after that uses this copy**: the page, the digest, and what
-is saved. The model can change its own files and change nothing. A link, or a script named with a
-path, is refused.
+is saved. The model can change its own files and change nothing. A link, or a script named with a path, is refused.
+
+**The same command changes one.** A file with the name of an automation that exists is a change to it.
+The page starts with what is different, and the version that was approved goes on until the owner
+turns the new one on.
 
 The owner then sees one page:
 
@@ -315,7 +319,7 @@ runs that copy. When any of them changes, by whoever, the automation stops, and 
 
 ```
 servo automation ls [--json]
-servo automation show <name> [--json]        its settings, state, next times, and last runs
+servo automation show <name> [--json]        its settings, task, script, state, next times, and last runs
 servo automation add <name>
 servo automation enable | disable <name>
 servo automation run <name> [--item JSON]    one run now, inside the limits
@@ -327,7 +331,7 @@ servo automation rm <name>
 - **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
   sessions. `servo rpc` offers them as `automations.*`.
 - **For the model** there is `automation propose`, `ls`, and `show`. Everything else is refused for
-  it.
+  it. `show` prints the task and the script, because the model cannot read the files themselves.
 - **`ls`** shows for each: on, off, `changed`, or why it was turned off; the next time or check; the
   last outcome; and what it spent today.
 - **`test`** runs the check as the service would, with the same sandbox and time limit, and prints the items
@@ -339,7 +343,7 @@ servo automation rm <name>
 ## The service
 
 A small program, `servo automation serve`, waits for times and runs checks. launchd starts it on a
-Mac, and a systemd user unit on Linux.
+Mac, and a systemd user unit on Linux. Both run only while the owner is logged in.
 
 - **It is installed when the first automation is turned on**, after a line that says so, and removed
   when the last is turned off.
@@ -352,7 +356,11 @@ Mac, and a systemd user unit on Linux.
   app](mac-app.md#carrying-servo) does, for the sessions it starts. A provider key in it is used by
   those and never by the service or a check. A dispatch question is asked by a process of its own
   that then ends.
-- **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs.
+- **One at a time.** A lock makes a second one end. `servo doctor` says whether it runs, and
+  whether the `servo` that it was installed with is still there. Each Servo home has a service of its own.
+- **A folder that macOS guards**, such as Documents, Desktop, or Downloads, may be closed to a program
+  that launchd starts. `enable` has the service try to read `cwd`, and says what to allow when it cannot.
+- **`servo uninstall` removes it first**, before it stops the sessions.
 - **After an update of Servo** it starts again by itself, once no check is running.
 
 ## Where it lives
@@ -369,9 +377,25 @@ Mac, and a systemd user unit on Linux.
 - **A check script needs a sandbox that does not exist yet.** Today's lets a command read everything but what is protected or denied.
   This one starts from nothing: the folders of the system, the interpreter, the approved copy of the script, its notes,
   and what `reads` names. What is protected stays closed, also when `reads` names it. An executor says whether it can do this, and one that cannot counts as no sandbox.
-- **An interpreter is more than one file.** A shim, such as pyenv's, is followed to the real program when the script is approved. The script may read the
-  libraries that program links to and its own standard library, which for Homebrew lie in several packages. With `hosts` it also gets the
-  variables of the sandbox's proxy. Python and Node are tried in a prototype before this contract is settled.
+
+### What an interpreter needs
+
+A prototype ran Python from Homebrew, python.org, pyenv, uv, and Apple, and Node from Homebrew and nvm,
+on macOS 15 and 26. All of them work with this:
+
+- **Servo works out the files at each start**: the program, every library that it and its extension
+  modules link to, its standard library without `site-packages`, and the links on the way to each. A
+  Homebrew upgrade moves these, so a list from the approval would go stale. Servo reads the links from
+  the program itself, because `otool` is not on every Mac.
+- **Of the system** it reads the folder `/` itself, the time zones, `/dev/null`, and the random devices.
+- **Servo brings the certificates**, macOS's own roots in one file that `SSL_CERT_FILE` names. Without it
+  most kinds of Python find none. Apple's Python asks the service `com.apple.TrustEvaluationAgent`
+  instead, which only it may reach.
+- **`TMPDIR` is a folder in the notes**, and `OPENSSL_CONF` is `/dev/null`, since Homebrew's Node does not
+  start without its config otherwise.
+- **With `hosts`** it gets the variables of the sandbox's proxy, and `NODE_USE_ENV_PROXY=1`, without which
+  Node ignores them. That was tried with Node 24 and 26.
+- **Packages from `pip` or `npm` are not there.**
 
 ### Names in the SDK
 
@@ -390,8 +414,7 @@ Approved by the owner on 2026-12-26. None exists yet but `RunTerms`, `SendInput`
 | `install_service()`, `remove_service()` | Adds or removes [the service](#the-service) |
 
 **`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
-`ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. The prototype can
-still change this part.
+`ExecutorFactory::enforces_read_scope()` says whether an executor holds to it, and is `false` unless the executor says otherwise. [The prototype](#what-an-interpreter-needs) needed nothing beyond a list of paths.
 
 **`RunTerms`**, which a headless run already has, also goes with a message, as the optional `SendInput::terms`. It gains three optional fields:
 
@@ -489,6 +512,7 @@ clock that the test moves.
 | Nothing allowed earlier holds for a new item | What the owner allowed was for what they saw |
 | A check reads almost nothing | It runs again and again with nobody there, and code it could import could be changed later |
 | A run takes its agents and jobs with it | Its limits would otherwise end before its spending |
+| An upgrade within one Homebrew package changes nothing | The owner's choice. Each upgrade would otherwise stop every check that uses Python |
 | Changed means off | What runs without the owner has to be what the owner saw |
 | Limits have defaults and cannot be left out | Nobody watches |
 | One service, only when needed | Checks need something that waits. [ADR-0083](../adr/0083-automations-run-from-a-small-service.md) |
