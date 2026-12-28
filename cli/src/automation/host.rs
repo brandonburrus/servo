@@ -14,10 +14,12 @@ use servo_agent_core::{
 use servo_agent_plugin_budgeting::usage::{self, Query, Scope, SessionSource};
 use servo_agent_sdk::json::sorted;
 use servo_agent_sdk::{
-    ChildSpec, Error, Event, EventPayload, PermissionMode, PriceTable, Result, RunGlance, RunHost,
-    RunOutlook, RunRequest, RunState, RunStatus, SeenSession, SessionId, StartRun, WorktreeChoice,
+    CheckScript, Checked, ChildSpec, Error, Event, EventPayload, PermissionMode, PriceTable,
+    Result, RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, Runner, SeenSession,
+    SessionId, StartRun, WorktreeChoice,
 };
 
+use super::script;
 use super::service::Service;
 use crate::app::{self, Given};
 use crate::args::{Access, Fail};
@@ -93,6 +95,15 @@ impl RunHost for Runs {
         apart(move || seen(&sessions::home()?, &cwd, since, &known)).await
     }
 
+    async fn runner(&self, line: &str, cwd: &Path) -> Result<Runner> {
+        let (line, cwd) = (line.to_owned(), cwd.to_path_buf());
+        apart(move || script::runner(&line, &cwd)).await
+    }
+
+    async fn check(&self, check: CheckScript) -> Result<Checked> {
+        script::check(check).await.map_err(failed)
+    }
+
     async fn stop(&self, session: &SessionId) -> Result<()> {
         stopping::stop(session).await.map_err(failed)
     }
@@ -111,7 +122,7 @@ impl RunHost for Runs {
 }
 
 /// Do `work`, which reads files, on a thread that may wait.
-async fn apart<T: Send + 'static>(
+pub(super) async fn apart<T: Send + 'static>(
     work: impl FnOnce() -> std::result::Result<T, Fail> + Send + 'static,
 ) -> Result<T> {
     let done = tokio::task::spawn_blocking(work).await;
@@ -393,7 +404,7 @@ fn prices() -> std::result::Result<PriceTable, Fail> {
 }
 
 /// The owner's own config.
-fn owners() -> std::result::Result<LoadedConfig, Fail> {
+pub(super) fn owners() -> std::result::Result<LoadedConfig, Fail> {
     app::read_at(None, ProjectConfigPolicy::UserOnly, &Given::default())
 }
 

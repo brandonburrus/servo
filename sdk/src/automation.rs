@@ -47,6 +47,13 @@ pub trait RunHost: Send + Sync {
         known: &[SessionId],
     ) -> Result<Vec<SeenSession>>;
 
+    /// What would run a script whose first line, after its `#!`, is `line`, for work in `cwd`.
+    /// An error says why nothing can.
+    async fn runner(&self, line: &str, cwd: &Path) -> Result<Runner>;
+
+    /// Run a check script once, and wait for it. An error means that it never began.
+    async fn check(&self, script: CheckScript) -> Result<Checked>;
+
     /// End the run in `session` and everything that it started.
     async fn stop(&self, session: &SessionId) -> Result<()>;
 
@@ -59,6 +66,103 @@ pub trait RunHost: Send + Sync {
 
     /// Stop the service and take it away. It is no error when there is none.
     async fn remove_service(&self) -> Result<()>;
+}
+
+/// The program that runs a check script, as the owner approved it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct Runner {
+    /// Its whole path, with no link and no program between it and the script.
+    pub program: PathBuf,
+    /// What stands after the program in the script's first line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// The Homebrew package it is from, any version of which is the same program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// What tells it from another in its place, when it is from no such package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<Sha256Hex>,
+    /// Whether a sandbox holds the script to what it is given.
+    pub confined: bool,
+}
+
+impl Runner {
+    #[must_use]
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            package: None,
+            sha256: None,
+            confined: false,
+        }
+    }
+
+    with_fields!(
+        with_args => args: Vec<String>,
+        with_package => package: Option<String>,
+        with_sha256 => sha256: Option<Sha256Hex>,
+        with_confined => confined: bool,
+    );
+}
+
+/// One run of a check script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckScript {
+    /// The automation it belongs to, which gives it its folder for notes.
+    pub automation: String,
+    /// The name of its file, and the text that was approved.
+    pub file: String,
+    pub text: String,
+    pub runner: Runner,
+    /// The files and folders of the owner's that it can read.
+    pub reads: Vec<PathBuf>,
+    /// The hosts that it can reach, at port 443.
+    pub hosts: Vec<String>,
+    /// The names of the stored secrets that it is given.
+    pub secrets: Vec<String>,
+}
+
+impl CheckScript {
+    #[must_use]
+    pub fn new(
+        automation: impl Into<String>,
+        file: impl Into<String>,
+        text: impl Into<String>,
+        runner: Runner,
+    ) -> Self {
+        Self {
+            automation: automation.into(),
+            file: file.into(),
+            text: text.into(),
+            runner,
+            reads: Vec::new(),
+            hosts: Vec::new(),
+            secrets: Vec::new(),
+        }
+    }
+
+    with_fields!(
+        with_reads => reads: Vec<PathBuf>,
+        with_hosts => hosts: Vec<String>,
+        with_secrets => secrets: Vec<String>,
+    );
+}
+
+/// How the run of a check script went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Checked {
+    /// It ended well, and printed this.
+    Printed(String),
+    /// It failed: how, in words that go on from its name, and the end of what it said.
+    Failed { how: String, said: String },
+    /// None of its hosts can be found, so it says nothing that it failed.
+    Offline,
+    /// Its program is not the one that was approved, for this reason.
+    Changed(String),
 }
 
 /// The session that a run would have.

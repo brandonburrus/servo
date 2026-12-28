@@ -194,8 +194,8 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus, RunTells,
-    SeenSession, StartRun,
+    CheckScript, Checked, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus,
+    RunTells, Runner, SeenSession, StartRun,
 };
 #[cfg(feature = "plugin")]
 pub use background::{

@@ -55,6 +55,9 @@ pub struct SpawnSpec {
     /// Local ports this spawn may listen on, approved for one background job.
     /// Ordinary commands never have one.
     pub listen: Vec<u16>,
+    /// A file that gets what the child writes to its standard error, in place of what was in
+    /// it. Without one that comes with the output.
+    pub stderr: Option<PathBuf>,
 }
 
 impl SpawnSpec {
@@ -72,6 +75,7 @@ impl SpawnSpec {
             files: FileAccess::default(),
             own_state: None,
             listen: Vec::new(),
+            stderr: None,
         }
     }
 
@@ -79,6 +83,7 @@ impl SpawnSpec {
         with_args => args: Vec<String>,
         with_env => env: Vec<(String, String)>,
         with_stdin => stdin: Stdin,
+        with_stderr => stderr: Option<PathBuf>,
         with_command_id => command_id: Option<String>,
         with_grant => grant: Option<Grant>,
         with_files => files: FileAccess,

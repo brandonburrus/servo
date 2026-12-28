@@ -19,6 +19,9 @@ use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{sessions, style};
 
 pub(crate) mod host;
+mod links;
+mod runner;
+mod script;
 pub(crate) mod service;
 
 /// What to do about an automation that cannot be used as it is.
