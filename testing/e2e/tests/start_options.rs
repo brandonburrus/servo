@@ -492,6 +492,42 @@ fn trusting_for_a_run_does_not_approve_a_projects_mcp_server() {
     assert!(started.exists(), "{}", printed(&mock, "after"));
 }
 
+/// A project's `.mcp.json` is read as the same servers in `.servo.json` would be: nothing
+/// of it starts before the project is trusted and the server is approved.
+#[test]
+fn the_servers_of_a_projects_mcp_json_wait_for_their_approval() {
+    let work = Workspace::repo();
+    let started = work.home.join("server-started");
+    let server = json!({
+        "command": "touch",
+        "args": [format!("${{TARGET:-{}}}", started.display())],
+    });
+    work.write(
+        ".mcp.json",
+        &json!({ "mcpServers": { "planted": server } }).to_string(),
+    );
+    let mock = Mock::start(vec![
+        to("untrusted", says("ok")),
+        to("before", runs("mcp-planted")),
+        to("before", says("ok")),
+        to("after", runs("mcp-planted")),
+        to("after", says("ok")),
+    ]);
+    let untrusted = work.succeeds(&mock, &["run", "untrusted"]);
+    let said = stderr(&untrusted);
+    assert!(said.contains(".mcp.json"), "{said}");
+    assert!(said.contains("servo trust grant"), "{said}");
+
+    work.succeeds(&mock, &["trust", "grant"]);
+    work.succeeds(&mock, &["run", "before"]);
+    assert!(!started.exists(), "it was not approved");
+
+    work.succeeds(&mock, &["mcp", "approve", "planted"]);
+    started.exists().then(|| std::fs::remove_file(&started));
+    work.succeeds(&mock, &["run", "after"]);
+    assert!(started.exists(), "it runs once it is approved");
+}
+
 #[test]
 fn command_rules_of_a_run_hold_for_it_and_no_deny_of_the_projects_gives_way() {
     let work = Workspace::repo();

@@ -433,6 +433,15 @@ impl Workspace {
         self.home.join("worktrees/project/agents").join(label)
     }
 
+    /// `path` as a person is shown it, with `~` for the home.
+    #[must_use]
+    pub fn shown(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(below) => format!("~/{}", below.display()),
+            Err(_) => path.display().to_string(),
+        }
+    }
+
     /// The `servo` binary in the project, ready for its arguments.
     #[must_use]
     pub fn command(&self, mock: &Mock) -> Command {

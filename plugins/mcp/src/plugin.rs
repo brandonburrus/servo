@@ -179,10 +179,11 @@ fn warn_project_file(registry: &mut Registry, resolved: &Resolved) {
     if let Some(file) = &report.untrusted {
         registry.warning(
             format!(
-                "the MCP servers in {} were left out, because the project is not trusted",
+                "the MCP servers in {} were not loaded because it is not trusted; \
+                 run servo trust grant there to load them",
                 file.display()
             ),
-            "run servo trust grant in the project to use them",
+            "trust the project with servo trust grant, or define the servers in your user config",
         );
     }
 }

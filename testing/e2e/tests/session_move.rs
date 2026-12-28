@@ -81,7 +81,11 @@ fn a_moved_session_and_its_agent_go_on_in_the_new_folder() {
 
     let said = work.succeeds(&mock, &["session", "move", &id, moved_path]);
     let said = String::from_utf8_lossy(&said.stdout).into_owned();
-    let line = format!("Moved {id} from {} to {moved_path}.", api.display());
+    let line = format!(
+        "Moved {id} from {} to {}.",
+        work.shown(&api),
+        work.shown(Path::new(moved_path))
+    );
     assert!(said.contains(&line), "{said}");
     assert!(
         log(&work, &agent)

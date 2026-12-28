@@ -330,7 +330,7 @@ fn the_worktree_of_an_agent_a_crash_cut_off_stays_and_is_named() {
     let output = workspace.succeeds(&mock, &["run", "greet"]);
     let path = workspace.worktree("builder");
     let said = stderr(&output);
-    let named = format!("an agent's worktree stays at {}", path.display());
+    let named = format!("an agent's worktree stays at {}", workspace.shown(&path));
     assert!(said.contains(&named), "{said}");
     assert!(path.join("built.txt").exists());
     let branch = git(&path, &["branch", "--show-current"]);

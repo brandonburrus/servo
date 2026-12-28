@@ -97,8 +97,8 @@ fn a_name_belongs_to_the_first_folder_that_has_it_and_the_other_file_is_named() 
         );
         let warning = format!(
             "{name}, where {} is used and {} is not",
-            first.display(),
-            second.display()
+            workspace.shown(first),
+            workspace.shown(second)
         );
         assert!(said.contains(&warning), "{warning}: {said}");
     }
@@ -202,7 +202,7 @@ fn a_file_that_is_no_definition_is_passed_over_until_it_is_asked_for() {
     assert_eq!(warned.len(), 1, "{said}");
     let unread = format!(
         "no agent was loaded from {}: it could not be read",
-        gone.display()
+        workspace.shown(&gone)
     );
     assert!(warned[0].contains(&unread), "{said}");
     let prompt = prompt(&mock, "the session");
