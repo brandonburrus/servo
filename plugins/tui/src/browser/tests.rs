@@ -342,6 +342,29 @@ fn a_faded_row_is_marked() {
     desk.shows(&["┊ · Test it", "  · Build it"]);
 }
 
+/// What stands at the end of a row is cut before it takes the name away or runs into what is
+/// beside the list.
+#[test]
+fn a_long_end_of_a_row_stays_in_the_list() {
+    let mut page = page();
+    page.rows[TEST].cells[0].text =
+        "Test (sdk and plugins) failed, 10 passed, 10 running, 4 skipped".to_owned();
+    page.rows[BUILD].text =
+        "Build all of it, for each system that there is a release of".to_owned();
+    page.rows[BUILD].cells[0].text = page.rows[TEST].cells[0].text.clone();
+    let desk = Desk::of(page, 110, 24);
+    let rows = desk.screen();
+    let screen = rows.join("\n");
+    let divider = |line: &str| line.char_indices().filter(|(_, ch)| *ch == '│').count();
+    for name in ["Test it", "Build all of it"] {
+        let line = rows.iter().find(|line| line.contains(name));
+        let line = line.unwrap_or_else(|| panic!("no {name}: {screen}"));
+        assert!(line.contains("Test (sdk"), "{screen}");
+        assert!(line.contains('…'), "{screen}");
+        assert_eq!(divider(line), 3, "{screen}");
+    }
+}
+
 /// Up and down go through the list and around its ends, and what was read is not asked
 /// for again.
 #[test]

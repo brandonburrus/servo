@@ -68,6 +68,19 @@ pub(crate) fn row(
     let prose = palette.style(Role::Prose);
     let dim = palette.style(Role::Dim);
     let inner = width.saturating_sub(2);
+    // Neither side runs over the edge: the end of the row gives way first, as far as the start
+    // needs it, and then the start.
+    let wide = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
+    let room = inner.saturating_sub(2);
+    let apart = |right: &[Span<'_>]| usize::from(!right.is_empty()) * GAP;
+    let right = match wide(&left) + wide(&right) > room {
+        true => fit_spans(right, room.saturating_sub(wide(&left).min(room / 2) + GAP)),
+        false => right,
+    };
+    let left = match wide(&left) + wide(&right) > room {
+        true => fit_spans(left, room.saturating_sub(wide(&right) + apart(&right))),
+        false => left,
+    };
     let between = |left: &[Span<'_>], right: &[Span<'_>]| -> usize {
         let left: usize = left.iter().map(Span::width).sum();
         let right: usize = right.iter().map(Span::width).sum();
@@ -191,6 +204,29 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
     }
     let kept = head(text, room - 1);
     format!("{kept}…")
+}
+
+/// Pieces of a row cut to fit in `room` cells together, as [`fit`] cuts one.
+pub(crate) fn fit_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
+    if spans.iter().map(Span::width).sum::<usize>() <= room {
+        return spans;
+    }
+    let mut kept = Vec::new();
+    let mut left = room;
+    for span in spans {
+        // The piece that ends the row says that it was cut, also where only it still fits.
+        if span.width() < left {
+            left -= span.width();
+            kept.push(span);
+            continue;
+        }
+        kept.push(Span::styled(
+            fit(&format!("{} ", span.content), left),
+            span.style,
+        ));
+        break;
+    }
+    kept
 }
 
 /// A row's content cut to at most `max` characters at the last word that fits,
