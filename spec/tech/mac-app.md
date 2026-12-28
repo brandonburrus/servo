@@ -285,7 +285,8 @@ opens the session there. The arrows and
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
   can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
 
-**While the app starts**, the window shows Servo's logo, which turns, with `Loading` pulsing gently below it, until the sessions are there. With
+**While the app starts**, the window shows Servo's logo in white, or in the text's color in light mode. It turns in soft pulses that slow to a
+stop, with `Loading` pulsing in the same rhythm below it, until the sessions are there. With
 `Reduce motion` both are still.
 
 **The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust

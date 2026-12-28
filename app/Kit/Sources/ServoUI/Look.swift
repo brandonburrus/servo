@@ -19,6 +19,8 @@ nonisolated enum Look {
     static let bad = color(dark: 0xe36764, light: 0xd5180e)
     static let failed = color(dark: 0xe36764, light: 0xd5180e, opacity: 0.11)
     static let ink = color(dark: 0xe6e4ea, light: 0x241f2e)
+    /// The logo while the app starts.
+    static let logo = color(dark: 0xffffff, light: 0x241f2e)
     static let dim = color(dark: 0xaaa6b2, light: 0x655f66)
     static let base = color(dark: 0x17151c, light: 0xfffcf4)
     static let paper = color(dark: 0x100e14, light: 0x6e5014, opacity: 1, 0.085)

@@ -17,7 +17,10 @@ struct LoadingView: View {
         .ignoresSafeArea()
         .onAppear {
             guard !isStill else { return }
-            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+            withAnimation(
+                .timingCurve(0.37, 0, 0.63, 1, duration: Wheel.beat / 2)
+                    .repeatForever(autoreverses: true)
+            ) {
                 isDim = true
             }
         }
@@ -33,6 +36,8 @@ private struct WheelView: NSViewRepresentable {
 
 /// Servo's mark, which turns. Core Animation turns it, so a busy app doesn't stop it.
 final class Wheel: NSView {
+    /// How long one turn takes, and `Loading` to fade and come back.
+    static let beat = 2.2
     private let mark = CAShapeLayer()
 
     override init(frame: NSRect) {
@@ -75,7 +80,8 @@ final class Wheel: NSView {
         super.layout()
         let size = min(bounds.width, bounds.height)
         mark.path = Wheel.path(size: size)
-        mark.lineWidth = 62 * size / 720
+        // Thinner than in the logo's file.
+        mark.lineWidth = 46 * size / 720
         mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
         turn()
     }
@@ -92,15 +98,17 @@ final class Wheel: NSView {
 
     private func turn() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            mark.strokeColor = Look.accent.cgColor
+            mark.strokeColor = Look.logo.cgColor
         }
         guard window != nil, mark.animation(forKey: "turn") == nil,
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         else { return }
         let turn = CABasicAnimation(keyPath: "transform.rotation.z")
         turn.fromValue = 0
-        turn.toValue = -2 * Double.pi
-        turn.duration = 3.2
+        // Three of its spokes on, where it looks as it did, slowing to a stop each time.
+        turn.toValue = -2 * Double.pi / 3
+        turn.duration = Wheel.beat
+        turn.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0, 0.63, 1)
         turn.repeatCount = .infinity
         mark.add(turn, forKey: "turn")
     }
