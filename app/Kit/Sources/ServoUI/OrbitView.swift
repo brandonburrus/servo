@@ -51,7 +51,7 @@ final class OrbitView: NSView {
         rim.addSublayer(clock)
         line.fillColor = nil
         line.strokeColor = .black
-        line.lineWidth = 1.5
+        line.lineWidth = 2
         for index in 0..<(2 * OrbitView.trail) {
             let light = CAGradientLayer()
             let isTail = index % OrbitView.trail > 0
@@ -152,8 +152,8 @@ final class OrbitView: NSView {
         CATransaction.setDisableActions(true)
         for layer in [rim, line, clock] { layer.frame = bounds }
         line.path =
-            RoundedRectangle(cornerRadius: corner - 0.75, style: .circular)
-            .path(in: bounds.insetBy(dx: 0.75, dy: 0.75)).cgPath
+            RoundedRectangle(cornerRadius: corner - 1, style: .circular)
+            .path(in: bounds.insetBy(dx: 1, dy: 1)).cgPath
         let way = OrbitView.way(around: bounds, corner: corner)
         for (index, light) in lights.enumerated() {
             let around = CAKeyframeAnimation(keyPath: "position")
