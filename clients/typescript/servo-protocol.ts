@@ -4273,8 +4273,6 @@ export interface Now {
 export interface OfferedModel {
   /** The most tokens a conversation may hold. */
   context_window?: number | null;
-  /** Whether its provider lists it as a decision model, which holds no conversation. */
-  decides?: boolean;
   /** What a person calls it, when something says so. */
   display_name?: string | null;
   /** The level it would be asked for: the one last used with it, or its default. */

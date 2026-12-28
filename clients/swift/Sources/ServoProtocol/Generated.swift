@@ -12178,8 +12178,6 @@ extension Servo {
     public struct OfferedModel: Codable, Hashable, Sendable {
         /// The most tokens a conversation may hold.
         public var contextWindow: Swift.UInt64?
-        /// Whether its provider lists it as a decision model, which holds no conversation.
-        public var decides: Swift.Bool
         /// What a person calls it, when something says so.
         public var displayName: Swift.String?
         /// The level it would be asked for: the one last used with it, or its default.
@@ -12198,7 +12196,6 @@ extension Servo {
 
         public init(
             contextWindow: Swift.UInt64? = nil,
-            decides: Swift.Bool = false,
             displayName: Swift.String? = nil,
             effort: Swift.String? = nil,
             efforts: [Swift.String]? = nil,
@@ -12209,7 +12206,6 @@ extension Servo {
             unusable: Servo.Unusable? = nil
         ) {
             self.contextWindow = contextWindow
-            self.decides = decides
             self.displayName = displayName
             self.effort = effort
             self.efforts = efforts
@@ -12222,7 +12218,6 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case contextWindow = "context_window"
-            case decides
             case displayName = "display_name"
             case effort
             case efforts
@@ -12236,7 +12231,6 @@ extension Servo {
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
             contextWindow = try box.decodeIfPresent(Swift.UInt64.self, forKey: .contextWindow)
-            decides = try box.decodeIfPresent(Swift.Bool.self, forKey: .decides) ?? false
             displayName = try box.decodeIfPresent(Swift.String.self, forKey: .displayName)
             effort = try box.decodeIfPresent(Swift.String.self, forKey: .effort)
             efforts = try box.decodeIfPresent([Swift.String].self, forKey: .efforts)
@@ -12250,7 +12244,6 @@ extension Servo {
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(contextWindow, forKey: .contextWindow)
-            if decides != false { try box.encode(decides, forKey: .decides) }
             try box.encodeIfPresent(displayName, forKey: .displayName)
             try box.encodeIfPresent(effort, forKey: .effort)
             try box.encodeIfPresent(efforts, forKey: .efforts)

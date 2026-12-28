@@ -1,7 +1,7 @@
 ---
 title: Architecture
 description: "How the turn loop, plugin contract, event log, and session storage fit together, with links to the detailed references."
-order: 10
+order: 55
 ---
 
 This section covers how Servo is put together beneath its user-facing behavior.
@@ -15,9 +15,9 @@ ground as a guide.
 | Page | What it covers |
 |---|---|
 | [Agentic Loop](/reference/architecture/agent-loop/) | The fixed turn loop, the single `bash` tool, executors, commands, child sessions, and the seams where plugins participate. |
-| [Session Storage](/reference/architecture/session-storage/) | The session directory, which files are authoritative, how a session is locked, and how resume recovers an interrupted turn. |
+| [Session Storage](/reference/architecture/session-storage/) | How the log, its cache, and the session's process work together, and what a resume repairs after a crash. |
 | [Session Events](/reference/architecture/session-events/) | The append-only event log, the fold that produces the transcript, and what each event contributes. |
-| [Plugin Architecture](/reference/architecture/plugin-architecture/) | The crates, dependency directions, load order, startup checks, and the plugin contribution types. |
+| [Plugin Architecture](/reference/architecture/plugin-architecture/) | How the crates depend on each other, what a plugin can add, how plugins load, and what the host checks. |
 
 For the field lists behind those pages, see the
 [Servo Events](/reference/servo-events/),
