@@ -352,8 +352,10 @@ Nothing is ever larger than one cell tall.
   a count, a key's verb, a file's kind and name.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
   `Ctrl+Enter Queue` reads as a key and a job. On macOS the
-  modifiers are drawn as Apple's symbols in Apple's order without `+` (`⌃`, `⌥`,
-  `⇧`; no terminal binding carries `⌘`), so `Ctrl+Shift+Up` is `⌃⇧Up`. The
+  modifiers are drawn as Apple's symbols in Apple's order without `+` (`⌃` and `⌥`;
+  no terminal binding carries `⌘`), so `Ctrl+O` is `⌃O`. A key held with Shift is in
+  words, as `Shift+Enter` and `Ctrl+Shift+Up`, because terminal fonts draw `⇧` as a
+  thin outline that looks broken beside the letters. The
   `/keybinds` screen, its messages, and the status-row hints use that form, and
   the search matches the written spelling too. `tui.key_names` asks for the symbols
   or the words on every system. Help text and what is printed after the surface has

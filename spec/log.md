@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- A key held with Shift is in words on a Mac too, as `Shift+Enter`, by owner decision: terminal fonts draw `⇧` as a [thin outline](DESIGN.md).
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
   [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has

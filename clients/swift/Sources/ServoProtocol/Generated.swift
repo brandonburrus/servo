@@ -10531,7 +10531,7 @@ extension Servo {
     public enum KeyNames: RawRepresentable, Codable, Hashable, Sendable {
         /// The way the keyboards of the platform have it: symbols on a Mac, else words.
         case auto
-        /// Modifiers as Apple's symbols, such as `⌃⇧Up`.
+        /// Modifiers as Apple's symbols, such as `⌃O`. A key held with Shift stays in words.
         case symbols
         /// Modifiers in words, such as `Ctrl+Shift+Up`.
         case words

@@ -2528,7 +2528,7 @@
         },
         "key_names": {
           "default": "auto",
-          "description": "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl, Option and Shift as `⌃`, `⌥` and `⇧`, as in `⌃⇧Up`. `words` writes `Ctrl+Shift+Up`. `auto` is `symbols` on a Mac and `words` elsewhere.",
+          "description": "How the terminal names the keys it teaches, in `/keybinds` and under the prompt. `symbols` draws Ctrl and Option as `⌃` and `⌥`, as in `⌃O`, and writes a key held with Shift in words. `words` writes `Ctrl+O`. `auto` is `symbols` on a Mac and `words` elsewhere.",
           "enum": [
             "auto",
             "symbols",
