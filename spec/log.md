@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- [`servo run`](DESIGN.md#servo-run-stream) looks like the transcript on a terminal (`S989`), from a mock the owner approved. Pipes, files, and `--json` get
+  what they got.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

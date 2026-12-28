@@ -27,6 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S385** — Draw command and file completion as part of the prompt field with a seam, bold match, and marked pick.
   - [x] **S386** — Highlight fenced code using the editor scheme’s groups, with keyword italics and no colour fallback.
   - [x] **S387** — Draw `servo run` blocks in matching roles, emitting no escapes on redirected or `NO_COLOR` streams.
+  - [x] **S989** — Draw `servo run` on a terminal as the transcript, with a formatted reply and a last line that says how it went ([spec](../../DESIGN.md#servo-run-stream), [code](../../../plugins/tui/src/view/run.rs), `a_run_reads_as_the_transcript_and_leaves_nothing_that_moves`).
   - [x] **S388** — Show running commands with a four-frame accent spinner settling to success, failure, or stop marks.
   - [x] **S392** — Space every transcript block with exactly one blank page row, excluding band padding.
   - [x] **S393** — Open replies in the turn mark column, showing thought above body with duration and `Ctrl+O` expansion.

@@ -228,6 +228,19 @@ pub(crate) async fn run(
     style::adopt(&tui.theme);
     let _waits = Waits::say(manager.statuses(&session).unwrap_or_default());
 
+    let mode = if json {
+        Mode::Jsonl
+    } else {
+        Mode::Human {
+            quiet,
+            commands: command_level(commands, &tui),
+        }
+    };
+    // An answer that has to be checked is not drawn before it has been.
+    let stream = !no_stream && schema.is_none();
+    let sink = StreamSink::of_run(mode, stream, hint.into(), &tui, schema.is_none())
+        .whole_replies(schema.is_some());
+    let sink = Arc::new(sink);
     if !quiet {
         for line in &opened.notes {
             style::say(style::stderr(line));
@@ -239,18 +252,6 @@ pub(crate) async fn run(
     for warning in &opened.shadowed {
         style::say(style::stderr(format_args!("servo: {}", warning.message)));
     }
-    let mode = if json {
-        Mode::Jsonl
-    } else {
-        Mode::Human {
-            quiet,
-            commands: command_level(commands, &tui),
-        }
-    };
-    // An answer that has to be checked is not drawn before it has been.
-    let stream = !no_stream && schema.is_none();
-    let sink = StreamSink::new(mode, stream, hint, &tui.theme).whole_replies(schema.is_some());
-    let sink = Arc::new(sink);
     relay.install(sink.clone());
 
     let cancel = CancellationToken::new();
@@ -675,6 +676,7 @@ impl Conversation<'_> {
                     Next::Nothing => return finished,
                 },
             };
+            self.costs().await;
             let turn = match held {
                 // The answer was read by a turn that ran meanwhile, so none ran for it.
                 Ok(turn) if seen.as_ref() == Some(&turn.turn_id) => continue,
@@ -729,6 +731,17 @@ impl Conversation<'_> {
                 () = tokio::time::sleep(LOOK_AGAIN) => {}
             }
         }
+    }
+
+    /// Have the turn that ended say what it cost. A price that is slow to come is left out.
+    async fn costs(&self) {
+        const PATIENCE: Duration = Duration::from_millis(500);
+        if !self.sink.shows_cost() {
+            return;
+        }
+        let asked = tokio::time::timeout(PATIENCE, self.session.spending_totals()).await;
+        let totals = asked.ok().and_then(Result::ok).flatten();
+        self.sink.cost(totals.unwrap_or_default().messages);
     }
 
     /// Say why a turn failed, and end the run on it. `refused` is what the send

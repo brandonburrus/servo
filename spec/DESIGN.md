@@ -1654,8 +1654,7 @@ page's box and its rules hold here, with these of its own:
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
 - **A [named shell](tech/named-shells.md)** is `[py]` in `PROSE` between the `↳` and the command, on
-  its first row only. A command that started clean has none. `servo run` prints the same after its
-  `>`.
+  its first row only. A command that started clean has none. `servo run` prints the same.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
@@ -2009,27 +2008,36 @@ tables are in `themes.rs` and are not repeated here. On a terminal with fewer th
 
 ### `servo run` stream
 
-- **Shape:** the TUI's block, spelled for a log: `$ ` and the description, `> `
-  and the command, indented output, and the same `✓`/`✗`/`■` outcomes and
-  `◜◝◞◟` while a command runs. `--quiet` keeps the block and drops the output and
-  the progress lines.
-- **Colour:** the same roles, from the same active theme, per stream. `$` is `ACCENT`, the command, the output
-  and a `Hint:` are `DIM`, `Error:` and `✗` are `ALERT`, `warning:` is `WARN`,
-  and a retry is `DIM`. A warning, error, or hint is plain prose: backticks are
-  dropped and the whole message keeps its line's tone, never inline accent.
-  The transcript's warning and failure blocks are the same roles with
-  `▲ Warning:`/`▲ Error:` and `✦ Hint:` labels. The parting
-  `Resume with: servo session resume <id>` keeps its words plain and puts the
-  command — id included — in `ACCENT`.
-- **Per stream, not per process:** stdout and stderr are each painted only when
-  that stream is a terminal and `NO_COLOR` is unset or empty, so a redirected log gets no
-  escape sequences at all. A stream has no cell to fill, so it never paints the
-  page, the band or the selected row, whatever the theme.
-- **The reply is plain, and arrives early:** the answer stream gets the deltas as
-  they come, so the text grows while the turn runs. It carries no markdown or
-  syntax chrome — a line already written cannot be restyled — and `--no-stream`
-  is the same plain text written once at the end. The block around it is the
-  chrome; the answer is the model's words.
+- **On a terminal it is the transcript**, drawn by the same code: `$` and `↳`, a
+  status on the right edge, `◌ Thought for 4s`, and `●` before a reply with its headings,
+  lists, tables, links, and highlighted code. There is one blank row between blocks, except
+  between commands that show only their description. The width is the terminal's, at most
+  `tui.max_width`, and the whole of it starts at the left edge.
+- **What differs, since nothing can be opened later:** work is never folded, every command
+  stays listed, and a failed one shows the last 10 lines it printed under
+  `… 21 more lines above`. The task is not repeated, because it is on the line the
+  person typed.
+- **What goes on is at the bottom:** a spinner, what the turn is doing, and its clock, under
+  the command or reply that is still growing. Those rows are taken back and drawn again, never
+  more of them than the window has, and none is left when the run ends. What is over is written
+  once and belongs to the terminal's history.
+- **The last line** is the turn's own: `✓ Completed in 3s   $0.01`, `✗ Failed after 3s`, or
+  `■ Stopped after 3s`.
+- **What the command line says** has the labels of the transcript, `▲ Error:`,
+  `▲ Warning:`, and `✦ Hint:`, and lines that go on with one hang under it.
+- **`--quiet`** keeps the commands and the reply, and drops output, thoughts, notes, the row
+  at the bottom, and the last line.
+- **Per stream, not per process:** stdout has the reply and stderr the rest. Each is
+  drawn only when that stream is a terminal, `TERM` is not `dumb`, and the build has the
+  terminal frontend. A redirected reply is the model's own Markdown.
+- **A redirected stderr is a log:** `$ ` and the description, `> ` and the command, indented
+  output, and a `!` line for a failure, with no escape sequence, no spinner, and no last line.
+- **Colour:** the same roles, from the same active theme. A stream has no cell to
+  fill, so it never paints the page or the band, and prose is the terminal's own ink. A
+  warning, error, or hint is plain prose: backticks are dropped and the whole message keeps its
+  line's tone, never inline accent. With `NO_COLOR` the shape is the same without color. The
+  parting `Resume with: servo session resume <id>` keeps its words plain and puts the
+  command, id included, in `ACCENT`.
 
 ## Do's and Don'ts
 
