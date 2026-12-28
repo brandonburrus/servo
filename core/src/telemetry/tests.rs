@@ -105,6 +105,7 @@ fn blob() -> BlobRef {
 
 fn session_created(id: &str) -> CommittedPayload {
     CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: 1,
         session_id: SessionId::from(id),
         parent_id: None,
@@ -322,6 +323,7 @@ fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
         queue_id: None,
     });
     trace.observe(&EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg-dev"),
         content: format!("DEVELOPER_{suffix}"),
         trigger: None,
@@ -398,6 +400,7 @@ async fn a_reload_that_withdraws_the_effort_is_traced_as_a_reasoning_change() {
         let mut trace = trace.lock().unwrap();
         trace.observe(&EventPayload::from(session_created("sess-reload")));
         trace.observe(&EventPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: sha(),
             system_prompt_blob: blob(),
             plugins: Vec::new(),
@@ -430,6 +433,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
             "high",
         ));
         trace.observe(&EventPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: "msg_dev".into(),
             content: "DEVELOPER_VISIBLE CONFIG_SECRET_VALUE".into(),
             trigger: None,
@@ -489,6 +493,7 @@ async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
         let mut trace = trace.lock().unwrap();
         trace.observe(&with_effort(
             EventPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 2,
                 dropped_bytes: 0,
@@ -1206,6 +1211,7 @@ async fn resume_repair_tool_result_stays_outside_the_new_trace() {
             annotations: Vec::new(),
         });
         trace.observe(&EventPayload::SessionResumed {
+            system_prompt_layout: None,
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 2,
             dropped_bytes: 0,
@@ -1728,6 +1734,7 @@ fn shutdown_flushes_spans_still_in_the_batch() {
 
 fn resumed() -> EventPayload {
     EventPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: 1,
         recovered_events: 3,
         dropped_bytes: 0,
@@ -1742,6 +1749,7 @@ fn resumed() -> EventPayload {
 
 fn reloaded(reasoning_effort_cleared: bool) -> EventPayload {
     EventPayload::SessionReloaded {
+        system_prompt_layout: None,
         system_prompt_sha256: sha(),
         system_prompt_blob: blob(),
         plugins: vec![],

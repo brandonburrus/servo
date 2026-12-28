@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+- A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F209`,
+  [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
+  that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
+  only in `/inspect`, and an open session still looks for changes only at a reload. No real model was tried with it yet.
 - [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
   [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
   from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most

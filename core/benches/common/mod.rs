@@ -26,6 +26,7 @@ pub(crate) fn created(id: &SessionId) -> Event {
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::SessionCreated {
+            system_prompt_layout: None,
             schema_version: 1,
             session_id: id.clone(),
             parent_id: None,

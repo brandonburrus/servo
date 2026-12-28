@@ -1013,6 +1013,7 @@ fn started_payload(id: &str) -> CommittedPayload {
 
 fn session_resumed(model: Option<&str>) -> CommittedPayload {
     CommittedPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 3,
         dropped_bytes: 0,
@@ -1969,6 +1970,7 @@ fn a_reload_that_cleared_the_override_leaves_no_level_shown() {
     let high = "high".parse().expect("a valid level");
     let reloaded = |cleared| {
         event(CommittedPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -2688,6 +2690,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
     ] {
         let mut app = app();
         assert!(app.apply(event(CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("m_wake".to_owned()),
             content: "Background jobs you asked to wake on settled: - build".to_owned(),
             trigger: Some(WakeTrigger::BackgroundJobs { count }),
@@ -2712,6 +2715,7 @@ fn a_wake_is_shown_as_what_activated_the_harness() {
 fn an_unknown_wake_trigger_is_shown_generically() {
     let mut app = app();
     assert!(app.apply(event(CommittedPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("m_wake".to_owned()),
         content: "A future wake prompt".to_owned(),
         trigger: Some(WakeTrigger::Unknown {
@@ -5721,6 +5725,7 @@ fn a_surface_that_sent_nothing_has_nothing_to_resume() {
     );
 
     app.apply(event(CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: 1,
         session_id: SessionId::from("s1".to_owned()),
         parent_id: None,
@@ -8434,6 +8439,7 @@ fn a_notice_read_by_a_running_turn_claims_no_activation() {
     let told = |trigger, steered| {
         let mut app = app();
         app.apply(event(CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: "An agent you started has ended".to_owned(),
             trigger: Some(trigger),
@@ -8620,6 +8626,7 @@ fn a_completed_agent_folds_into_the_summary_and_any_other_does_not() {
         app.apply(queued("1", "ping"));
         app.apply(ended("1", state));
         app.apply(event(CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: "An agent you started has ended".to_owned(),
             trigger: Some(WakeTrigger::Agents { count: 1 }),
@@ -10572,6 +10579,7 @@ fn the_agents_that_a_message_names_are_marked_in_it() {
         queue_id: None,
     }));
     app.apply(event(CommittedPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("m_2".to_owned()),
         content: "These are agents:\n- @reviewer: start it\n- @explorer: start it".to_owned(),
         trigger: None,

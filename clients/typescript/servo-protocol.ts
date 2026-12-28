@@ -1919,6 +1919,11 @@ export interface EventSessionCreated {
   servo_version: string;
   session_id: SessionId;
   system_prompt_blob: BlobRef;
+  /**
+   * What the prompt was put together from. Absent where a reader finds it in an
+   * earlier record of the same prompt, and in a log written before it was kept.
+   */
+  system_prompt_layout?: PromptLayout | null;
   system_prompt_sha256: Sha256Hex;
 }
 
@@ -1951,6 +1956,11 @@ export interface EventSessionResumed {
   schema_version?: number;
   servo_version: string;
   system_prompt_blob: BlobRef;
+  /**
+   * What the prompt was put together from. Absent where a reader finds it in an
+   * earlier record of the same prompt, and in a log written before it was kept.
+   */
+  system_prompt_layout?: PromptLayout | null;
   system_prompt_sha256: Sha256Hex;
 }
 
@@ -1999,9 +2009,24 @@ export interface EventSessionReloaded {
    * without the withdrawal.
    */
   reasoning_effort_cleared?: boolean;
-  /** The new rendered prompt's blob. */
+  /** That prompt's blob. */
   system_prompt_blob: BlobRef;
-  /** The new rendered prompt's sha256. */
+  /**
+   * What the prompt was put together from. Absent where a reader finds it in an
+   * earlier record of the same prompt, and in a log written before it was kept.
+   */
+  system_prompt_layout?: PromptLayout | null;
+  /**
+   * The sha256 of the prompt the session goes on with, which is the one it had
+   * where the model can be told what changed instead.
+   */
+  system_prompt_sha256: Sha256Hex;
+}
+
+export interface EventPromptRenewed {
+  type: "prompt.renewed";
+  system_prompt_blob: BlobRef;
+  system_prompt_layout: PromptLayout;
   system_prompt_sha256: Sha256Hex;
 }
 
@@ -2144,6 +2169,8 @@ export interface EventDeveloperMessage {
   type: "developer.message";
   content: string;
   msg_id: MsgId;
+  /** What it says is no longer as the system prompt has it. */
+  prompt_changes?: PromptPart[];
   /**
    * Whether only the model needs it, because the owner sees what it says in another
    * way. A surface shows no line for it.
@@ -2976,6 +3003,7 @@ export type Event = EventCommon & (
   | EventModelChanged
   | EventModelBackupSkipped
   | EventSessionReloaded
+  | EventPromptRenewed
   | EventReasoningChanged
   | EventSessionRenamed
   | EventSessionMoved
@@ -5294,6 +5322,31 @@ export interface PromptAdornmentSpan {
    * own turning sign in place of the text.
    */
   turning?: boolean;
+}
+
+/** What a system prompt was put together from. */
+export interface PromptLayout {
+  /** The directory the prompt names as the one to work in. */
+  cwd: string;
+  /** What the model can be told a change of. */
+  parts: PromptPart[];
+  /** Where each contribution's block stands in the text. */
+  sections: PromptSection[];
+}
+
+/** One thing a system prompt says, by the hash of how it says it. */
+export interface PromptPart {
+  /** The contribution it is in, such as `skills.index`. */
+  block: string;
+  /**
+   * The first 16 hex digits of the text's sha256, or `entries` for a block whose
+   * text is told apart by its entries. Absent when it is no longer there.
+   */
+  hash?: string | null;
+  /** What it is, such as `skill`. Absent for the block itself. */
+  kind?: string | null;
+  /** What tells it from the others of its kind. For a block, how its text begins. */
+  name: string;
 }
 
 /**

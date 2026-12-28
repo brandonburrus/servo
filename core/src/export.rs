@@ -5,12 +5,13 @@
 
 mod markdown;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use servo_agent_sdk::tilde;
 use servo_agent_sdk::{
     AssistantBlock, CallId, ContentPart, ContextOp, Event, EventPayload, LogReadError, Logged,
-    Message, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
+    Message, MsgId, ReportedAgent, SessionId, SessionMeta, StoppedBy, Transcript, TurnReason,
     display_safe, hook_words, outside_words, split_mentions, tool_result_text, visit_committed,
 };
 
@@ -205,6 +206,9 @@ struct Page<'a> {
     forked: Option<(SessionId, u64)>,
     /// Whether the page says already that this turn was interrupted.
     interrupted: bool,
+    /// The messages that told only the model that its system prompt changed, whose going
+    /// is not worth a word either.
+    told: BTreeSet<MsgId>,
 }
 
 impl<'a> Page<'a> {
@@ -224,6 +228,7 @@ impl<'a> Page<'a> {
             turns: 0,
             forked: None,
             interrupted: false,
+            told: BTreeSet::new(),
         }
     }
 
@@ -273,6 +278,16 @@ impl<'a> Page<'a> {
             EventPayload::TurnFinished {
                 reason, stopped_by, ..
             } => self.turn_ended(*reason, stopped_by.as_ref()),
+            EventPayload::DeveloperMessage {
+                msg_id,
+                prompt_changes,
+                ..
+            } if !prompt_changes.is_empty() => {
+                self.told.insert(msg_id.clone());
+            }
+            EventPayload::ContextEdit { edit }
+                if edit.op == ContextOp::Drop
+                    && edit.msg_ids.iter().all(|id| self.told.contains(id)) => {}
             EventPayload::ContextEdit { edit } => self.edited(edit.op, edit.msg_ids.len()),
             payload => self.said(payload),
         }

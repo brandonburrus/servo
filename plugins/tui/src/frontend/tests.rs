@@ -616,6 +616,7 @@ fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
     // A reload can move the model's default level without any override.
     assert!(touches_reasoning(&event(
         CommittedPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -1760,6 +1761,7 @@ impl Taking {
             1,
             "1970-01-01T00:00:00.000Z",
             servo_agent_sdk::CommittedPayload::SessionCreated {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 session_id: SessionId::new(id),
                 parent_id: None,

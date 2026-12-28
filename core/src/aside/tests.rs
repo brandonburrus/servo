@@ -535,7 +535,7 @@ async fn a_session_that_is_only_named_has_nothing_to_fork() {
     let named = Event::committed(
         1,
         "2026-12-18T10:00:00.000Z",
-        crate::session::identity_of(&settings(dir.path()), &sha256_hex(b"prompt")),
+        crate::session::identity_of(&settings(dir.path()), &prompt()),
     );
 
     let refused = session.aside_seed().fork(&[named]).err();

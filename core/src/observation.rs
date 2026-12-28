@@ -260,6 +260,11 @@ impl<'a> Observation<'a> {
                     "reasoning_effort_cleared",
                     reasoning_effort_cleared.then_some(true),
                 ),
+            EventPayload::PromptRenewed {
+                system_prompt_sha256,
+                ..
+            } => new("prompt.renewed", LogLevel::Info)
+                .log("system_prompt_sha256", system_prompt_sha256.as_str()),
             EventPayload::ModelChanged {
                 provider,
                 model,

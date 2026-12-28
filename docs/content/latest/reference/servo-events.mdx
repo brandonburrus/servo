@@ -22,7 +22,7 @@ In the field tables, `?` after a name means that the field can be absent.
 
 | Group | Events |
 |---|---|
-| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only) |
+| [Session](#session) | [`session.created`](#sessioncreated), [`session.resumed`](#sessionresumed), [`session.reloaded`](#sessionreloaded), [`prompt.renewed`](#promptrenewed), [`session.renamed`](#sessionrenamed), [`session.moved`](#sessionmoved), [`session.read_only`](#sessionread_only) |
 | [Forks](#forks) | [`fork.taken`](#forktaken), [`fork.untaken`](#forkuntaken) |
 | [Messages](#messages) | [`user.message`](#usermessage), [`outside.message`](#outsidemessage), [`developer.message`](#developermessage) |
 | [Waiting messages](#waiting-messages) | [`message.queued`](#messagequeued), [`message.withdrawn`](#messagewithdrawn), [`queue.changed`](#queuechanged), [`steer.refused`](#steerrefused), [`steering.requeued`](#steeringrequeued) |
@@ -114,10 +114,26 @@ session wiring are ready. A failed reload leaves the previous record in force.
 
 | Field | Meaning |
 |---|---|
-| `system_prompt_sha256`, `system_prompt_blob` | The new system prompt. |
+| `system_prompt_sha256`, `system_prompt_blob` | The system prompt from here on. It is the one the session had, unless no request was sent yet. |
+| `system_prompt_layout?` | Its [layout](#promptrenewed), when it is a new one. |
 | `plugins` | A list of `{id, version}`. |
 | `api?`, `executor?` | The provider API and executor now in use. |
 | `reasoning_effort_cleared?` | `true` when the model no longer declares the stored effort, so the override was cleared. |
+
+#### `prompt.renewed`
+
+The system prompt was written again between two requests, with everything in it that the
+model had been told in messages. This happens when nothing of the conversation is left in
+the provider's cache, as after a compaction.
+
+| Field | Meaning |
+|---|---|
+| `system_prompt_sha256`, `system_prompt_blob` | The new system prompt. |
+| `system_prompt_layout` | What it is made of: `cwd`, `sections` as `{id, start, end}` byte ranges of the text, and `parts`. |
+
+Each part is `{block, kind?, name, hash?}`. `kind` is what the part is, such as `skill`, and is
+absent for a whole block. `hash` is the first 16 hex digits of its text's SHA-256, or `entries`
+for a block that is compared by its entries.
 
 #### `session.renamed`
 
@@ -206,6 +222,7 @@ A message the harness wrote, never the person's input.
 | `trigger?` | The background event that woke the session. Absent for a plain message. |
 | `steered?` | `true` when it reached a turn that was already running. |
 | `quiet?` | `true` when only the model needs it, so a surface shows no line for it. |
+| `prompt_changes?` | The [parts](#promptrenewed) it says are no longer as the system prompt has them. A part without a `hash` is gone. |
 
 The model reads it in the developer role on `chat_completions` and `responses`, and as
 marked user text on the other built-in APIs. It skips user hooks, attachments, mentions,
@@ -1268,8 +1285,8 @@ becomes one with its `user.message` or `outside.message`.
 
 ### The system message
 
-The system message is the session's current system prompt, from the latest
-`session.reloaded`, else the latest `session.resumed`, else `session.created`. It is not
+The system message is the session's current system prompt, from the latest of
+`session.created`, `session.resumed`, `session.reloaded`, and `prompt.renewed`. It is not
 one of the messages that `message_count` and `message_ids_hash` cover.
 
 A `model.request` hook that replaces the prompt changes it, and its hash, for that request.

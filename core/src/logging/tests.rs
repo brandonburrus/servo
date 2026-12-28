@@ -657,6 +657,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
         queue_id: None,
     };
     let developer = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_2"),
         content: "private wake".to_owned(),
         trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -683,6 +684,7 @@ fn model_response_and_user_message_respect_content_opt_in() {
 
     let (_dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
     let developer = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_2"),
         content: "private wake".to_owned(),
         trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -724,6 +726,7 @@ fn session_event_never_records_cwd_or_prompt_blobs() {
     handle.observe(
         &session(),
         &EventPayload::SessionCreated {
+            system_prompt_layout: None,
             schema_version: 1,
             session_id: SessionId::from("ses_1"),
             parent_id: None,
@@ -758,6 +761,7 @@ fn reasoning_events_record_the_effort_they_use() {
     handle.observe(
         &session(),
         &EventPayload::SessionCreated {
+            system_prompt_layout: None,
             schema_version: 1,
             session_id: SessionId::from("ses_1"),
             parent_id: None,
@@ -779,6 +783,7 @@ fn reasoning_events_record_the_effort_they_use() {
     handle.observe(
         &session(),
         &EventPayload::SessionResumed {
+            system_prompt_layout: None,
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
@@ -876,6 +881,7 @@ fn a_reload_that_withdraws_the_effort_says_so_in_the_log() {
     handle.observe(
         &session(),
         &EventPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
             system_prompt_blob: BlobRef::new("sha256:abc"),
             plugins: Vec::new(),

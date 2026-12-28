@@ -18,6 +18,7 @@ use crate::protocol::{
     ReviewResult, RunTerms, ServedBy, ToolCall, UnsentInput, Usage, Withdrawal, display_safe,
     id_type,
 };
+use crate::session::PromptSection;
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -929,6 +930,71 @@ pub fn log_schema(line: &[u8]) -> Result<Option<LogSchema>, serde_json::Error> {
     }))
 }
 
+/// One thing a system prompt says, by the hash of how it says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptPart {
+    /// The contribution it is in, such as `skills.index`.
+    pub block: String,
+    /// What it is, such as `skill`. Absent for the block itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// What tells it from the others of its kind. For a block, how its text begins.
+    pub name: String,
+    /// The first 16 hex digits of the text's sha256, or `entries` for a block whose
+    /// text is told apart by its entries. Absent when it is no longer there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+impl PromptPart {
+    /// The part `name` of `block`.
+    #[must_use]
+    pub fn new(
+        block: impl Into<String>,
+        kind: Option<String>,
+        name: impl Into<String>,
+        hash: Option<String>,
+    ) -> Self {
+        Self {
+            block: block.into(),
+            kind,
+            name: name.into(),
+            hash,
+        }
+    }
+}
+
+/// What a system prompt was put together from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptLayout {
+    /// The directory the prompt names as the one to work in.
+    pub cwd: String,
+    /// Where each contribution's block stands in the text.
+    pub sections: Vec<PromptSection>,
+    /// What the model can be told a change of.
+    pub parts: Vec<PromptPart>,
+}
+
+impl PromptLayout {
+    /// A prompt for `cwd`, made of `parts`, whose blocks stand at `sections`.
+    #[must_use]
+    pub fn new(
+        cwd: impl Into<String>,
+        sections: Vec<PromptSection>,
+        parts: Vec<PromptPart>,
+    ) -> Self {
+        Self {
+            cwd: cwd.into(),
+            sections,
+            parts,
+        }
+    }
+}
+
 /// The event-log schema version this build writes and reads.
 ///
 /// A `session.created` carrying a higher version is a log this build cannot
@@ -1378,6 +1444,10 @@ event_payload! {
         plugins: Vec<PluginRef>,
         system_prompt_sha256: Sha256Hex,
         system_prompt_blob: BlobRef,
+        /// What the prompt was put together from. Absent where a reader finds it in an
+        /// earlier record of the same prompt, and in a log written before it was kept.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        system_prompt_layout: Option<PromptLayout>,
         /// The effort the session started on, when its model supports effort
         /// control. Absent means the model's default or no control at all.
         @serde(default, skip_serializing_if = "Option::is_none")
@@ -1407,6 +1477,10 @@ event_payload! {
         servo_version: String,
         system_prompt_sha256: Sha256Hex,
         system_prompt_blob: BlobRef,
+        /// What the prompt was put together from. Absent where a reader finds it in an
+        /// earlier record of the same prompt, and in a log written before it was kept.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        system_prompt_layout: Option<PromptLayout>,
         /// Present only when this run's model differs from the one the log
         /// recorded, which is what `-m` on a resume does.
         @serde(default, skip_serializing_if = "Option::is_none")
@@ -1452,10 +1526,15 @@ event_payload! {
     },
     /// An explicit reload rebuilt the session's prompt and contributions.
     SessionReloaded("session.reloaded") {
-        /// The new rendered prompt's sha256.
+        /// The sha256 of the prompt the session goes on with, which is the one it had
+        /// where the model can be told what changed instead.
         system_prompt_sha256: Sha256Hex,
-        /// The new rendered prompt's blob.
+        /// That prompt's blob.
         system_prompt_blob: BlobRef,
+        /// What the prompt was put together from. Absent where a reader finds it in an
+        /// earlier record of the same prompt, and in a log written before it was kept.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        system_prompt_layout: Option<PromptLayout>,
         /// The enabled plugins after the reload.
         plugins: Vec<PluginRef>,
         /// The encoder serving the session's provider from here on. A reload
@@ -1472,6 +1551,13 @@ event_payload! {
         /// without the withdrawal.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         reasoning_effort_cleared: bool,
+    },
+    /// The system prompt was written again, with what the model had been told of its
+    /// changes in it, because nothing the provider had cached was left to keep.
+    PromptRenewed("prompt.renewed") {
+        system_prompt_sha256: Sha256Hex,
+        system_prompt_blob: BlobRef,
+        system_prompt_layout: PromptLayout,
     },
     /// The effort the session asks its model for changed mid-run.
     ReasoningChanged("reasoning.changed") {
@@ -1634,6 +1720,9 @@ event_payload! {
         /// way. A surface shows no line for it.
         @serde(default, skip_serializing_if = "std::ops::Not::not")
         quiet: bool,
+        /// What it says is no longer as the system prompt has it.
+        @serde(default, skip_serializing_if = "Vec::is_empty")
+        prompt_changes: Vec<PromptPart>,
     },
     /// What agents answered, read by the model right after the developer message
     /// that says they ended. It is not the owner speaking: it runs no

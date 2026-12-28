@@ -108,7 +108,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Accepted, amends 0043, amended by 0110 | 2026-12-25 |
 | 0100 | [A side question outlives its sidebar, in memory only](0100-a-side-question-outlives-its-sidebar.md) | Accepted, amends 0032 | 2026-12-26 |
-| 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023 | 2026-12-26 |
+| 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023, amended by 0142 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Accepted, amends 0002 | 2026-12-26 |
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
@@ -144,3 +144,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0134 | [A start checks the files it knows first, and searches the project once it is ready](0134-a-start-checks-the-files-it-knows-first.md) | Accepted, amends 0043, 0097 | 2026-12-28 |
 | 0135 | [A goal is met when a second model says so, asked only when the first one claims it](0135-a-goal-is-judged-by-a-second-model.md) | Accepted | 2026-12-28 |
 | 0136 | [Terminals in the Mac app are the owner's, and Servo sees nothing of them](0136-terminals-in-the-mac-app-are-the-owners.md) | Proposed | 2026-12-28 |
+| 0142 | [A session keeps its system prompt and tells the model what changed](0142-a-session-keeps-its-prompt-and-is-told-what-changed.md) | Accepted, amends 0101 | 2026-12-28 |

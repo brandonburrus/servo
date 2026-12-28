@@ -28,6 +28,7 @@ mod cache_key;
 mod every_api;
 mod hook_texts;
 mod opening_texts;
+mod standing_prompt;
 mod thinking;
 
 /// A spill that could not be written leaves `output_path` empty while the text
@@ -231,6 +232,7 @@ async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
     let session_id = SessionId::from("sess_1");
     session.emitter().attach_telemetry(&telemetry, &session_id);
     session.emitter().commit(CommittedPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
         recovered_events: 2,
         dropped_bytes: 0,

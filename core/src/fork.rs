@@ -240,6 +240,9 @@ pub(crate) fn cited_blobs(payload: &EventPayload) -> Vec<&BlobRef> {
         }
         | EventPayload::SessionReloaded {
             system_prompt_blob, ..
+        }
+        | EventPayload::PromptRenewed {
+            system_prompt_blob, ..
         } => vec![system_prompt_blob],
         EventPayload::ModelRequest {
             messages_blob,

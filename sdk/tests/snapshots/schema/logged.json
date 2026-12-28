@@ -112,6 +112,17 @@
         "system_prompt_blob": {
           "$ref": "#/$defs/BlobRef"
         },
+        "system_prompt_layout": {
+          "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptLayout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
         },
@@ -186,6 +197,17 @@
         },
         "system_prompt_blob": {
           "$ref": "#/$defs/BlobRef"
+        },
+        "system_prompt_layout": {
+          "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptLayout"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "system_prompt_sha256": {
           "$ref": "#/$defs/Sha256Hex"
@@ -310,11 +332,22 @@
           "type": "boolean"
         },
         "system_prompt_blob": {
-          "description": "The new rendered prompt's blob.",
+          "description": "That prompt's blob.",
           "$ref": "#/$defs/BlobRef"
         },
+        "system_prompt_layout": {
+          "description": "What the prompt was put together from. Absent where a reader finds it in an\nearlier record of the same prompt, and in a log written before it was kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptLayout"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "system_prompt_sha256": {
-          "description": "The new rendered prompt's sha256.",
+          "description": "The sha256 of the prompt the session goes on with, which is the one it had\nwhere the model can be told what changed instead.",
           "$ref": "#/$defs/Sha256Hex"
         },
         "type": {
@@ -327,6 +360,30 @@
         "system_prompt_sha256",
         "system_prompt_blob",
         "plugins"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "system_prompt_blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "system_prompt_layout": {
+          "$ref": "#/$defs/PromptLayout"
+        },
+        "system_prompt_sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "type": {
+          "type": "string",
+          "const": "prompt.renewed"
+        }
+      },
+      "required": [
+        "type",
+        "system_prompt_sha256",
+        "system_prompt_blob",
+        "system_prompt_layout"
       ]
     },
     {
@@ -666,6 +723,13 @@
         },
         "msg_id": {
           "$ref": "#/$defs/MsgId"
+        },
+        "prompt_changes": {
+          "description": "What it says is no longer as the system prompt has it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptPart"
+          }
         },
         "quiet": {
           "description": "Whether only the model needs it, because the owner sees what it says in another\nway. A surface shows no line for it.",
@@ -4479,6 +4543,94 @@
       "required": [
         "id",
         "version"
+      ]
+    },
+    "PromptLayout": {
+      "description": "What a system prompt was put together from.",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "The directory the prompt names as the one to work in.",
+          "type": "string"
+        },
+        "parts": {
+          "description": "What the model can be told a change of.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptPart"
+          }
+        },
+        "sections": {
+          "description": "Where each contribution's block stands in the text.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSection"
+          }
+        }
+      },
+      "required": [
+        "cwd",
+        "sections",
+        "parts"
+      ]
+    },
+    "PromptPart": {
+      "description": "One thing a system prompt says, by the hash of how it says it.",
+      "type": "object",
+      "properties": {
+        "block": {
+          "description": "The contribution it is in, such as `skills.index`.",
+          "type": "string"
+        },
+        "hash": {
+          "description": "The first 16 hex digits of the text's sha256, or `entries` for a block whose\ntext is told apart by its entries. Absent when it is no longer there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "What it is, such as `skill`. Absent for the block itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What tells it from the others of its kind. For a block, how its text begins.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "block",
+        "name"
+      ]
+    },
+    "PromptSection": {
+      "description": "Where one contribution's block stands in [`PromptReport::text`].\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
+      "type": "object",
+      "properties": {
+        "end": {
+          "description": "The byte after the block's last.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "id": {
+          "description": "The contribution id, such as `core.base`. One that rendered two blocks is\nnamed by two sections.",
+          "type": "string"
+        },
+        "start": {
+          "description": "The byte of the text the block begins at.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "start",
+        "end"
       ]
     },
     "ProviderOpaque": {

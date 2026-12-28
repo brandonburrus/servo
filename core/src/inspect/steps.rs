@@ -278,6 +278,11 @@ impl Reader<'_> {
                 system_prompt_sha256,
                 system_prompt_blob,
                 ..
+            }
+            | EventPayload::PromptRenewed {
+                system_prompt_sha256,
+                system_prompt_blob,
+                ..
             } => {
                 self.open(StepKind::Event, "", &event);
                 self.prompt(system_prompt_sha256, system_prompt_blob, &event);

@@ -21,10 +21,11 @@ use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
-    PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome,
-    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
-    ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
-    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    PERMISSIONS_ID, PluginRef, PromptPart, PromptReport, PromptSize, ProviderOpaque, QueueId,
+    ReapOutcome, ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo,
+    Sha256Hex, ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition,
+    Transcript, TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning,
+    Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -49,6 +50,7 @@ mod reasoning;
 mod review;
 pub(crate) use review::KEPT_DIR;
 mod run;
+mod standing_prompt;
 pub(crate) mod thinking;
 mod turn_state;
 
@@ -70,6 +72,7 @@ use reasoning::ReasoningMemory;
 pub(crate) use review::Reviews;
 pub use run::{AnswerCheck, HeldRun};
 pub(crate) use run::{RunAtWork, RunTime};
+use standing_prompt::{Reopened, StandingPrompt};
 use thinking::{Recipient, Switch, ThinkingMemory};
 pub use turn_state::LastReply;
 use turn_state::{Ending, TurnState};
@@ -466,6 +469,9 @@ impl fmt::Debug for SessionRefresh {
 
 /// A rebuilt prompt and reasoning effort, checked and ready to be recorded.
 struct StagedReload {
+    /// Whether the rebuilt prompt takes the place of the one in force.
+    replaces: bool,
+    /// The prompt the session goes on with.
     prompt_sha256: Sha256Hex,
     prompt_blob: BlobRef,
     /// The level chosen with `/effort`.
@@ -958,6 +964,8 @@ pub struct Session {
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
+    /// What the model knows of the prompt, and what the prompt would say now.
+    standing: StandingPrompt,
     provider: Arc<dyn Provider>,
     /// The model the owner chose, while the session is on a backup of it.
     main_model: Option<ModelChoice>,
@@ -1168,7 +1176,7 @@ impl Session {
         let place = Place::default();
         shell.lent_by(place.tree.attached_env());
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], written);
+        let identity = Identity::of(vec![identity_of(&settings, &prompt)], written);
         Self {
             hooks: chain_for(&settings, &shell, emitter.clone()),
             approvals: Arc::default(),
@@ -1183,6 +1191,7 @@ impl Session {
                 protected: shell.posture().protected_paths,
             }),
             settings,
+            standing: StandingPrompt::of(&prompt),
             prompt,
             prompt_sha256,
             provider,
@@ -1277,9 +1286,20 @@ impl Session {
         );
         let dropped_bytes = log.dropped_bytes;
 
-        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let mut transcript = Transcript::from_events_ref(log.events.iter());
         let recorded = transcript.session().cloned();
+        let Reopened {
+            prompt,
+            layout,
+            standing,
+        } = StandingPrompt::reopen(
+            prompt,
+            &log.events,
+            recorded.as_ref(),
+            &settings,
+            provider.known_encoder_version(),
+        );
+        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let (model, provider_name) = restated_choice(recorded.as_ref(), &settings);
         // The target the stored conversation last asked, when this resume
         // changes it, and the dialect and encoder version its last request used.
@@ -1340,6 +1360,7 @@ impl Session {
             servo_version: settings.servo_version.clone(),
             system_prompt_sha256: prompt_sha256.clone(),
             system_prompt_blob: blob_ref(&prompt_sha256),
+            system_prompt_layout: layout,
             model,
             provider: provider_name,
             reasoning_effort: effort.restated,
@@ -1373,6 +1394,7 @@ impl Session {
 
         let mut session = Self::unannounced(settings, prompt, provider, shell, emitter, true);
         session.announce_source = "resume";
+        session.standing = standing;
         session.reasoning = reasoning;
         session.thinking = Arc::new(Mutex::new(ThinkingMemory::from_events(&log.events)));
         session.ids = Ids::starting(recovery.last_counter + 1);
@@ -2449,7 +2471,7 @@ impl Session {
     /// last, for a session that had one before it had a log.
     fn identity_records(&self) -> Vec<CommittedPayload> {
         let current = (self.settings.provider.clone(), self.settings.model.clone());
-        let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
+        let mut records = vec![identity_of(&self.settings, &self.prompt)];
         records.extend(self.reasoning.records(&self.settings, &current));
         records.extend(self.beside_identity.iter().cloned());
         records
@@ -2870,6 +2892,7 @@ impl Session {
         })?;
         let mut refresh = refresher.refresh(&self.settings)?;
         let StagedReload {
+            replaces,
             prompt_sha256,
             prompt_blob,
             chosen,
@@ -2885,6 +2908,7 @@ impl Session {
             self.emitter.commit(CommittedPayload::SessionReloaded {
                 system_prompt_sha256: prompt_sha256.clone(),
                 system_prompt_blob: prompt_blob.clone(),
+                system_prompt_layout: refresh.prompt.layout().filter(|_| replaces),
                 plugins: refresh.plugins.clone(),
                 api: Some(refresh.api.clone()),
                 executor: Some(refresh.executor.clone()),
@@ -2912,9 +2936,15 @@ impl Session {
         let before = self.info();
         // What this reload does to the provider's prompt cache is decided by what
         // it replaces, so it is read before the replacement.
-        let cache_causes = self.reload_cache_causes(&prompt_sha256, &refresh.reasoning);
-        self.prompt = refresh.prompt;
-        self.prompt_sha256 = prompt_sha256;
+        let mut cache_causes = self.reload_cache_causes(&prompt_sha256, &refresh.reasoning);
+        let tools = self.request_tools();
+        if replaces {
+            self.standing.replace(&refresh.prompt);
+            self.prompt = refresh.prompt;
+            self.prompt_sha256 = prompt_sha256;
+        } else {
+            self.standing.fresh = refresh.prompt;
+        }
         self.provider = refresh.provider;
         // Adopt the surviving background service only once nothing fallible is
         // left: a failed reload must leave the old shell's service untouched.
@@ -2974,6 +3004,12 @@ impl Session {
             self.open_dispatcher(dispatcher);
         }
         // After the commands, because the tool's text depends on them.
+        if self.identity.written() && tools != self.request_tools() {
+            cache_causes.push("the definition of the bash tool changed".to_owned());
+        }
+        if !cache_causes.is_empty() {
+            self.standing.renew_next();
+        }
         self.publish_aside();
         self.publish_prompt();
         self.install_checkpoint();
@@ -3003,7 +3039,18 @@ impl Session {
             Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
             None => None,
         };
-        let prompt_blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
+        // The session goes on with the prompt it has where its model can be told what is
+        // different. The new one is stored all the same, for when it takes that one's place.
+        let replaces = self.prompt_sha256 != prompt_sha256
+            && (!self.identity.written() || self.standing.replaceable(&refresh.prompt));
+        let (prompt_sha256, prompt_blob) = if replaces {
+            let blob = stored.unwrap_or_else(|| blob_ref(&prompt_sha256));
+            (prompt_sha256, blob)
+        } else {
+            let held = self.prompt_sha256.clone();
+            let blob = blob_ref(&held);
+            (held, blob)
+        };
 
         let chosen = self.settings.reasoning_effort.clone();
         let retained = chosen
@@ -3032,6 +3079,7 @@ impl Session {
             None => None,
         };
         Ok(StagedReload {
+            replaces,
             prompt_sha256,
             prompt_blob,
             chosen,
@@ -3463,7 +3511,7 @@ impl Session {
 
     /// Tell the configured handlers what the prompt was built from.
     async fn observe_instructions(&self, trigger: &str) {
-        for source in self.prompt.sources() {
+        for source in self.standing.fresh.sources() {
             let mut payload = self.hook_payload(HookPoint::InstructionsLoaded);
             payload.trigger = Some(trigger.to_owned());
             payload.path = Some(source.path.clone());
@@ -4119,6 +4167,30 @@ impl Session {
         self.record_developer(text, None, steered, true);
     }
 
+    /// Tell the model what the system prompt no longer says rightly.
+    fn record_prompt_changes(
+        &mut self,
+        text: String,
+        parts: Vec<PromptPart>,
+        steered: bool,
+    ) -> MsgId {
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.commit_developer(CommittedPayload::DeveloperMessage {
+            msg_id: msg_id.clone(),
+            content: self.redaction.redact_text(&text),
+            trigger: None,
+            steered,
+            quiet: true,
+            prompt_changes: parts,
+        });
+        msg_id
+    }
+
+    fn commit_developer(&mut self, payload: CommittedPayload) {
+        self.emitter.commit(payload.clone());
+        self.transcript.apply(&EventPayload::from(payload));
+    }
+
     fn record_developer(
         &mut self,
         mut text: String,
@@ -4130,15 +4202,14 @@ impl Session {
             pass.text(&mut text);
         }
         let msg_id = MsgId::from(self.mint("msg"));
-        let payload = CommittedPayload::DeveloperMessage {
+        self.commit_developer(CommittedPayload::DeveloperMessage {
             msg_id,
             content: text.clone(),
             trigger,
             steered,
             quiet,
-        };
-        self.emitter.commit(payload.clone());
-        self.transcript.apply(&EventPayload::from(payload));
+            prompt_changes: Vec::new(),
+        });
         text
     }
 
@@ -4493,6 +4564,11 @@ impl Session {
         let at_start = std::mem::take(&mut self.start_texts);
         self.tell_of_hooks(at_start);
         self.open_with_texts(cancel).await;
+        // A turn that is tried again ends with the words that were cut off, and what it
+        // says of them has to come right after.
+        if !matches!(origin, TurnOrigin::Retry) {
+            self.settle_prompt(false);
+        }
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
@@ -4571,6 +4647,10 @@ impl Session {
                 return Err(self.fail_unprepared(&turn_id, error).await);
             }
 
+            // Again before each request: a compaction may have taken out what the model
+            // had been told.
+            self.settle_prompt(true);
+            self.prompt_sent();
             let first = std::mem::take(&mut opening);
             let reply = match self.ask_model(&turn_id, cancel, first).await {
                 Round::Reply(reply) => {
@@ -5918,10 +5998,8 @@ fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, Rea
     ReasoningMemory::from_events(events).into_map()
 }
 
-pub(crate) fn identity_of(
-    settings: &SessionSettings,
-    prompt_sha256: &Sha256Hex,
-) -> CommittedPayload {
+pub(crate) fn identity_of(settings: &SessionSettings, prompt: &Prompt) -> CommittedPayload {
+    let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
     CommittedPayload::SessionCreated {
         schema_version: SCHEMA_VERSION,
         session_id: settings.session_id.clone(),
@@ -5934,8 +6012,9 @@ pub(crate) fn identity_of(
         executor: settings.executor.clone(),
         servo_version: settings.servo_version.clone(),
         plugins: settings.plugins.clone(),
-        system_prompt_sha256: prompt_sha256.clone(),
-        system_prompt_blob: blob_ref(prompt_sha256),
+        system_prompt_blob: blob_ref(&prompt_sha256),
+        system_prompt_sha256: prompt_sha256,
+        system_prompt_layout: prompt.layout(),
         reasoning_effort: settings.reasoning_effort.clone(),
         forked_from: None,
         automation: settings.automation.clone(),

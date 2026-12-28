@@ -111,6 +111,7 @@ fn tool_finished(call_id: &str) -> CommittedPayload {
 
 fn created() -> CommittedPayload {
     CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: 1,
         session_id: SessionId::from("sess_1"),
         parent_id: None,
@@ -1566,6 +1567,7 @@ fn a_developer_message_id_raises_the_next_minted_id() {
     events.push(committed(
         7,
         CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_7"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),

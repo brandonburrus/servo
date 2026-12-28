@@ -110,6 +110,7 @@ impl Seeded {
         let prompt_hash = sha256_hex(PROMPT.as_bytes());
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
         emitter.commit(CommittedPayload::SessionCreated {
+            system_prompt_layout: None,
             schema_version: 1,
             session_id: id.clone(),
             parent_id: None,

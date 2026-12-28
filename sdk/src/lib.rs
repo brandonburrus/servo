@@ -352,7 +352,7 @@ pub use pricing::{
 #[cfg(all(feature = "process", unix))]
 pub use process::ProcessExecutor;
 #[cfg(feature = "plugin")]
-pub use prompt::{InstructionSource, PromptBlock, PromptContribution};
+pub use prompt::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 #[cfg(feature = "protocol")]
 pub use protocol::*;
 #[cfg(feature = "plugin")]

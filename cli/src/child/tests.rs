@@ -332,6 +332,7 @@ fn a_copy_has_the_parents_messages_and_its_prompt_byte_for_byte() {
             };
             let sha = blob.as_str().trim_start_matches("sha256:").to_owned();
             emitter.commit(CommittedPayload::SessionCreated {
+                system_prompt_layout: None,
                 schema_version,
                 session_id: parent.clone(),
                 parent_id: None,
@@ -587,6 +588,7 @@ fn a_path_is_resolved_without_touching_the_filesystem() {
 /// will open.
 fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> CommittedPayload {
     CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: SCHEMA_VERSION,
         session_id: id.clone(),
         parent_id,

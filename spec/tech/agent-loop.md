@@ -270,7 +270,7 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction and three sentences on how to work are a deliberate bet: how the model behaves is a benchmark question, not a wording question, and these are the cheapest things to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block. The architecture sits beside the operating system on one line, as `macos (aarch64)`. The `cwd` value is bounded to 120 bytes with a leading ellipsis, keeping the tail, so a long but valid checkout path cannot push the base contribution past its token budget or raise a startup base-budget warning.
-- The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)).
+- The prompt names nothing that changes by itself and nothing the model can ask for: no date, which `date` prints, and no shell, which the tool's name already says. A session resumed on a later day renders the same bytes, so it keeps the provider's prompt cache ([ADR-0076](../adr/0076-the-prompt-states-nothing-that-changes-by-itself.md)). What does change it is [told in a message](#a-prompt-that-changes).
 - The closing line says what a reply may be drawn with, since the terminal draws tables, code, and `mermaid` diagrams. It asks for no form of summary, which gave paragraphs where a table or a list says more.
 - The tool description, not the prompt, says what a named shell keeps.
 - The index section is omitted entirely when no command is visible to the model, its introduction included. An owner-capable session lists the core `ask-user` command; a headless or child session has no owner and omits it. A command's `Command::requires_owner` filters commands from the prompt index, `PATH` shims, and dispatcher catalog together.
@@ -281,3 +281,24 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
   - Base contribution: ≤125 tokens. The CLI reports it through `servo session inspect --system-prompt --json`, and the [offline tests](quality.md#performance-targets) hold it to that.
   - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 10000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
 - `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. In the TUI, `/inspect` shows the running session's own prompt, each contribution under its name, with its messages and the records behind them.
+
+### A prompt that changes
+
+A session goes on with the prompt it has when a `/reload`, a change in `/config` or `/plugin`, or a resume renders another one
+([ADR-0142](../adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)). A new prompt would lose the provider's cache of the whole
+conversation, and [Claude's earlier thinking](provider-apis.md#on-messages-nothing-before-it-may-change) with it.
+
+- **The difference is one message.** Before each request the session compares what the model knows with what a prompt rendered now would say. If they
+  differ, it commits a `developer.message` with `quiet` and `prompt_changes`, ahead of the message that opens the turn. A plugin's
+  [entries](plugin-system.md) are listed as new, changed, or gone. A context file or a rule that always applies is sent whole, and so is a
+  block without entries or one that was not there.
+- **What the model knows** is the parts of the prompt in force, from the newest `system_prompt_layout` in the log, and then the `prompt_changes` of each
+  message after it that no context edit took out. Two changes that cancel out before the next message are not mentioned.
+- **The words around the entries are not compared**, and `core.base` is not either. A session keeps those it began with.
+- **The prompt is written anew** when nothing before the conversation or in it can be kept: the first reply that the last request carried was summarized or
+  dropped, as a compaction does; the cache markers were turned on or off; the definition of `bash` changed; or, on a resume, the encoder version or
+  the folder is another, or the log holds no layout or no text of the prompt. While a session runs this is a `prompt.renewed`, and on a resume it is
+  part of `session.resumed`. Messages with `prompt_changes` that the model still reads are dropped with it.
+- **A session that has asked nothing yet** takes the new prompt at once. So does one whose prompt somebody else rendered, as an agent started with a copy of its parent's conversation has.
+- **A `/btw` copy asks with the prompt in force** and tells its model nothing new.
+- Nothing is shown to the person. [`/inspect`](surfaces.md) has the message as `Servo told the agent what changed`, and `servo session export` leaves it out.
