@@ -5,9 +5,9 @@ use futures::channel::mpsc::UnboundedSender;
 use servo_agent_core::host::{HostFiles, HostNews, NewsKind};
 use servo_agent_sdk::{
     Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
-    HistoryPage, Input, ModelInfo, Moment, Notifications, QuestionId, Result, SessionDriver,
-    SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing, TransientPayload,
-    TurnId, TurnOutcome, Watched,
+    HistoryPage, Input, ModelInfo, Moment, Notifications, QuestionId, Result, RunTells, RunTerms,
+    SessionDriver, SessionId, SessionOps, SessionRef, SessionSnapshot, Spawned, Standing,
+    TransientPayload, TurnId, TurnOutcome, Watched,
 };
 
 use super::super::notify::Notify;
@@ -51,8 +51,12 @@ impl Still {
     }
 
     fn says(&self, what: TransientPayload) {
+        self.has(Event::transient(what));
+    }
+
+    fn has(&self, event: Event) {
         let item = StreamItem::Event {
-            event: Box::new(Event::transient(what)),
+            event: Box::new(event),
             queued_at_unix_us: None,
         };
         self.set(|told| {
@@ -492,6 +496,46 @@ async fn an_owner_is_told_only_of_what_they_chose() {
         .says(attention(AttentionKind::Finished, "Finished in 0s"));
     looks(&kept.session).await;
     assert_eq!(kept.shown.all(), ["Use [redacted]: Finished in 0s"]);
+}
+
+/// An automation can go on in a session of the owner's, whose own turns are told as before.
+#[tokio::test]
+async fn a_run_that_began_with_a_message_is_told_as_its_automation_says() {
+    let kept = Keeping::telling(Notifications::default().with_min_work_s(0)).await;
+    let session = &kept.session;
+    let message = || {
+        logged(CommittedPayload::UserMessage {
+            msg_id: "msg".into(),
+            content: Vec::new(),
+            steered: false,
+            queue_id: None,
+            typed: None,
+        })
+    };
+    let run = |tells| {
+        let terms = RunTerms::default().with_tells(Some(tells));
+        session.has(logged(CommittedPayload::RunStarted { terms }));
+        session.has(message());
+    };
+    let ended = || {
+        session.has(logged(CommittedPayload::RunEnded {
+            turn_id: None,
+            reason: TurnReason::Completed,
+            stopped_by: None,
+            result: None,
+        }));
+    };
+    run(RunTells::Never);
+    session.says(attention(AttentionKind::Error, "Stopped: error"));
+    ended();
+    session.says(attention(AttentionKind::Finished, "Finished in 1s"));
+    looks(session).await;
+    assert_eq!(kept.shown.all(), [""; 0]);
+
+    session.has(message());
+    session.says(attention(AttentionKind::Finished, "Finished in 2s"));
+    looks(session).await;
+    assert_eq!(kept.shown.all(), ["Use [redacted]: Finished in 2s"]);
 }
 
 /// Its process ends right after it, and would take along what waits for its turn.

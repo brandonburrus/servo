@@ -332,8 +332,15 @@ impl There {
     /// Read the session `id`, for an automation that works in `cwd`.
     fn read(home: &Path, id: &SessionId, cwd: &Path) -> std::result::Result<Self, Fail> {
         let store = SessionStore::new(home);
+        let listed = store.listed(id).map_err(sessions::fail)?;
+        let meta = listed.ok_or_else(|| {
+            Fail::new(
+                format!("there is no session {id}"),
+                "servo sessions ls --all lists them",
+            )
+        })?;
         let used = store.model_in_use(id).map_err(sessions::fail)?;
-        let own = store.cwd_of(id).unwrap_or_else(|| cwd.to_path_buf());
+        let own = PathBuf::from(meta.cwd);
         // One that an automation started can have a worktree. The page that the owner approved
         // names the folder of theirs.
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -344,18 +351,11 @@ impl There {
             ));
         }
         Ok(Self {
-            title: title_of(&store, id, &own),
+            title: meta.title,
             model: format!("{}/{}", used.provider, used.model),
             cwd: own,
         })
     }
-}
-
-/// What lists call the session `id`, which works in `cwd`.
-fn title_of(store: &SessionStore, id: &SessionId, cwd: &Path) -> Option<String> {
-    let listed = store.list_here(&cwd.to_string_lossy()).ok()?;
-    let mut entries = listed.entries.into_iter();
-    entries.find(|meta| meta.id == *id)?.title
 }
 
 /// The mode of a run whose file asks for `asked`, where the owner's own is `owners` and that

@@ -38,6 +38,10 @@ impl Hub {
         change(&mut self.0.lock().expect("the world"));
     }
 
+    pub(crate) fn fails(&self, problem: GitHubProblem) {
+        self.change(|world| world.problem = Some(problem));
+    }
+
     /// What it was asked since the last time.
     fn queries(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().expect("the world").queries)
@@ -440,8 +444,7 @@ async fn a_missing_login_waits_an_hour_and_turns_nothing_off() {
     let office = Office::new();
     office.turn_on(CI, "", "28 08:00");
     let hub = &office.host.hub;
-    let problem = GitHubProblem::NotSignedIn("github.com".to_owned());
-    hub.change(|world| world.problem = Some(problem));
+    hub.fails(GitHubProblem::NotSignedIn("github.com".to_owned()));
     for hour in 8..16 {
         office.tick(&format!("28 {hour:02}:00")).await;
     }

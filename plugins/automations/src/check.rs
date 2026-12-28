@@ -554,6 +554,8 @@ pub(crate) struct Tried {
 pub(crate) struct Untried {
     pub(crate) why: String,
     pub(crate) said: String,
+    /// Whether only the login on GitHub is missing.
+    pub(crate) login: bool,
 }
 
 /// Ask `check` once, with what is known from `before`, and keep nothing of it.
@@ -565,7 +567,13 @@ pub(crate) async fn try_out(
     let memory = before.checks.get(&check.key());
     let known = memory.and_then(|memory| memory.known.as_ref());
     let place = Place::new(around, memory.map(|memory| memory.at), true);
-    let untried = |why: String, said: String| Err(Untried { why, said });
+    let untried = |why: String, said: String| {
+        Err(Untried {
+            why,
+            said,
+            login: false,
+        })
+    };
     match check.ask(&place, known).await {
         Ok(found) => Ok(Tried {
             new: found.items,
@@ -574,9 +582,12 @@ pub(crate) async fn try_out(
             first: known.is_none(),
             unsettled: found.unsettled,
         }),
-        Err(Missed::Problem(why) | Missed::Login(why) | Missed::Changed(why)) => {
-            untried(why, String::new())
-        }
+        Err(Missed::Login(why)) => Err(Untried {
+            why,
+            said: String::new(),
+            login: true,
+        }),
+        Err(Missed::Problem(why) | Missed::Changed(why)) => untried(why, String::new()),
         Err(Missed::Failed { why, said }) => untried(why, said),
         Err(Missed::Offline) => untried("there is no network".to_owned(), String::new()),
     }

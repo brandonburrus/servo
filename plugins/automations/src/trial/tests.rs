@@ -1,4 +1,4 @@
-use servo_agent_sdk::Checked;
+use servo_agent_sdk::{Checked, GitHubProblem};
 
 use crate::check::script::{Approved, Scripts};
 use crate::desk::tests::{Office, clock, python};
@@ -126,4 +126,11 @@ async fn a_trial_on_github_lists_what_is_there() {
          first  9b1f02c  #7 Fix the timer: Lint failed\n"
     );
     assert_eq!(office.host.count(), 0);
+    assert!(!trial.needs_login);
+
+    hub.fails(GitHubProblem::NotSignedIn("github.com".to_owned()));
+    let desk = office.desk.clone();
+    let trial = test(&Automations { desk }, PLAIN).await;
+    assert_eq!(trial.problems, ["gh is not logged in to github.com"]);
+    assert!(trial.needs_login);
 }

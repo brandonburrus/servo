@@ -25,6 +25,8 @@ pub struct Trial {
     pub text: String,
     /// What did not work, each with the end of what its script said.
     pub problems: Vec<String>,
+    /// Whether all of that is a login on GitHub that is missing, which turns nothing off.
+    pub needs_login: bool,
 }
 
 impl Automations {
@@ -91,11 +93,13 @@ impl Automations {
         let memories = store.memories(name);
         let mut tried = Vec::new();
         let mut problems = Vec::new();
+        let mut needs_login = true;
         for check in &automation.checks {
             let began = Instant::now();
             match try_out(check, around, &memories).await {
                 Ok(found) => tried.push((check, found)),
                 Err(missed) => {
+                    needs_login &= missed.login;
                     let mut why = missed.why;
                     if check.script().is_some() {
                         let took = began.elapsed().as_secs_f64();
@@ -143,7 +147,11 @@ impl Automations {
                 text
             }
         };
-        Ok(Trial { text, problems })
+        Ok(Trial {
+            text,
+            needs_login: needs_login && !problems.is_empty(),
+            problems,
+        })
     }
 }
 

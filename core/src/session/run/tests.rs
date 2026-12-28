@@ -605,6 +605,25 @@ async fn a_message_can_begin_a_run_in_a_session_that_goes_on() {
     assert_eq!(beside.count(), 2);
 }
 
+/// Nobody watches it then, and what the owner started in that session is theirs.
+#[tokio::test]
+async fn such_a_run_ends_with_its_own_jobs_and_leaves_those_from_before() {
+    let world = Arc::new(World::default());
+    world.jobs.store(true, Ordering::SeqCst);
+    let top = Top::over(world).await;
+    say(&top, "one").await;
+    job(&top, "1", "sleep 600").await;
+    begins(&top, "hold:a", RunTerms::default())
+        .await
+        .expect("sent");
+    until_asked(&top, "hold:a").await;
+    job(&top, "2", "sleep 600").await;
+    top.world.open("a");
+    until_finished(&top).await;
+    let background = top.session.background().expect("jobs");
+    eventually(|| (background.active_ids() == ["1"]).then_some(())).await;
+}
+
 #[tokio::test]
 async fn no_run_begins_in_a_session_that_is_at_work() {
     let top = Top::over(Arc::new(World::default())).await;
