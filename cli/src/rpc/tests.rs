@@ -14,6 +14,7 @@ mod agents;
 mod inspecting;
 mod keeping;
 mod passing;
+mod projecting;
 mod providing;
 mod settings;
 #[cfg(feature = "voice")]
