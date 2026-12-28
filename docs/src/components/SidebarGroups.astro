@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
-import { pageIcons } from '../lib/page-icons';
+import { isCommandPage, pageIcons } from '../lib/page-icons';
 
 interface Props {
   groups: NavGroup[];
@@ -68,11 +68,13 @@ const isMonoTitle = (title: string) =>
                         rel={child.external ? 'noopener noreferrer' : undefined}
                         class:list={{ 'is-external': child.external }}
                       >
-                        <Icon
-                          name={child.external ? 'file-code-corner' : pageIcons[child.slug] ?? 'file-text'}
-                          size={14}
-                          class="sidebar-page-icon"
-                        />
+                        {!isCommandPage(child.slug) && (
+                          <Icon
+                            name={child.external ? 'file-code-corner' : pageIcons[child.slug] ?? 'file-text'}
+                            size={14}
+                            class="sidebar-page-icon"
+                          />
+                        )}
                         <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(child.title) }]}>{child.title}</span>
                         {child.external && (
                           <span class="sidebar-external-indicator" aria-hidden="true">

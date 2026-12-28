@@ -66,15 +66,17 @@ frontend and so takes a new session to turn on.
 
 ## `servo plugin enable <name>` and `servo plugin disable <name>`
 
-`enable` removes `<name>.disabled` from your user config; `disable` sets it to
-`true`. When [`experimental`](/reference/configuration/config-json/#experimental)
-turns the plugin off, `enable` sets `<name>.disabled` to `false` instead. The write is a surgical JSONC edit: comments, formatting, trailing
-commas, and unrelated settings are preserved. An object that gains a key is laid
-out one property per line, and a comment on a removed key's line moves to a line
-of its own. A symlinked config stays a link:
-its target is what gets written. It writes atomically through a temporary file
-and rename, creates missing directories and files with private modes, and
-preserves an existing file's mode.
+`enable` removes `<name>.disabled` from your user config; `disable` sets it to `true`.
+When [`experimental`](/reference/configuration/config-json/#experimental) turns the
+plugin off, `enable` sets `<name>.disabled` to `false` instead.
+
+The write is a surgical JSONC edit: comments, formatting, trailing commas, and unrelated
+settings are preserved. An object that gains a key is laid out one property per line,
+and a comment on a removed key's line moves to a line of its own.
+
+A symlinked config stays a link: its target is what gets written. It writes atomically
+through a temporary file and rename, creates missing directories and files with private
+modes, and preserves an existing file's mode.
 
 Concurrent edits take turns on a `.lock` file beside the config, so neither
 drops the other's change. Enabling a plugin that is not mentioned in the file
@@ -116,7 +118,7 @@ Inside a session, use
 
 ## Related
 
-- [Plugins](/docs/customize/plugins/)
+- [Harness Built-ins](/docs/customize/plugins/)
 - [Plugin architecture](/reference/architecture/plugin-architecture/)
-- [Plugin SDK reference](/reference/plugin-sdk/)
+- [Servo SDK reference](/reference/plugin-sdk/)
 - [Slash command `/plugin`](/reference/slash-commands/plugin/)

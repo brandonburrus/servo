@@ -45,7 +45,7 @@ NATIVE_CRATES = {"servo-agent-plugin-sandbox", "servo-agent-core"}
 TEST_INPUTS = {
     "CHANGELOG.md": ("servo-agent",),
     "docs/content/latest/": ("servo-agent",),
-    "docs/content/latest/reference/configuration/config-json.mdx": ("servo-agent-core",),
+    "docs/content/latest/reference/configuration/": ("servo-agent-core",),
     "docs/public/config.json": ("servo-agent",),
     "testing/docs-markdown/": ("servo-agent",),
     "testing/project-walk/": ("servo-agent-core", "servo-agent-plugin-sandbox"),

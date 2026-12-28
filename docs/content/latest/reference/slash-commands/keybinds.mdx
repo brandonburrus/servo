@@ -12,12 +12,12 @@ them. Text after the command opens the screen in a search for it:
   /keybinds scroll
 </Prompt>
 
-The arrows or `j` and `k` move through the list. `/` starts a search by key,
-context, action name, or description, and `Esc` ends it and stays on the row you
-found. `Enter` on a row waits for the key to give it, and `Ctrl+R` puts a row
-back on its default keys. If another action already runs the key you press, the
-screen names it and asks before moving the key. `Esc` or `Ctrl+C` in the list
-closes the screen.
+The arrows or `j` and `k` move through the list. `/` starts a search by key, context,
+action name, or description, and `Esc` ends it and stays on the row you found.
+
+`Enter` on a row waits for the key to give it, and `Ctrl+R` puts a row back on its
+default keys. If another action already runs the key you press, the screen names it and
+asks before moving the key. `Esc` or `Ctrl+C` in the list closes the screen.
 
 Every change is written to `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json`
 when set) as you make it and applies at once, with no restart. The file keeps

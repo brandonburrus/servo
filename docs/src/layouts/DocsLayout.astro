@@ -45,7 +45,9 @@ const {
 
 const release = assertKnownVersion(manifest, version);
 const { previous, next } = neighbours(groups, slug);
-const parentTitle = navPath(groups, slug).at(-2)?.title;
+// A guide and a top-level reference page can share a name, and browser titles must be unique.
+const parentTitle =
+  navPath(groups, slug).at(-2)?.title ?? (slug.startsWith('reference/') ? 'Reference' : undefined);
 const showPager = slug !== 'home';
 const showDocsRs =
   (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&
@@ -67,7 +69,6 @@ const showDocsRs =
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} section={section} />
     <div class="docs-main">
-      <Toc headings={headings} variant="inline" />
       <article class="prose glass-reading">
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
         <header class="article-head">
@@ -80,7 +81,7 @@ const showDocsRs =
             </p>
           )}
         </header>
-        <hr class="article-rule" />
+        <Toc headings={headings} variant="inline" />
         <slot />
         {showPager && <PrevNext previous={previous} next={next} />}
       </article>

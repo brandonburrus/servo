@@ -91,8 +91,13 @@ def released_version(commit: str, root: Path = ROOT) -> str | None:
     if re.fullmatch(rf"chore: release v{re.escape(version)}(?: \(#\d+\))?", subject) is None:
         return None
     require_version(version)
-    current = json.loads((root / "docs/versions.json").read_text(encoding="utf-8"))["current"]
-    if current != version:
+    versions = json.loads((root / "docs/versions.json").read_text(encoding="utf-8"))
+    current = versions["current"]
+    # The docs stay on the latest stable release, so a candidate is only listed.
+    if is_candidate(version):
+        if all(entry["version"] != version for entry in versions["releases"]):
+            raise StepError(f"docs/versions.json does not list {version}")
+    elif current != version:
         raise StepError(f"docs/versions.json names {current}, and the workspace is {version}")
     return version
 
@@ -173,9 +178,6 @@ def publish(version: str, commit: str) -> str:
         raise StepError(
             f"{tag} is public but not immutable; turn immutable releases on in the settings"
         )
-    # The site describes the latest release, so a candidate leaves it alone.
-    if is_candidate(version):
-        return f"published {tag}"
     deploy = ("docs-pages.yml", "--repo", REPOSITORY, "--ref", "main", "-f", f"ref={tag}")
     gh("workflow", "run", *deploy)
     return f"published {tag} and started the docs deployment"
