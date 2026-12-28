@@ -297,7 +297,8 @@ settings of that pull request, and it can change them, stop, continue, and merge
   checks and the number of open threads. While checks run, it is asked for every 30 seconds. A followed one
   is [asked about more often](#while-it-is-on).
 - **A pull request's number has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, a merged one
-  is GitHub's purple (`#a371f7`, `#8250df`), and a closed one its red (`#f85149`, `#cf222e`). The three are new roles of the palette, and `ansi` has `Green`, `Magenta`, and `Red` for them. A draft is also called one in words.
+  is GitHub's purple (`#a371f7`, `#8250df`), and a closed one its red (`#f85149`, `#cf222e`). They are the palette's roles `GithubOpen`, `GithubMerged`, and
+  `GithubClosed`, which [`#123` mentions](github.md) (`F95`) bring and share, and `ansi` has `Green`, `Magenta`, and `Red` for them. A draft is also called one in words.
 - **The number is a link**, wherever Servo draws it for auto-merge: underlined, and written as an OSC 8 link as [those in a reply](../DESIGN.md) are, so a terminal that takes
   one opens the pull request. Servo makes the address from the repository and the number it follows, never from text. No address follows the number, so the progress page shows it in
   full for the other terminals.
@@ -333,7 +334,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 - **A question to the owner outside a turn.** Today a question belongs to a command that runs in one. It keeps a [detached session](detached-sessions.md#what-counts-as-running)
   from being finished, as any other does.
 - **A hold** that keeps a session from being empty.
-- **A link on a prompt adornment's span**, and the roles for the states of a pull request.
+- **A link on a prompt adornment's span.** The roles for the states of a pull request come with `F95`.
 - **`CommandSpec::unlisted`**, for a command that is not in the prompt's index.
 - **In [`servo rpc`](rpc.md)**: `auto_merge.status`, `auto_merge.start`, `auto_merge.set`, `auto_merge.stop`, `auto_merge.continue`, and `auto_merge.merge`, which takes the
   commit that the owner saw, and the notification `auto_merge.changed`.
