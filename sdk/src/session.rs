@@ -529,6 +529,12 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask the owner".to_owned(),
         ))
     }
+    /// Tell the owner something that they want to know also while they look elsewhere.
+    ///
+    /// A surface that they have in front of them shows nothing, so this stands beside what
+    /// the plugin says in the session. Does nothing for a handle that cannot.
+    fn tell_owner(&self, _news: crate::OwnerNews) {}
+
     /// Keep the session from being empty for as long as what this gives is held, because
     /// something goes on that is part of its work and no process of its own.
     ///

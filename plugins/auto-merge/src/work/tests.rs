@@ -142,6 +142,7 @@ async fn auto_merges_without_a_question_when_nothing_is_unusual() {
         "Merged #312 into main at 77d01bf. It was ready"
     );
     assert!(world.heard.record("auto_merge.merged")["by"]["auto"].is_u64());
+    assert_eq!(world.news(), [OwnerNews::AutoMerged]);
 }
 
 #[tokio::test]
@@ -430,6 +431,7 @@ async fn it_pauses_where_a_limit_is_reached_and_goes_on_when_told() {
             said.contains(&format!("Auto-Merge is paused for #312: {why}")),
             "{said}"
         );
+        assert_eq!(world.news(), [OwnerNews::AutoMergePaused]);
         assert!(!world.is_held());
         assert_eq!(world.turns().len(), 1);
         track.go_on(312).await.expect("it goes on");

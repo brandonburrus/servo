@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use servo_agent_sdk::{
-    AttentionKind, BackgroundProcesses, EventPayload, OwnerNeed, Standing, StatusContribution,
-    StopKind, StoppedBy, TransientPayload, TurnReason,
+    AttentionKind, BackgroundProcesses, EventPayload, OwnerNeed, OwnerNews, Standing,
+    StatusContribution, StopKind, StoppedBy, TransientPayload, TurnReason,
 };
 use tokio::time::Instant;
 use tokio_util::task::AbortOnDropHandle;
@@ -182,6 +182,16 @@ impl Attention {
         self.say(TransientPayload::Attention {
             kind: AttentionKind::NeedsYou,
             line: need.line().to_owned(),
+            work_ms: None,
+            agents: None,
+        });
+    }
+
+    /// A plugin has something to tell.
+    pub(crate) fn news(&self, news: OwnerNews) {
+        self.say(TransientPayload::Attention {
+            kind: news.kind(),
+            line: news.line().to_owned(),
             work_ms: None,
             agents: None,
         });

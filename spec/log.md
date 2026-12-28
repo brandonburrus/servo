@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [Auto-merge](tech/auto-merge.md) (`F59`) is built for the terminal, all of it at once by owner decision: checks, conflicts, and comments are fixed, and the merge is `none`,
+  `ask`, or `auto` ([ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)). A plugin can now start a turn, ask the owner, and keep a session open from the background, and read GitHub
+  through the `github` plugin. What an app needs (`S915`) is still open.
 - Interoperability with other tools' files, by owner decision: [context files](tech/extensions.md) read the Servo home's `AGENTS.md` and `CONTEXT.md` ([ADR-0125](adr/0125-user-level-context-files.md), `F195`), config reads `~/.agents/servo.json` below `~/.servo/config.json` ([ADR-0126](adr/0126-shared-user-config.md), `F199`), and the project root's `.mcp.json` feeds MCP servers below Servo config ([ADR-0127](adr/0127-project-mcp-json-interoperability.md), `F196`). Servo never writes `.mcp.json`, skips what it cannot run there, and needs an exact-definition approval for each server. The sandbox protects `~/.agents/servo.json` as it does the Servo home's config.
 - Terminal and CLI feedback: human-facing paths show `~` while `--json` and model-facing text stay absolute (`F200`), the title row's branch is reread after a `!` shell line and while idle (`F201`), macOS key caps use Apple symbols in `/keybinds`, its messages, and the status hints (`F202`), the Mac app draws shortcuts as `⌘K` rather than `Cmd+K` (`S948`), and the prompt field is designed to highlight Markdown after a mock (`F203`). The first agent-mention note in a conversation preloads the `agent start` help (`F197`).
 - `agent run` is removed by owner decision ([ADR-0128](adr/0128-no-agent-run.md), `F198`): `agent start` is the only way the model starts an agent, and answers arrive as messages. The earlier decision to keep it is reversed.

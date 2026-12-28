@@ -53,6 +53,9 @@ and end the line. Anywhere else, or after a word the spec does not list, it
 reaches `invoke`. `effect` is asked about these lines too, so answer `Session`
 when `CommandSpec::subcommand_help(argv)` finds a text.
 
+`CommandSpec::unlisted()` leaves a command out of the index in the prompt. Use it when something else tells the
+model about the command at the moment it is needed.
+
 `CommandSpec` also carries `env_allowlist`; build it with
 `CommandSpec::new(...).with_env_allowlist(["MY_VAR"])`. The host forwards
 `SERVO_*` variables plus only the names in that allowlist. Allowlist entries

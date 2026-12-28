@@ -236,6 +236,35 @@ pull requests you name with `#` into a prompt. Unknown keys are refused.
 | `repo` | string | from the remotes | The repository on `github.com`, as `owner/name`. Only a project's `.servo.json` may set it. |
 | `include_body` | boolean | `true` | Whether the text of an issue goes with its title. Only user config may set it. |
 
+## `auto_merge`
+
+Settings of the [`auto_merge`](/reference/built-in-plugins/auto-merge/) plugin, which takes a pull
+request to a merge. `/auto-merge configure` writes them. Only user config may set them, and unknown
+keys are refused.
+
+```jsonc
+{
+  "auto_merge": {
+    "ci": true,
+    "comments": false,
+    "merge": "ask",
+    "limits": { "fixes": 3 }
+  }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `conflicts` | boolean | `true` | Fix merge conflicts. |
+| `ci` | boolean | `true` | Fix failed checks. |
+| `comments` | boolean | `true` | Fix review comments. |
+| `resolve` | boolean | `true` | Resolve a comment once it is fixed. Does nothing without `comments`. |
+| `reply` | boolean | `false` | Reply to a comment with what was done. Does nothing without `comments`. |
+| `merge` | string | `"ask"` | `"none"` leaves the merge to you, `"ask"` asks you first, `"auto"` merges by itself. |
+| `limits.fixes` | integer | `5` | How many fixes it makes before it pauses. At least 1. |
+| `limits.cost` | number | `10` | What those fixes may cost together, in US dollars. |
+| `limits.same_check` | integer | `3` | How many times it tries to fix the same check. At least 1. |
+
 ## `hooks`
 
 Settings of the [`hooks`](/reference/built-in-plugins/hooks/) plugin. `handlers`

@@ -102,6 +102,7 @@ export const pageIcons: Record<string, IconName> = {
   'reference/built-in-plugins/skills': 'scroll-text',
   'reference/built-in-plugins/budgeting': 'gauge',
   'reference/built-in-plugins/github': 'brand-github',
+  'reference/built-in-plugins/auto-merge': 'git-merge',
   'reference/built-in-plugins/mcp': 'brand-mcp',
   'reference/plugin-sdk': 'toy-brick',
   'reference/plugin-sdk/registration': 'layers',

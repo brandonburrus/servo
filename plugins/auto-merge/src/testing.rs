@@ -13,10 +13,10 @@ use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, EventStream,
     ExecutorInfo, FrontendServices, GitHubHandle, GitHubProblem, GitHubReader, GitHubRepository,
-    Input, ModelInfo, NoticeKind, OpenPage, OwnTurn, Page, PageAct, PageAnswer, PageQuestion,
-    PickItem, ProcessExecutor, QuestionReply, QuestionRequest, Result, SessionCtx, SessionDriver,
-    SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned,
-    SpendLimit, Spending, StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
+    Input, ModelInfo, NoticeKind, OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer,
+    PageQuestion, PickItem, ProcessExecutor, QuestionReply, QuestionRequest, Result, SessionCtx,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    Spawned, SpendLimit, Spending, StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
 };
 
 use crate::git::Store;
@@ -305,6 +305,7 @@ pub(crate) struct Asked {
     pub(crate) questions: Mutex<Vec<QuestionRequest>>,
     /// What the owner chooses, one question after the other. Without one they think.
     pub(crate) answers: Mutex<VecDeque<Option<&'static str>>>,
+    pub(crate) news: Mutex<Vec<OwnerNews>>,
     pub(crate) interrupted: AtomicUsize,
     held: Arc<AtomicUsize>,
 }
@@ -375,6 +376,10 @@ impl SessionOps for Session {
                 context: None,
             })),
         }
+    }
+
+    fn tell_owner(&self, news: OwnerNews) {
+        self.asked.news.lock().unwrap().push(news);
     }
 
     fn stay_open(&self) -> Option<StayOpen> {
@@ -712,6 +717,10 @@ impl World {
 
     pub(crate) fn questions(&self) -> Vec<QuestionRequest> {
         self.session.asked.questions.lock().unwrap().clone()
+    }
+
+    pub(crate) fn news(&self) -> Vec<OwnerNews> {
+        self.session.asked.news.lock().unwrap().clone()
     }
 
     pub(crate) fn turns(&self) -> Vec<OwnTurn> {

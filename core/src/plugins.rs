@@ -613,6 +613,7 @@ impl PluginSet {
                 self.contributions
                     .external_commands()
                     .iter()
+                    .filter(|registered| !registered.item().spec.unlisted)
                     .map(|registered| {
                         let spec = &registered.item().spec;
                         (

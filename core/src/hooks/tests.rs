@@ -1871,3 +1871,69 @@ async fn a_handler_outside_a_session_that_takes_too_long_or_answers_wrong_blocks
     assert!(said[0].contains("within 2s"), "{said:?}");
     assert!(said[1].contains("is not an answer"), "{said:?}");
 }
+
+/// Tells the model something after the message it is offered.
+struct Tells(&'static str);
+
+#[async_trait]
+impl UserMessageHook for Tells {
+    async fn call(
+        &self,
+        input: UserMessageInput,
+        _: &SessionCtx,
+    ) -> PluginResult<UserMessageAnswer> {
+        let patch = UserMessagePatch::new(input.input).with_context(Some(self.0.to_owned()));
+        Ok(UserMessageAnswer::Continue { patch: Some(patch) })
+    }
+}
+
+#[tokio::test]
+async fn a_hook_has_the_model_read_something_after_a_message() {
+    let hooks = [("early", " two are open "), ("late", "  ")];
+    let hooks = hooks.map(|(plugin, text)| {
+        (
+            plugin,
+            RegisteredHook::user_message(plugin, Arc::new(Tells(text))),
+        )
+    });
+    let (chain, _) = chain_of(hooks.into(), BTreeMap::new());
+    let input = UserMessageInput::new("fix it");
+    let (edited, verdict, said) = chain.run_user_message_for_model(input, None).await;
+    assert_eq!(edited.input, "fix it");
+    assert!(matches!(verdict, Verdict::Continue), "{verdict:?}");
+    let [text] = said.as_slice() else {
+        panic!("a blank one says nothing: {said:?}");
+    };
+    let framed = text.framed();
+    assert!(
+        framed.contains("two are open") && framed.contains("early"),
+        "{framed}"
+    );
+}
+
+/// What a plugin says or records before the first turn comes after the log's own opening.
+#[tokio::test]
+async fn a_plugin_records_what_it_did() {
+    let (chain, log) = chain_of(Vec::new(), BTreeMap::new());
+    let begins = Emitter::new(Arc::new(log.clone()));
+    chain.begin_log_with(move || {
+        begins.commit(CommittedPayload::Notice {
+            kind: NoticeKind::Feedback,
+            message: "opens".to_owned(),
+            models: Vec::new(),
+        });
+    });
+    let runner = chain.runner();
+    let ctx = runner.plugin_ctx("watcher").expect("it has one");
+    assert_eq!(ctx.plugin(), "watcher");
+    ctx.record("merged", serde_json::json!({ "number": 312 }));
+    let payloads = log.0.lock().unwrap().clone();
+    let [opens, EventPayload::PluginEvent { plugin, kind, data }] = payloads.as_slice() else {
+        panic!("{payloads:?}");
+    };
+    assert!(matches!(opens, EventPayload::Notice { .. }));
+    assert_eq!((plugin.as_str(), kind.as_str()), ("watcher", "merged"));
+    assert_eq!(data["number"], 312);
+    drop(chain);
+    assert!(runner.plugin_ctx("watcher").is_none(), "it is over");
+}

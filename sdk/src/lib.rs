@@ -180,7 +180,8 @@ pub use attachment::{
 };
 #[cfg(feature = "protocol")]
 pub use attention::{
-    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNotice, OwnerNotices, Standing,
+    AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNews, OwnerNotice, OwnerNotices,
+    Standing,
 };
 #[cfg(feature = "plugin")]
 pub use background::{

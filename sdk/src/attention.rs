@@ -108,6 +108,38 @@ impl OwnerNeed {
     }
 }
 
+/// What a plugin tells an owner who may be looking elsewhere.
+///
+/// Each has one fixed line, for the same reason as an [`OwnerNeed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OwnerNews {
+    /// Auto-Merge does nothing more until the owner has looked.
+    AutoMergePaused,
+    /// Auto-Merge merged a pull request.
+    AutoMerged,
+}
+
+impl OwnerNews {
+    /// The line the owner is shown.
+    #[must_use]
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::AutoMergePaused => "Needs you: Auto-Merge is paused",
+            Self::AutoMerged => "Auto-Merge merged a pull request",
+        }
+    }
+
+    /// The setting of notifications that it goes by.
+    #[must_use]
+    pub fn kind(self) -> AttentionKind {
+        match self {
+            Self::AutoMergePaused => AttentionKind::NeedsYou,
+            Self::AutoMerged => AttentionKind::Finished,
+        }
+    }
+}
+
 /// How a session stands: whether its work is over, and whether anything is left in it.
 ///
 /// The default claims nothing, so a session that cannot say is never taken for one that

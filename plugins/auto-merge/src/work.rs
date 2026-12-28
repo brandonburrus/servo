@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use servo_agent_sdk::{
-    GitHubProblem, GitHubReader, GitHubRepository, GithubState, NoticeKind, OwnTurn, TurnReason,
-    Warning,
+    GitHubProblem, GitHubReader, GitHubRepository, GithubState, NoticeKind, OwnTurn, OwnerNews,
+    TurnReason, Warning,
 };
 
 use crate::ask::Ask;
@@ -1530,6 +1530,9 @@ impl Track {
                 },
             }),
         );
+        if ours.is_some() {
+            self.reach(OwnerNews::AutoMerged);
+        }
         let says = match ours.map(|merges| merges.yes.asked_ms.is_some()) {
             Some(true) => format!("Merged #{number} into {base} at {commit}. You said yes"),
             Some(false) => format!("Merged #{number} into {base} at {commit}. It was ready"),
@@ -1617,6 +1620,14 @@ impl Track {
             json!({ "number": number, "reason": why }),
         );
         self.paused_note(number, &why);
+        self.reach(OwnerNews::AutoMergePaused);
+    }
+
+    /// Reach an owner who looks elsewhere.
+    fn reach(&self, news: OwnerNews) {
+        if let Some(session) = self.ctx.session() {
+            session.tell_owner(news);
+        }
     }
 
     fn paused_note(&self, number: u64, why: &str) {

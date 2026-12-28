@@ -1416,6 +1416,10 @@ impl SessionOps for CurrentSession {
         own.ask(question, &self.lineage.emitter, &redaction).await
     }
 
+    fn tell_owner(&self, news: servo_agent_sdk::OwnerNews) {
+        self.lineage.hosting.place.own.tell_owner(news);
+    }
+
     fn stay_open(&self) -> Option<StayOpen> {
         self.lineage.hosting.place.own.stay_open()
     }

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Auto-merge
-description: "The planned auto-merge: /auto-merge and its settings, which pull requests it follows, how fixes are made and pushed, whose comments count, when a merge needs the owner's yes, and what is recorded."
+description: "Auto-merge: /auto-merge and its settings, which pull requests it follows, how fixes are made and pushed, whose comments count, when a merge needs the owner's yes, and what is recorded."
 tags: [spec, tech, plugins, github, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Auto-merge
 
-**Status**: Approved by the owner on 2026-12-27, with the [screens](#what-the-owner-sees) in the terminal. Nothing is built · **Owner**: @brandonburrus
+**Status**: Built for the terminal, by the design that the owner approved on 2026-12-28 with its [screens](#what-the-owner-sees). What an app needs of it (`S915`) is not · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F59`) · **Decisions**: [ADR-0122](../adr/0122-servo-pushes-and-merges-for-the-owner.md)
 
 `/auto-merge` takes a session's pull request to a merge. Servo watches GitHub, has the session's model fix what the owner allowed, and
@@ -118,7 +118,7 @@ auto-merge open --title TITLE --body-file FILE
 
 Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model does neither, because a sandboxed command cannot
 read that login and has no network by default. The command works once and only in the turn that `/auto-merge` started. The pull request goes into the
-default branch. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
+default branch. A refusal that the model can put right, such as a missing commit, leaves the command usable in the same turn. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
 refused. The [text is made harmless](#text-that-servo-posts) first. When the model ends its turn without it, nothing is followed and
 the owner is told.
 
@@ -147,10 +147,10 @@ commit it expects there.
 
 - **People who can write to the repository.** Servo asks GitHub for each author's permission. The owner's own comments count too.
 - **Apps**, such as a review bot. A repository's admin installed them.
-- **Nobody else's reach the model.** The progress page shows those comments, and the owner can hand one over with a key.
+- **Nobody else's reach the model.** The owner is told of them once. The progress page shows them, and `h` there hands one over.
 
 Open review threads count, and the text of a review that asks for changes. A comment in the pull request's conversation has no state, so one written
-after the start is handed over once and never holds up the merge. What Servo wrote itself is passed over.
+after the start is handed over once and never holds up the merge. One by an app there starts no fix by itself, since many only report, and goes along with the next one. What Servo wrote itself is passed over.
 
 ### What becomes of a comment
 
@@ -162,7 +162,7 @@ auto-merge leave <id> REASON
 ```
 
 - **`fixed`** needs a commit of that turn, and takes effect once it is pushed. With `resolve` the thread is then resolved, and with `reply` Servo first posts the
-  text, or `Fixed in <commit>` without one. A reply is at most 2,000 characters and ends with `Written by Servo`.
+  text, or `Fixed in <commit>` without one. Without `resolve` the owner is told that the thread is fixed and still open. A reply is at most 2,000 characters and ends with `Written by Servo`.
 - **`leave`** is for one that the model disagrees with, or that asks a question. The thread stays open, and the owner sees the reason. It is not
   handed over again until someone writes in it.
 - **A thread that the turn did not mention** is left, with the reason that the model said nothing about it.
@@ -223,7 +223,7 @@ A pull request is ready when all of these hold for one commit:
 
 **With `ask`, Servo asks the owner**, in as few words as it can: `Merge #312 into main?` without a mark before it, the title under it, and the answers `Show the 2 fixes`, `Merge`, `Not yet`, and
 `Stop Auto-Merge`. It comes only when the pull request is ready, so it does not list what is in order. What is not as usual has one line in `WARN`, such as a commit by somebody else.
-The first answer shows each fix with its cause and the commit that would be merged, or, without a fix, all the changes. It is selected first, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
+The first answer lists each fix with its cause and its commits in the question itself. Without a fix it lists all the changes. It is selected first, so that an `Enter` meant for the prompt merges nothing. After `Not yet`
 Servo asks again once the pull request has changed, and until then the progress page can merge.
 
 - **A yes is for one commit and one base branch.** Servo sends the commit's ID, and GitHub refuses when the branch has moved. GitHub does not check the base, so Servo looks
@@ -274,7 +274,7 @@ not from being finished.
 
 - **Servo's sign-in can only read.** For auto-merge it also reads checks, commit statuses, and the logs of Actions. GitHub answers for a log with an address elsewhere, which
   Servo fetches without the login.
-- **Without `gh`** Servo still fixes and pushes. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
+- **Without a `gh` that can write** Servo still fixes and pushes, and `merge` counts as `none`. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
 - **`gh` is the program that was found when Servo started**, by its whole path. One in a folder that the session's commands can write is refused.
 - **Each request that writes is fixed by Servo**, with the repository and number it follows. None takes an address or a path from GitHub or
   the model.
@@ -283,7 +283,8 @@ not from being finished.
 
 [The mock](https://claude.ai/artifact/9bLLJFKsJhj7Tk1mV9sHHi) has the form, the choice of pull requests, the session's pull requests under the
 prompt field, the progress page, and the question. The progress page shows what is in the way, each fix with its cause and changes, and the
-settings of that pull request, and it can change them, stop, continue, and merge.
+settings of that pull request, and it can change them, stop, continue, and merge. Both pages are the terminal's [list with details](../DESIGN.md), so what is in the way, the fixes, and
+the settings stand under labels, and the checks with their addresses are the details of a row.
 
 - **What is on or chosen has `✓`, and what is not `○`**, in the tones of a task list in a reply ([look](../DESIGN.md)). Of the `merge` choices `none` is `DIM`, `ask` is
   `ACCENT`, and `auto` is `WARN`, since it goes on without the owner. The chosen one is bold and underlined.
@@ -318,7 +319,7 @@ settings of that pull request, and it can change them, stop, continue, and merge
   `▲ Warning: @sam commented on #312: upload.rs, line 88` and `✦ Hint: Fixing comments is off. Ask for the fix, or turn it on in /auto-merge status 312`.
   The terminal writes the name as `Auto-Merge` everywhere, and the command as `/auto-merge`. Names from GitHub in it are cut to one line.
 
-The owner is [notified](visibility.md#notifications) of the question, a pause, and a merge. The Mac app has the same settings as switches and the same list of fixes, by the
+The owner is [notified](visibility.md#notifications) of the question, a pause, and a merge by Servo. The Mac app has the same settings as switches and the same list of fixes, by the
 messages below. Its design needs a mock of its own.
 
 ## Records
@@ -333,30 +334,23 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | `auto_merge.merged` | The commit, the method, the merge commit, and who said yes: `asked` with the time of the answer, or `auto` with the start it goes back to |
 | `auto_merge.refused` | The commit and GitHub's reason |
 
-## What the SDK and the protocol need
+## What the SDK and the protocol have for it
 
-- **`GitHubReader`**, which the `github` plugin contributes: questions about one repository that only read, with its login and limits.
-- **A turn that a plugin starts later, in the background**, with a note of its own and text from outside in one message, and a `WakeTrigger` that says what the activation note does. A slash command can send a
-  message today, with one or the other, while it runs.
-- **A question to the owner outside a turn.** Today a question belongs to a command that runs in one. It keeps a [detached session](detached-sessions.md#what-counts-as-running)
-  from being finished, as any other does.
-- **A hold** that keeps a session from being empty.
-- **A link on a prompt adornment's span.** The roles for the states of a pull request come with `F95`.
-- **`CommandSpec::unlisted`**, for a command that is not in the prompt's index.
-- **In [`servo rpc`](rpc.md)**: `auto_merge.status`, `auto_merge.start`, `auto_merge.set`, `auto_merge.stop`, `auto_merge.continue`, and `auto_merge.merge`, which takes the
-  commit that the owner saw, and the notification `auto_merge.changed`.
+| Need | What there is |
+|---|---|
+| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, and the end of a job's log, and nothing that writes |
+| A turn that a plugin starts in the background | `SessionOps::start_turn` with an `OwnTurn`: the plugin's words, text from outside with its name, and the cause for the activation note, which the log keeps as `WakeTrigger::Plugin` |
+| A question to the owner outside a turn | `SessionOps::ask_owner`. It keeps a [detached session](detached-sessions.md#what-counts-as-running) from being finished. `QuestionLook` has the line of warning, and whether the choices are all there is to answer |
+| A notification | `SessionOps::tell_owner` with an `OwnerNews`, each of which is one fixed line |
+| A hold that keeps a session from being empty | `SessionOps::stay_open` |
+| Its records | `SessionCtx::record`, as a `plugin.event`. They hold IDs and settings, and no text from GitHub but the reason of a refusal, redacted |
+| Words for the model after the owner's message | `UserMessagePatch::context` |
+| The line under the prompt field | `PromptAdornmentSpan` has a link, begins one of several listed things, or turns |
+| The settings beside what they are for | `PageForm`, a question of a page with things to pick, switches, and one setting with several values |
+| A command that is not in the prompt's index | `CommandSpec::unlisted` |
 
-The names of the traits are settled when they are built.
-
-## Order of building
-
-Each part can be used by itself, and the [roadmap](../ROADMAP.md) has its slices under `F59`.
-
-1. **Seeing**: the pull requests under the prompt field, `/auto-merge status`, and the progress page. It only reads GitHub.
-2. **Checks and conflicts**: the settings, following, opening, pushing, and `merge` as `none` or `ask`. Review comments hold up the merge and are left to the owner.
-3. **Comments and `auto`**: comments are fixed, resolved, and answered first. `auto` comes last, once the owner has merged with `ask` for a while and is content with the fixes.
-
-Until its part is built, a setting is neither in the form nor among the words.
+**Not built** (`S915`), in [`servo rpc`](rpc.md): `auto_merge.status`, `auto_merge.start`, `auto_merge.set`, `auto_merge.stop`, `auto_merge.continue`, and `auto_merge.merge`, which
+takes the commit that the owner saw, and the notification `auto_merge.changed`.
 
 ## Testing
 

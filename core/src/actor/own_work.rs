@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use servo_agent_sdk::{
-    CallId, ContentPart, Error, OwnTurn, QuestionReply, QuestionRequest, Result, StayOpen, TurnId,
-    WakeTrigger,
+    CallId, ContentPart, Error, OwnTurn, OwnerNews, QuestionReply, QuestionRequest, Result,
+    StayOpen, TurnId, WakeTrigger,
 };
 use tokio::sync::mpsc;
 
@@ -75,6 +75,12 @@ impl OwnWork {
     pub(crate) fn stay_open(&self) -> Option<StayOpen> {
         self.wired.get()?;
         Some(StayOpen::counted(&self.held))
+    }
+
+    pub(crate) fn tell_owner(&self, news: OwnerNews) {
+        if let Some(owner) = self.wired.get().and_then(|wired| wired.owner.upgrade()) {
+            owner.news(news);
+        }
     }
 
     /// Queue `turn` behind whatever waits already.
@@ -149,3 +155,6 @@ impl OwnWork {
 fn over() -> Error {
     Error::Other("the session is no longer running".to_owned())
 }
+
+#[cfg(test)]
+mod tests;

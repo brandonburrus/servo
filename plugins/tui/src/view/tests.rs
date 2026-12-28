@@ -4890,6 +4890,48 @@ fn prompt_adornments_fill_all_four_slots_in_order() {
     assert_eq!(cells(below), 100, "the right adornment ends at the edge");
 }
 
+/// What lists things leaves out the last of them where the row is short, and says how many.
+/// Each can lead somewhere, and one can turn.
+#[test]
+fn an_adornment_that_lists_things_counts_what_it_leaves_out() {
+    let blocks = vec![turn("run the tests")];
+    let idle = Status::Idle;
+    let mut screen = view(&blocks, &idle);
+    let numbers = |_: &PromptAdornmentEnv<'_>| {
+        let mut spans = vec![PromptAdornmentSpan::new("PRs:", Role::Dim)];
+        for number in 301..=308 {
+            let link = format!("https://github.com/o/r/pull/{number}");
+            spans.push(PromptAdornmentSpan::new(" ", Role::Dim).with_item(true));
+            let text = format!("#{number}");
+            spans.push(PromptAdornmentSpan::new(text, Role::GithubOpen).with_link(Some(link)));
+        }
+        spans.push(PromptAdornmentSpan::new("", Role::Dim).with_turning(true));
+        Some(spans)
+    };
+    let list = vec![test_adornment(
+        "prs",
+        PromptAdornmentSlot::BelowRight,
+        0,
+        numbers,
+    )];
+    screen.adornments = &list;
+    let row = |width: u16| {
+        let frame = probe_at(&screen, width, 24);
+        let row = (0..24).map(|y| frame.row(y).to_owned());
+        let found = row.into_iter().find(|row| row.contains("PRs:"));
+        found.unwrap_or_else(|| panic!("no list at {width}"))
+    };
+    assert!(row(100).contains("#308"), "{}", row(100));
+    let short = row(24);
+    assert!(short.contains("#301") && !short.contains("#308"), "{short}");
+    assert!(short.trim_end().contains(" +"), "{short}");
+    let frame = probe_at(&screen, 100, 24);
+    let (x, y) = frame.find("#301");
+    assert_eq!(frame.hue(x, y), hue(Role::GithubOpen));
+    let first = &frame.styles[y as usize * frame.width + x as usize];
+    assert!(first.add_modifier.contains(Modifier::UNDERLINED));
+}
+
 /// Adornments render from the live environment, and empty renders, empty
 /// spans, and control characters never leak onto the surface as layout.
 #[test]
@@ -7960,6 +8002,28 @@ fn a_single_choice_question_draws_its_pick_and_teaches_choose() {
     assert!(hints.contains("Esc Decline"), "{hints}");
     assert!(!hints.contains("Newline"), "{hints}");
     assert!(!hints.contains("Toggle"), "{hints}");
+}
+
+/// A question can say what is not as usual about it, and take nothing but its choices.
+#[test]
+fn a_question_shows_its_warning_and_offers_no_context_with_only_choices() {
+    let blocks = Vec::new();
+    let status = Status::Idle;
+    let mut q = owner_question("Merge it", Some("Merge?"), &["Merge", "Not yet"], false);
+    q.look.warning = Some("Two of its commits are not yours".to_owned());
+    q.look.only_choices = true;
+    let mut screen = view(&blocks, &status);
+    screen.question = Some(&q);
+    screen.hide_timers = true;
+    let frame = probe_at(&screen, 80, 24);
+    let drawn = drawn_at(&screen, 80, 24);
+    let (x, y) = frame.find("Two of its commits");
+    assert_eq!(frame.hue(x, y), hue(Role::Warn));
+    assert!(frame.find("Merge it").1 < y && y < frame.find("Not yet").1);
+    assert!(!drawn.contains("context"), "{drawn}");
+    let hints = frame.row(23);
+    assert!(hints.contains("Enter Choose"), "{hints}");
+    assert!(!hints.contains("Context"), "{hints}");
 }
 
 /// A multi-select question marks its choices like a Markdown task list, keeps the

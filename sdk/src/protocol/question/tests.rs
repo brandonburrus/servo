@@ -101,6 +101,7 @@ fn a_question_trims_metadata_and_keeps_the_question_exact() {
             choices: vec!["Lint".to_owned(), "Tests".to_owned()],
             multiple: true,
             allow_blank: false,
+            look: QuestionLook::default(),
         }
     );
 }
