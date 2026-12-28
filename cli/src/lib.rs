@@ -910,8 +910,10 @@ fn opened_by(
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => {
-            let library = hosted.library();
-            frontend_host(manager, hosted.clone(), hosted.clone(), hosted).with_library(library)
+            let (library, updates) = (hosted.library(), hosted.updates());
+            frontend_host(manager, hosted.clone(), hosted.clone(), hosted)
+                .with_library(library)
+                .with_updates(updates)
         }
         None => served_by(manager),
     })

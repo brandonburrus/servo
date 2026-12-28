@@ -172,7 +172,7 @@ Each count links to the file that holds those features:
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [7](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [3](roadmap/open/e10-release.md) | [8](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->

@@ -41,5 +41,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S203** — Check an update against the checksums of its release, over HTTPS from GitHub only, and keep the working installation on any failure.
   - [x] **S367** — Add `servo update [--check] [--version <v>]`, installing only on explicit request and leaving an installation by Cargo or from source alone.
   - [x] **S712** — Look for a newer version at most once a day from the terminal and show one line, unless `update.check` is off.
+- [x] **F204 — Automatic updates** (P2) (after `F76`) ([ADR-0131](../../adr/0131-the-owner-can-have-updates-installed.md), [spec](../../tech/distribution.md#automatic-updates))
+  - [x] **S958** — Install a newer release from the terminal with `/update`, keeping the version that runs for its sessions.
+  - [x] **S959** — Install what the daily check finds when the owner turned on `update.auto`, with `/update auto [on|off]` to show and switch it.
 - [x] **F173 — Uninstall** (M13) (P3) (after `F76`) ([spec](../../tech/distribution.md#servo-uninstall))
   - [x] **S791** — Remove Servo and what it installed with `servo uninstall`, keeping the owner's data unless `--data` is given and never deleting a worktree that holds work.

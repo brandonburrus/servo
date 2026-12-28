@@ -105,7 +105,7 @@ impl Hosts {
         }
     }
 
-    pub(super) fn home(&self) -> &Path {
+    pub(crate) fn home(&self) -> &Path {
         &self.home
     }
 
@@ -274,11 +274,22 @@ impl Hosts {
         }
     }
 
-    /// Start a host, and wait up to `limit` for what it answers.
-    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+    /// The copy that hosts are started from, made when there is none yet.
+    async fn kept(&self) -> std::result::Result<&Runs, Fail> {
         let what = "the program of the session's process could not be prepared";
         let runs = || Runs::from(&self.home, self.program.clone(), what);
-        let mut host = Command::new(&self.runs.get_or_try_init(runs).await?.program);
+        self.runs.get_or_try_init(runs).await
+    }
+
+    /// Have every host that is started from here run the program that is there now, whatever
+    /// takes its place later.
+    pub(crate) async fn keep_program(&self) -> std::result::Result<(), Fail> {
+        self.kept().await.map(drop)
+    }
+
+    /// Start a host, and wait up to `limit` for what it answers.
+    async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
+        let mut host = Command::new(&self.kept().await?.program);
         host.arg0(NAME);
         // It moves to the folder of its session, and these must not move with it.
         for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {

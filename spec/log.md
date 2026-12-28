@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
+  [install it](tech/distribution.md#automatic-updates) without being asked (`F204`, [ADR-0131](adr/0131-the-owner-can-have-updates-installed.md)),
+  both by owner decision. The setting is off by default and under `experimental` until it is released.
 - The [title line](tech/title-and-status-rows.md#narrow-terminals) cuts a long folder and branch, down to 40 cells, before it gives up the context
   percentage or the cost. A worktree's folder and branch can fill the line, which left no room for either on a terminal of any width.
 - What a deleted session used [stays in `/usage` and `servo usage`](tech/usage-records.md#usage-that-outlives-its-session) (`F189`,

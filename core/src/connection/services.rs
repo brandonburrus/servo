@@ -15,7 +15,7 @@ use servo_agent_sdk::{
     AskParams, CommandDoc, ConfigAdmin, Error, FrontendServices, ModelOffers, ModelPick,
     NoticeKind, OpenPage, Page, PageAct, PageAnswer, PageQuestion, PickItem, PickParams,
     PluginAdmin, ProviderAdmin, Result, SessionControl, SessionSurfaces, Sessions, StorageAdmin,
-    SubmitParams, SwitchTo, Switched, WarnParams, Warning, WorktreeAdmin,
+    SubmitParams, SwitchTo, Switched, UpdateAdmin, WarnParams, Warning, WorktreeAdmin,
 };
 use tokio::sync::mpsc;
 
@@ -330,6 +330,10 @@ impl FrontendServices for Services {
 
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.host.frontend.storage()
+    }
+
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.host.frontend.updates()
     }
 
     /// The client opens it: a host has one session, and the client is what shows

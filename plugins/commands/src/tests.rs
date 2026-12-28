@@ -45,13 +45,14 @@ fn it_adds_the_sessions_slash_commands_and_nothing_else() {
             "storage",
             "config",
             "reload",
+            "update",
         ]
     );
     for registered in contributions.slash_commands() {
         let entry = registered.item();
         assert_eq!(
             entry.is_for_surface(),
-            matches!(entry.name(), "model" | "provider"),
+            matches!(entry.name(), "model" | "provider" | "update"),
             "/{}",
             entry.name()
         );
@@ -161,6 +162,8 @@ fn help_reads_every_form_with_its_spellings_and_arguments() {
             ("config set", "", "<key> <value>"),
             ("config unset", "", "<key>"),
             ("reload", "", ""),
+            ("update", "", "[auto [on | off]]"),
+            ("update auto", "", "[on | off]"),
         ]
     );
 }

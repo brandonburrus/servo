@@ -23,6 +23,7 @@ use super::start::{Asked, Start};
 use crate::args::Resume;
 use crate::manager::{Manager, failed, workspace};
 use crate::sessions::running;
+use crate::update::admin::Updates;
 use crate::update::daily::Daily;
 use crate::{assemble, sessions};
 
@@ -65,11 +66,13 @@ pub(crate) struct Hosted {
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
     newer: Daily,
+    updates: Arc<Updates>,
 }
 
 impl Hosted {
     pub(super) fn new(manager: Arc<Manager>, hosts: Hosts, own: Own) -> Self {
         let hosts = Arc::new(hosts);
+        let updates = Updates::new(Manager::clone(&manager), Arc::clone(&hosts));
         let library = Library::new(Arc::clone(&hosts), manager.projects().clone());
         Self {
             manager,
@@ -79,12 +82,18 @@ impl Hosted {
             open: Mutex::default(),
             told: Mutex::default(),
             newer: Daily::default(),
+            updates: Arc::new(updates),
         }
     }
 
     /// The sessions there are to choose among.
     pub(crate) fn library(&self) -> Arc<Library> {
         Arc::clone(&self.library)
+    }
+
+    /// What replaces the program that the terminal runs.
+    pub(crate) fn updates(&self) -> Arc<Updates> {
+        Arc::clone(&self.updates)
     }
 
     /// Open `session`, which works in `dir` if that is known, and remember it as one of this
@@ -381,8 +390,7 @@ impl SessionControl for Hosted {
     }
 
     async fn news(&self) -> Vec<String> {
-        let overrides = &self.manager.given().overrides;
-        let newer = self.newer.news(self.hosts.home(), overrides);
+        let newer = self.newer.news(&self.updates);
         let Some(hosts) = self.hosts.all().await else {
             return newer.into_iter().collect();
         };
