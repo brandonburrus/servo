@@ -35,6 +35,8 @@ struct Confined {
     denial: Denial,
     /// Called at each spawn, as a command on the line would be.
     spawned: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// What hosts the commands of its session.
+    dispatcher: Option<Arc<Dispatcher>>,
 }
 
 impl Confined {
@@ -44,6 +46,7 @@ impl Confined {
             offer,
             denial: Denial::new("file-write-create", "/opt/out/a"),
             spawned: None,
+            dispatcher: None,
         }
     }
 
@@ -260,18 +263,6 @@ fn session_hooked(
     headless: ApprovalPolicy,
     hooks: Vec<servo_agent_sdk::RegisteredHook>,
 ) -> Session {
-    session_hosting(executor, keeps, command, asks, headless, hooks, None)
-}
-
-fn session_hosting(
-    executor: &Confined,
-    keeps: &Keeps,
-    command: &'static str,
-    asks: bool,
-    headless: ApprovalPolicy,
-    hooks: Vec<servo_agent_sdk::RegisteredHook>,
-    dispatcher: Option<Arc<Dispatcher>>,
-) -> Session {
     let cwd = std::env::temp_dir();
     let settings = SessionSettings {
         session_id: "sess_1".into(),
@@ -288,7 +279,7 @@ fn session_hosting(
         retry: RetryPolicy::immediate(),
         blobs: None,
         providers: None,
-        dispatcher,
+        dispatcher: executor.dispatcher.clone(),
         hooks,
         hook_timeouts: std::collections::BTreeMap::new(),
         session_dir: None,
@@ -1685,15 +1676,8 @@ async fn a_line_that_runs_again_may_use_its_own_commands_again() {
         let twice = [(); 2].map(|()| caller.take_model_only("serve", &args).is_ok());
         claims.lock().expect("claims").push(twice);
     }));
-    let mut session = session_hosting(
-        &executor,
-        &keeps,
-        LINE,
-        true,
-        ApprovalPolicy::Never,
-        Vec::new(),
-        Some(dispatcher),
-    );
+    executor.dispatcher = Some(dispatcher);
+    let mut session = session(&executor, &keeps, LINE, true, ApprovalPolicy::Never);
     let approvals = session.approvals();
     let answer = async {
         let asked = tokio::time::timeout(Duration::from_secs(10), keeps.requested());
