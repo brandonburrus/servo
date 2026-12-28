@@ -1,5 +1,22 @@
 use super::*;
 
+/// A list with no rows.
+fn empty(source: Source, scanning: bool) -> Menu {
+    Menu {
+        rows: Vec::new(),
+        typed: String::new(),
+        picked: 0,
+        marked: false,
+        first: 0,
+        most: 0,
+        source,
+        scanning,
+        problem: None,
+        fetching: None,
+        range: 0..0,
+    }
+}
+
 fn width(line: &Line<'_>) -> usize {
     line.spans.iter().map(Span::width).sum()
 }
@@ -12,11 +29,15 @@ fn every_row_is_the_boxes_own_width() {
     let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
     for width_in in [80, 60, 43, 40, 20] {
         assert_eq!(
-            width(&nothing(width_in, Source::Commands, false, &palette)),
+            width(&nothing(
+                width_in,
+                &empty(Source::Commands, false),
+                &palette
+            )),
             width_in
         );
         assert_eq!(
-            width(&nothing(width_in, Source::Files, true, &palette)),
+            width(&nothing(width_in, &empty(Source::Files, true), &palette)),
             width_in
         );
     }
@@ -206,7 +227,8 @@ fn a_mention_opens_the_files_and_a_slash_opens_the_commands() {
     let files = workspace();
     let commands = [command("help"), command("model")];
     let text = "look at @src/ma";
-    let menu = Menu::of(&commands, &files, text, text.len()).expect("a mention is open");
+    let menu = Menu::of(&commands, &files, &Numbers::default(), text, text.len())
+        .expect("a mention is open");
     assert_eq!(menu.source, Source::Files);
     assert_eq!(menu.range, 8..15);
     assert_eq!(menu.typed, "src/ma");
@@ -218,19 +240,21 @@ fn a_mention_opens_the_files_and_a_slash_opens_the_commands() {
         vec!["src/main.rs"]
     );
 
-    let menu = Menu::of(&commands, &files, "/mo", 3).expect("a command is being named");
+    let menu = Menu::of(&commands, &files, &Numbers::default(), "/mo", 3)
+        .expect("a command is being named");
     assert_eq!(menu.source, Source::Commands);
     assert_eq!(menu.range, 0..3);
 
     // A command's line, a shell line and a line with nothing to name are not
     // offered a path, whatever the cursor is in.
-    assert!(Menu::of(&commands, &files, "/model @sr", 10).is_none());
-    assert!(Menu::of(&commands, &files, "!ls @sr", 7).is_none());
-    assert!(Menu::of(&commands, &files, "plain words", 5).is_none());
+    assert!(Menu::of(&commands, &files, &Numbers::default(), "/model @sr", 10).is_none());
+    assert!(Menu::of(&commands, &files, &Numbers::default(), "!ls @sr", 7).is_none());
+    assert!(Menu::of(&commands, &files, &Numbers::default(), "plain words", 5).is_none());
     // A file spelled in full has nothing left to choose, and a path nothing
     // matches is a list that says so.
-    assert!(Menu::of(&commands, &files, "@src/main.rs", 12).is_none());
-    let none = Menu::of(&commands, &files, "@nothing", 8).expect("a mention is open");
+    assert!(Menu::of(&commands, &files, &Numbers::default(), "@src/main.rs", 12).is_none());
+    let none =
+        Menu::of(&commands, &files, &Numbers::default(), "@nothing", 8).expect("a mention is open");
     assert!(none.rows.is_empty());
 }
 
@@ -241,7 +265,8 @@ fn a_later_slash_opens_the_skills_and_replaces_only_its_word() {
     let files = workspace();
     let candidates = [command("help"), skill("review"), skill("revise")];
     let text = "please /rev";
-    let menu = Menu::of(&candidates, &files, text, text.len()).expect("a skill is open");
+    let menu = Menu::of(&candidates, &files, &Numbers::default(), text, text.len())
+        .expect("a skill is open");
     assert_eq!(menu.source, Source::Skills);
     assert_eq!(menu.range, 7..11);
     assert_eq!(menu.typed, "rev");
@@ -263,7 +288,8 @@ fn a_later_slash_opens_the_skills_and_replaces_only_its_word() {
     );
 
     let text = "please /rev now";
-    let menu = Menu::of(&candidates, &files, text, 11).expect("open in the middle");
+    let menu =
+        Menu::of(&candidates, &files, &Numbers::default(), text, 11).expect("open in the middle");
     assert_eq!(
         menu.completed(text),
         Some(Completion {
@@ -273,19 +299,39 @@ fn a_later_slash_opens_the_skills_and_replaces_only_its_word() {
         "a space that is already there is not doubled"
     );
     assert!(
-        Menu::of(&candidates, &files, "please /review", 14).is_none(),
+        Menu::of(
+            &candidates,
+            &files,
+            &Numbers::default(),
+            "please /review",
+            14
+        )
+        .is_none(),
         "a spelled skill has nothing left to choose"
     );
     assert!(
-        Menu::of(&candidates, &files, "!ls /rev", 8).is_none(),
+        Menu::of(&candidates, &files, &Numbers::default(), "!ls /rev", 8).is_none(),
         "a shell line is not read for skills"
     );
-    let none = Menu::of(&candidates, &files, "open /tmp/file", 13)
-        .expect("a later slash opens the skill list");
+    let none = Menu::of(
+        &candidates,
+        &files,
+        &Numbers::default(),
+        "open /tmp/file",
+        13,
+    )
+    .expect("a later slash opens the skill list");
     assert_eq!(none.source, Source::Skills);
     assert!(none.rows.is_empty(), "and says no skill matches");
     assert_eq!(
-        Menu::of(&candidates, &files, "use /rev and @sr", 16).map(|menu| menu.source),
+        Menu::of(
+            &candidates,
+            &files,
+            &Numbers::default(),
+            "use /rev and @sr",
+            16
+        )
+        .map(|menu| menu.source),
         Some(Source::Files),
         "an @ still answers under the cursor on a line that names a skill"
     );
@@ -328,7 +374,7 @@ fn row_marks_take_the_prompt_roles() {
 fn taking_a_row_writes_the_path_into_the_line() {
     let files = workspace();
     let take = |text: &str, rows_down: usize| {
-        let mut menu = Menu::of(&[], &files, text, text.len()).expect("open");
+        let mut menu = Menu::of(&[], &files, &Numbers::default(), text, text.len()).expect("open");
         menu.picked = rows_down;
         menu.completed(text).expect("a row")
     };
@@ -346,7 +392,8 @@ fn taking_a_row_writes_the_path_into_the_line() {
         done.text, "@src/main.rs ",
         "a file is whole, and a space follows it"
     );
-    let mut menu = Menu::of(&[], &files, "read @src/mai and", 13).expect("open in the middle");
+    let mut menu = Menu::of(&[], &files, &Numbers::default(), "read @src/mai and", 13)
+        .expect("open in the middle");
     menu.picked = 0;
     assert_eq!(menu.range, 5..13);
     assert_eq!(
@@ -366,7 +413,7 @@ fn taking_a_row_writes_the_path_into_the_line() {
     );
 
     let commands = [command("model")];
-    let mut menu = Menu::of(&commands, &files, "/mo", 3).expect("open");
+    let mut menu = Menu::of(&commands, &files, &Numbers::default(), "/mo", 3).expect("open");
     menu.picked = 0;
     assert_eq!(
         menu.completed("/mo"),
@@ -479,5 +526,179 @@ fn a_line_past_its_commands_name_gives_the_name_and_what_follows() {
     assert_eq!(arguments_of("/resume   "), Some(("resume", "")));
     for line in ["/resume", "resume fix", "/a b\nc"] {
         assert_eq!(arguments_of(line), None, "{line:?}");
+    }
+}
+
+/// The numbers of a repository, open ones before closed ones.
+fn issues() -> Numbers {
+    let rows = [
+        ("123", "Crash on startup", "issue"),
+        ("45", "Add retry", "PR"),
+        ("12", "Old crash", "closed issue"),
+    ];
+    let rows = rows.map(|(number, title, kind)| {
+        let label = format!("#{number}: {title}");
+        servo_agent_sdk::Completion::new(number, kind).with_label(label)
+    });
+    let mut numbers = Numbers::default();
+    numbers.offer("", servo_agent_sdk::Completions::new(rows.to_vec()));
+    numbers
+}
+
+/// A `#` that begins a word is one, with nothing or a whole number after it.
+#[test]
+fn a_number_is_a_hash_that_begins_a_word() {
+    let said = |text: &str, cursor: usize| {
+        let named = number_at(text, cursor)?;
+        Some((named.range, named.query))
+    };
+    assert_eq!(said("#", 1), Some((0..1, String::new())));
+    assert_eq!(said("fix #12", 7), Some((4..7, "12".to_owned())));
+    assert_eq!(said("fix #12 now", 6), Some((4..7, "1".to_owned())));
+    assert_eq!(said("fix #12, now", 7), Some((4..7, "12".to_owned())));
+    assert_eq!(said("é #1 and #45", 13), Some((10..13, "45".to_owned())));
+    for (text, cursor) in [
+        ("# ", 2),
+        ("#include", 8),
+        ("#include", 1),
+        ("#123abc", 4),
+        ("#12_", 3),
+        ("#0", 2),
+        ("#0123", 5),
+        ("#4294967296", 11),
+        ("a#12", 4),
+        ("fix 12", 6),
+        ("#12, now", 5),
+        ("", 0),
+    ] {
+        assert_eq!(said(text, cursor), None, "{text:?} at {cursor}");
+    }
+}
+
+/// The list is only there where the project has issues, narrows by what the number begins
+/// with, and says why it is empty.
+#[test]
+fn a_hash_opens_the_issues_of_the_project() {
+    let files = Files::default();
+    let open = |numbers: &Numbers, text: &str| Menu::of(&[], &files, numbers, text, text.len());
+    let menu = open(&issues(), "fix #").expect("a number is being named");
+    assert_eq!((menu.source, menu.rows.len()), (Source::Numbers, 3));
+    let menu = open(&issues(), "fix #12").expect("two begin so");
+    let found: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(found, ["12", "123"], "one that is typed whole is first");
+    let whole = open(&issues(), "fix #45").expect("it is there for Enter to take");
+    assert_eq!(whole.rows.len(), 1);
+    let mut asking = issues();
+    asking.offer("1", servo_agent_sdk::Completions::new(Vec::new()));
+    let unread = open(&asking, "fix #12").expect("a row as it was typed");
+    let row = &unread.rows[0];
+    assert_eq!((row.name.as_str(), row.summary.as_str()), ("12", FETCHING));
+    assert!(
+        open(&Numbers::default(), "fix #").is_none(),
+        "nobody said that there are any"
+    );
+    assert!(open(&issues(), "/review #").is_none());
+    assert!(open(&issues(), "!echo #").is_none());
+
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let row = |numbers: &Numbers| {
+        let menu = open(numbers, "see #").expect("a list with one row to say it on");
+        nothing(70, &menu, &palette).to_string()
+    };
+    let mut none = Numbers::default();
+    none.offer("", servo_agent_sdk::Completions::default());
+    let none = row(&none);
+    assert!(none.contains("no issue or PR matches"), "{none}");
+    assert!(none.contains("enter sends it as typed"), "{none}");
+    let mut numbers = Numbers::default();
+    numbers.offer(
+        "",
+        servo_agent_sdk::Completions::default().with_reading(true),
+    );
+    assert!(row(&numbers).contains("Fetching from GitHub..."));
+    let failed = Some("gh is not installed".to_owned());
+    numbers.offer(
+        "",
+        servo_agent_sdk::Completions::default().with_problem(failed),
+    );
+    assert!(row(&numbers).contains("gh is not installed"));
+}
+
+/// Only the number has the color of how the issue stands, and its title is plain words.
+#[test]
+fn a_number_has_the_color_of_its_state() {
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    for (state, role) in [
+        (Some(GithubState::Open), Role::GithubOpen),
+        (Some(GithubState::Draft), Role::Dim),
+        (Some(GithubState::Merged), Role::GithubMerged),
+        (Some(GithubState::Closed), Role::GithubClosed),
+        (None, Role::Steer),
+    ] {
+        let row = Candidate {
+            name: "123".to_owned(),
+            label: Some("#123: Crash".to_owned()),
+            kind: Kind::Number,
+            state,
+            ..Candidate::default()
+        };
+        for typed in ["", "12", "123"] {
+            let drawn = line(40, &row, typed, false, &palette);
+            let of = |role: Role| {
+                let tone = palette.style(role).fg;
+                let spans = drawn.spans.iter().filter(|span| span.style.fg == tone);
+                spans.map(|span| span.content.as_ref()).collect::<String>()
+            };
+            assert!(of(role).contains("#123"), "{state:?} {typed}");
+            assert_eq!(of(Role::Prose), ": Crash", "{state:?} {typed}");
+        }
+    }
+}
+
+/// Taking a row writes its number, and a space where none follows.
+#[test]
+fn taking_an_issue_writes_its_number() {
+    let files = Files::default();
+    let mut found = issues();
+    found.offer(
+        "1",
+        servo_agent_sdk::Completions::new(vec![servo_agent_sdk::Completion::new("123", "issue")]),
+    );
+    let take = |text: &str, cursor: usize| {
+        let menu = Menu::of(&[], &files, &found, text, cursor).expect("open");
+        menu.completed(text).expect("a row")
+    };
+    let done = |range, text: &str| Completion {
+        range,
+        text: text.to_owned(),
+    };
+    assert_eq!(take("fix #1", 6), done(4..6, "#123 "));
+    assert_eq!(take("fix #1 now", 6), done(4..6, "#123"));
+    assert_eq!(take("fix #1, now", 6), done(4..6, "#123 "));
+}
+
+/// A title gives way to what the row is of, and only the digits that were typed are bold.
+#[test]
+fn an_issues_row_keeps_its_kind_beside_a_long_title() {
+    let palette = Palette::new(servo_agent_sdk::palette::Theme::dark(), true, false);
+    let row = Candidate {
+        name: "123".to_owned(),
+        label: Some(format!("#123: {}", "Crash ".repeat(30))),
+        summary: "closed issue".to_owned(),
+        kind: Kind::Number,
+        ..Candidate::default()
+    };
+    for wide in [80, 60, 40, 24] {
+        let drawn = line(wide, &row, "12", false, &palette);
+        assert_eq!(width(&drawn), wide);
+        let said = drawn.to_string();
+        assert!(said.contains("closed issue"), "{said}");
+        assert!(said.contains("#123"), "{said}");
+        let bold = drawn.spans.iter().filter(|span| {
+            let style = span.style;
+            style.add_modifier.contains(Modifier::BOLD)
+        });
+        let bold: String = bold.map(|span| span.content.as_ref()).collect();
+        assert_eq!(bold, "12", "{said}");
     }
 }

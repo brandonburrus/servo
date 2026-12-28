@@ -7,6 +7,8 @@ expression: drawn
  ◆ explain the entrypoint
    File · src/main.rs, 120 lines
    File · notes.txt, 1 line
+   Issue · #123 Crash on startup
+   PR · #45 Add a retry to every request that …
    File · a/very/deep/di…nd/on/file.rs, 7 lines
 
 

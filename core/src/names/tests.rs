@@ -510,3 +510,216 @@ async fn a_plugin_offers_names_beside_the_files() {
     assert_eq!(rows("slow").await, (vec!["a.txt".to_owned()], true));
     assert_eq!(rows("falls-over").await.0, ["docs:guide", "a.txt"]);
 }
+
+/// The issues of a repository. It knows what every number is, or that there is nothing to
+/// know.
+struct Issues {
+    active: bool,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl servo_agent_sdk::NameSource for Issues {
+    fn id(&self) -> &str {
+        "issues"
+    }
+
+    fn sign(&self) -> NameSign {
+        NameSign::Hash
+    }
+
+    fn holds(&self, _: &str, _: bool) -> bool {
+        true
+    }
+
+    async fn complete(&self, typed: &str) -> Completions {
+        match typed {
+            _ if !self.active => Completions::default().with_absent(true),
+            "9" => Completions::default().with_problem(Some("timed out".to_owned())),
+            "8" => std::future::pending().await,
+            "7" => panic!("it fell over"),
+            _ => Completions::new(vec![servo_agent_sdk::Completion::new("123", "issue")]),
+        }
+    }
+
+    async fn resolve(&self, name: &str) -> Result<Option<Reference>> {
+        self.asked.lock().expect("no panic").push(name.to_owned());
+        if !self.active {
+            return Ok(None);
+        }
+        let issue = Reference::new("github-reference").with_attribute("number", name);
+        let body = match name {
+            "404" => return Err(Error::Invalid("no such issue or PR".to_owned())),
+            "800" => std::future::pending().await,
+            name if name.starts_with("20") => "x".repeat(20 * 1024),
+            _ => "It exits.".to_owned(),
+        };
+        Ok(Some(issue.with_body(Some(body))))
+    }
+}
+
+fn issues(active: bool) -> (Sources, Arc<Issues>) {
+    let sources = Sources::default();
+    let issues = Arc::new(Issues {
+        active,
+        asked: Mutex::default(),
+    });
+    sources.replace(vec![
+        Arc::new(Docs),
+        Arc::clone(&issues) as Arc<dyn servo_agent_sdk::NameSource>,
+    ]);
+    (sources, issues)
+}
+
+/// What is sent for `text`, what was said about it, and what to do about that.
+async fn looked_up(
+    sources: &Sources,
+    root: &Path,
+    text: &str,
+    names: &[&str],
+) -> (String, String, String) {
+    let (text, expand) = typed(text, names);
+    let folder = Folder {
+        root: root.to_owned(),
+        protected: Vec::new(),
+    };
+    let found = sources.read(&text, &expand).await;
+    let read = read(text, &[], &expand, found, &folder);
+    let (said, hint) = read
+        .warning
+        .map(|warning| (warning.message, warning.hint))
+        .unwrap_or_default();
+    (read.text, said, hint)
+}
+
+/// What the numbers stand for follows the files, wherever they were named, in the order they
+/// were first named and once each.
+#[tokio::test]
+async fn numbers_are_looked_up_once_and_follow_the_files() {
+    let root = workspace();
+    let (sources, issues) = issues(true);
+    let names = ["#45", "@notes.txt", "#123", "#45", "@docs:guide"];
+    let line = "fix #45 with @notes.txt, #123, #45 and @docs:guide";
+    let (text, said, _) = looked_up(&sources, root.path(), line, &names).await;
+    assert_eq!(
+        text,
+        format!(
+            "{line}\n\n<file path=\"notes.txt\">\none\ntwo\n</file>\
+             \n\n<resource uri=\"docs:guide\">\nRead this.\n</resource>\
+             \n\n<github-reference number=\"45\">\nIt exits.\n</github-reference>\
+             \n\n<github-reference number=\"123\">\nIt exits.\n</github-reference>"
+        )
+    );
+    assert_eq!(said, "");
+    assert_eq!(*issues.asked.lock().expect("no panic"), ["45", "123"]);
+}
+
+/// Where no plugin knows a number, it is only a word, and nothing is said about it.
+#[tokio::test]
+async fn a_number_nobody_knows_is_a_word() {
+    let root = workspace();
+    let line: Vec<String> = (1..=12).map(|number| format!("#{number}")).collect();
+    let names: Vec<&str> = line.iter().map(String::as_str).collect();
+    let line = line.join(" ");
+    for sources in [issues(false).0, Sources::default(), referring()] {
+        let sent = looked_up(&sources, root.path(), &line, &names).await;
+        assert_eq!(sent, (line.clone(), String::new(), String::new()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_number_that_cannot_be_looked_up_is_sent_as_typed() {
+    let root = workspace();
+    let sources = issues(true).0;
+    let (text, said, hint) = looked_up(&sources, root.path(), "fix #404", &["#404"]).await;
+    assert_eq!(text, "fix #404");
+    assert_eq!(said, "#404 was sent as typed: no such issue or PR");
+    assert!(hint.contains("gh auth status"), "{hint}");
+    // One that never answers holds the turn for ten seconds, whatever else is asked.
+    let began = tokio::time::Instant::now();
+    let (text, said, _) = looked_up(&sources, root.path(), "#800 #1", &["#800", "#1"]).await;
+    assert_eq!(began.elapsed(), std::time::Duration::from_secs(10));
+    assert!(
+        text.ends_with("number=\"1\">\nIt exits.\n</github-reference>"),
+        "{text}"
+    );
+    assert_eq!(said, "#800 was sent as typed: timed out");
+}
+
+/// A line names ten of them, and 64 KiB of what they hold.
+#[tokio::test]
+async fn what_the_numbers_of_a_line_bring_in_has_a_limit() {
+    let root = workspace();
+    let (sources, issues) = issues(true);
+    let line: Vec<String> = (1..=11).map(|number| format!("#{number}")).collect();
+    let mut names: Vec<&str> = line.iter().map(String::as_str).collect();
+    names.push("#1");
+    let (text, said, hint) = looked_up(&sources, root.path(), &names.join(" "), &names).await;
+    assert_eq!(text.matches("<github-reference ").count(), 10);
+    assert_eq!(
+        said,
+        "#11 was sent as typed: a line names at most 10 references"
+    );
+    assert_eq!(hint, FEWER);
+    assert_eq!(issues.asked.lock().expect("no panic").len(), 10);
+
+    // The fourth is too much, and so is all that comes after it, however small.
+    let names = ["#201", "#202", "#203", "#204", "#5"];
+    let (text, said, hint) = looked_up(&sources, root.path(), &names.join(" "), &names).await;
+    assert_eq!(text.matches("<github-reference ").count(), 3);
+    let over = "was sent as typed: the references the line names are already over 64 KiB";
+    assert!(said.contains(&format!("#204 {over}")), "{said}");
+    assert!(said.contains(&format!("#5 {over}")), "{said}");
+    assert_eq!(hint, FEWER);
+}
+
+/// A `#` in a stored or a changed text is a name only as a whole number.
+#[test]
+fn a_number_is_a_name_only_when_it_is_whole() {
+    for (text, name, is_one) in [
+        ("fix #12", "#12", true),
+        ("fix #12, now", "#12", true),
+        ("fix #12a", "#12", false),
+        ("fix #12_", "#12", false),
+        ("fix #012", "#012", false),
+        ("fix #", "#", false),
+    ] {
+        let (text, ranges) = typed(text, &[name]);
+        assert_eq!(holds_name(&text, &ranges[0]), is_one, "{text}");
+    }
+    assert_eq!(moved("fix #12", "do fix #12 now", &one(4..7)), one(7..10));
+    assert!(moved("fix #12", "fix #123", &one(4..7)).is_empty());
+}
+
+/// The list of numbers is of its own: none opens where nothing is known, and the files have
+/// no part in it.
+#[tokio::test(start_paused = true)]
+async fn the_numbers_have_a_list_of_their_own() {
+    let known = issues(true).0;
+    let rows = async |typed: &str| {
+        let offered = known.complete_reference(typed).await;
+        assert!(!offered.absent || offered.rows.is_empty());
+        let names = offered.rows.into_iter().map(|row| row.value);
+        (
+            names.collect::<Vec<_>>(),
+            offered.absent,
+            offered.reading,
+            offered.problem,
+        )
+    };
+    let none = Vec::<String>::new;
+    assert_eq!(rows("").await, (vec!["123".to_owned()], false, false, None));
+    assert_eq!(
+        rows("9").await,
+        (none(), false, false, Some("timed out".to_owned()))
+    );
+    assert_eq!(rows("8").await, (none(), false, true, None));
+    assert_eq!(rows("7").await, (none(), true, false, None));
+    for sources in [issues(false).0, Sources::default(), referring()] {
+        assert!(sources.complete_reference("").await.absent);
+    }
+    let files = Completions::new(vec![servo_agent_sdk::Completion::new("a.txt", "")]);
+    let offered = known.complete("", files).await;
+    let names: Vec<_> = offered.rows.into_iter().map(|row| row.value).collect();
+    assert_eq!(names, ["a.txt", "docs:guide"]);
+}

@@ -258,6 +258,9 @@ pub enum NarrowCheck {
     /// A setting only the owner may make. A project that sets it, to whatever
     /// value, is refused.
     UserOnly,
+    /// A setting only a project may make, because it is about that project. A user layer
+    /// that sets it, to whatever value, is refused.
+    ProjectOnly,
 }
 
 /// One setting's narrowing check, named by its dotted path inside the plugin's
@@ -267,7 +270,8 @@ pub enum NarrowCheck {
 pub struct NarrowRule {
     /// Dotted path below the plugin id, for example `limits.requests`.
     pub key: Cow<'static, str>,
-    /// The check the host applies to project layers.
+    /// The check the host applies to project layers, or to user layers for
+    /// [`ProjectOnly`](NarrowCheck::ProjectOnly).
     pub check: NarrowCheck,
     /// For a [`Limit`](NarrowCheck::Limit), the cap that holds when no layer sets
     /// one. A rule without it lets a project set any number where the owner set
@@ -313,6 +317,16 @@ impl NarrowRule {
         Self {
             key: Cow::Borrowed(key),
             check: NarrowCheck::UserOnly,
+            default: None,
+        }
+    }
+
+    /// A setting only a project may make.
+    #[must_use]
+    pub const fn project_only(key: &'static str) -> Self {
+        Self {
+            key: Cow::Borrowed(key),
+            check: NarrowCheck::ProjectOnly,
             default: None,
         }
     }
