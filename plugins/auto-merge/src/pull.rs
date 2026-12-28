@@ -110,9 +110,7 @@ impl Pull {
     }
 
     pub(crate) fn runs(&self) -> bool {
-        self.checks
-            .iter()
-            .any(|check| check.stands == Stands::Runs)
+        self.checks.iter().any(|check| check.stands == Stands::Runs)
     }
 
     /// Whether nothing that GitHub knows of is in the way of a merge.

@@ -119,7 +119,10 @@ impl Command for AutoMerge {
             }
         };
         let id = invocation.session.as_ref().map(|session| session.id());
-        let track = self.0.known().filter(|track| Some(&track.id) == id.as_ref());
+        let track = self
+            .0
+            .known()
+            .filter(|track| Some(&track.id) == id.as_ref());
         let done = match track {
             None => Err("this session follows no pull request".to_owned()),
             Some(track) => run(&track, request, &invocation).await,
@@ -149,7 +152,9 @@ async fn run(
         Request::Open { title, body } => {
             // The owner may have to be asked, and that is not the command's time.
             let _paused = invocation.pause_timeout();
-            track.open(&title, &invocation.cwd.join(body), &invocation.cwd).await
+            track
+                .open(&title, &invocation.cwd.join(body), &invocation.cwd)
+                .await
         }
         Request::Mark { id, mark } => track.mark(id, mark),
         Request::Status => track.says().await,

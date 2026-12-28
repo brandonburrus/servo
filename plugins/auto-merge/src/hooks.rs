@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FaultPolicy, RegisteredHook, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput,
-    ToolAfterAnswer, ToolAfterHook, ToolAfterInput, TurnEndAnswer, TurnEndHook, TurnEndInput,
-    TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer, UserMessageHook,
-    UserMessageInput, UserMessagePatch,
+    FaultPolicy, RegisteredHook, Registry, Result, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, ToolAfterAnswer, ToolAfterHook, ToolAfterInput, TurnEndAnswer, TurnEndHook,
+    TurnEndInput, TurnStartAnswer, TurnStartHook, TurnStartInput, UserMessageAnswer,
+    UserMessageHook, UserMessageInput, UserMessagePatch,
 };
 
 use crate::track::{Around, Hub};
@@ -89,7 +89,11 @@ impl UserMessageHook for Own {
 #[async_trait]
 impl SessionEndHook for Own {
     async fn call(&self, _input: SessionEndInput, ctx: &SessionCtx) -> Result<SessionEndAnswer> {
-        if self.hub.known().is_some_and(|track| track.id == *ctx.session_id()) {
+        if self
+            .hub
+            .known()
+            .is_some_and(|track| track.id == *ctx.session_id())
+        {
             self.hub.forget();
         }
         Ok(SessionEndAnswer::Continue)

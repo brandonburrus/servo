@@ -18,7 +18,10 @@ fn each_word_turns_on_what_it_names_and_nothing_else() {
         ("312", start(&[312], None)),
         ("#312 315 312", start(&[312, 315], None)),
         ("ci", start(&[], Some(|set| set.ci = true))),
-        ("312 conflicts", start(&[312], Some(|set| set.conflicts = true))),
+        (
+            "312 conflicts",
+            start(&[312], Some(|set| set.conflicts = true)),
+        ),
         ("comments", start(&[], Some(|set| set.comments = true))),
         (
             "resolve",
@@ -28,13 +31,19 @@ fn each_word_turns_on_what_it_names_and_nothing_else() {
             "reply 7",
             start(&[7], Some(|set| (set.comments, set.reply) = (true, true))),
         ),
-        ("merge=auto", start(&[], Some(|set| set.merge = Merge::Auto))),
+        (
+            "merge=auto",
+            start(&[], Some(|set| set.merge = Merge::Auto)),
+        ),
         (
             "all merge=ask",
             start(
                 &[],
                 Some(|set| {
-                    *set = Settings { reply: true, ..Settings::default() };
+                    *set = Settings {
+                        reply: true,
+                        ..Settings::default()
+                    };
                 }),
             ),
         ),
@@ -62,21 +71,34 @@ fn the_other_commands_take_numbers_or_nothing() {
         assert_eq!(read(typed), Err(why.to_owned()), "{typed}");
     }
     let unknown = read("cl").expect_err("there is no such word");
-    assert!(unknown.starts_with("cl is not one of conflicts, ci, comments"), "{unknown}");
+    assert!(
+        unknown.starts_with("cl is not one of conflicts, ci, comments"),
+        "{unknown}"
+    );
     assert!(read("+5").is_err());
 }
 
 #[test]
 fn completion_offers_what_can_come_next() {
-    let pulls = [(312, "Add retry".to_owned()), (315, "Show progress".to_owned())];
+    let pulls = [
+        (312, "Add retry".to_owned()),
+        (315, "Show progress".to_owned()),
+    ];
     let words = |args: &str| -> Vec<String> {
-        complete(args, &pulls).into_iter().map(|(word, _)| word).collect()
+        complete(args, &pulls)
+            .into_iter()
+            .map(|(word, _)| word)
+            .collect()
     };
     let first = words("");
     assert_eq!(first[..3], ["312", "315", "conflicts"]);
     assert!(first.contains(&"status".to_owned()) && first.contains(&"merge=auto".to_owned()));
     assert_eq!(words("#31"), ["#312", "#315"]);
-    assert_eq!(words("312 co"), ["conflicts", "comments"], "configure comes first or not at all");
+    assert_eq!(
+        words("312 co"),
+        ["conflicts", "comments"],
+        "configure comes first or not at all"
+    );
     assert_eq!(words("co"), ["conflicts", "comments", "configure"]);
     assert_eq!(words("312 "), {
         let mut rest = first.clone();

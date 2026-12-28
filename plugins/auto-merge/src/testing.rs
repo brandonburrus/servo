@@ -33,7 +33,12 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> String {
     let said = git
         .current_dir(cwd)
         .args(["-c", "user.name=You", "-c", "user.email=you@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -115,7 +120,7 @@ fn note((id, by, text): &(String, String, String)) -> Value {
 }
 
 pub(crate) struct Hall {
-    bare: PathBuf,
+    pub(crate) bare: PathBuf,
     pub(crate) pulls: Mutex<Vec<Fake>>,
     pub(crate) down: Mutex<Option<GitHubProblem>>,
     pub(crate) writers: Mutex<Vec<String>>,
@@ -134,7 +139,11 @@ impl Hall {
             .iter()
             .enumerate()
             .map(|(at, (name, how))| {
-                let status = if how.is_empty() { "IN_PROGRESS" } else { "COMPLETED" };
+                let status = if how.is_empty() {
+                    "IN_PROGRESS"
+                } else {
+                    "COMPLETED"
+                };
                 json!({
                     "__typename": "CheckRun", "name": name, "status": status, "conclusion": how,
                     "databaseId": 100 + at, "detailsUrl": format!("https://ci.example/{at}"),
@@ -224,7 +233,12 @@ impl GitHubReader for Hall {
             .strip_prefix("collaborators/")
             .and_then(|rest| rest.strip_suffix("/permission"))
             .expect("only that is asked");
-        let writes = self.writers.lock().unwrap().iter().any(|writer| writer == name);
+        let writes = self
+            .writers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|writer| writer == name);
         Ok(json!(if writes { "write" } else { "read" }))
     }
 
@@ -252,15 +266,22 @@ impl GitHubReader for Hall {
             "defaultBranchRef": { "name": "main" }, "viewerDefaultMergeMethod": "SQUASH",
             "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
         });
-        for (at, part) in query.split("pullRequests(headRefName: ").skip(1).enumerate() {
+        for (at, part) in query
+            .split("pullRequests(headRefName: ")
+            .skip(1)
+            .enumerate()
+        {
             let branch: String = serde_json::Deserializer::from_str(part)
                 .into_iter()
                 .next()
                 .and_then(std::result::Result::ok)
                 .expect("a name");
             let of = |fake: &&Fake| fake.branch == branch && fake.state == "OPEN";
-            let nodes: Vec<Value> =
-                pulls.iter().filter(of).map(|fake| self.pull(fake)).collect();
+            let nodes: Vec<Value> = pulls
+                .iter()
+                .filter(of)
+                .map(|fake| self.pull(fake))
+                .collect();
             held[format!("b{at}")] = json!({ "nodes": nodes });
         }
         for part in query.split("pullRequest(number: ").skip(1) {
@@ -440,11 +461,6 @@ impl Heard {
         std::mem::take(&mut *self.said.lock().unwrap()).join("\n")
     }
 
-    pub(crate) fn kinds(&self) -> Vec<String> {
-        let records = self.records.lock().unwrap();
-        records.iter().map(|(kind, _)| kind.clone()).collect()
-    }
-
     pub(crate) fn record(&self, kind: &str) -> Value {
         let records = self.records.lock().unwrap();
         let found = records.iter().rev().find(|(known, _)| known == kind);
@@ -458,7 +474,7 @@ pub(crate) struct World {
     pub(crate) project: PathBuf,
     pub(crate) hall: Arc<Hall>,
     pub(crate) session: Arc<Session>,
-    pub(crate) state: SessionState,
+    _state: SessionState,
     pub(crate) heard: Heard,
     pub(crate) hub: Arc<Hub>,
     pub(crate) around: Around,
@@ -517,14 +533,17 @@ impl World {
         let state = SessionState::new();
         let dir = root.join("session");
         state.set_session_dir(Some(dir.clone()));
-        let env = ["PATH", "HOME"].map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()));
+        let env =
+            ["PATH", "HOME"].map(|name| (name.to_owned(), std::env::var(name).unwrap_or_default()));
         let info = ExecutorInfo::new(shape.sandboxed, "test");
         let mut env = env.to_vec();
         env.push(("GIT_CONFIG_GLOBAL".to_owned(), "/dev/null".to_owned()));
         state.set_confinement(Arc::new(ProcessExecutor::new("test", info)), env);
         state.set_redactor(Some(Arc::new(redact)));
         let said = Arc::clone(&heard.said);
-        state.set_noticer(Arc::new(move |_, text| said.lock().unwrap().push(text.to_owned())));
+        state.set_noticer(Arc::new(move |_, text| {
+            said.lock().unwrap().push(text.to_owned())
+        }));
         let said = Arc::clone(&heard.said);
         state.set_warner(Arc::new(move |_, warning| {
             let text = format!("! {} ({})", warning.message, warning.hint);
@@ -582,7 +601,7 @@ impl World {
             project,
             hall,
             session,
-            state,
+            _state: state,
             heard,
             hub,
             purse,
@@ -628,7 +647,16 @@ impl World {
             git(&self.root, &["clone", "--quiet", &from, "elsewhere"]);
         }
         git(&away, &["fetch", "--quiet", "origin"]);
-        git(&away, &["checkout", "--quiet", "-B", branch, &format!("origin/{branch}")]);
+        git(
+            &away,
+            &[
+                "checkout",
+                "--quiet",
+                "-B",
+                branch,
+                &format!("origin/{branch}"),
+            ],
+        );
         let id = commit(&away, branch, file, text, says);
         git(&away, &["push", "--quiet", "origin", branch]);
         id
@@ -636,15 +664,29 @@ impl World {
 
     /// GitHub has `number` for `branch`, with one commit.
     pub(crate) fn opened(&self, number: u64, branch: &str) {
-        self.commit(branch, &format!("{branch}.txt"), "new\n", &format!("Add {branch}"));
+        self.commit(
+            branch,
+            &format!("{branch}.txt"),
+            "new\n",
+            &format!("Add {branch}"),
+        );
         self.publish(branch);
-        self.hall.pulls.lock().unwrap().push(Fake::new(number, branch));
+        self.hall
+            .pulls
+            .lock()
+            .unwrap()
+            .push(Fake::new(number, branch));
     }
 
     /// Change what GitHub has of `number`.
     pub(crate) fn on_github<T>(&self, number: u64, change: impl FnOnce(&mut Fake) -> T) -> T {
         let mut pulls = self.hall.pulls.lock().unwrap();
-        change(pulls.iter_mut().find(|fake| fake.number == number).expect("it is there"))
+        change(
+            pulls
+                .iter_mut()
+                .find(|fake| fake.number == number)
+                .expect("it is there"),
+        )
     }
 
     pub(crate) fn head(&self, branch: &str) -> String {
@@ -703,7 +745,10 @@ impl World {
         let track = self.track().await;
         track.on_branch(&self.project);
         track.look().await.expect("GitHub answers");
-        track.follow(number, settings).await.expect("it is followed");
+        track
+            .follow(number, settings)
+            .await
+            .expect("it is followed");
         self.rest(&track);
         track
     }
@@ -729,7 +774,12 @@ fn commit(cwd: &Path, branch: &str, file: &str, text: &str, says: &str) -> Strin
     if at != branch {
         let there = git(cwd, &["branch", "--list", branch]);
         let make: &[&str] = if there.is_empty() { &["-b"] } else { &[] };
-        let args: Vec<&str> = ["checkout", "--quiet"].iter().chain(make).copied().chain([branch]).collect();
+        let args: Vec<&str> = ["checkout", "--quiet"]
+            .iter()
+            .chain(make)
+            .copied()
+            .chain([branch])
+            .collect();
         git(cwd, &args);
     }
     let path = cwd.join(file);
@@ -765,8 +815,6 @@ pub(crate) fn write_program(path: &Path, script: &str) {
 pub(crate) enum Does {
     Act(&'static str, &'static str),
     Answer(Option<PageAnswer>),
-    /// They wait until the page changes.
-    Wait,
 }
 
 #[derive(Default)]
@@ -775,7 +823,7 @@ pub(crate) struct Screen {
     pub(crate) pages: Arc<Mutex<Vec<Page>>>,
     pub(crate) questions: Arc<Mutex<Vec<PageQuestion>>>,
     pub(crate) told: Arc<Mutex<Vec<String>>>,
-    does: Arc<Mutex<VecDeque<Does>>>,
+    pub(crate) does: Arc<Mutex<VecDeque<Does>>>,
     pub(crate) picks: Mutex<Vec<String>>,
     pub(crate) agrees: bool,
     /// Whether it can show no page.
@@ -796,12 +844,6 @@ impl Screen {
     pub(crate) fn all(&self) -> String {
         self.said.lock().unwrap().join("\n")
     }
-
-    /// The last page as text: its title, and each row with its cells.
-    pub(crate) fn page(&self) -> String {
-        let pages = self.pages.lock().unwrap();
-        pages.last().map(drawn).unwrap_or_default()
-    }
 }
 
 /// A page as text: its title, each row with its cells, and the keys.
@@ -815,7 +857,11 @@ pub(crate) fn drawn(page: &Page) -> String {
         let line = format!("{} {}  {}", row.mark.text, row.text, cells.join(" "));
         text.push_str(&format!("\n{}", line.trim()));
     }
-    let keys: Vec<&str> = browser.actions.iter().map(|action| action.label.as_str()).collect();
+    let keys: Vec<&str> = browser
+        .actions
+        .iter()
+        .map(|action| action.label.as_str())
+        .collect();
     text.push_str(&format!("\n[{}]", keys.join(", ")));
     text
 }
@@ -834,7 +880,6 @@ impl OpenPage for Up {
         match does {
             Does::Act("close", _) => None,
             Does::Act(action, row) => Some(PageAct::new(action, vec![row.to_owned()])),
-            Does::Wait => std::future::pending().await,
             Does::Answer(_) => panic!("nothing was asked"),
         }
     }
@@ -889,7 +934,9 @@ impl FrontendServices for Screen {
     }
 
     fn config(&self) -> Option<Arc<dyn ConfigAdmin>> {
-        self.config.clone().map(|config| config as Arc<dyn ConfigAdmin>)
+        self.config
+            .clone()
+            .map(|config| config as Arc<dyn ConfigAdmin>)
     }
 
     fn sessions(&self) -> Arc<dyn Sessions> {
@@ -936,7 +983,10 @@ impl ConfigAdmin for Settle {
         if !key.starts_with("experimental.") {
             return Err(Error::Invalid(format!("{key} is experimental")));
         }
-        self.0.lock().unwrap().insert(key.to_owned(), value.to_owned());
+        self.0
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), value.to_owned());
         Ok(ConfigChange::new(key, ConfigApply::Reload))
     }
 

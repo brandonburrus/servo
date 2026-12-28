@@ -423,9 +423,7 @@ impl Track {
             let out = change(&mut state);
             let follows = state.kept.followed.values().any(|one| one.paused.is_none());
             if follows != state.hold.is_some() {
-                state.hold = follows
-                    .then(|| self.ctx.session()?.stay_open())
-                    .flatten();
+                state.hold = follows.then(|| self.ctx.session()?.stay_open()).flatten();
             }
             ((state.kept != before).then(|| state.kept.clone()), out)
         };
@@ -465,11 +463,7 @@ impl Track {
     }
 
     /// Claim the pull request for this session. Says which session has it when another does.
-    pub(crate) fn claim(
-        &self,
-        repository: &GitHubRepository,
-        number: u64,
-    ) -> Result<(), String> {
+    pub(crate) fn claim(&self, repository: &GitHubRepository, number: u64) -> Result<(), String> {
         if self.state().claims.contains_key(&number) {
             return Ok(());
         }
@@ -518,17 +512,15 @@ impl Track {
     }
 
     /// Say why something of the plugin cannot work here, if it cannot.
-    pub(crate) async fn able(
-        &self,
-    ) -> Result<(Arc<dyn GitHubReader>, GitHubRepository), String> {
+    pub(crate) async fn able(&self) -> Result<(Arc<dyn GitHubReader>, GitHubRepository), String> {
         if !self.around.trusted {
             return Err("Auto-Merge works only in a project that you trust".to_owned());
         }
         let reader = self.hub.reader();
         let reader = reader.ok_or("Auto-Merge needs the github plugin, which is off")?;
         let repository = reader.repository().await;
-        let repository = repository
-            .ok_or("Auto-Merge found no repository on GitHub for this project")?;
+        let repository =
+            repository.ok_or("Auto-Merge found no repository on GitHub for this project")?;
         self.state().repository = Some(repository.clone());
         Ok((reader, repository))
     }

@@ -132,8 +132,12 @@ impl Brief<'_> {
                  commit the merge."
             ));
             if !self.conflicts.is_empty() {
-                let files: Vec<String> =
-                    self.conflicts.iter().take(50).map(|file| quoted(file)).collect();
+                let files: Vec<String> = self
+                    .conflicts
+                    .iter()
+                    .take(50)
+                    .map(|file| quoted(file))
+                    .collect();
                 text.push_str(&format!(" In conflict: {}.", files.join(", ")));
             }
             text.push('\n');
@@ -152,7 +156,9 @@ impl Brief<'_> {
             text.push_str("\nThese comments are open:\n");
             for cause in comments {
                 if let Cause::Comment { id, by, place, .. } = cause {
-                    let place = place.as_deref().map(|place| format!(" at {}", quoted(place)));
+                    let place = place
+                        .as_deref()
+                        .map(|place| format!(" at {}", quoted(place)));
                     text.push_str(&format!(
                         "- {id}, by {}{}\n",
                         quoted(by),
@@ -271,7 +277,11 @@ pub(crate) fn comment(
     let mut say = |note: &Note| {
         if trusted.contains(&note.id) {
             let by = &note.by.name;
-            text.push_str(&format!("@{by} wrote on {}:\n{}\n\n", note.at, note.text.trim()));
+            text.push_str(&format!(
+                "@{by} wrote on {}:\n{}\n\n",
+                note.at,
+                note.text.trim()
+            ));
         } else {
             hidden += 1;
         }
@@ -287,9 +297,16 @@ pub(crate) fn comment(
             };
             text.insert_str(0, &format!("About {}{lines}\n\n", thread.path));
         }
-        Said::Review => talk.reviews.iter().filter(|note| note.id == *node).for_each(&mut say),
+        Said::Review => talk
+            .reviews
+            .iter()
+            .filter(|note| note.id == *node)
+            .for_each(&mut say),
         Said::Conversation => {
-            talk.comments.iter().filter(|note| note.id == *node).for_each(&mut say);
+            talk.comments
+                .iter()
+                .filter(|note| note.id == *node)
+                .for_each(&mut say);
         }
     }
     if hidden > 0 {
@@ -307,7 +324,9 @@ pub(crate) fn checks_say(pull: &Pull) -> String {
         checks.filter(|check| check.stands == stands).count()
     };
     let (failed, runs, passed) = (
-        pull.failed().map(|check| check.name.as_str()).collect::<Vec<_>>(),
+        pull.failed()
+            .map(|check| check.name.as_str())
+            .collect::<Vec<_>>(),
         count(Stands::Runs),
         count(Stands::Passed),
     );

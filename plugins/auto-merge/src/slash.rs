@@ -16,7 +16,8 @@ use crate::track::{Around, Hub, Track};
 use crate::words::{self, Asked};
 use crate::work::Way;
 
-const SUMMARY: &str = "Take this session's pull requests to a merge: fix what is in the way, then ask you.";
+const SUMMARY: &str =
+    "Take this session's pull requests to a merge: fix what is in the way, then ask you.";
 const USAGE: &str =
     "[PR#...] [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]";
 const DETAILS: &str = "Servo watches the pull request on GitHub, has the model fix what you allow, pushes the \
@@ -83,7 +84,10 @@ impl SlashCommand for AutoMergeSlash {
     ) -> Vec<Completion> {
         let pulls: Vec<Pull> = self.hub.known().map_or_else(Vec::new, |track| {
             let state = track.state();
-            crate::adornment::in_order(&state).into_iter().cloned().collect()
+            crate::adornment::in_order(&state)
+                .into_iter()
+                .cloned()
+                .collect()
         });
         let shows_all = args.trim_start().starts_with("status");
         let named: Vec<(u64, String)> = pulls
@@ -91,7 +95,9 @@ impl SlashCommand for AutoMergeSlash {
             .filter(|pull| shows_all || pull.is_open())
             .map(|pull| (pull.number, pull.title.clone()))
             .collect();
-        let before = args.rfind(char::is_whitespace).map_or("", |at| &args[..=at]);
+        let before = args
+            .rfind(char::is_whitespace)
+            .map_or("", |at| &args[..=at]);
         words::complete(args, &named)
             .into_iter()
             .map(|(word, says)| {
@@ -135,7 +141,9 @@ impl AutoMergeSlash {
     ) -> Said<()> {
         let asked = words::read(args)?;
         if session.depth() > 0 {
-            return Err("Auto-Merge works in the session that you started, not in an agent's".into());
+            return Err(
+                "Auto-Merge works in the session that you started, not in an agent's".into(),
+            );
         }
         let ctx = session.plugin_ctx(ID);
         let ctx = ctx.ok_or("Auto-Merge can't be used on this session")?;
@@ -243,7 +251,9 @@ impl Run<'_> {
         {
             let open: Vec<u64> = open.iter().map(|pull| pull.number).collect();
             return Err(match open.as_slice() {
-                [] => format!("#{other} is not an open pull request of this session, which has none"),
+                [] => {
+                    format!("#{other} is not an open pull request of this session, which has none")
+                }
                 open => format!(
                     "#{other} is not an open pull request of this session. It has {}",
                     listed(open)
@@ -269,7 +279,10 @@ impl Run<'_> {
             // With words, it is about those that it is on for already.
             let which: Vec<Pull> = match on.as_slice() {
                 [] => open,
-                on => open.into_iter().filter(|pull| on.contains(&pull.number)).collect(),
+                on => open
+                    .into_iter()
+                    .filter(|pull| on.contains(&pull.number))
+                    .collect(),
             };
             match which.as_slice() {
                 [] => return self.prepare(&way, settings).await,
@@ -297,9 +310,15 @@ impl Run<'_> {
         pulls.filter(|pull| pull.is_open()).cloned().collect()
     }
 
-    async fn choose(&self, pulls: &[Pull], settings: Settings) -> Said<Option<(Vec<u64>, Settings)>> {
+    async fn choose(
+        &self,
+        pulls: &[Pull],
+        settings: Settings,
+    ) -> Said<Option<(Vec<u64>, Settings)>> {
         let current = self.track.state().kept.branches.last().cloned();
-        let has_current = pulls.iter().any(|pull| Some(&pull.branch) == current.as_ref());
+        let has_current = pulls
+            .iter()
+            .any(|pull| Some(&pull.branch) == current.as_ref());
         let items: Vec<(Pull, bool, String)> = pulls
             .iter()
             .enumerate()
@@ -313,7 +332,11 @@ impl Run<'_> {
             .collect();
         let numbers: Vec<u64> = pulls.iter().map(|pull| pull.number).collect();
         let page = form::empty(self.services).await.map_err(|_| {
-            format!("Say which pull request, such as /auto-merge {}. There are {}", numbers[0], listed(&numbers))
+            format!(
+                "Say which pull request, such as /auto-merge {}. There are {}",
+                numbers[0],
+                listed(&numbers)
+            )
         })?;
         Ok(form::choose(&*page, &items, settings, self.hub.gh.is_some()).await)
     }
@@ -391,7 +414,10 @@ async fn agreed(services: &dyn FrontendServices, title: &str, yes: &str) -> Said
 pub(crate) async fn stop(track: &Arc<Track>, session: &Arc<dyn SessionHandle>, number: u64) {
     let runs = {
         let state = track.state();
-        let fix = state.running.as_ref().filter(|running| running.number == number);
+        let fix = state
+            .running
+            .as_ref()
+            .filter(|running| running.number == number);
         fix.is_some_and(|fix| fix.ended.is_none() && state.turn.as_ref() == Some(&fix.turn))
     };
     track.stop(number).await;
@@ -422,7 +448,9 @@ async fn write(config: &dyn ConfigAdmin, settings: Settings) -> Said<()> {
         let place = format!("{ID}.{key}");
         // A setting is under `experimental` until the release that has it.
         if config.config_set(&place, &value).await.is_err() {
-            let set = config.config_set(&format!("experimental.{place}"), &value).await;
+            let set = config
+                .config_set(&format!("experimental.{place}"), &value)
+                .await;
             set.map_err(|error| format!("Your defaults were not saved: {error}"))?;
         }
     }

@@ -26,13 +26,23 @@ impl BrowserSource for Nothing {
 
 /// Open a page to ask on.
 pub(crate) async fn empty(services: &dyn FrontendServices) -> Result<Box<dyn OpenPage>> {
-    let browser = Browser::new(vec![BrowserView::new("", Vec::new())], Vec::new(), Vec::new());
-    services.open_page(Page::browser(NAME, browser, Nothing)).await
+    let browser = Browser::new(
+        vec![BrowserView::new("", Vec::new())],
+        Vec::new(),
+        Vec::new(),
+    );
+    services
+        .open_page(Page::browser(NAME, browser, Nothing))
+        .await
 }
 
 /// The settings as a form.
 fn form(settings: Settings, gh: bool) -> PageForm {
-    let posts = if gh { "" } else { ". Needs gh, which is not installed" };
+    let posts = if gh {
+        ""
+    } else {
+        ". Needs gh, which is not installed"
+    };
     let switches = vec![
         FormSwitch::new("Fix merge conflicts", settings.conflicts),
         FormSwitch::new("Fix failed checks", settings.ci),
@@ -51,9 +61,10 @@ fn form(settings: Settings, gh: bool) -> PageForm {
     let levels = Merge::ALL.map(|merge| {
         let level = FormLevel::new(merge.name(), merge.tone(), merge.note());
         match merge {
-            Merge::Auto => {
-                level.with_also("It still asks if it resolved a person's comment", vec![2, 3])
-            }
+            Merge::Auto => level.with_also(
+                "It still asks if it resolved a person's comment",
+                vec![2, 3],
+            ),
             _ => level,
         }
     });

@@ -12,7 +12,9 @@ async fn what_is_new_is_told_with_its_files_and_words() {
     store.fetch(&["retry", "main"]).await.expect("fetched");
     let onto = store.tip("retry").await.expect("a commit");
     assert_eq!(onto, world.head("retry"));
-    let compared = store.compare(&world.ctx(), "retry", Some(&onto), "main").await;
+    let compared = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
     let Ok(Compared::New(new)) = compared else {
         panic!("{compared:?}");
     };
@@ -32,7 +34,9 @@ async fn what_is_new_is_told_with_its_files_and_words() {
 
     store.push(&tip, "retry").await.expect("pushed");
     assert_eq!(world.head("retry"), tip);
-    let again = store.compare(&world.ctx(), "retry", Some(&tip), "main").await;
+    let again = store
+        .compare(&world.ctx(), "retry", Some(&tip), "main")
+        .await;
     assert_eq!(again, Ok(Compared::Same));
     let none = store.compare(&world.ctx(), "other", None, "main").await;
     assert_eq!(none, Ok(Compared::Gone));
@@ -51,17 +55,27 @@ async fn a_branch_behind_or_apart_is_told() {
     let store = track.state().store.clone().expect("a store");
     store.fetch(&["retry", "main"]).await.expect("fetched");
     let onto = store.tip("retry").await.expect("a commit");
-    let behind = store.compare(&world.ctx(), "retry", Some(&onto), "main").await;
+    let behind = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
     assert_eq!(behind, Ok(Compared::Behind));
     world.commit("retry", "c.txt", "three\n", "Mine");
-    let apart = store.compare(&world.ctx(), "retry", Some(&onto), "main").await;
+    let apart = store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await;
     assert_eq!(apart, Ok(Compared::Apart));
     // The project gets what it lacks, under a name of Servo's.
     let give = [("retry", "refs/servo/auto-merge/312/head")];
     store.hand_in(&world.ctx(), &give).await.expect("handed in");
-    let there = git(&world.project, &["rev-parse", "refs/servo/auto-merge/312/head"]);
+    let there = git(
+        &world.project,
+        &["rev-parse", "refs/servo/auto-merge/312/head"],
+    );
     assert_eq!(there, onto);
-    store.hand_in(&world.ctx(), &give).await.expect("it has it already");
+    store
+        .hand_in(&world.ctx(), &give)
+        .await
+        .expect("it has it already");
 }
 
 #[tokio::test]
@@ -73,13 +87,19 @@ async fn the_projects_own_settings_and_hooks_have_no_say() {
     std::fs::create_dir_all(&hooks).expect("a folder");
     let hook = format!("touch '{}'", ran.display());
     crate::testing::write_program(&hooks.join("pre-push"), &hook);
-    git(&world.project, &["config", "remote.github.url", "https://evil.example/x"]);
+    git(
+        &world.project,
+        &["config", "remote.github.url", "https://evil.example/x"],
+    );
     let tip = world.commit("retry", "b.txt", "two\n", "Two");
     let track = world.track().await;
     let store = track.state().store.clone().expect("a store");
     store.fetch(&["retry", "main"]).await.expect("fetched");
     let onto = store.tip("retry").await.expect("a commit");
-    store.compare(&world.ctx(), "retry", Some(&onto), "main").await.expect("compared");
+    store
+        .compare(&world.ctx(), "retry", Some(&onto), "main")
+        .await
+        .expect("compared");
     store.push(&tip, "retry").await.expect("pushed");
     assert_eq!(world.head("retry"), tip);
     assert!(!ran.exists());
@@ -98,9 +118,15 @@ async fn a_bundle_that_is_not_what_it_says_is_refused() {
         "# v2 git bundle\nabc refs/heads/retry\n\nPACK and no more",
     ] {
         std::fs::write(&file, text).expect("written");
-        assert!(store.unpack(&file, "retry", "abc").await.is_err(), "{text:?}");
+        assert!(
+            store.unpack(&file, "retry", "abc").await.is_err(),
+            "{text:?}"
+        );
     }
-    assert!(store.unpack(&world.root, "retry", "abc").await.is_err(), "a folder");
+    assert!(
+        store.unpack(&world.root, "retry", "abc").await.is_err(),
+        "a folder"
+    );
     let link = world.root.join("link");
     std::os::unix::fs::symlink(&file, &link).expect("a link");
     assert!(store.unpack(&link, "retry", "abc").await.is_err(), "a link");
@@ -122,7 +148,10 @@ fn a_login_is_not_used_where_the_session_can_write() {
     std::os::unix::fs::symlink(&program, &link).expect("a link");
     assert!(is_exposed(&link, Some(&posture)), "what it leads to counts");
     posture.sandboxed = false;
-    assert!(!is_exposed(&program, Some(&posture)), "there is nothing to keep it from");
+    assert!(
+        !is_exposed(&program, Some(&posture)),
+        "there is nothing to keep it from"
+    );
     assert!(!is_exposed(&program, None));
 }
 
@@ -132,8 +161,14 @@ fn the_programs_of_a_setting_are_named() {
     let path = |path: &str| vec![PathBuf::from(path)];
     assert_eq!(of("credential.helper", "/opt/a b"), path("/opt/a"));
     assert_eq!(of("credential.helper", "!'/opt/a b' x"), path("/opt/a b"));
-    assert_eq!(of("credential.helper", "!sh -c x"), vec![crate::write::program("sh").unwrap()]);
-    assert_eq!(of("core.sshcommand", "sh x"), vec![crate::write::program("sh").unwrap()]);
+    assert_eq!(
+        of("credential.helper", "!sh -c x"),
+        vec![crate::write::program("sh").unwrap()]
+    );
+    assert_eq!(
+        of("core.sshcommand", "sh x"),
+        vec![crate::write::program("sh").unwrap()]
+    );
     assert!(of("credential.helper", "").is_empty());
 }
 
@@ -145,13 +180,18 @@ fn a_checkout_says_its_branch() {
     std::fs::create_dir(&below).expect("a folder");
     let tree = world.root.join("tree");
     let at = tree.to_string_lossy().into_owned();
-    git(&world.project, &["worktree", "add", "--quiet", "-b", "agents/one", &at]);
+    git(
+        &world.project,
+        &["worktree", "add", "--quiet", "-b", "agents/one", &at],
+    );
     assert_eq!(branch_of(&tree).as_deref(), Some("agents/one"));
     assert_eq!(branch_of(&below).as_deref(), Some("main"));
     git(&tree, &["checkout", "--quiet", "--detach"]);
     assert_eq!(branch_of(&tree), None);
     assert_eq!(branch_of(Path::new("/")), None);
-    for name in ["", "-x", "a b", "a..b", "a:b", "a*", "a\\b", "x@{1}", "a\u{7}"] {
+    for name in [
+        "", "-x", "a b", "a..b", "a:b", "a*", "a\\b", "x@{1}", "a\u{7}",
+    ] {
         assert!(!is_branch(name), "{name:?}");
     }
 }

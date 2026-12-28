@@ -42,7 +42,10 @@ pub(crate) fn waits(state: &State, pull: &Pull) -> String {
     if let Some(why) = &followed.paused {
         return format!("paused: {why}");
     }
-    let running = state.running.as_ref().filter(|run| run.number == pull.number);
+    let running = state
+        .running
+        .as_ref()
+        .filter(|run| run.number == pull.number);
     if let Some(fix) = followed.fixes.last().filter(|_| running.is_some()) {
         let causes: Vec<String> = fix.causes.iter().map(Cause::says).collect();
         return format!("fixing {}", causes.join(", "));
@@ -75,7 +78,9 @@ impl BrowserSource for Lines {
         let text = text.to_lowercase();
         let has = |parts: &Vec<PagePart>| format!("{parts:?}").to_lowercase().contains(&text);
         let rows = self.0.iter().enumerate();
-        rows.filter(|(_, parts)| has(parts)).map(|(at, _)| at).collect()
+        rows.filter(|(_, parts)| has(parts))
+            .map(|(at, _)| at)
+            .collect()
     }
 }
 
@@ -140,7 +145,9 @@ fn about(state: &State, pull: &Pull, limits: Limits) -> Vec<PagePart> {
 
 fn capital(text: &str) -> String {
     let mut letters = text.chars();
-    let first = letters.next().map(|letter| letter.to_uppercase().to_string());
+    let first = letters
+        .next()
+        .map(|letter| letter.to_uppercase().to_string());
     first.unwrap_or_default() + letters.as_str()
 }
 
@@ -222,7 +229,10 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
             .with_cells(vec![BrowserCell::new(says, Role::Dim)]);
         Line { row, parts }
     };
-    let url = state.repository.as_ref().map(|repository| repository.pull_url(number));
+    let url = state
+        .repository
+        .as_ref()
+        .map(|repository| repository.pull_url(number));
     let top = label(&mut lines, "Pull request");
     lines.push(line(
         top,
@@ -240,7 +250,14 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
                 "Comments" => talk.map(comments).unwrap_or_default(),
                 _ => vec![PagePart::text(capital(&says))],
             };
-            lines.push(line(top, name.to_owned(), name.to_owned(), mark, says, parts));
+            lines.push(line(
+                top,
+                name.to_owned(),
+                name.to_owned(),
+                mark,
+                says,
+                parts,
+            ));
         }
         for thread in strangers {
             let by = thread.notes.last().map(|note| note.by.name.clone());
@@ -260,7 +277,14 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
         let top = label(&mut lines, "Fixes");
         if followed.fixes.is_empty() {
             let none = "None yet".to_owned();
-            lines.push(line(top, "none".to_owned(), none, BrowserCell::default(), String::new(), Vec::new()));
+            lines.push(line(
+                top,
+                "none".to_owned(),
+                none,
+                BrowserCell::default(),
+                String::new(),
+                Vec::new(),
+            ));
         }
         for (at, fix) in followed.fixes.iter().enumerate() {
             let causes: Vec<String> = fix.causes.iter().map(Cause::says).collect();
@@ -278,7 +302,14 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
                 _ => BrowserCell::new("○", Role::Dim),
             };
             let text = format!("{id} {message}").trim().to_owned();
-            lines.push(line(top, format!("fix-{at}"), text, mark, causes.join(", "), parts));
+            lines.push(line(
+                top,
+                format!("fix-{at}"),
+                text,
+                mark,
+                causes.join(", "),
+                parts,
+            ));
         }
         let top = label(&mut lines, "Settings for this pull request");
         lines.push(line(
@@ -296,7 +327,10 @@ fn progress(state: &State, strangers: &[Thread], number: u64, limits: Limits) ->
         Some(followed) => {
             let ready = pull.is_ready() && followed.merges.is_none();
             [
-                followed.paused.is_some().then(|| action(GO_ON, 'c', "Continue")),
+                followed
+                    .paused
+                    .is_some()
+                    .then(|| action(GO_ON, 'c', "Continue")),
                 (ready && followed.paused.is_none()).then(|| action(MERGE, 'm', "Merge")),
                 Some(action(SETTINGS, 'e', "Settings")),
                 Some(action(STOP, 'x', "Stop")),
@@ -329,7 +363,11 @@ fn checks(pull: &Pull) -> Vec<PagePart> {
             value: says.to_owned(),
             tone,
         });
-        if let Some(url) = check.url.as_ref().filter(|_| check.stands == Stands::Failed) {
+        if let Some(url) = check
+            .url
+            .as_ref()
+            .filter(|_| check.stands == Stands::Failed)
+        {
             parts.push(PagePart::note(url.clone()));
         }
     }
@@ -350,7 +388,9 @@ fn said(thread: &Thread) -> Vec<PagePart> {
     let mut parts = vec![PagePart::heading(thread.place())];
     for note in &thread.notes {
         parts.push(PagePart::note(format!("@{}", note.by.name)));
-        parts.push(PagePart::text(servo_agent_sdk::display_safe(note.text.trim())));
+        parts.push(PagePart::text(servo_agent_sdk::display_safe(
+            note.text.trim(),
+        )));
     }
     parts
 }
@@ -530,7 +570,11 @@ fn printed(state: &State, one: Option<u64>, limits: Limits) -> String {
             continue;
         }
         let number = pull.number;
-        text.push_str(&format!("**#{number}** {}: {}\n", pull.title, waits(state, pull)));
+        text.push_str(&format!(
+            "**#{number}** {}: {}\n",
+            pull.title,
+            waits(state, pull)
+        ));
         if one.is_none() {
             continue;
         }

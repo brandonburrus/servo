@@ -46,7 +46,9 @@ pub(crate) struct New {
 impl New {
     /// The files that decide what GitHub's checks do.
     pub(crate) fn workflows(&self) -> impl Iterator<Item = &String> {
-        self.files.iter().filter(|file| file.starts_with(".github/"))
+        self.files
+            .iter()
+            .filter(|file| file.starts_with(".github/"))
     }
 
     pub(crate) fn has_lfs(&self) -> bool {
@@ -146,10 +148,7 @@ impl Store {
         let Some(posture) = posture.filter(|posture| posture.sandboxed) else {
             return Ok(());
         };
-        let said = self.run(
-            &["config", "--list", "--show-origin", "--null"],
-            HERE,
-        );
+        let said = self.run(&["config", "--list", "--show-origin", "--null"], HERE);
         let said = said.await?;
         let mut files: Vec<PathBuf> = vec![self.git.clone()];
         files.extend(crate::write::program("ssh"));
@@ -183,7 +182,13 @@ impl Store {
             .iter()
             .map(|branch| format!("+refs/heads/{branch}:{}", there(branch)))
             .collect();
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", REMOTE];
+        let mut args = vec![
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            REMOTE,
+        ];
         args.extend(refs.iter().map(String::as_str));
         self.run(&args, AWAY).await.map(drop)
     }
@@ -240,6 +245,8 @@ impl Store {
             if !self.is_within(onto, &tip).await {
                 return Ok(Compared::Apart);
             }
+        } else if self.is_within(&tip, &base).await {
+            return Ok(Compared::Same);
         }
         self.new(tip, &known).await.map(Compared::New)
     }
@@ -261,7 +268,10 @@ impl Store {
             args.extend([tip.as_str(), name]);
         }
         let said = exchange.run(ctx, HAS, &args).await?;
-        let missing: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("no ")).collect();
+        let missing: Vec<&str> = said
+            .lines()
+            .filter_map(|line| line.strip_prefix("no "))
+            .collect();
         // A bundle has no name for a commit that is there already.
         wanted.retain(|(_, _, name)| missing.contains(name));
         if wanted.is_empty() {
@@ -350,7 +360,10 @@ impl Store {
             args.into_iter().map(str::to_owned).collect::<Vec<_>>()
         };
         let (commits, _) = worked(self.told(&log(&["--format=%h %s"])).await?)?;
-        let (files, _) = worked(self.told(&log(&["--format=", "--name-only", "--cc", "-z"])).await?)?;
+        let (files, _) = worked(
+            self.told(&log(&["--format=", "--name-only", "--cc", "-z"]))
+                .await?,
+        )?;
         let (patch, cut) = worked(
             self.told(&log(&[
                 "--format=%n%an %ae%n%B",
@@ -436,7 +449,9 @@ impl Store {
         // Without asking GitHub for one that is missing.
         let named = format!("{commit}^{{commit}}");
         let mut asked = self.command(&["cat-file", "-e", &named]);
-        asked.env("GIT_NO_LAZY_FETCH", "1").env("GIT_ALLOW_PROTOCOL", "none");
+        asked
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "none");
         let asked = asked.stdout(Stdio::null()).stderr(Stdio::null()).status();
         matches!(tokio::time::timeout(HERE, asked).await, Ok(Ok(ended)) if ended.success())
     }
@@ -494,7 +509,11 @@ impl Store {
         for (name, _) in std::env::vars_os() {
             // The owner's own settings are read from where they always are.
             let name = name.to_string_lossy();
-            let kept = ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"];
+            let kept = [
+                "GIT_CONFIG_GLOBAL",
+                "GIT_CONFIG_SYSTEM",
+                "GIT_CONFIG_NOSYSTEM",
+            ];
             let kept = kept.contains(&name.as_ref()) || name.starts_with("GIT_SSH");
             if name.starts_with("GIT_") && !kept {
                 command.env_remove(name.as_ref());
@@ -693,7 +712,11 @@ if [ -n "$(git rev-list --max-count=1 HEAD --not --glob="refs/remotes/*/$1")" ];
 "#;
 
 /// What the file at `path` says, as far as the session's commands can read it.
-pub(crate) async fn read_file(ctx: &SessionCtx, home: &Path, path: &Path) -> Result<String, Failed> {
+pub(crate) async fn read_file(
+    ctx: &SessionCtx,
+    home: &Path,
+    path: &Path,
+) -> Result<String, Failed> {
     let path = path.to_string_lossy();
     Exchange::new(home)?.run(ctx, FILE, &[&path]).await
 }
@@ -710,13 +733,17 @@ pub(crate) async fn has_work(ctx: &SessionCtx, home: &Path, base: &str) -> bool 
 
 /// The branch that the checkout around `cwd` is on.
 pub(crate) fn branch_of(cwd: &Path) -> Option<String> {
-    let dot = cwd.ancestors().map(|dir| dir.join(".git")).find(|dot| dot.exists())?;
+    let dot = cwd
+        .ancestors()
+        .map(|dir| dir.join(".git"))
+        .find(|dot| dot.exists())?;
     let dir = if dot.is_dir() {
         dot
     } else {
         // A worktree has a file there, which says where the rest is.
         let says = std::fs::read_to_string(&dot).ok()?;
-        dot.parent()?.join(says.trim().strip_prefix("gitdir:")?.trim())
+        dot.parent()?
+            .join(says.trim().strip_prefix("gitdir:")?.trim())
     };
     let head = std::fs::read_to_string(dir.join("HEAD")).ok()?;
     let branch = head.trim_end().strip_prefix("ref: refs/heads/")?;
@@ -801,7 +828,10 @@ impl Exchange {
         let mut output = child.output();
         let mut printed = Vec::new();
         let ended = tokio::time::timeout(HERE, async {
-            (&mut output).take(1024 * 1024).read_to_end(&mut printed).await?;
+            (&mut output)
+                .take(1024 * 1024)
+                .read_to_end(&mut printed)
+                .await?;
             tokio::io::copy(&mut output, &mut tokio::io::sink()).await?;
             child.wait().await.map_err(io::Error::other)
         })

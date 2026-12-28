@@ -142,30 +142,29 @@ pub(crate) fn complete(args: &str, numbers: &[(u64, String)]) -> Vec<(String, St
         (begins && !there).then(|| (spelled, title.clone()))
     });
     let own = |(word, says): &(&str, &str)| ((*word).to_owned(), (*says).to_owned());
-    let mut found: Vec<(String, String)> = match given.first() {
-        Some(&"status") if given.len() == 1 => pulls.collect(),
-        Some(&"stop") => pulls.collect(),
-        Some(&("status" | "configure")) => Vec::new(),
-        first => {
-            let mut all: Vec<_> = WORDS
-                .iter()
-                .filter(|(word, _)| !given.contains(word))
-                .map(own)
-                .collect();
-            if !given.iter().any(|word| word.starts_with(MERGE)) {
-                all.extend(
-                    Merge::ALL
-                        .iter()
-                        .map(|merge| (format!("{MERGE}{}", merge.name()), merge.note().to_owned())),
-                );
+    let mut found: Vec<(String, String)> =
+        match given.first() {
+            Some(&"status") if given.len() == 1 => pulls.collect(),
+            Some(&"stop") => pulls.collect(),
+            Some(&("status" | "configure")) => Vec::new(),
+            first => {
+                let mut all: Vec<_> = WORDS
+                    .iter()
+                    .filter(|(word, _)| !given.contains(word))
+                    .map(own)
+                    .collect();
+                if !given.iter().any(|word| word.starts_with(MERGE)) {
+                    all.extend(Merge::ALL.iter().map(|merge| {
+                        (format!("{MERGE}{}", merge.name()), merge.note().to_owned())
+                    }));
+                }
+                if first.is_none() {
+                    all.extend(VERBS.iter().map(own));
+                }
+                all.retain(|(word, _)| word.starts_with(typed));
+                pulls.chain(all).collect()
             }
-            if first.is_none() {
-                all.extend(VERBS.iter().map(own));
-            }
-            all.retain(|(word, _)| word.starts_with(typed));
-            pulls.chain(all).collect()
-        }
-    };
+        };
     found.dedup();
     found
 }

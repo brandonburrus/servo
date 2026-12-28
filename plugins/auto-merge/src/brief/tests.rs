@@ -18,7 +18,10 @@ fn the_end_of_a_text_starts_with_a_whole_letter() {
 fn what_a_stranger_wrote_is_only_counted() {
     let note = |id: &str, by: &str| Note {
         id: id.to_owned(),
-        by: Who { name: by.to_owned(), is_app: false },
+        by: Who {
+            name: by.to_owned(),
+            is_app: false,
+        },
         text: format!("{by} says"),
         at: "now".to_owned(),
     };
@@ -46,7 +49,10 @@ fn what_a_stranger_wrote_is_only_counted() {
     let (name, text) = comment(&of("T", Said::Thread), &talk, &trusted).expect("it is there");
     assert_eq!(name, "github:comment-c1");
     assert!(text.starts_with("About src/a.rs, lines 7 to 9\n"), "{text}");
-    assert!(text.contains("sam says") && !text.contains("eve says"), "{text}");
+    assert!(
+        text.contains("sam says") && !text.contains("eve says"),
+        "{text}"
+    );
     assert!(text.contains("1 more by people"), "{text}");
     let (_, text) = comment(&of("3", Said::Review), &talk, &trusted).expect("it is there");
     assert!(text.contains("sam says"));

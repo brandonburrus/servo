@@ -25,8 +25,14 @@ fn nothing_is_chosen_until_a_setting_is_there() {
 #[test]
 fn a_value_that_it_cannot_have_is_refused() {
     for (settings, why) in [
-        (json!({ "limits": { "fixes": 0 } }), "auto_merge.limits.fixes is 0"),
-        (json!({ "limits": { "same_check": 0 } }), "limits.same_check is 0"),
+        (
+            json!({ "limits": { "fixes": 0 } }),
+            "auto_merge.limits.fixes is 0",
+        ),
+        (
+            json!({ "limits": { "same_check": 0 } }),
+            "limits.same_check is 0",
+        ),
         (json!({ "limits": { "cost": -1 } }), "limits.cost is -1"),
         (json!({ "merge": "maybe" }), "maybe"),
         (json!({ "enabled": true }), "enabled"),
@@ -39,18 +45,50 @@ fn a_value_that_it_cannot_have_is_refused() {
 #[test]
 fn a_sentence_says_what_it_does() {
     assert_eq!(Settings::NOTHING.says(), "doesn't merge");
-    let one = Settings { ci: true, ..Settings::NOTHING };
+    let one = Settings {
+        ci: true,
+        ..Settings::NOTHING
+    };
     assert_eq!(one.says(), "fixes failed checks, doesn't merge");
-    let two = Settings { conflicts: true, merge: Merge::Auto, ..one };
-    assert_eq!(two.says(), "fixes merge conflicts and failed checks, merges once it is ready");
-    assert!(!Settings { resolve: true, reply: true, ..one }.resolves());
-    assert!(!Settings { resolve: true, reply: true, ..one }.replies());
+    let two = Settings {
+        conflicts: true,
+        merge: Merge::Auto,
+        ..one
+    };
+    assert_eq!(
+        two.says(),
+        "fixes merge conflicts and failed checks, merges once it is ready"
+    );
+    assert!(
+        !Settings {
+            resolve: true,
+            reply: true,
+            ..one
+        }
+        .resolves()
+    );
+    assert!(
+        !Settings {
+            resolve: true,
+            reply: true,
+            ..one
+        }
+        .replies()
+    );
 }
 
 #[test]
 fn no_project_decides_any_of_it() {
     let keys: Vec<String> = NARROW.iter().map(|rule| format!("{rule:?}")).collect();
-    for key in ["conflicts", "ci", "comments", "resolve", "reply", "merge", "limits"] {
+    for key in [
+        "conflicts",
+        "ci",
+        "comments",
+        "resolve",
+        "reply",
+        "merge",
+        "limits",
+    ] {
         assert!(keys.iter().any(|rule| rule.contains(key)), "{key}");
     }
 }

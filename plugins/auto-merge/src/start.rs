@@ -210,7 +210,11 @@ impl Track {
 
     /// Whether there is something that a new pull request could hold.
     pub(crate) async fn has_work(&self) -> bool {
-        let base = self.state().place.as_ref().map(|place| place.default_branch.clone());
+        let base = self
+            .state()
+            .place
+            .as_ref()
+            .map(|place| place.default_branch.clone());
         match (self.home(), base) {
             (Ok(home), Some(base)) => has_work(&self.ctx, &home, &base).await,
             _ => true,
@@ -223,7 +227,11 @@ impl Track {
         if self.state().opening.is_some() {
             return Err("the model prepares one already".to_owned());
         }
-        let base = self.state().place.as_ref().map(|place| place.default_branch.clone());
+        let base = self
+            .state()
+            .place
+            .as_ref()
+            .map(|place| place.default_branch.clone());
         let base = base.ok_or("GitHub did not say which branch is the default one")?;
         let session = self.ctx.session().ok_or("the session is over")?;
         let text = to_open(&way.repository, &base);
@@ -303,10 +311,17 @@ impl Track {
         let home = self.home().map_err(|error| again(error.to_string()))?;
         let body = read_file(&self.ctx, &home, body).await.map_err(again)?;
         let branch = branch_of(cwd).ok_or_else(|| again("no branch is checked out".to_owned()))?;
-        let base = self.state().place.as_ref().map(|place| place.default_branch.clone());
+        let base = self
+            .state()
+            .place
+            .as_ref()
+            .map(|place| place.default_branch.clone());
         let base = base.ok_or_else(|| again("GitHub did not say its default branch".to_owned()))?;
         if branch == base {
-            let why = format!("{} is the default branch. Make another one", quoted(&branch));
+            let why = format!(
+                "{} is the default branch. Make another one",
+                quoted(&branch)
+            );
             return Err(again(why));
         }
         let way = Way { reader, repository };
@@ -325,12 +340,16 @@ impl Track {
         } else {
             None
         };
-        let compared = store.compare(&self.ctx, &branch, onto.as_deref(), &base).await;
+        let compared = store
+            .compare(&self.ctx, &branch, onto.as_deref(), &base)
+            .await;
         let new = match compared.map_err(again)? {
             Compared::New(new) => Some(new),
             Compared::Same if there => None,
             Compared::Same | Compared::Behind | Compared::Gone => {
-                return Err(again("the branch has no commit that GitHub lacks".to_owned()));
+                return Err(again(
+                    "the branch has no commit that GitHub lacks".to_owned(),
+                ));
             }
             Compared::Apart => {
                 return Err(again(format!(
@@ -342,7 +361,9 @@ impl Track {
         let mut warnings = Vec::new();
         if there {
             let there = pull::line(&branch, 80);
-            warnings.push(format!("{there} is on GitHub already, without a pull request"));
+            warnings.push(format!(
+                "{there} is on GitHub already, without a pull request"
+            ));
         }
         if let Some(new) = &new {
             warnings.extend(self.caution(&branch, new).await.map_err(again)?);
@@ -357,7 +378,9 @@ impl Track {
             let ask = Ask {
                 key: String::new(),
                 title: format!("Push {} and open a pull request?", pull::line(&branch, 60)),
-                text: self.ctx.redact(&format!("{title}\n\n{}", commits.join("\n"))),
+                text: self
+                    .ctx
+                    .redact(&format!("{title}\n\n{}", commits.join("\n"))),
                 warning: Some(warnings.join(". ")),
                 shows: None,
                 choices: vec!["Don't push".to_owned(), "Push and open it".to_owned()],
@@ -400,7 +423,8 @@ impl Track {
         if Some(&pull.by) != owner.as_ref() {
             doubts.push(format!("@{} opened it", pull.by));
         }
-        let by = |(_, by): &(String, Option<String>)| by.clone().filter(|by| Some(by) != owner.as_ref());
+        let by =
+            |(_, by): &(String, Option<String>)| by.clone().filter(|by| Some(by) != owner.as_ref());
         let mut others: Vec<String> = talk.commits.iter().filter_map(by).collect();
         others.sort_unstable();
         others.dedup();
@@ -453,7 +477,10 @@ impl Track {
             "auto_merge.started",
             json!({ "number": number, "settings": settings, "at": since, "by": "owner" }),
         );
-        self.note(&format!("Auto-Merge is on for #{number}: {}", settings.says()));
+        self.note(&format!(
+            "Auto-Merge is on for #{number}: {}",
+            settings.says()
+        ));
         self.say_limits(&repository, number, settings);
         self.work();
         self.hurry();
@@ -461,7 +488,12 @@ impl Track {
     }
 
     /// Say what is not as the owner may think, once per session.
-    fn say_limits(&self, repository: &servo_agent_sdk::GitHubRepository, number: u64, settings: Settings) {
+    fn say_limits(
+        &self,
+        repository: &servo_agent_sdk::GitHubRepository,
+        number: u64,
+        settings: Settings,
+    ) {
         let writes = settings.merge != Merge::None || settings.resolves() || settings.replies();
         if writes && let Err(why) = self.writer(repository) {
             let url = repository.pull_url(number);
@@ -500,7 +532,10 @@ impl Track {
                 json!({ "number": number, "settings": settings, "by": "owner" }),
             );
         }
-        self.note(&format!("Auto-Merge is on for #{number}: {}", settings.says()));
+        self.note(&format!(
+            "Auto-Merge is on for #{number}: {}",
+            settings.says()
+        ));
         self.hurry();
     }
 

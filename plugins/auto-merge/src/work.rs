@@ -56,7 +56,11 @@ impl Track {
     /// Have the task run, if it does not.
     pub(crate) fn work(self: &Arc<Self>) {
         let mut state = self.state();
-        if state.worker.as_ref().is_some_and(|task| !task.is_finished()) {
+        if state
+            .worker
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
             return;
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -152,7 +156,10 @@ impl Track {
         };
         let (branches, numbers) = {
             let state = self.state();
-            let default = state.place.as_ref().map(|place| place.default_branch.clone());
+            let default = state
+                .place
+                .as_ref()
+                .map(|place| place.default_branch.clone());
             let mut branches = state.kept.branches.clone();
             branches.retain(|branch| Some(branch) != default.as_ref());
             // What was merged or closed stays so, for all that is shown of it.
@@ -324,7 +331,10 @@ impl Track {
         if let Some(from) = &followed.updating {
             // GitHub was asked for this one. Whether it is that is seen in the files.
             let store = self.store(way).await?;
-            store.fetch(&[&pull.branch, &pull.base]).await.map_err(push_failed)?;
+            store
+                .fetch(&[&pull.branch, &pull.base])
+                .await
+                .map_err(push_failed)?;
             let base = store.tip(&pull.base).await.map_err(push_failed)?;
             updated = store.is_merge_of(&pull.head, from, &base).await;
         }
@@ -342,12 +352,16 @@ impl Track {
                 }
             } else {
                 one.yes = None;
-                let last_own = talk.commits.iter().rposition(|(oid, _)| one.own.contains(oid));
+                let last_own = talk
+                    .commits
+                    .iter()
+                    .rposition(|(oid, _)| one.own.contains(oid));
                 let fresh = &talk.commits[last_own.map_or(0, |at| at + 1)..];
                 for (_, by) in fresh {
                     if *by != owner {
                         let by = by.as_deref().map(|by| format!("@{}", pull::line(by, 60)));
-                        one.others.insert(by.unwrap_or_else(|| "somebody else".to_owned()));
+                        one.others
+                            .insert(by.unwrap_or_else(|| "somebody else".to_owned()));
                     }
                 }
             }
@@ -365,7 +379,9 @@ impl Track {
             None => {
                 let git = self.hub.git.clone();
                 let git = git.ok_or_else(|| Wait::Pause("git was not found".to_owned()))?;
-                let home = self.home().map_err(|error| Wait::Pause(error.to_string()))?;
+                let home = self
+                    .home()
+                    .map_err(|error| Wait::Pause(error.to_string()))?;
                 let ssh = over_ssh(&self.ctx, &home, &way.repository).await;
                 let store = Store::open(git, &home, &way.repository, ssh).await;
                 let store = store.map_err(push_failed)?;
@@ -373,7 +389,10 @@ impl Track {
                 store
             }
         };
-        store.check(self.posture().as_ref()).await.map_err(Wait::Pause)?;
+        store
+            .check(self.posture().as_ref())
+            .await
+            .map_err(Wait::Pause)?;
         Ok(store)
     }
 
@@ -400,11 +419,7 @@ impl Track {
 
     /// Push what the project has on top of what GitHub has. Gives the commits, with the ID of
     /// the last one first.
-    async fn push(
-        self: &Arc<Self>,
-        way: &Way,
-        number: u64,
-    ) -> Result<Vec<(String, String)>, Wait> {
+    async fn push(self: &Arc<Self>, way: &Way, number: u64) -> Result<Vec<(String, String)>, Wait> {
         let (followed, pull) = self.both(number).ok_or(Wait::Later)?;
         let store = self.store(way).await?;
         let branches = [pull.branch.as_str(), pull.base.as_str()];
@@ -422,11 +437,18 @@ impl Track {
             Compared::New(new) => new,
         };
         self.may_push(&followed, &pull, &new).await?;
-        store.push(&new.tip, &pull.branch).await.map_err(push_failed)?;
+        store
+            .push(&new.tip, &pull.branch)
+            .await
+            .map_err(push_failed)?;
         let first = self.update(|state| {
             state.pushed.insert(number, Instant::now());
             state.due = true;
-            let first = state.kept.followed.get(&number).is_some_and(|one| one.fixes.is_empty());
+            let first = state
+                .kept
+                .followed
+                .get(&number)
+                .is_some_and(|one| one.fixes.is_empty());
             if let Some(one) = state.kept.followed.get_mut(&number) {
                 one.own.insert(new.tip.clone());
                 one.yes = None;
@@ -440,7 +462,9 @@ impl Track {
         self.note(&match new.commits.len() {
             1 => format!("Pushed {tip} to #{number}"),
             // Those that the owner had, and may not think of.
-            many if first => format!("Pushed {many} commits that GitHub didn't have to #{number}, up to {tip}"),
+            many if first => {
+                format!("Pushed {many} commits that GitHub didn't have to #{number}, up to {tip}")
+            }
             many => format!("Pushed {many} commits to #{number}, up to {tip}"),
         });
         Ok(new.commits)
@@ -574,8 +598,13 @@ impl Track {
                 answers.insert(id.clone(), why);
             }
         }
-        let cost = self.ctx.spending().and_then(|spending| spending.cost_micros());
-        let spent = cost.zip(running.cost_before).map(|(now, then)| now.saturating_sub(then));
+        let cost = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
+        let spent = cost
+            .zip(running.cost_before)
+            .map(|(now, then)| now.saturating_sub(then));
         let did_nothing = commits.is_empty() && answered.is_empty();
         self.update(|state| {
             state.running = None;
@@ -599,9 +628,7 @@ impl Track {
             }),
         );
         match running.ended {
-            Some(TurnReason::Interrupted) => {
-                Err(Wait::Pause("the fix was interrupted".to_owned()))
-            }
+            Some(TurnReason::Interrupted) => Err(Wait::Pause("the fix was interrupted".to_owned())),
             Some(TurnReason::Error | TurnReason::Stopped) if did_nothing => {
                 Err(Wait::Pause("the fix ended before it was done".to_owned()))
             }
@@ -671,7 +698,10 @@ impl Track {
                 }
             }
         });
-        let commit = commits.first().map(|(id, _)| id.as_str()).unwrap_or_default();
+        let commit = commits
+            .first()
+            .map(|(id, _)| id.as_str())
+            .unwrap_or_default();
         let done = async {
             let writer = self.writer(&way.repository).map_err(Refusal::new)?;
             if settings.replies() && *what != Said::Review {
@@ -727,9 +757,8 @@ impl Track {
                 causes.push(cause);
             }
         }
-        let own_words = |note: &pull::Note| {
-            note.by.name == owner && note.text.trim_end().ends_with(SIGNED)
-        };
+        let own_words =
+            |note: &pull::Note| note.by.name == owner && note.text.trim_end().ends_with(SIGNED);
         for thread in &talk.threads {
             let mut last = None;
             let mut person = None;
@@ -797,7 +826,9 @@ impl Track {
         }
         let may = pull::can_write(reader, &who.name).await?;
         let mut state = self.state();
-        state.writers.insert(who.name.clone(), (Instant::now(), may));
+        state
+            .writers
+            .insert(who.name.clone(), (Instant::now(), may));
         Ok(may)
     }
 
@@ -837,13 +868,27 @@ impl Track {
         // Many apps post a report after each push. One goes along with the next fix, and is
         // no reason for one.
         let is_report = |cause: &Cause| {
-            matches!(cause, Cause::Comment { what: Said::Conversation, person: false, .. })
+            matches!(
+                cause,
+                Cause::Comment {
+                    what: Said::Conversation,
+                    person: false,
+                    ..
+                }
+            )
         };
         if ours.iter().all(is_report) {
             ours.clear();
         }
         theirs.retain(|cause| {
-            !matches!(cause, Cause::Comment { what: Said::Conversation, person: false, .. })
+            !matches!(
+                cause,
+                Cause::Comment {
+                    what: Said::Conversation,
+                    person: false,
+                    ..
+                }
+            )
         });
         (ours, theirs)
     }
@@ -929,7 +974,11 @@ impl Track {
             }
             let by = thread.notes.last().map(|note| note.by.name.clone());
             self.warn(
-                &format!("@{} commented on #{number}: {}", by.unwrap_or_default(), thread.place()),
+                &format!(
+                    "@{} commented on #{number}: {}",
+                    by.unwrap_or_default(),
+                    thread.place()
+                ),
                 &format!(
                     "Whoever wrote it can't write to the repository, so the model doesn't get it. \
                      Hand it over in /auto-merge status {number}"
@@ -942,7 +991,11 @@ impl Track {
     /// far as is known.
     pub(crate) fn strangers(&self, number: u64) -> Vec<pull::Thread> {
         let state = self.state();
-        let owner = state.place.as_ref().map(|place| place.owner.clone()).unwrap_or_default();
+        let owner = state
+            .place
+            .as_ref()
+            .map(|place| place.owner.clone())
+            .unwrap_or_default();
         let (Some(talk), Some(one)) = (state.talks.get(&number), state.kept.followed.get(&number))
         else {
             return Vec::new();
@@ -950,7 +1003,10 @@ impl Track {
         let stranger = |note: &pull::Note| {
             !note.by.is_app
                 && note.by.name != owner
-                && state.writers.get(&note.by.name).is_some_and(|(_, may)| !may)
+                && state
+                    .writers
+                    .get(&note.by.name)
+                    .is_some_and(|(_, may)| !may)
         };
         let threads = talk.threads.iter();
         threads
@@ -970,7 +1026,10 @@ impl Track {
             (pull.branch.as_str(), refs[0].as_str()),
             (pull.base.as_str(), refs[1].as_str()),
         ];
-        store.hand_in(&self.ctx, &given).await.map_err(push_failed)?;
+        store
+            .hand_in(&self.ctx, &given)
+            .await
+            .map_err(push_failed)?;
         Ok((store, refs))
     }
 
@@ -994,7 +1053,10 @@ impl Track {
         }
         for cause in &causes {
             if let Cause::Check { name } = cause
-                && followed.tried.get(name).is_some_and(|tried| *tried >= limits.same_check)
+                && followed
+                    .tried
+                    .get(name)
+                    .is_some_and(|tried| *tried >= limits.same_check)
             {
                 return Err(Wait::Pause(format!(
                     "{name} still fails after {} fixes",
@@ -1033,7 +1095,10 @@ impl Track {
         // One may have begun while GitHub was asked.
         let started = session.start_turn(turn).await;
         let started = started.map_err(|error| Wait::Pause(error.to_string()))?;
-        let cost_before = self.ctx.spending().and_then(|spending| spending.cost_micros());
+        let cost_before = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
         self.update(|state| {
             state.running = Some(Running {
                 number,
@@ -1051,7 +1116,13 @@ impl Track {
                     Cause::Check { name } => {
                         *one.tried.entry(name.clone()).or_default() += 1;
                     }
-                    Cause::Comment { node, what, by, person, .. } => {
+                    Cause::Comment {
+                        node,
+                        what,
+                        by,
+                        person,
+                        ..
+                    } => {
                         if *what == Said::Conversation {
                             one.seen.insert(node.clone());
                             one.handed.remove(node);
@@ -1149,7 +1220,8 @@ impl Track {
         let pushed = self.state().pushed.get(&number).map(Instant::elapsed);
         let missing = self.missing(&pull);
         let recent = |within: Duration| pushed.is_some_and(|pushed| pushed < within);
-        if (pull.checks.is_empty() && recent(NO_CHECKS)) || (!missing.is_empty() && recent(MISSING)) {
+        if (pull.checks.is_empty() && recent(NO_CHECKS)) || (!missing.is_empty() && recent(MISSING))
+        {
             return Ok(false);
         }
         if !pull.is_ready() {
@@ -1180,7 +1252,9 @@ impl Track {
                         Err(why) if followed.settings.merge != Merge::None => {
                             format!("#{number} is ready to merge. Merge it on {url}, because {why}")
                         }
-                        _ => format!("#{number} is ready to merge. Merging is off, so this one is yours"),
+                        _ => format!(
+                            "#{number} is ready to merge. Merging is off, so this one is yours"
+                        ),
                     });
                 }
                 Ok(false)
@@ -1226,12 +1300,21 @@ impl Track {
     ) -> Result<bool, Wait> {
         let number = pull.number;
         let (followed, _) = self.both(number).ok_or(Wait::Later)?;
-        let like = format!("{}:{}:{}", pull.head, pull.base, warning.as_deref().unwrap_or_default());
+        let like = format!(
+            "{}:{}:{}",
+            pull.head,
+            pull.base,
+            warning.as_deref().unwrap_or_default()
+        );
         if followed.put_off.as_ref() == Some(&like) {
             return Ok(false);
         }
         let fixes: Vec<&Fix> = followed.fixes.iter().filter(|fix| fix.over).collect();
-        let method = self.state().place.as_ref().map(|place| place.method.clone());
+        let method = self
+            .state()
+            .place
+            .as_ref()
+            .map(|place| place.method.clone());
         let ends = format!(
             "Merges {} into {} ({})",
             short(&pull.head),
@@ -1397,7 +1480,9 @@ impl Track {
             number,
             None,
             &format!("GitHub didn't merge #{number}: {why}"),
-            &format!("Servo tries again after the next change, or from /auto-merge status {number}"),
+            &format!(
+                "Servo tries again after the next change, or from /auto-merge status {number}"
+            ),
         );
         Ok(false)
     }
@@ -1461,7 +1546,11 @@ impl Track {
             state.unpushed.remove(&number);
             state.pushed.remove(&number);
             state.facts.retain(|fact| fact.number != number);
-            if state.running.as_ref().is_some_and(|running| running.number == number) {
+            if state
+                .running
+                .as_ref()
+                .is_some_and(|running| running.number == number)
+            {
                 state.running = None;
             }
             if let Some(question) = state.question.take_if(|question| question.number == number) {
@@ -1473,9 +1562,9 @@ impl Track {
 
     /// Stop following one. What GitHub took on already is asked back.
     pub(crate) async fn stop(self: &Arc<Self>, number: u64) {
-        let queued = self.both(number).and_then(|(followed, pull)| {
-            followed.merges.is_some().then_some(pull)
-        });
+        let queued = self
+            .both(number)
+            .and_then(|(followed, pull)| followed.merges.is_some().then_some(pull));
         if self.release(number).is_none() {
             return;
         }
@@ -1511,7 +1600,11 @@ impl Track {
                 return None;
             }
             one.paused = Some(why.clone());
-            if state.running.as_ref().is_some_and(|running| running.number == number) {
+            if state
+                .running
+                .as_ref()
+                .is_some_and(|running| running.number == number)
+            {
                 state.running = None;
             }
             Some(())
@@ -1585,10 +1678,13 @@ pub(crate) fn name_in(state: &mut State, number: u64, cause: &mut Cause) {
     let Cause::Comment { id, node, .. } = cause else {
         return;
     };
-    let known = state.names.iter().find_map(|(name, (_, known))| match known {
-        Cause::Comment { node: known, .. } if known == node => Some(name.clone()),
-        _ => None,
-    });
+    let known = state
+        .names
+        .iter()
+        .find_map(|(name, (_, known))| match known {
+            Cause::Comment { node: known, .. } if known == node => Some(name.clone()),
+            _ => None,
+        });
     *id = known.unwrap_or_else(|| {
         state.kept.named += 1;
         format!("c{}", state.kept.named)
@@ -1655,11 +1751,19 @@ fn every(state: &State) -> Option<Duration> {
         .filter(|one| one.paused.is_none())
         .collect();
     let busy = |number: &u64| state.pulls.get(number).is_some_and(Pull::runs);
-    if followed.iter().any(|one| one.merges.is_some() || busy(&one.number)) {
+    if followed
+        .iter()
+        .any(|one| one.merges.is_some() || busy(&one.number))
+    {
         return Some(BUSY);
     }
     let shown = state.shown.is_some_and(|shown| shown.elapsed() < THERE);
-    if shown && state.pulls.values().any(|pull| pull.is_open() && pull.runs()) {
+    if shown
+        && state
+            .pulls
+            .values()
+            .any(|pull| pull.is_open() && pull.runs())
+    {
         return Some(BUSY);
     }
     if !followed.is_empty() {
@@ -1669,12 +1773,7 @@ fn every(state: &State) -> Option<Duration> {
 }
 
 /// What is not as usual about merging it, in one line.
-fn unusual(
-    followed: &Followed,
-    pull: &Pull,
-    below: &[u64],
-    missing: &[String],
-) -> Option<String> {
+fn unusual(followed: &Followed, pull: &Pull, below: &[u64], missing: &[String]) -> Option<String> {
     let names = |all: &BTreeSet<String>, sign: &str| {
         let all: Vec<String> = all.iter().map(|name| format!("{sign}{name}")).collect();
         all.join(", ")
@@ -1687,7 +1786,11 @@ fn unusual(
     if !followed.settled.is_empty() {
         says.push(format!(
             "Servo {} a comment by {}",
-            if followed.settings.resolves() { "resolved" } else { "answered" },
+            if followed.settings.resolves() {
+                "resolved"
+            } else {
+                "answered"
+            },
             names(&followed.settled, "@")
         ));
     }
