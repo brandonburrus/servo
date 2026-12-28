@@ -437,7 +437,7 @@ impl TurnStartHook for Reset {
         FaultPolicy::FailOpen
     }
 
-    async fn call(&self, _input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
+    async fn call(&self, input: TurnStartInput, ctx: &SessionCtx) -> Result<TurnStartAnswer> {
         let prompt = ctx.with_state(|state: &mut State| {
             state.running = true;
             state.calls.clear();
@@ -456,7 +456,7 @@ impl TurnStartHook for Reset {
                         shadow,
                         "recording the start of a turn",
                         move |shadow, room| match room {
-                            true => shadow.turn_started(prompt.as_deref()),
+                            true => shadow.turn_started(&input.turn, prompt.as_deref()),
                             false => shadow.turn_not_kept().map(|()| Vec::new()),
                         },
                     )

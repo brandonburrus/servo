@@ -486,8 +486,13 @@ impl Project {
     /// Start a turn the way the loop does, and return what the model is sent for
     /// `opening`.
     pub(crate) async fn turn(&self, opening: &str) -> String {
+        self.turn_of("turn_1", opening).await
+    }
+
+    /// [`turn`](Self::turn) for the turn `id`.
+    pub(crate) async fn turn_of(&self, id: &str, opening: &str) -> String {
         let ctx = self.ctx();
-        let id = TurnId::from("turn_1");
+        let id = TurnId::from(id);
         // The message comes first, and the turn starts once the hooks let it.
         let said = self.say(opening).await;
         for hook in self.at(HookPoint::TurnStart) {

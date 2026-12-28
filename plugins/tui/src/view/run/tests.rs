@@ -327,6 +327,20 @@ fn descriptions_stand_together() {
     assert_eq!(window.text().trim().lines().count(), 2, "{}", window.text());
 }
 
+/// Two commands can have one id, and both can be over before the screen is drawn.
+#[test]
+fn commands_with_the_same_id_keep_their_own_output() {
+    let (mut run, window) = output(plain(), true, true, (60, 40));
+    for printed in ["first\n", "second\n"] {
+        run.event(&ran("one", "false"));
+        run.event(&done("one", 1, printed));
+    }
+    run.end();
+    let text = window.text();
+    let shown = rows(&text);
+    assert_eq!((shown[2], shown[5]), ("first", "second"), "{text}");
+}
+
 /// A file that takes the answer leaves the terminal the work, and the other way around.
 #[test]
 fn a_stream_without_a_terminal_is_not_drawn() {

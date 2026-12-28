@@ -67,7 +67,7 @@ pub(crate) async fn ask(
             attempt.finish(QuestionOutcome::Answered);
             Asked::Answered(reply)
         }
-        Ok(Err(Nobody)) => {
+        Ok(Err(Nobody) | Ok(QuestionReply::Unavailable)) => {
             attempt.finish(QuestionOutcome::Declined);
             Asked::Unattended
         }

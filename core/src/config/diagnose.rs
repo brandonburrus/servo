@@ -311,8 +311,9 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
             return diagnosis;
         }
     };
-    let providers = extracted.providers.clone();
     let overridden = overridden_keys(&origins);
+    let providers =
+        loaded::with_listed_decisions(extracted.providers.clone(), &sources.env, &overridden);
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
         sources
             .env
@@ -467,6 +468,9 @@ pub fn diagnose(sources: &mut Sources) -> ConfigDiagnosis {
         );
         match super::Backups::read(&merged, &defined, &origins) {
             Ok(backups) => {
+                if let Err(error) = backups.refuse_decision_models(model, &defined, &origins) {
+                    diagnosis.errors.push(error);
+                }
                 for backup in backups.of(&model.provider, &model.id) {
                     let key = if backup.provider == model.provider {
                         default_key.clone()

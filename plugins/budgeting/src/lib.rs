@@ -8,11 +8,10 @@
 //! run spends, so a session it resumes brings nothing toward it.
 //!
 //! The reply recorder runs even with no limit configured, so live usage and cache counts
-//! stay recorded and a surface can read them. The request and turn-start gates are
-//! registered only when the config sets a limit, and otherwise only for the sessions a
-//! host asks them for: every one that another session started, because a limit above it
-//! can come with a reload while it runs, and one whose run is limited. Without a limit
-//! the gates let everything through and read no log.
+//! stay recorded and a surface can read them. So do the request and turn-start gates,
+//! because a limit can come while a session runs: the person sets a budget for it, or a
+//! reload brings one to a session above it. Without a limit the gates let everything
+//! through and read no log.
 //!
 //! The model is never told its budget: budgets are the owner's concern, and a stop
 //! ends the turn without adding anything to the conversation.
@@ -52,6 +51,9 @@ const UNPRICED_GIVEN_SUFFIX: &str = "for the cost limit the agent was started wi
 
 /// The same, when the cap is on the run.
 const UNPRICED_RUN_SUFFIX: &str = "for --max-cost";
+
+/// The same, when the person set the cap for the session.
+const UNPRICED_CHOSEN_SUFFIX: &str = "for the budget set for this session";
 
 /// Settings a project layer may only keep or tighten.
 const NARROW_RULES: &[NarrowRule] = &[
@@ -99,15 +101,8 @@ impl Plugin for Budgeting {
         });
         registry.limit_spending(shared.limits.cap());
         registry.spending_source(Arc::new(spending::Logs::new(Arc::clone(&shared))));
-        let gates = |registry: &mut Registry| {
-            registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
-            registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
-        };
-        if shared.limits.any() {
-            gates(registry);
-        } else {
-            registry.in_children(gates);
-        }
+        registry.hook_turn_start(Arc::new(CheckTurn(Arc::clone(&shared))));
+        registry.hook_model_request(Arc::new(GateRequest(Arc::clone(&shared))));
         registry.hook_model_response(Arc::new(RecordReply(shared)));
         Ok(())
     }

@@ -41,6 +41,10 @@ impl SlashCommand for MemorySlash {
         SUMMARY
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         DETAILS
     }

@@ -25,6 +25,10 @@ impl SlashCommand for SideQuestion {
         "Ask a side question without adding to the conversation"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         "[question]"
     }

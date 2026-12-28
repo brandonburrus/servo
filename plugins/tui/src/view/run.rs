@@ -209,6 +209,10 @@ impl RunOutput {
             EventPayload::ToolFinished {
                 call_id, outcome, ..
             } => {
+                // Some endpoints begin at the same id again with every request.
+                if self.printed.contains_key(call_id) {
+                    self.write_finished(false);
+                }
                 self.printed
                     .insert(call_id.clone(), outcome.output_inline.clone());
             }

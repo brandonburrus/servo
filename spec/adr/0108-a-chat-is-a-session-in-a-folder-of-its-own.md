@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # ADR-0108: A chat is a session in a folder of its own
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0017](0017-project-trust-store.md) · [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0094](0094-a-closed-session-can-be-moved.md)

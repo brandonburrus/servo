@@ -276,6 +276,10 @@ impl SlashCommand for McpSlash {
         "List, add, remove, or log in and out of MCP servers"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn usage(&self) -> &str {
         "[command]"
     }
