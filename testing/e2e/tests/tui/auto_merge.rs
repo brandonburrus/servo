@@ -263,6 +263,8 @@ fn one_that_failed_in_a_sha256_project_is_opened_when_the_owner_says_so() {
     surface.wait_for("PRs: #312 ✓");
     let [ours, theirs] = desk.heads();
     assert_eq!((ours.len(), &ours), (64, &theirs), "the work was pushed");
+    surface.type_at("/auto-merge stop\r");
+    surface.wait_for("Auto-Merge is off for #312");
     desk.leave(surface);
 }
 
