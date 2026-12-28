@@ -7,6 +7,20 @@
   project grants in `~/.servo/grants.json`, kills a listener others could reach, and commands may connect only to
   `sandbox.network.connect`. `sandbox.network.listen` and `.connect` are experimental until the release.
 
+- `--help` is colored on a terminal, and most flags have a [short form](tech/surfaces.md) whose letter means the same in every command (`S961`), as the owner asked. Tables fit the width of the terminal (`S962`).
+- [`/update`](tech/distribution.md#update) installs the newest release from the terminal, and `/update auto on` has the daily check
+  [install it](tech/distribution.md#automatic-updates) without being asked (`F205`, [ADR-0133](adr/0133-the-owner-can-have-updates-installed.md)),
+  both by owner decision. The setting is off by default and under `experimental` until it is released.
+- [Editor support](tech/editors.md) (`F73`, [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) has a design: `servo acp` translates the
+  Agent Client Protocol into the messages of `servo rpc`. The owner decided that only they trust a project, that the editor's MCP servers become commands, and that
+  quitting the editor stops nothing. ACP version 2 and the public registry are deferred.
+- Resuming an [agent that runs](tech/detached-sessions.md#finding-and-starting-a-host) opens the session whose host has it, at the agent, as the
+  owner asked. Sending to it or waiting for it names that session. An agent has no host of its own, and the refusal pointed at `servo session stop`.
+- A trusted project's skills are [trusted by name](tech/config.md) (`F204`, [ADR-0131](adr/0131-skills-are-trusted-by-name.md)), by owner decision: changing one does not ask
+  again, and a new name, `.servo.json`, or an agent definition does. Tuning a skill asked each time, and so did worktrees whose branch had another version of one.
+- `servo session ls` covers [every worktree of the repository](tech/starting-sessions.md#which-session-is-taken-without-an-id), and `servo -r` without an ID also
+  opens a session that runs in another one ([ADR-0130](adr/0130-a-session-is-found-from-its-repository.md)). A session detached in a worktree of Servo's was not found from the main checkout. `servo run -r` keeps to its checkout.
+- `servo session ls` marks an agent's row with `(agent)`. The owner had resumed one by its ID in place of the session that ran it.
 - An app can [read and change settings](tech/rpc.md#about-servo) over `servo rpc`, the owner's and a trusted project's, which then stays trusted
   ([ADR-0109](adr/0109-an-edit-in-an-app-keeps-trust.md)). It also reads the prompt history, usage, storage, the checks of `servo doctor`, and
   the changelog. `config.get` is dropped, because `config.list` says the same.

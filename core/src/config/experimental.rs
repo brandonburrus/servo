@@ -26,6 +26,7 @@ pub(super) const ROOT: &str = "experimental";
 /// it out when its feature is released. The published schema leaves these out.
 pub(super) const UNRELEASED: &[&[&str]] = &[
     &["packages"],
+    &["update", "auto"],
     &["sandbox", "network", "listen"],
     &["sandbox", "network", "connect"],
 ];
@@ -230,6 +231,17 @@ impl Offer<'_> {
             && self.ignored[since..].iter().any(|ignored| {
                 ignored.len() == 3 && matches!(ignored[2].as_str(), "api" | "preset")
             })
+    }
+}
+
+/// Where Servo itself writes the setting `key` in the user config: at the root, or under
+/// `experimental` while its feature is not released.
+#[must_use]
+pub fn written_key(key: &str) -> String {
+    let unreleased = UNRELEASED.iter().any(|path| path.join(".") == key);
+    match unreleased {
+        true => format!("{ROOT}.{key}"),
+        false => key.to_owned(),
     }
 }
 

@@ -193,7 +193,7 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
         ..
     } = invocation;
     match command {
-        Command::Help(topic) => printed(|out| out.text(style::stdout(args::help(topic, access)))),
+        Command::Help(topic) => printed(|out| out.text(help_page(topic, access))),
         Command::Version => printed(|out| out.line(version::line())),
         Command::Docs(docs_args) => match docs::run(docs_args) {
             Ok(code) => ExitCode::from(code),
@@ -631,6 +631,15 @@ fn inspect_prompt(json: bool, needs: Needs, overrides: &[ConfigOverride]) -> Exi
     }
 }
 
+/// The page for `topic`. A model's is never coloured, even when its command has a terminal.
+fn help_page(topic: args::HelpTopic, access: Access) -> String {
+    let page = args::help(topic, access);
+    match access {
+        Access::Human => style::help(&page),
+        Access::AgentBash => page.replace('`', ""),
+    }
+}
+
 /// Run one write to stdout, printing a real write failure as the usual error
 /// and treating a closed pipe as the quiet end of output.
 fn printed(write: impl FnOnce(&mut out::Out) -> Result<(), Fail>) -> ExitCode {
@@ -919,8 +928,10 @@ fn opened_by(
     let hosted = host::hosted(manager, own).map_err(manager::failed)?;
     Ok(match hosted {
         Some(hosted) => {
-            let library = hosted.library();
-            frontend_host(manager, hosted.clone(), hosted.clone(), hosted).with_library(library)
+            let (library, updates) = (hosted.library(), hosted.updates());
+            frontend_host(manager, hosted.clone(), hosted.clone(), hosted)
+                .with_library(library)
+                .with_updates(updates)
         }
         None => served_by(manager),
     })

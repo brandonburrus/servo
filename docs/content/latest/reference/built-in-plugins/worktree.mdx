@@ -167,14 +167,14 @@ goes back to.
 
 ## Trust
 
-A linked worktree is trusted when the repository's main checkout is trusted and
-every file [trust covers](/reference/commands/trust/) in the worktree matches the
-file at the same path there. This holds for a worktree Servo creates and for one
+A linked worktree is trusted when the repository's main checkout is trusted, every
+`.servo.json` and agent definition in the worktree matches the file at the same path
+there, and each of its skills has a name that is trusted there. This holds for a worktree Servo creates and for one
 you add with `git worktree add` (see
 [`servo trust`](/reference/commands/trust/#worktrees)).
 
-When one of those files differs, the worktree starts untrusted and Servo names
-the file. A branch that changes `.servo.json`, or an uncommitted edit to it in
+Otherwise the worktree starts untrusted and Servo names the file that keeps it
+so. A branch that changes `.servo.json`, or an uncommitted edit to it in
 the main checkout, are the usual causes. Removing a worktree with `/worktree rm`
 drops any grant of its own.
 

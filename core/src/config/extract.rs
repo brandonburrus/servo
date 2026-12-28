@@ -1939,12 +1939,15 @@ fn extract_budgets(merged: &Value, origins: &Origins) -> Result<BudgetsConfig, C
 }
 
 fn extract_update(merged: &Value, origins: &Origins) -> Result<UpdateConfig, ConfigError> {
-    let check = match merged.get("update") {
-        Some(update) => bool_field(update, "check", origins, &key("update.check"))?,
-        None => None,
+    let Some(update) = merged.get("update") else {
+        return Ok(UpdateConfig {
+            check: true,
+            auto: false,
+        });
     };
     Ok(UpdateConfig {
-        check: check.unwrap_or(true),
+        check: bool_field(update, "check", origins, &key("update.check"))?.unwrap_or(true),
+        auto: bool_field(update, "auto", origins, &key("update.auto"))?.unwrap_or(false),
     })
 }
 

@@ -14,6 +14,7 @@ use tokio::io::AsyncWrite;
 
 use crate::app::{host_context, load_from, require_plugin, sources_for};
 use crate::args::{Access, Fail, SkillArgs};
+use crate::table::{Gives, column, render};
 use crate::verbs::Verb;
 
 /// Who `servo skill` is answering: the model when a bash tool call ran it, and a
@@ -39,7 +40,7 @@ pub(crate) fn run(
 
     let host = host_context(&sources);
     let config = plugin_config(&setup.plugins, PLUGIN_ID, &host);
-    let command = skill_command(&config, audience(access)).map_err(|error| {
+    let command = skill_command(&config, audience(access), draw).map_err(|error| {
         Fail::new(
             format!("the skills settings could not be used: {error}"),
             "check the skills entry in the config",
@@ -58,6 +59,14 @@ pub(crate) fn run(
         .map_err(|error| Fail::new(error.to_string(), "this is a bug in servo"))?;
     // A command's code reaches the shell the way any process's does: its low byte.
     Ok(code.rem_euclid(256) as u8)
+}
+
+fn draw(headers: Vec<String>, rows: Vec<Vec<String>>) -> String {
+    let columns = headers.into_iter().map(|header| match header.as_str() {
+        "PATH" => column(header, Gives::Wraps),
+        _ => column(header, Gives::Nothing),
+    });
+    render(columns.collect(), rows)
 }
 
 /// A writer that puts every write on its stream before it returns.

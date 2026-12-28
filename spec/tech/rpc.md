@@ -29,8 +29,8 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`. `sessions.open` does not take `on_lost`
-or `chat` yet, a row has no `attended`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`. `sessions.open` does not take `on_lost`,
+`mcp_servers`, or `chat` yet, a row has no `attended`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
 planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
 
@@ -100,7 +100,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
@@ -124,6 +124,9 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   change to `preview` is leaving, as with `/detach`.
 - **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
   `session.on_disconnect` says.
+
+- **`mcp_servers`** are servers for this session's host only, by the rules for [servers from an editor](editors.md#mcp-servers-from-the-editor).
+  Each has a `name` and either `command`, `args`, and `env`, or `type` (`http` or `sse`), `url`, and `headers`. In a session that runs, they replace the ones sent before once no turn runs.
 
 **`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
 with the reply in `answers`:

@@ -427,7 +427,7 @@ impl Worktrees {
                 // ran, and never an inherited decision, which would outlive a revoke
                 // of the checkout it came from.
                 let source = ProjectContent::resolve(source)?;
-                if target.digest() == source.digest()
+                if target.is_covered_by(&source)
                     && self.trust.standing(&source)? == Standing::Granted
                 {
                     self.trust.grant(&target)?;

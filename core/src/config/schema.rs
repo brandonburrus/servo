@@ -1240,18 +1240,31 @@ const LOGGING: Node = Node::Object(&[
     ),
 ]);
 
-const UPDATE: Node = Node::Object(&[entry(
-    "check",
-    UserOnly,
-    Restart,
-    doc(
-        Json("true"),
-        "Look for a newer Servo when a terminal starts, at most once a day, and say so in one \
-         line. It is one request to GitHub, which sends nothing about you or your version. A \
-         Servo built from source never looks.",
+const UPDATE: Node = Node::Object(&[
+    entry(
+        "check",
+        UserOnly,
+        Restart,
+        doc(
+            Json("true"),
+            "Look for a newer Servo when a terminal starts, at most once a day, and say so in \
+             one line. It is one request to GitHub, which sends nothing about you or your \
+             version. A Servo built from source never looks.",
+        ),
+        Node::Bool,
     ),
-    Node::Bool,
-)]);
+    entry(
+        "auto",
+        UserOnly,
+        Restart,
+        doc(
+            Json("false"),
+            "Install the newer Servo that the daily look finds, also when `check` is off. Only \
+             a Servo that came from a release can replace itself.",
+        ),
+        Node::Bool,
+    ),
+]);
 
 const PACKAGES: Node = Node::Object(&[entry(
     "overrides",

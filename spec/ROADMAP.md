@@ -138,7 +138,7 @@ Every open feature, by priority, with deferred ones last:
 | [F164](roadmap/open/e07-desktop.md) | Browser canvas | P3 | M17 | `F68`, `F166` |
 | [F165](roadmap/open/e07-desktop.md) | Panels | P3 | M17 | `F68` |
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
-| [F73](roadmap/open/e09-editor.md) | Agent Client Protocol adapter | P3 | M19 | `F4` |
+| [F73](roadmap/open/e09-editor.md) | Editor support through the Agent Client Protocol | P3 | M19 | `F157` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
@@ -174,12 +174,12 @@ Each count links to the file that holds those features:
 | E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [12](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [16](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [16](roadmap/open/e05-plugins.md) | [20](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |
-| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [8](roadmap/delivered/e10-release.md) |
+| E10 | Release Tooling | [2](roadmap/open/e10-release.md) | [9](roadmap/delivered/e10-release.md) |
 | E11 | Plugin SDK | [3](roadmap/open/e11-sdk.md) | [3](roadmap/delivered/e11-sdk.md) |
 | E12 | Code review remediation | 0 | [1](roadmap/delivered/e12-code-review.md) |
 <!-- /generated:epics -->
@@ -229,6 +229,8 @@ decision before it becomes a feature.
   own for GitHub's Marketplace. The owner wants the last one later.
 - **Feedback upload.** Not scheduled. `F90` covers
   diagnostics only.
+- **ACP version 2.** Parked while it is a preview. `servo acp` (`F73`) speaks version 1. Revisit when Zed offers version 2 to everyone.
+- **The public ACP registry.** Servo is listed there from 1.0 on, not while breaking changes are common ([editors](tech/editors.md)).
 - **Webhooks for automations.** Parked. Schedules and checks (`F100`) cover most of it without anything that listens for a
   call from outside. A tunnel of the owner's own is the likely form.
 - **Sibling-agent messaging.** Agents talking to each other outside a

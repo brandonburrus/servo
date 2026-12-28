@@ -2,6 +2,7 @@ use servo_agent_sdk::{Manifest, PluginConfig, Registry};
 
 use super::*;
 use crate::config::experimental::UNRELEASED;
+use crate::config::written_key;
 
 /// A plugin with nothing but an id and a schema.
 struct Stub(&'static str, Option<Value>);
@@ -36,23 +37,7 @@ fn at<'a>(schema: &'a Value, path: &str) -> &'a Value {
     })
 }
 
-fn unreleased(path: &str) -> bool {
-    let segments: Vec<&str> = path.split('.').collect();
-    crate::config::experimental::UNRELEASED
-        .iter()
-        .any(|pattern| {
-            pattern.len() == segments.len()
-                && pattern
-                    .iter()
-                    .zip(&segments)
-                    .all(|(want, got)| *want == *got)
-        })
-}
-
 fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
-    if unreleased(path) {
-        return;
-    }
     *seen += 1;
     assert!(
         !schema["description"]
@@ -68,7 +53,10 @@ fn visit(entry: &Entry, schema: &Value, path: &str, seen: &mut usize) {
     if let Node::Object(fields) | Node::OpenObject(fields) = node {
         for field in *fields {
             let path = format!("{path}.{}", field.name);
-            if unreleased(&path) {
+            // One of a feature that is not released works under `experimental` alone, and an
+            // editor is not told of it.
+            if written_key(&path) != path {
+                assert_eq!(schema["properties"].get(field.name), None, "{path}");
                 continue;
             }
             visit(field, at(schema, field.name), &path, seen);

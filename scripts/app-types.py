@@ -1030,10 +1030,9 @@ def newer(protocol: Protocol, name: str) -> list[object]:
 
 
 def held(value: object, to: str) -> str:
-    """A TypeScript statement that compiles when `value` is a `to`.
+    """A statement that compiles when ``value`` is of the type ``to``.
 
-    Each is a statement of its own. In one list, the compiler makes a single type of them
-    all, and gives up when they are many.
+    Each is one of its own, because TypeScript refuses a list with this many types in it.
     """
     return f"void ({json.dumps(value)} satisfies {to});"
 

@@ -22,7 +22,9 @@
 //! None is held across an `await`. What a plugin's own code runs under one, to draw an
 //! adornment or to say a status, has no way back here to want another.
 
-use servo_agent_sdk::{CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched};
+use servo_agent_sdk::{
+    CreateOpts, EndReason, ResumeOpts, ResumeTarget, SwitchTo, Switched, UpdateAdmin,
+};
 use std::future::{Future, poll_fn};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -60,7 +62,7 @@ use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
 use crate::picker::{self, Picker};
 use crate::seen;
-use crate::sessions::{Drafts, Places};
+use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -927,6 +929,10 @@ impl Shared {
         for warning in &opened.warnings {
             self.warn(warning);
         }
+        if let Some(agent) = opened.agent {
+            let place = Place::of_agent(agent);
+            self.places().set(&opened.session.id(), Some(place));
+        }
         let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
         // Held until the loop has caught up: the session is open here and shown
         // there, and the loop is the one that can close what it replaces.
@@ -1452,6 +1458,10 @@ impl FrontendServices for Shared {
 
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.host.storage()
+    }
+
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.host.updates()
     }
 
     async fn switch_to(&self, to: SwitchTo) -> Result<Switched> {

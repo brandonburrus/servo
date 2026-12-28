@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Distribution and updates
-description: "Release binaries, the install script, servo update, servo uninstall, and the daily version check: how each file is built, checked, and put in place, and what is never replaced."
+description: "Release binaries, the install script, servo update, automatic updates, servo uninstall, and the daily version check: how each file is built, checked, and put in place, and what is never replaced."
 tags: [spec, tech, release, cli]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 # Distribution and updates
 
 **Status**: Approved by the owner on 2026-12-24. All of it exists but the parts marked planned. Used since 0.20.0-rc.1 · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md), [ADR-0121](../adr/0121-merging-the-release-pull-request-releases.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F75`, `F76`, `F173`, `F205`) · **Decisions**: [ADR-0081](../adr/0081-release-binaries-built-in-ci.md), [ADR-0014](../adr/0014-local-releases-with-the-release-skill.md), [ADR-0121](../adr/0121-merging-the-release-pull-request-releases.md), [ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)
 
 `cargo install servo-agent` needs a Rust toolchain and takes minutes to compile. So each release also
 holds binaries. A script installs one, `servo update` replaces it with a newer one, and `servo uninstall`
@@ -193,6 +193,24 @@ their contents.
 Cargo is checked first. `--check` answers for all of them as it does for any other, and names what to
 run. Without it each exits `2` and changes nothing.
 
+## `/update`
+
+| Command | What it does |
+|---|---|
+| `/update` | Installs the newest stable release, as `servo update` does |
+| `/update auto` | Says whether [automatic updates](#automatic-updates) are on |
+| `/update auto on`, `/update auto off` | Turns them on or off in the user config |
+
+- **It runs in the terminal's process**, not in the session's, which runs from a copy. The model has no way to it.
+- **It keeps the version that runs.** Before the program is replaced, the terminal makes the
+  [copy](detached-sessions.md#versions-and-updates) that its sessions are started from, so a `/new` after the update still runs the
+  terminal's version.
+- **It asks the installed program for its version first.** When that is the newest already, as after an update from another terminal, it
+  says to start `servo` again and downloads nothing.
+- **`Esc` cancels it**, and the installed program stays.
+- **What is [not replaced](#what-is-not-replaced)** is named with the command to run, and `auto on` is refused for it. `auto off` always works.
+- Refused in a terminal that was started from a session's own shell.
+
 ## `servo uninstall`
 
 | Command | What it does |
@@ -244,8 +262,28 @@ run. Without it each exits `2` and changes nothing.
 - **When there is a newer version** the terminal shows one line, at most once a day: `Servo 0.13.0
   is available. Update with servo update`, or with the cargo command when Cargo installed it. It is
   not in the session's log, and the model never sees it.
-- **A check that fails says nothing.** `servo doctor` shows what the last one found and when, beside
+- **A check that fails says nothing**, also with automatic updates on. `servo doctor` shows what the last one found and when, beside
   its version line, and makes no request.
+
+## Automatic updates
+
+```jsonc
+"experimental": { "update": { "auto": true } }   // user config only, off by default
+```
+
+`update.auto` is [unreleased](config.md#experimental-settings), so it works only under `experimental` for now, which is where
+`/update auto on` writes it. The command writes it at the root once the setting is taken off that list.
+
+- **The daily check installs what it finds**, in the background and with every step of [`servo update`](#servo-update). It is
+  the same request at the same time, so it runs at most once in 24 hours, when a terminal starts, and never in `servo run`, in a session
+  host, or for the agent.
+- **It looks also when `update.check` is off**, since turning it on asks for that.
+- **Only a newer stable release**, and only over a release binary. For Cargo's the daily line stays as it is, when `update.check` is on.
+- **Nothing is restarted.** One line says `Servo was updated to 0.22.0. Start servo again to use it`.
+- **One that fails changes nothing**, names the reason and `servo update` in one line, and is tried again a day later, when a terminal starts.
+- **It gives way to another update.** The second finds the lock and leaves the program alone.
+- **A terminal that ends in the middle** can leave a file named `.servo-update.<random>` beside the program. The next update removes
+  those that are over an hour old.
 
 ## What this trusts
 
@@ -253,7 +291,7 @@ run. Without it each exits `2` and changes nothing.
   Someone who takes over the GitHub account can publish a release that every `servo update` accepts.
   The owner chose this over a signing key. Immutable releases keep an existing version from being
   changed, and an attestation lets anyone check by hand which commit and workflow built a file: `gh
-  attestation verify <file> --repo brandonburrus/servo`.
+  attestation verify <file> --repo brandonburrus/servo`. With automatic updates on, nobody looks before it is installed.
 - **The install script is trusted as the docs site is**, and is served over HTTPS only.
 - **No config key names where updates come from**, so neither a project nor a user file can redirect
   them.
@@ -292,6 +330,7 @@ never through a setting.
 | `servo update` | Newer, current, older with yes, no, and nobody to ask, and a release candidate; `--check` and `--json` in each; a link; a redirect to another host; an archive with other entries, a link, or a path in place of `servo`; in a `!` command; every row of Failure modes leaves the old binary running; an open session goes on |
 | Not replaced | The Mac app's copy, through the link in `~/.local/bin`; Cargo in its default folder and in another root, with the right command; a copied binary; a build from source; a folder that cannot be written; refused for the agent |
 | `servo uninstall` | Each option; yes, no, and nobody to ask; a session open in a terminal and in a run, both stopped, and one that has to be killed; a home with files that are not Servo's, links, and exports; a worktree with changes, with commits of its own, locked, and with neither; Cargo and a build from source; a folder that cannot be written |
+| `/update` and automatic updates | Newer and current; on, off, and shown; Cargo and a build from source; the check turned off; a wrong checksum; a `/new` after the program was replaced, also in a terminal that had only joined a session; what a killed update left |
 | The daily check | Once in 24 hours, also when it fails, with two terminals, and after the clock went back; the line once a day; off in config; refused in a project file; none in `servo run`; `servo doctor` makes no request |
 
 ## Decisions
@@ -305,7 +344,8 @@ never through a setting.
 | Checksums, and no signing key | The owner's choice. There is no key to keep or lose. [What this trusts](#what-this-trusts) says what it leaves open |
 | Each install is updated by what installed it | The owner's choice. Replacing Cargo's file would leave Cargo wrong about its version |
 | The daily check is on by default | The owner's choice. One request a day, and one key turns it off |
-| `update.check` is user-only | A project must not decide whether the owner's machine makes a request |
+| Automatic updates are off by default | The owner's choice ([ADR-0133](../adr/0133-the-owner-can-have-updates-installed.md)) |
+| `update.check` and `update.auto` are user-only | A project must not decide whether the owner's machine makes a request, or what is installed on it |
 | An archive of up to 30 MiB, not 20 | The owner's choice, when Servo had grown past 20. Packing with `xz` would ask Linux users to have it installed |
 | 15 minutes for a release build job | The owner's choice, over splitting each Mac build into two jobs that pass a gigabyte between them |
 | `7` for an available update | A script can tell it from an error (`1`) and from today's codes |
@@ -315,5 +355,5 @@ never through a setting.
 ## Out of scope
 
 - **Homebrew and other package managers** ([PRD](../PRD.md#out-of-scope)), and Windows (`F120`).
-- **Updating without being asked**, and an update from inside a session.
+- **Updating while no terminal is opened**, which would need a service.
 - **Keeping the previous binary.** `servo update --version` brings it back.

@@ -105,7 +105,7 @@ A new one is added here, with what it protects:
 
 | Question | What it protects | How often |
 |---|---|---|
-| Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when those files change, and at each start after a no |
+| Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when its config or an agent definition changes or it has a skill with a new name, and at each start after a no |
 | Approve this MCP server? | A program that runs outside the sandbox | Once for each definition |
 | Run again with more access? | The sandbox's limits | When a command was refused and failed |
 | Let this job listen on a port? | The sandbox's limits: other programs of this computer can reach the job | Once for each port in a session or a project, and never for a port in the owner's config |
@@ -116,13 +116,12 @@ A new one is added here, with what it protects:
 
 ### Where this falls short today
 
-- **Trust asks too often.** Any change to a project's skills ends its trust, so each pull of an active repository can ask again
-  ([ADR-0105](adr/0105-trust-covers-whole-skills.md)). The owner has also been asked again when no skill had changed. Planned: a trusted skill or
-  workflow of the project or the owner is trusted by its name. An edit asks nothing, and a new name does. One from an Agent Plugin can be asked about again
-  when the plugin is upgraded. The cost is that a pull can change a trusted skill unnoticed. The owner's permissions still
-  apply to its commands, and so does the sandbox where there is one.
+- **A pull can change a trusted skill unnoticed**, because a project's skills are trusted by name
+  ([ADR-0131](adr/0131-skills-are-trusted-by-name.md)). So can a command that the model runs in the project. The owner's permissions still
+  apply to the skill's commands, and so does the sandbox where there is one. Planned: a project's workflows are trusted by name too, and a skill
+  of an Agent Plugin can be asked about again when the plugin is upgraded.
 - **Trust is asked about in a repository that brings nothing to trust**, where a yes gives nothing new any power.
-- **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from an edited skill.
+- **The trust question does not say what changed**, except in a linked worktree, so the owner cannot tell a new hook from a new skill.
 - **Only the questions about commands can be turned off for good.** The others have no setting for it.
 - **Only macOS has a sandbox.** Linux containment (`F39`) is planned. Until then, Linux has few questions and little protection.
 

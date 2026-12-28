@@ -1472,6 +1472,7 @@ impl Sessions for FakeManager {
             session: self.remember(Arc::new(session)),
             warnings: self.warnings.clone(),
             notes: Vec::new(),
+            agent: None,
         })
     }
 
@@ -1518,6 +1519,7 @@ impl Sessions for FakeManager {
             session,
             warnings: self.warnings.clone(),
             notes: Vec::new(),
+            agent: None,
         })
     }
 

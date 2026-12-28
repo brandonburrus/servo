@@ -10,7 +10,7 @@ mod library;
 mod moving;
 mod news;
 mod notify;
-mod open;
+pub(crate) mod open;
 mod run;
 mod start;
 mod staying;

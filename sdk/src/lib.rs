@@ -146,6 +146,8 @@ pub mod testing;
 mod theme;
 #[cfg(feature = "plugin")]
 mod tokens;
+#[cfg(feature = "plugin")]
+mod update;
 
 #[cfg(feature = "palette")]
 pub mod palette;
@@ -406,3 +408,5 @@ pub use telling::{
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};
 #[cfg(feature = "plugin")]
 pub use tokens::{calibration, estimate_tokens, scaled};
+#[cfg(feature = "plugin")]
+pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};

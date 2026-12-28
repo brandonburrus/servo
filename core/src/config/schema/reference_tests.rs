@@ -6,7 +6,7 @@
 
 use super::super::extract::ECHO_TOKENS;
 use super::super::{
-    CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, load,
+    CacheMode, Config, ConfigError, PermissionsConfig, RequestParam, Sources, load, written_key,
 };
 use super::*;
 use serde_json::{Value, json};
@@ -420,7 +420,10 @@ fn every_json_default_loads_as_the_same_settings_as_leaving_it_out() {
                 assert_eq!(value, json!(crate::DEFAULT_HOOK_TIMEOUT.as_secs()), "{key}")
             }
             _ => {
-                let given = loaded(&with(base(), &path, value))
+                // One of a feature that is not released is refused at the root.
+                let written = written_key(&key);
+                let written: Vec<&str> = written.split('.').collect();
+                let given = loaded(&with(base(), &written, value))
                     .unwrap_or_else(|error| panic!("{key}: {error}"));
                 assert!(
                     same_settings(&given, &bare),
