@@ -15,14 +15,14 @@ use futures::{FutureExt as _, StreamExt as _};
 use serde_json::value::RawValue;
 use servo_agent_sdk::protocol::connection::{
     ActOnPage, AgentClosed, Answer, Apply, Attach, AttachmentId, Call, CancelSlash, ChangeViews,
-    CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued, FindInPage,
-    ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave, NOT_GREETED, Open,
-    PARSE_ERROR, PROTOCOL, Phase, Place, PreviewAnswer, ReadBlob, ReadChangeViews, ReadChanges,
-    ReadContextUse, ReadData, ReadDetail, ReadFileChanges, ReadModels, ReadOutput, ReadSpending,
-    ReadSpendingTotals, ReleaseAttachment, Reload, RunShell, RunSlash, Running, SendInput,
-    SendUnsent, Sent, Set, ShellStarted, SlashEnded, SlashOutcome, Spent, SpentTotals, StagedFile,
-    State, SteerInput, Steered, Stop, StoredRequest, TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen,
-    Welcome,
+    CheckGlob, CheckPermissions, ClientKind, CloseAside, Complete, Data, DeliveryKind, DropQueued,
+    FindInPage, ForAgent, Hello, History, INVALID_PARAMS, INVALID_REQUEST, Interrupt, Leave,
+    NOT_GREETED, OnLost, Open, PARSE_ERROR, PROTOCOL, Phase, Place, Present, PreviewAnswer,
+    ReadBlob, ReadChangeViews, ReadChanges, ReadContextUse, ReadData, ReadDetail, ReadFileChanges,
+    ReadModels, ReadOutput, ReadSpending, ReadSpendingTotals, ReleaseAttachment, Reload, RetryTurn,
+    RunShell, RunSlash, Running, SendInput, SendUnsent, Sent, Set, ShellStarted, SlashEnded,
+    SlashOutcome, Spent, SpentTotals, StagedFile, State, SteerInput, Steered, Stop, StoredRequest,
+    TakeQueued, Taken, UNKNOWN_METHOD, ViewOpen, Welcome,
 };
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
@@ -465,6 +465,8 @@ struct Served {
     arriving: Option<Counted>,
     /// Held by a client that is a person's screen.
     screen: Option<Screen>,
+    /// What it means when the connection ends without a word.
+    on_lost: Option<OnLost>,
     /// Held by a client that only looks.
     preview: Option<Counted>,
     /// What the session's commands have of its environment, when it is a surface.
@@ -526,6 +528,7 @@ impl Served {
             greeting: Greeting::Awaited,
             arriving: Some(arriving),
             screen: None,
+            on_lost: None,
             preview: None,
             lends: None,
             calls: FuturesUnordered::new(),
@@ -545,6 +548,10 @@ impl Served {
     async fn serve<R: AsyncRead + Unpin>(mut self, mut reader: Reader<R>) -> Left {
         match self.serve_until_stopped(&mut reader).await {
             Stopped::Left(left) => {
+                let left = match (left, self.on_lost) {
+                    (Left::Lost, Some(OnLost::Detach)) => Left::Deliberately,
+                    _ => left,
+                };
                 if let Some(screen) = &mut self.screen {
                     screen.left = left;
                 }
@@ -933,6 +940,9 @@ impl Served {
                     session.check_permissions(&asked.line).await
                 })
             }
+            CheckGlob::METHOD => self.run(id, params, |asked: CheckGlob| async move {
+                permission::check_glob(&*session, asked).await
+            }),
             History::METHOD => self.run(id, params, |asked: History| async move {
                 session.history(asked.before, page(asked.limit)).await
             }),
@@ -1008,6 +1018,14 @@ impl Served {
                         Remote::new(first, None),
                         session.send_unsent(&asked.queue_id),
                     )
+                    .await?;
+                shared.place.begun();
+                Ok(Sent::new(turn))
+            }),
+            RetryTurn::METHOD => self.run(id, params, |_: RetryTurn| async move {
+                let first = turnstile.lock_owned().await;
+                let turn = REMOTE
+                    .scope(Remote::new(first, None), session.retry_turn())
                     .await?;
                 shared.place.begun();
                 Ok(Sent::new(turn))
@@ -1192,6 +1210,10 @@ impl Served {
                 session.models(asked.refresh).await
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
+            Present::METHOD => {
+                let answer = parsed::<Present>(params).map(|present| self.present(present));
+                Some(answered::<Present>(id, answer))
+            }
             Leave::METHOD => {
                 let mut done = answered::<Leave>(id, Ok(EmptyResult::new()));
                 done.then = Then::Finish;
@@ -1315,6 +1337,30 @@ impl Served {
                 ..answered::<Hello>(id, Ok(welcome))
             }
         }))
+    }
+
+    /// Count the client as what it says it is now.
+    fn present(&mut self, present: Present) -> EmptyResult {
+        self.on_lost = present.on_lost;
+        if present.client == ClientKind::Surface {
+            let register = &self.shared.register;
+            let screen = self.screen.get_or_insert_with(|| register.shows_surface());
+            screen.is_in_view(present.in_view);
+            if self.lends.is_none() {
+                self.lends = (self.shared.attached.get().zip(present.env))
+                    .map(|(attached, env)| attached.attach(env));
+            }
+            self.preview = None;
+        } else {
+            // Before it is no surface any more, so that it is counted all the time.
+            self.preview =
+                (present.client == ClientKind::Preview).then(|| self.shared.register.previews());
+            if let Some(mut screen) = self.screen.take() {
+                screen.left = Left::Deliberately;
+            }
+            self.lends = None;
+        }
+        EmptyResult::new()
     }
 
     /// Run a call to its answer.
@@ -1613,6 +1659,7 @@ fn keeps_place(method: &str) -> bool {
             | TakeQueued::METHOD
             | DropQueued::METHOD
             | SendUnsent::METHOD
+            | RetryTurn::METHOD
             | RunShell::METHOD
             | Set::METHOD
             | Reload::METHOD

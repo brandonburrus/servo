@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 # Goals
 
 **Status**: Built for the terminal, by the design that the owner approved on 2026-12-28 with its screens · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F175`) · **Decisions**: [ADR-0134](../adr/0134-a-goal-is-judged-by-a-second-model.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F175`) · **Decisions**: [ADR-0135](../adr/0135-a-goal-is-judged-by-a-second-model.md)
 
 The owner says with `/goal` what has to be true at the end. Whenever the model ends a turn before that, Servo starts another one, until
 the goal is met, a limit is reached, or only the owner can help.
@@ -171,6 +171,7 @@ A turn from the background, a question outside a turn, and words with the owner'
 
 ## Left out
 
+- **Changing [memories](memory.md) in a turn that Servo started for the goal.** A turn that a plugin started counts as outside work there, so it reads notes and saves none. The owner's own turns do.
 - **A goal for `servo run`**, where nobody answers a question.
 - **A goal in an [automation](automations.md)**, which has limits and an end of its own.
 - **The model suggesting a goal.**

@@ -3026,8 +3026,26 @@ fn group_summary_text(
         rest.agents_started,
         rest.agents_completed,
     ];
+    let others = many.iter().sum::<usize>();
+    if others == 0
+        && rest.memories.total() == 1
+        && let Unit::Group { start, end } = unit
+    {
+        let memory = (start..end).find_map(|at| match blocks.get(at) {
+            Some(Block::Tool(tool)) => tool.memories.first(),
+            _ => None,
+        });
+        if let Some(memory) = memory {
+            let said = memory.sentence();
+            return Some(match summary.thought {
+                Some(wait) => format!("{}, then: {said}", thought_line(wait, hide_timers)),
+                None => said,
+            });
+        }
+    }
     if rest.commands == 1
-        && many.iter().sum::<usize>() == 1
+        && others == 1
+        && rest.memories.is_empty()
         && let Unit::Group { start, end } = unit
     {
         let named = (start..end)
@@ -3076,6 +3094,7 @@ fn summary_text(summary: Summary, hide_timers: bool) -> String {
         how_many(summary.questions, "question", "questions").map(|said| format!("asked {said}")),
     );
     parts.extend(how_many(summary.skills, "skill", "skills").map(|said| format!("loaded {said}")));
+    parts.extend(summary.memories.parts());
     parts.extend(
         how_many(summary.mcp_calls, "MCP tool", "MCP tools").map(|said| format!("called {said}")),
     );
@@ -5367,6 +5386,12 @@ fn block_lines_stream(
                 out.push(skill_row(said, name, width, ink));
                 return out.len() - before;
             }
+            if !tool.expanded
+                && let Some(said) = tool.memory_sentence()
+            {
+                out.push(quiet_row(&said, width, ink));
+                return out.len() - before;
+            }
             tool_lines(out, tool, width, ink, commands, live, hide_timers);
             let drawn = out.len() - before;
             return drawn.max(tool_arrived(tool, width, commands));
@@ -5980,9 +6005,13 @@ fn mentioned(file: &servo_agent_sdk::MentionedFile, width: usize, ink: Ink) -> L
 /// not what it was made of, because a skill is working the reader asked for and the
 /// model reads rather than something they have to.
 fn skill_row(said: &str, name: &str, width: usize, ink: Ink) -> Line<'static> {
-    let row = format!("{said} 1 skill: {name}");
+    quiet_row(&format!("{said} 1 skill: {name}"), width, ink)
+}
+
+/// One dim row that says what happened.
+fn quiet_row(row: &str, width: usize, ink: Ink) -> Line<'static> {
     heading(
-        &crate::list::fit(&row, width.saturating_sub(MARK).max(1)),
+        &crate::list::fit(row, width.saturating_sub(MARK).max(1)),
         None,
         width,
         ink,

@@ -8,8 +8,8 @@ use crate::frontend::panicked;
 use crate::history::History;
 use servo_agent_sdk::{
     Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, PageAct, PageAction, PageAnswer,
-    PageChoice, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces, Sessions, Sheet,
-    SlashCommand, SlashCommandOptions,
+    PageChoice, PageField, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces, Sessions,
+    Sheet, SlashCommand, SlashCommandOptions,
 };
 
 struct Status(Option<&'static str>);
@@ -984,6 +984,28 @@ async fn a_command_acts_on_the_page_it_has_up() {
     assert_eq!(page.next().await, None);
     assert_eq!(page.ask(PageQuestion::new("Still?")).await, None);
     assert_eq!(written(&shared), "draf|t");
+}
+
+/// A text of more than one line goes to the person's editor, which only the loop can open,
+/// and why there is nothing from it is said on the page.
+#[tokio::test]
+async fn a_text_of_many_lines_is_edited_in_the_editor() {
+    let shared = writing("draft");
+    let page = shared.open_page(changeable()).await.expect("it opens");
+    let ask = |text: &str| {
+        let field = PageField::new(text).with_lines(true);
+        page.ask(PageQuestion::new("Edit it").with_field(Some(field)))
+    };
+    let edits = async |saved: std::result::Result<String, String>| {
+        let asked = shared.edit_asked().await;
+        assert_eq!(asked.text, "one\ntwo");
+        asked.answer.send(saved).expect("the page waits");
+    };
+    let (answer, ()) = tokio::join!(ask("one\ntwo"), edits(Ok("three\n".to_owned())));
+    assert_eq!(answer, Some(PageAnswer::Typed("three\n".to_owned())));
+    let (answer, ()) = tokio::join!(ask("one\ntwo"), edits(Err("vi was killed".to_owned())));
+    assert_eq!(answer, None);
+    assert!(sees(&shared).contains("vi was killed"));
 }
 
 /// Everything that can be done to the row is in one list, also what has no key.

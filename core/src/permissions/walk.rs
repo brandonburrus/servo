@@ -15,7 +15,7 @@ use brush_parser::{ParserOptions, SourceSpan, Token, parse_tokens, uncached_toke
 use servo_agent_sdk::{PermissionAccess, resolve_links};
 
 use super::charset;
-use super::line::{LineCommand, Places, Reading, Redirect, Span, Text, Word};
+use super::line::{LineCommand, LineInput, Places, Reading, Redirect, Span, Text, Word};
 use super::links::plain;
 use super::old_bash;
 use super::reader::Setting;
@@ -382,7 +382,7 @@ impl<'a> Walker<'a> {
             ast::Command::Simple(simple) => self.simple(simple, timed, scope),
             ast::Command::Compound(compound, redirects) => {
                 if !timed.is_empty() {
-                    self.record(timed, scope);
+                    self.record(timed, scope, &Stdin::Inherited);
                 }
                 let mut scope = scope.clone();
                 let around = std::mem::take(&mut self.opened);
@@ -848,12 +848,19 @@ impl<'a> Walker<'a> {
         }
     }
 
-    pub(super) fn record(&mut self, words: Vec<Word>, scope: &Scope) {
+    pub(super) fn record(&mut self, words: Vec<Word>, scope: &Scope, stdin: &Stdin) {
+        let input = match stdin {
+            Stdin::Inherited | Stdin::Elsewhere => LineInput::Unwritten,
+            Stdin::Text(word) => word.known().map_or(LineInput::Unknown, |text| {
+                LineInput::Written(text.to_owned())
+            }),
+        };
         self.reading.commands.push(LineCommand {
             words,
             places: scope.places.clone(),
             quiet: !scope.loud,
             servo_env: scope.servo_env,
+            input,
         });
     }
 

@@ -34,6 +34,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["auto_merge", "limits"],
     &["automations", "day_cost"],
     &["goals", "limits"],
+    &["memory", "approve"],
     &["packages", "auto_update"],
     &["packages", "min_age_days"],
     &["packages", "overrides", "*", "auto_update"],

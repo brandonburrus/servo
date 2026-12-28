@@ -41,7 +41,7 @@ impl HookText {
     }
 
     /// What the plugin `plugin` says at `event`.
-    pub(super) fn of_plugin(
+    pub(crate) fn of_plugin(
         event: HookPoint,
         plugin: &str,
         text: &str,

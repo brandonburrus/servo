@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, NoticeKind, Page, PriceTable, Result, SessionHandle, SlashCommand,
+    Browser, BrowserSheets, FrontendServices, Inspection, ModelNames, NoticeKind, Page, PriceTable,
+    Result, SessionHandle, SlashCommand,
 };
 
 mod beside;
@@ -23,6 +24,19 @@ use book::Book;
 pub(super) struct Inspect {
     /// What each model costs, as the config had it when the plugin was registered.
     pub(super) prices: PriceTable,
+}
+
+/// The page of `/inspect` for a surface that has the session's records and not the session,
+/// with what answers for its rows.
+#[must_use]
+pub fn records(
+    inspection: Inspection,
+    prices: &PriceTable,
+    names: ModelNames,
+) -> (Browser, BrowserSheets) {
+    // What the parts of the prompt are called, only the session itself knows.
+    let book = Book::new(inspection, prices, None).with_names(names);
+    (book.browser(), BrowserSheets::new(book))
 }
 
 #[async_trait]

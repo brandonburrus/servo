@@ -1,0 +1,152 @@
+//! What one session has seen of the notes, and what it did to them.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use servo_agent_sdk::{
+    CallId, MemoryDid, MemoryTouch, OutputAnnotation, SessionId, SessionOps, memory_annotation,
+};
+
+use crate::files;
+use crate::store::{Entry, Key, Scope};
+
+/// The most notes that a session changes.
+pub(crate) const MOST_CHANGES: usize = 20;
+
+const FILE: &str = "session.json";
+
+/// One thing that a call did.
+#[derive(Clone, Debug)]
+struct Touch {
+    did: MemoryDid,
+    waits: bool,
+    key: Key,
+    about: String,
+}
+
+/// What is kept in the folder of the session, where no command can write.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Kept {
+    /// How many notes it changed.
+    changed: usize,
+    /// The digest of each note as this session saw it last.
+    seen: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Default)]
+struct Session {
+    kept: Kept,
+    calls: HashMap<CallId, Vec<Touch>>,
+}
+
+/// The sessions that this plugin serves. A child has the plugin of its own build, but the
+/// host may hand one to several.
+#[derive(Debug, Default)]
+pub(crate) struct Sessions(Mutex<HashMap<SessionId, Session>>);
+
+impl Sessions {
+    fn all(&self) -> MutexGuard<'_, HashMap<SessionId, Session>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn with<R>(&self, session: &dyn SessionOps, f: impl FnOnce(&mut Session) -> R) -> R {
+        let mut all = self.all();
+        let state = all.entry(session.id()).or_insert_with(|| {
+            let text = file(session).and_then(|file| files::read(&file).ok().flatten());
+            let kept = text.and_then(|text| serde_json::from_str(&text).ok());
+            Session {
+                kept: kept.unwrap_or_default(),
+                calls: HashMap::new(),
+            }
+        });
+        f(state)
+    }
+
+    /// Change what is kept, and write it down. A session with no folder has it in memory only.
+    fn keep(&self, session: &dyn SessionOps, f: impl FnOnce(&mut Kept)) {
+        self.with(session, |state| {
+            f(&mut state.kept);
+            if let Some(file) = file(session)
+                && let Ok(text) = serde_json::to_string(&state.kept)
+                && let Some(folder) = file.parent()
+            {
+                let _ = files::private_dir(folder).and_then(|()| files::write(&file, &text));
+            }
+        });
+    }
+
+    /// The session saw what `entries` say now.
+    pub(crate) fn saw<'a>(
+        &self,
+        session: &dyn SessionOps,
+        entries: impl IntoIterator<Item = &'a Entry>,
+    ) {
+        self.keep(session, |kept| {
+            for entry in entries {
+                kept.seen.insert(entry.key.id(), entry.note.digest());
+            }
+        });
+    }
+
+    pub(crate) fn has_seen(&self, session: &dyn SessionOps, entry: &Entry) -> bool {
+        self.with(session, |state| {
+            state.kept.seen.get(&entry.key.id()) == Some(&entry.note.digest())
+        })
+    }
+
+    pub(crate) fn changes(&self, session: &dyn SessionOps) -> usize {
+        self.with(session, |state| state.kept.changed)
+    }
+
+    pub(crate) fn count_change(&self, session: &dyn SessionOps) {
+        self.keep(session, |kept| kept.changed += 1);
+    }
+
+    /// Note what the call `call` did, for its result in the log.
+    pub(crate) fn did(
+        &self,
+        session: &dyn SessionOps,
+        call: Option<&CallId>,
+        did: (MemoryDid, bool),
+        key: &Key,
+        about: &str,
+    ) {
+        let Some(call) = call else {
+            return;
+        };
+        let (did, waits) = did;
+        self.with(session, |state| {
+            let touches = state.calls.entry(call.clone()).or_default();
+            // Reading a note twice, or one that it just saved, says nothing new.
+            let known = touches.iter().any(|touch| touch.key == *key);
+            if did != MemoryDid::Loaded || !known {
+                touches.push(Touch {
+                    did,
+                    waits,
+                    key: key.clone(),
+                    about: about.to_owned(),
+                });
+            }
+        });
+    }
+
+    /// What the call did to the notes, when it did anything.
+    pub(crate) fn take(&self, session: &dyn SessionOps, call: &CallId) -> Option<OutputAnnotation> {
+        let touches = self.with(session, |state| state.calls.remove(call))?;
+        let touches: Vec<MemoryTouch> = touches
+            .into_iter()
+            .map(|touch| {
+                MemoryTouch::new(touch.did, touch.key.name, touch.about)
+                    .waiting(touch.waits)
+                    .everywhere(touch.key.scope == Scope::Everywhere)
+            })
+            .collect();
+        Some(memory_annotation(&touches))
+    }
+}
+
+fn file(session: &dyn SessionOps) -> Option<PathBuf> {
+    session.plugin_dir(crate::ID).map(|dir| dir.join(FILE))
+}

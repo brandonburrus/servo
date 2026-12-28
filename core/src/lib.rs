@@ -187,7 +187,7 @@ pub use shell::{
 pub use socket::Strangers;
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, ForkPlace, ForkPoint, LOCK_FILE, Listed,
-    LockedDir, META_FILE, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionIndex,
+    LockedDir, META_FILE, ModelInUse, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionIndex,
     SessionStore, Skipped, StoreError, TurnLock, UnsavedRun,
 };
 pub use telemetry::{
@@ -198,8 +198,8 @@ pub use tree::{Seat, Tree, Used};
 #[cfg(any(test, feature = "testing"))]
 pub use trust::project_walks;
 pub use trust::{
-    ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk, RunTrust, Standing,
-    TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
+    PendingSearch, ProjectApproval, ProjectContent, ProjectRoot, ProjectTrust, ProjectWalk,
+    RunTrust, Standing, TRUST_FILE, TRUST_VERSION, TrustError, TrustReview, TrustStore,
 };
 pub use view::StoredConversation;
 pub use wake::has_something_to_wake_on;

@@ -50,6 +50,9 @@ pub struct HostRecord {
     pub agents: u32,
     /// How many surfaces are attached.
     pub surfaces: u32,
+    /// Whether any of them has the session in view.
+    #[serde(default)]
+    pub attended: bool,
     /// Whether an automation started the session, and not a person.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automation: bool,

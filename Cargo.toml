@@ -72,6 +72,7 @@ servo-agent-plugin-github = { path = "plugins/github", version = "0.22.0" }
 servo-agent-plugin-goals = { path = "plugins/goals", version = "0.22.0" }
 servo-agent-plugin-hooks = { path = "plugins/hooks", version = "0.22.0" }
 servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.22.0" }
+servo-agent-plugin-memory = { path = "plugins/memory", version = "0.22.0" }
 servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.22.0" }
 servo-agent-plugin-reviewer = { path = "plugins/reviewer", version = "0.22.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.22.0" }
@@ -263,14 +264,15 @@ tokio-util = { version = "0.7", default-features = false }
 # compiled-in roots and ring), so no aws-lc or system certificate store enters the
 # build. `auth` still compiles rmcp's own `reqwest` 0.13 without TLS; nothing calls
 # it. Pinned exactly: the protocol moves with each release.
-rmcp = { version = "=3.16.0", default-features = false, features = [
+rmcp = { version = "=3.17.0", default-features = false, features = [
   "client",
   "transport-child-process",
   "transport-streamable-http-client",
   "auth",
 ] }
 # Parses the event stream of the legacy HTTP+SSE MCP transport, the one transport
-# rmcp no longer carries. It is the parser rmcp itself uses.
+# rmcp no longer carries. It is the parser rmcp itself uses, and its types cross rmcp's
+# API, so it stays at the version that rmcp has.
 sse-stream = "0.2"
 # Absolute URLs for MCP endpoints and OAuth redirects.
 # Voice input talks to the speech program over its WebSocket.

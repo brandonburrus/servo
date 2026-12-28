@@ -2483,6 +2483,10 @@
           "description": "Whether the choices are all there is to answer, so that no field offers more.",
           "type": "boolean"
         },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
         "page": {
           "anyOf": [
             {

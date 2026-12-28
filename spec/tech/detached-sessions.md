@@ -461,7 +461,7 @@ host's.
 | `title` | The session's title, if it has one |
 | `state`, `since` | `working`, `needs_you`, `idle`, or `ending`, and since when |
 | `line` | What waits for the owner, as one redacted line: ``Run `git push origin main`?``, or the text of a question. Absent while nothing waits |
-| `agents`, `surfaces` | How many agents are at work, and how many surfaces are attached |
+| `agents`, `surfaces`, `attended` | How many agents are at work, how many surfaces are attached, and whether any has the session in view |
 | `news` | The last thing that happened for the owner to hear of while no surface was attached: `at`, `kind` (`needs_you`, `error`, or `finished`), and the fixed `line` of the [notification](visibility.md#notifications). Gone once a surface attaches |
 
 The host holds a lock on that file for as long as it lives, and the system frees
@@ -526,7 +526,8 @@ The host of the first session is told how the project's config is to be read and
 are, so that the project is [walked once](config.md). It is told nothing of what is in them. It reads
 them and the trust store itself, so a file that changed in between is not trusted, and it walks the
 project when one is gone or a new one is in a place where a start opens files. For a session that the
-same terminal opens later, the host makes the walk.
+same terminal opens later, the host makes the walk. The files can be ones that [an earlier start](config.md) found, and
+the host then walks the project whenever they do not show that it is trusted.
 
 A session that gets a worktree with its first prompt is moved inside its host. The host opens another
 session in the worktree, gives it a socket and a host file of its own, and only then says

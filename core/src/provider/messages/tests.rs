@@ -374,7 +374,7 @@ async fn an_error_is_logged_as_the_kind_its_type_says_it_is() {
             "invalid_request",
         ),
         ("403 Forbidden", "permission_error", "invalid_request"),
-        ("404 Not Found", "not_found_error", "invalid_request"),
+        ("404 Not Found", "not_found_error", "no_model"),
     ] {
         let kinds = logged_kinds(status, json!({"type": sent, "message": "no"})).await;
         assert_eq!(kinds, [kind, kind], "{status} {sent}");

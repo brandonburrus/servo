@@ -4,6 +4,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -39,12 +40,17 @@ pub(crate) struct Voice {
     launch: Option<Launch>,
     /// Where recordings are asked for, while a helper is there to do them.
     helper: Mutex<Option<UnboundedSender<Asked>>>,
+    /// Whether a helper runs, which holds the microphone's place for this process.
+    running: Arc<AtomicBool>,
+    /// Whether to be told how loud it is.
+    levels: bool,
 }
 
 /// A recording the terminal asked for.
 struct Asked {
     said: UnboundedSender<DictationEvent>,
     stop: oneshot::Receiver<()>,
+    levels: bool,
 }
 
 impl Voice {
@@ -53,7 +59,20 @@ impl Voice {
             setup,
             launch,
             helper: Mutex::default(),
+            running: Arc::default(),
+            levels: false,
         }
+    }
+
+    /// The same source, which says how loud it is.
+    pub(crate) fn with_levels(mut self) -> Self {
+        self.levels = true;
+        self
+    }
+
+    /// Whether a helper of this one runs.
+    pub(crate) fn has_helper(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
     }
 }
 
@@ -81,6 +100,7 @@ impl Dictation for Voice {
         let asked = Asked {
             said,
             stop: stopped,
+            levels: self.levels,
         };
         let mut helper = self.helper.lock().unwrap_or_else(PoisonError::into_inner);
         let refused = match &*helper {
@@ -91,7 +111,13 @@ impl Dictation for Voice {
             let (ask, asks) = unbounded_channel();
             // The other end is right here.
             let _ = ask.send(asked);
-            tokio::spawn(attend(launch.clone(), Arc::clone(&self.setup), asks));
+            let running = Arc::clone(&self.running);
+            tokio::spawn(attend(
+                launch.clone(),
+                Arc::clone(&self.setup),
+                running,
+                asks,
+            ));
             *helper = Some(ask);
         }
         let events = stream::unfold(events, |mut events| async move {
@@ -105,7 +131,12 @@ impl Dictation for Voice {
 
 /// Have a helper do what is asked, one recording after another. A helper that sat idle has
 /// ended by itself, and the next recording starts another.
-async fn attend(launch: Launch, setup: Arc<Setup>, mut asks: UnboundedReceiver<Asked>) {
+async fn attend(
+    launch: Launch,
+    setup: Arc<Setup>,
+    running: Arc<AtomicBool>,
+    mut asks: UnboundedReceiver<Asked>,
+) {
     while let Some(asked) = asks.recv().await {
         let mut helper = match Helper::start(&launch) {
             Ok(helper) => helper,
@@ -114,6 +145,7 @@ async fn attend(launch: Launch, setup: Arc<Setup>, mut asks: UnboundedReceiver<A
                 continue;
             }
         };
+        running.store(true, Ordering::Relaxed);
         let mut next = Some(asked);
         while let Some(asked) = next.take() {
             setup.set_loading(true);
@@ -135,6 +167,7 @@ async fn attend(launch: Launch, setup: Arc<Setup>, mut asks: UnboundedReceiver<A
             };
         }
         helper.leave().await;
+        running.store(false, Ordering::Relaxed);
     }
 }
 
@@ -200,13 +233,18 @@ impl Helper {
     }
 
     async fn record(&mut self, asked: Asked, setup: &Setup) -> std::result::Result<(), CutShort> {
-        let Asked { said, mut stop } = asked;
+        let Asked {
+            said,
+            mut stop,
+            levels,
+        } = asked;
         self.recording += 1;
         let recording = self.recording;
         let start = Order::Start {
             recording,
             language: setup.settings.language.name().to_owned(),
             limit_s: setup.settings.max_recording_s,
+            levels,
         };
         let mut sent = self.order(&start).await;
         let mut stopping = false;
@@ -249,6 +287,7 @@ impl Helper {
                         }
                         Report::Partial { text, .. } => DictationEvent::Partial(text),
                         Report::Settled { text, .. } => DictationEvent::Settled(text),
+                        Report::Level { level, .. } => DictationEvent::Level(level),
                         Report::Warning { message, hint, .. } => {
                             DictationEvent::Warning(Warning::new(message, hint))
                         }

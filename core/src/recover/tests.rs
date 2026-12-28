@@ -139,6 +139,7 @@ fn question_requested(question_id: &str, call_id: &str) -> CommittedPayload {
         choices: Vec::new(),
         multiple: false,
         allow_blank: false,
+        own_words: false,
         look: servo_agent_sdk::QuestionLook::default(),
         page: None,
     }

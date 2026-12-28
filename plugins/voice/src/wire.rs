@@ -15,6 +15,9 @@ pub(crate) enum Order {
         language: String,
         /// The longest it may run, in seconds.
         limit_s: u64,
+        /// Whether to say how loud it is.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        levels: bool,
     },
     /// Stop listening, and settle what was heard.
     Stop { recording: u64 },
@@ -39,6 +42,10 @@ pub(crate) enum Report {
     Settled {
         recording: u64,
         text: String,
+    },
+    Level {
+        recording: u64,
+        level: u8,
     },
     Warning {
         recording: u64,
@@ -65,6 +72,7 @@ impl Report {
             Self::Ready { recording }
             | Self::Partial { recording, .. }
             | Self::Settled { recording, .. }
+            | Self::Level { recording, .. }
             | Self::Warning { recording, .. }
             | Self::Failed { recording, .. }
             | Self::Over { recording } => Some(*recording),

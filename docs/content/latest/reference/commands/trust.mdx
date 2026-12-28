@@ -40,6 +40,16 @@ such a folder still counts.
 Links are followed, except one that leads back to a folder that holds it. A file
 that cannot be read leaves the project untrusted.
 
+### In a large project
+
+Looking through a project with many thousands of folders takes a while, so `servo`
+keeps a list of where a trusted project's files are, in `$SERVO_HOME/trust-files.json`.
+The next start checks the files on it, and looks for new ones in the places it loads
+from. It looks through the rest of the project once the session is ready.
+
+A new `.servo.json` in a folder that this start does not load from is therefore asked
+about the next time you start `servo`. Nothing in it is used before that.
+
 ### Skills are trusted by name
 
 A grant trusts each skill of the project by the name of its folder. Adding, changing,

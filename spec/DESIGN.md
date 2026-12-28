@@ -1737,8 +1737,9 @@ page's box and its rules hold here, with these of its own:
   `◌`, with no clock, naming only the Transcript Rollup components there are:
   `Thought for <total>`, `ran <N> commands`, `started <N> background jobs`,
   `asked <N> questions`, `loaded <N> skills`, `called <N> MCP tools`,
-  `started <N> agents`, and `<N> agents completed`, each component singular at one
-  (planned: `saved <N> memories`, after the skills, as in [memory](tech/memory.md#in-the-transcript)).
+  `started <N> agents`, and `<N> agents completed`, each component singular at one.
+  Memories follow the skills, as `loaded <N> memories`, `saved <N> memories`, and the other words of
+  [memory](tech/memory.md#in-the-transcript); a lone one says what the memory holds.
   Two components join with `and` (`Thought for 1.5s and ran 2 commands`) and more
   run on as a list (`Thought for 10.0s, ran 4 commands, started 2 background
   jobs, asked 2 questions, loaded 2 skills`); the first word is a capital when

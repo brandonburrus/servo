@@ -19,11 +19,11 @@ use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
-    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID,
-    PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
-    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind,
-    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
+    PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome,
+    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
+    ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -39,6 +39,7 @@ mod backup;
 mod elicit;
 mod escalation;
 mod model_round;
+mod opening;
 mod owner;
 mod permission;
 mod person_shell;
@@ -431,6 +432,8 @@ pub struct SessionRefresh {
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
     /// What a message can name after an `@` besides files.
     pub name_sources: Vec<Arc<dyn NameSource>>,
+    /// What plugins give a conversation to begin with.
+    pub opening_texts: Vec<Arc<dyn OpeningText>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -870,6 +873,10 @@ impl Drop for QuestionCleanup {
     }
 }
 
+/// What the model is told when a turn goes on after a reply of its that broke off.
+const BROKEN_OFF: &str =
+    "The connection failed before your last reply was complete. Go on from where it stopped.";
+
 /// Who supplied the input a turn runs.
 ///
 /// A person's turn is a user message, with `UserMessage` hooks and title
@@ -896,6 +903,8 @@ pub(crate) enum TurnOrigin {
     },
     /// What the session's agents answered, read from its mail.
     Mail,
+    /// Nothing: it goes on with the turn before it, which failed.
+    Retry,
 }
 
 impl TurnOrigin {
@@ -903,7 +912,7 @@ impl TurnOrigin {
     fn queue_id(&self) -> Option<&QueueId> {
         match self {
             Self::User { queue_id, .. } => queue_id.as_ref(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 
@@ -911,7 +920,7 @@ impl TurnOrigin {
     fn from(&self) -> Option<&str> {
         match self {
             Self::User { from, .. } => from.as_deref(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 
@@ -919,7 +928,7 @@ impl TurnOrigin {
     fn refused(&self) -> Option<Error> {
         match self {
             Self::User { refused, .. } => refused.clone(),
-            Self::Developer { .. } | Self::Mail => None,
+            Self::Developer { .. } | Self::Mail | Self::Retry => None,
         }
     }
 }
@@ -1007,6 +1016,7 @@ pub struct Session {
     beside_first: Option<(String, String)>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
+    openings: opening::Openings,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -1192,6 +1202,7 @@ impl Session {
             ids: Ids::new(),
             turn: TurnState::new(),
             start_texts: Vec::new(),
+            openings: opening::Openings::default(),
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
@@ -2713,6 +2724,11 @@ impl Session {
         self.names.sources.replace(sources);
     }
 
+    /// Install what plugins give a conversation to begin with.
+    pub fn set_opening_texts(&mut self, texts: Vec<Arc<dyn OpeningText>>) {
+        self.openings.texts = texts;
+    }
+
     /// Read the names in the first message this session is sent as `first` says, for a
     /// session that takes the place of the one the message was typed in. Every later
     /// message is read where this session works, and so is one that comes after a command
@@ -2939,6 +2955,7 @@ impl Session {
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
         self.names.sources.replace(refresh.name_sources);
+        self.openings.texts = refresh.opening_texts;
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -3287,6 +3304,28 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Turn> {
         self.begin_turn(turn_id, "", Vec::new(), TurnOrigin::Mail, cancel)
+            .await
+    }
+
+    /// Whether the newest turn failed, so that another one can go on with it.
+    pub(crate) fn can_retry(&self) -> Result<()> {
+        if self.emitter.newest_turn() == Some(TurnReason::Error) && !self.entries().is_empty() {
+            return Ok(());
+        }
+        Err(Error::NotAvailable(
+            "the newest turn did not fail, so there is nothing to try again".to_owned(),
+        ))
+    }
+
+    /// Go on with the turn that failed as the turn `turn_id`, from what the log has.
+    ///
+    /// Nobody typed anything, so it runs no `UserMessage` hooks.
+    pub(crate) async fn retry_as(
+        &mut self,
+        turn_id: TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
+        self.begin_turn(turn_id, "", Vec::new(), TurnOrigin::Retry, cancel)
             .await
     }
 
@@ -4005,13 +4044,16 @@ impl Session {
         let typed = typed.filter(|typed| *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
-            Some(from) => CommittedPayload::OutsideMessage {
-                msg_id,
-                content: outside::fenced(&from, attachments, text.clone()),
-                from,
-                steered,
-                queue_id,
-            },
+            Some(from) => {
+                self.place.outside.store(true, Ordering::SeqCst);
+                CommittedPayload::OutsideMessage {
+                    msg_id,
+                    content: outside::fenced(&from, attachments, text.clone()),
+                    from,
+                    steered,
+                    queue_id,
+                }
+            }
             None => {
                 let mut content = attachments;
                 // A provider may refuse a part that says nothing, and files are a message.
@@ -4369,7 +4411,18 @@ impl Session {
         mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        let outside = match &origin {
+            // What a plugin starts a turn with can hold a stranger's comment.
+            TurnOrigin::Developer {
+                trigger: Some(WakeTrigger::Plugin { .. }),
+            } => true,
+            // It has what the turn before it had, which is not known of one that ran
+            // before the session was opened again.
+            TurnOrigin::Retry => !self.turn.any_began || self.place.outside.load(Ordering::SeqCst),
+            _ => false,
+        };
         self.turn.begin();
+        self.place.outside.store(outside, Ordering::SeqCst);
         // A turn cancelled before it starts asks nothing of the provider, so nobody knows
         // the key that a person's message may have in it. What the harness says is recorded
         // all the same, because nobody would say it again.
@@ -4424,6 +4477,7 @@ impl Session {
         };
         let at_start = std::mem::take(&mut self.start_texts);
         self.tell_of_hooks(at_start);
+        self.open_with_texts(cancel).await;
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
@@ -4632,6 +4686,13 @@ impl Session {
             }
             // Read from the mail instead, by the caller.
             TurnOrigin::Mail => {}
+            // Some models refuse a request that ends with their own words.
+            TurnOrigin::Retry => {
+                let broken = self.transcript.entries().last();
+                if broken.is_some_and(|it| matches!(it.message, Message::Assistant { .. })) {
+                    self.record_quietly(BROKEN_OFF.to_owned(), false);
+                }
+            }
         }
     }
 
@@ -5746,7 +5807,9 @@ fn cache_reset_note(causes: &[String]) -> Option<String> {
 /// while the reply is on its way, so where the reply stands in the log does not say;
 /// a request that is not there counts as having carried none, which makes the
 /// reading a stale one as soon as the log holds an edit.
-fn standing_usage(events: &[servo_agent_sdk::Event]) -> Option<(servo_agent_sdk::Usage, usize)> {
+pub(crate) fn standing_usage(
+    events: &[servo_agent_sdk::Event],
+) -> Option<(servo_agent_sdk::Usage, usize)> {
     let (req_id, usage) = events
         .iter()
         .rev()

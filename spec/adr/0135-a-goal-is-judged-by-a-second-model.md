@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0134: A goal is met when a second model says so, asked only when the first one claims it"
+title: "ADR-0135: A goal is met when a second model says so, asked only when the first one claims it"
 description: Servo keeps a session working until a goal is met. The working model claims that it is, and the owner's check and a second model decide.
 tags: [spec, adr, plugins, agent-loop]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0134: A goal is met when a second model says so, asked only when the first one claims it
+# ADR-0135: A goal is met when a second model says so, asked only when the first one claims it
 
 **Status**: Accepted
 **Date**: 2026-12-28

@@ -24,6 +24,7 @@ use servo_agent_sdk::{
     CommandLevel, Delivery, MentionedFile, Notifications, StreamItem, SubmitWhileRunning,
     TranscriptVerbosity, TurnOutcome,
 };
+use servo_agent_sdk::{MemoryCounts, MemoryTouch};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -472,6 +473,8 @@ pub(crate) struct Tool {
     pub(crate) agents_started: usize,
     /// How many agents this call started, waited for, and had an answer from.
     pub(crate) agents_completed: usize,
+    /// What this call did to memories.
+    pub(crate) memories: Vec<MemoryTouch>,
 }
 
 /// How a command ended.
@@ -521,6 +524,7 @@ impl Tool {
             mcp_calls: 0,
             agents_started: 0,
             agents_completed: 0,
+            memories: Vec::new(),
         }
     }
 
@@ -556,6 +560,16 @@ impl Tool {
             return None;
         };
         servo_agent_sdk::is_skill_name(name).then_some(name)
+    }
+}
+
+impl Tool {
+    /// What this call did to memories, when that is all it did.
+    pub(crate) fn memory_sentence(&self) -> Option<String> {
+        match self.state {
+            ToolState::Ok => servo_agent_sdk::memory_sentence(&self.command, &self.memories),
+            _ => None,
+        }
     }
 }
 
@@ -796,6 +810,8 @@ pub(crate) struct Summary {
     pub(crate) agents_started: usize,
     /// How many agents finished and gave their answer.
     pub(crate) agents_completed: usize,
+    /// What became of memories.
+    pub(crate) memories: MemoryCounts,
 }
 
 impl Summary {
@@ -809,6 +825,7 @@ impl Summary {
             || self.mcp_calls > 0
             || self.agents_started > 0
             || self.agents_completed > 0
+            || !self.memories.is_empty()
     }
 }
 
@@ -841,13 +858,20 @@ pub(crate) fn summary_stats(blocks: &[Block]) -> Option<Summary> {
     let mut thought = Duration::ZERO;
     let mut summary = Summary::default();
     for block in blocks {
+        if let Block::Tool(tool) = block {
+            // Whatever became of the rest of the call.
+            tool.memories
+                .iter()
+                .for_each(|touch| summary.memories.add(touch));
+        }
         match block {
             Block::Reply {
                 thought: Some(wait),
                 ..
             } if *wait >= crate::view::THOUGHT_FLOOR => thought += *wait,
             Block::Tool(tool) if matches!(tool.state, ToolState::Ok | ToolState::Job) => {
-                let mut ordinary = true;
+                let mut ordinary =
+                    tool.memories.is_empty() || !servo_agent_sdk::is_memory_alone(&tool.command);
                 if tool.skill_load().is_some() {
                     summary.skills += 1;
                     ordinary = false;

@@ -235,6 +235,24 @@ Context files load regardless of project trust.
 }
 ```
 
+## `memory`
+
+Settings of the [`memory`](/reference/built-in-plugins/memory/) plugin, which keeps short notes from one session
+to the next. Both are user-only.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "memory": { "approve": "model" }
+  }
+}
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/). It works only as `experimental.memory.approve` in this version, and is refused outside [`experimental`](/reference/configuration/config-json/#experimental). |
+| `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
+
 ## `github`
 
 Settings of the [`github`](/reference/built-in-plugins/github/) plugin, which brings the issues and
