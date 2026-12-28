@@ -57,7 +57,11 @@ public struct Ask: Identifiable, Hashable, Sendable {
     public var reasons: [String]
     /// The whole command, with everything in it visible.
     public var command: String?
-    /// The parts of ``command`` that raised the question, in UTF-8 bytes.
+    /// What has to be read before anything but the last choice of ``question`` can be taken.
+    public var page: String?
+    /// What is not as usual about it.
+    public var warning: String?
+    /// The parts of ``command``, or of ``page``, that deserve a second look, in UTF-8 bytes.
     public var marks: [Range<Int>]
     /// From left to right. `No` is first.
     public var choices: [Choice]
@@ -91,10 +95,57 @@ public struct Ask: Identifiable, Hashable, Sendable {
     private init(_ asked: Servo.QuestionBlock, id: UInt64) {
         self.init(id: id, title: Seen.spelled(asked.question))
         if let title = asked.title { reasons = [Seen.spelled(title)] }
+        warning = asked.warning.map(Seen.spelled)
         question = Question(
-            id: asked.questionId, choices: asked.choices, takesSeveral: asked.multiple,
-            takesWords: asked.choices.isEmpty || asked.ownWords,
+            id: asked.questionId, choices: asked.choices,
+            takesSeveral: asked.multiple && asked.page == nil,
+            takesWords: asked.page == nil && !asked.onlyChoices
+                && (asked.choices.isEmpty || asked.ownWords),
             allowsBlank: asked.allowBlank)
+        guard let page = asked.page else { return }
+        if let shown = Ask.written(page) {
+            self.page = shown.text
+            marks = shown.marks
+        } else {
+            // What it asks for is not all known, so only the choice that changes nothing is left.
+            question?.choices = asked.choices.suffix(1)
+            reasons.append("This app is too old to show all of it. Answer it in a terminal")
+        }
+    }
+
+    /// `page` as text, with the lines that deserve a second look marked, or `nil` when it has
+    /// something that this version does not know.
+    ///
+    /// Only Servo's own titles start at the edge, so that no text on the page can pass for one.
+    private static func written(_ page: Servo.QuestionPage) -> (
+        text: String, marks: [Range<Int>]
+    )? {
+        var text = [page.path.joined(separator: " › "), page.about]
+            .map { Seen.spelled($0).replacing("\n", with: " ") }.joined(separator: "\n")
+        var marks: [Range<Int>] = []
+        func add(_ line: String, after sign: String = "  ") {
+            for part in Seen.spelled(line).split(separator: "\n", omittingEmptySubsequences: false)
+            {
+                text += "\n\(sign)\(part)"
+            }
+        }
+        for section in page.sections {
+            text += "\n\n" + Seen.spelled(section.title).replacing("\n", with: " ")
+            for line in section.lines {
+                switch line {
+                case .field(let it):
+                    let start = text.utf8.count + 3
+                    add("\(it.name): \(it.value)")
+                    if it.warns { marks.append(start..<text.utf8.count) }
+                case .text(let it): add(it.text)
+                case .note(let it): add(it.text)
+                case .added(let it): add(it.text, after: "  + ")
+                case .removed(let it): add(it.text, after: "  - ")
+                case .unknown, .newer: return nil
+                }
+            }
+        }
+        return (text, marks)
     }
 
     // MARK: A permission
@@ -380,7 +431,7 @@ public func short(_ path: String, home: String = NSHomeDirectory()) -> String {
 /// When the buttons of a card can be pressed.
 ///
 /// A card can appear under a click that was meant for something else, so it waits before it takes
-/// one. Whoever allows a command has had all of it in view.
+/// one. Whoever allows a command, or what a page proposes, has had all of it in view.
 public struct Gate: Equatable, Sendable {
     public static let pause = Duration.milliseconds(500)
 
@@ -396,11 +447,11 @@ public struct Gate: Equatable, Sendable {
         guard ask != shown else { return false }
         shown = ask
         since = now
-        isRead = ask?.command == nil
+        isRead = ask?.command == nil && ask?.page == nil
         return true
     }
 
-    /// The end of the command was in view.
+    /// The end of the command, or of the page, was in view.
     public mutating func read(_ ask: Ask.ID) {
         if shown?.id == ask { isRead = true }
     }
@@ -411,6 +462,14 @@ public struct Gate: Equatable, Sendable {
 
     public func allows(_ kind: Ask.Choice.Kind, at now: ContinuousClock.Instant = .now) -> Bool {
         isReady(at: now) && (kind == .no || isRead)
+    }
+
+    /// Whether the choice at `index` of `question` can be taken. The last one of a page changes
+    /// nothing.
+    public func takes(
+        _ index: Int, of question: Ask.Question, at now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        isReady(at: now) && (isRead || index == question.choices.count - 1)
     }
 
     /// Whether all but `No` waits for the rest of the command to be read.

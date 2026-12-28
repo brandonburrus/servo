@@ -326,6 +326,29 @@ import XCTest
         try await picture(
             "card-several", CGSize(width: 720, height: 300),
             Card(conversation: it, ask: Ask(several) { _ in nil }!))
+        let page = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .question(
+                .init(
+                    callId: Servo.CallId(rawValue: "c"),
+                    choices: ["Turn it on", "Leave it off"], onlyChoices: true,
+                    page: .init(
+                        about: "Every weekday at 9:00", path: ["Proposed automation", "digest"],
+                        sections: [
+                            .init(
+                                lines: [
+                                    .field(.init(name: "Folder", value: "~/api")),
+                                    .field(.init(name: "Permissions", value: "all", warns: true)),
+                                ], title: "How it runs"),
+                            .init(
+                                lines: (1...12).map { .text(.init(text: "Step \($0)")) },
+                                title: "What it is told"),
+                        ]),
+                    question: "Turn on digest?", questionId: Servo.QuestionId(rawValue: "q"),
+                    warning: "It runs every command without asking")))
+        try await picture(
+            "card-page", CGSize(width: 720, height: 460),
+            Card(conversation: it, ask: Ask(page) { _ in nil }!))
         try await picture(
             "card-trust", CGSize(width: 720, height: 280),
             NeedCard(

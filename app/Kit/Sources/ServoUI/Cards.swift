@@ -45,6 +45,16 @@ struct AskCard: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let warning = ask.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13)).foregroundStyle(Color.need)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let page = ask.page {
+                CommandPaper(command: page, marks: ask.marks, sign: nil) { gate.read(ask.id) }
+                    .id(ask)
+            }
             if let command = ask.command {
                 CommandPaper(command: command, marks: ask.marks) { gate.read(ask.id) }
                     .id(ask)
@@ -127,10 +137,14 @@ struct AskCard: View {
     }
 
     @ViewBuilder private func choices(of question: Ask.Question) -> some View {
+        if gate.isUnread {
+            Text("Read it to its end to choose")
+                .font(.system(size: 12)).foregroundStyle(Color.dim)
+        }
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(question.choices, id: \.self) { choice in
+            ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
                 Button {
-                    guard gate.isReady() else { return }
+                    guard gate.takes(index, of: question) else { return }
                     if question.takesSeveral {
                         if picked.remove(choice) == nil { picked.insert(choice) }
                     } else {
@@ -158,6 +172,7 @@ struct AskCard: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(RowButton())
+                .disabled(gate.isUnread && index != question.choices.count - 1)
                 .accessibilityAddTraits(picked.contains(choice) ? .isSelected : [])
             }
         }
@@ -250,10 +265,12 @@ private struct RuleRow: View {
     }
 }
 
-/// The whole command. It scrolls when it is long, and says when its end was in view.
+/// The whole command, or the page of a question. It scrolls when it is long, and says when its end was in view.
 private struct CommandPaper: View {
     let command: String
     let marks: [Range<Int>]
+    /// What stands before it.
+    var sign: String? = "$"
     let read: () -> Void
 
     @State private var height: CGFloat = 40
@@ -261,7 +278,9 @@ private struct CommandPaper: View {
     var body: some View {
         ScrollView {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("$").foregroundStyle(Color.dim).accessibilityHidden(true)
+                if let sign {
+                    Text(sign).foregroundStyle(Color.dim).accessibilityHidden(true)
+                }
                 Text(marked).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

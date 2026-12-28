@@ -389,6 +389,8 @@ shown, the oldest first, with `1 of 3` when more wait.
   a sandbox rerun, which the terminal calls `Deny` today.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks on a card too, with its ports, its
   command, and `Always in this project` for `Always`. A request that is newer than the app offers only `No`.
+- **A question with a [page](automations.md#making-one)** shows it where a command would stand. Until its end has been
+  reached, only the last choice works, which changes nothing. With a page that is newer than the app, that choice is the only one.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **While the model waits for an answer to its question**, the field says `Answering: Which
