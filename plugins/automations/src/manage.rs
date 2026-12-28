@@ -835,15 +835,12 @@ fn script_changes(
     is: &script::Approved,
 ) -> Vec<QuestionLine> {
     let mut lines = Vec::new();
-    match was.map(|was| &was.text).or(saved.as_ref()) {
-        Some(before) => {
-            let changed = changes(before, &is.text);
-            if !changed.is_empty() {
-                lines.push(note(file));
-                lines.extend(changed);
-            }
+    if let Some(before) = was.map(|was| &was.text).or(saved.as_ref()) {
+        let changed = changes(before, &is.text);
+        if !changed.is_empty() {
+            lines.push(note(file));
+            lines.extend(changed);
         }
-        None => {}
     }
     if let Some(was) = was.filter(|was| !script::is_same(&was.runner, &is.runner)) {
         lines.push(note(match (was.runner.confined, is.runner.confined) {

@@ -13,7 +13,7 @@ use servo_agent_sdk::{
     ModelRef, NetworkDenial, NetworkMode, NetworkPolicy, OpenOptions, PluginAdornmentListing,
     PluginApply, PluginContributionsListing, PluginError, PluginListing, PluginPromptListing,
     PluginRuntimeView, PluginStatusListing, PluginToggle, PluginWarning, Presentation,
-    PromptAdornmentEnv, PromptAdornmentSlot, ProviderEndpoint, ReasoningInfo, Redaction,
+    PromptAdornmentEnv, PromptAdornmentSlot, ProviderEndpoint, ReadScope, ReasoningInfo, Redaction,
     SecretEntry, SecretError, SessionView, SettingChange, SettingEdit, SettingEditReport,
     SettingsLayer, SpawnSpec, StartupAnswer, StreamRedaction, SubmitWhileRunning, Summary,
     ThemeEntry, ThemeList, WorktreeRemoved,
