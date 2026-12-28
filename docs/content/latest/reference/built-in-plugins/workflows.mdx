@@ -30,6 +30,7 @@ Fix {{what}}.
   none.
 - [`/workflows`](/reference/slash-commands/workflows/), and one slash command per workflow,
   `/<name>`.
+- Colors for a valid workflow that a reply shows in a block of code.
 
 [`servo workflow`](/reference/commands/workflow/) lists, shows, and checks workflows from the
 command line.
@@ -153,6 +154,8 @@ or cannot be read, and 1 for any other failure and for a check that found someth
   `workflow start <name>` under
   [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) answers for you. A
   workflow that you start yourself is not asked about.
+- Servo checks the workflow before it runs. When something is wrong, you choose between
+  [running it anyway, a fix, and canceling](/reference/slash-commands/workflows/#the-check-before-a-start).
 - A session runs one workflow at a time. The steps are [agents](/docs/use/agents/) of the
   session, with its permissions and its sandbox, and share the number of agents that may work at
   once.

@@ -229,14 +229,14 @@ The table is the `dark` and `light` themes. The frontmatter tokens suffixed
 **Contrast.** Against the page, `dark` (`#17151c`) / `light` (`#fdf6e3`): prose
 14.77 / 15.39, dim 6.27 / 6.20, faint 3.93 / 4.97, accent 8.19 / 5.13, user 9.13 /
 5.78, queued 7.76 / 5.46, steer 7.32 / 6.38, alert 5.61 / 6.06, warn 9.04 / 5.71,
-heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, workflow 4.66 / 10.16, paste 9.66 / 5.20,
+heading 7.54 / 5.71, key 10.30 / 5.60, agent 6.98 / 5.99, workflow 3.80 / 10.99, paste 9.66 / 5.20,
 shell 8.72 / 5.80, GitHub's open 7.12 / 4.71, merged 5.40 / 4.68, and closed 5.40 / 4.96. Faint is metadata and holds the 3:1 floor rather than the 4.5:1
 text floor (3.51 / 4.75 on the band). Prose on the band is 13.19 / 14.72 and on the
 selected row 11.43 / 13.25, and dim is 5.60 / 5.93 on the band and 4.86 / 5.34 on
 the selected row. The tests hold each hue to 4.4:1 over the fill it is drawn on, and
 faint to 3:1. GitHub's three are held to 4:1 on the selected row (the lowest are 4.18 / 4.03): they are GitHub's own values, by owner
 decision, and the words at the right of the row say the same. A workflow's indigo is held to 3.7:1 on the page, 3.3:1 on the band, and 2.9:1 on the
-selected row (4.16 / 9.72 and 3.61 / 8.74): the owner chose it so that nothing else can be taken for it. The band holds a lower light than the page it sits beside by design:
+selected row (3.39 / 10.51 and 2.94 / 9.46): the owner chose it so that nothing else can be taken for it. The band holds a lower light than the page it sits beside by design:
 it is a grouping hint, so it is the page plus a step (1.12 / 1.05 against it), not a
 second surface competing with the words on it.
 

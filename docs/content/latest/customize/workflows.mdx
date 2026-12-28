@@ -96,7 +96,9 @@ Type its name as a slash command. A running session picks up a new workflow afte
   /improve file=src/cart.ts score=9
 </Prompt>
 
-Leave out an input that it needs, and Servo asks for it in a form. The model can start a
+Leave out an input that it needs, and Servo asks for it in a form. Servo also checks the
+workflow once more. When something would go wrong, such as a `read only` step while the
+sandbox is off, you can run it anyway, have Servo fix it, or cancel. The model can start a
 workflow too. It asks you first and shows the steps and the limits.
 
 Your session is free while the workflow runs. It hears by itself when a step needs help and
@@ -105,8 +107,8 @@ when the run ends, and it answers you with the outcome. A session runs one workf
 ## Watch it and repair it
 
 `/workflows` shows the current run: each step, what it handed on, and the last lines of what
-it is doing. Press `v` for the run as a diagram, and `Enter` on an agent to read its
-conversation.
+it is doing. Press `v` for the run as a diagram, `d` for the files of the workflow, and `Enter`
+on an agent to read its conversation.
 
 When a step fails, the steps that need it wait and the others go on. You have three choices:
 

@@ -500,6 +500,10 @@ mod tests {
                 "Started Convert workflow: Find, Merge",
             ),
             (
+                WorkflowNews::checked("convert", "line 3: no such agent", "Run anyway"),
+                "Convert workflow, before the start: Line 3: no such agent",
+            ),
+            (
                 WorkflowNews::step_failed("convert", 1, "Test", file, "it exited with code 1"),
                 "Convert workflow: Test failed for src/cart.js. It exited with code 1",
             ),

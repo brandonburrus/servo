@@ -627,6 +627,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
     fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {}
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {}
 }
 
 pub struct SecretEntry {
@@ -749,6 +750,10 @@ pub struct FrontendStart {
   `Registry::slash_command_source`, and `commands()` hands out what there is now, the same `Arc` for one that did not
   change. Each name is a spelling as other commands have, a colon, and up to 128 letters, digits, and any of `_-./`, so
   it never meets a registered command. One that is not, or is there twice, is left out. The `mcp` plugin uses it for prompts.
+- **A plugin can color a text of its own in a reply.** `Registry::snippet_reader(Arc<dyn SnippetReader>)` registers one. A surface hands it the text of a code block, whatever
+  its language, and it answers with a `Snippet`: what the text is, a tone, and its lines in the inks of `SnippetInk`. It has nothing but the text, runs while a frame is
+  drawn, and has to say no to other texts at once. A surface draws the block as usual when the lines do not say what the text says. `Frontend::install_snippet_readers` hands them
+  over once, before `run`, because they are the same for every session. The `workflows` plugin knows a valid `WORKFLOW.md` that way.
 - **A dictation source writes spoken text into the prompt field.** At most one enabled plugin may contribute one; a second is a startup error naming both plugins. The source listens and recognizes, and the frontend owns the key, the field, and the drawing, so nothing a source says is sent by itself. `Frontend::install_dictations` supplies it before `run`, `StartupAnswer::dictations` once the project is settled, and `SessionSurfaces::dictations` after `/reload` or a session switch, applied through `FrontendServices::replace_dictations`. `FrontendServices::dictate()` starts or stops a recording from a slash command, which always toggles, since there is no key to hold. When `setup()` names a slash line, the key runs that line in place of recording. `servo plugin ls` lists the source's id under `DICTATION` and in `dictations`. What the terminal does with it is in [voice input](voice.md#using-it).
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.

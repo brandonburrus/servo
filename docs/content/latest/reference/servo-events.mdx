@@ -1175,12 +1175,13 @@ The same record is appended to `<servo_home>/logs/network-denials.jsonl`, for al
 of the machine. The file has mode `0600`, in a folder with mode `0700`. If the append
 fails, the session gets a `session.warning` with the code `sandbox.audit`.
 
-The `workflows` plugin records each run. All of its events have the `workflow` and the
-number of the `run`:
+The `workflows` plugin records each run. All of its events have the `workflow` and, once there
+is a run, the number of the `run`:
 
 | `kind` | Also has |
 |---|---|
-| `workflow.started` | `steps`, the names of the steps outside any group. |
+| `workflow.checked` | What was found `wrong` before the start, and the `answer` you chose. |
+| `workflow.started` | `steps`, the names of the steps outside any group, and `diagram?`, the whole plan as a Mermaid flowchart. |
 | `workflow.step_failed` | The `step`, the `entry?` it worked on, and the `reason`. |
 | `workflow.repaired` | The `step`, and `how`: `redo` or `skip`. |
 | `workflow.ended` | The `state`, the `reason?`, `ms`, `cost_micros?`, and `by_owner?`. |

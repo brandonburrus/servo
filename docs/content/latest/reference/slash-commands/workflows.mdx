@@ -36,6 +36,7 @@ and the last five lines of what its agent or its command is doing.
 | `s` | Go on without a failed step. |
 | `x` | Stop the run, after a question. |
 | `v` | Show the run or the workflow as a diagram. |
+| `d` | Show the `WORKFLOW.md` and the other files that belong to it. |
 | `/` | Search. |
 | `Esc` | Go back, or close the screen. |
 
@@ -54,6 +55,22 @@ each entry that it works on. `/workflows visualize <name>` draws a workflow with
 
 The view scrolls in both directions. A run with more than 20 boxes opens folded.
 
+The same drawing appears in the conversation, above the line that says a workflow has started.
+It is left out when the terminal is too narrow for it.
+
+## The files
+
+`d` lists what a workflow is made of: `WORKFLOW.md`, its scripts, agents, skills, and
+references, and the agents and skills from elsewhere that its steps name. On a step,
+`WORKFLOW.md` opens at that step. Of a run you see the copy that the run uses, which stays the
+same when you edit the workflow.
+
+| Key | Action |
+|---|---|
+| `Enter` | Open a file, with line numbers. |
+| `c` | Copy the open file. |
+| `Esc` | Go back. |
+
 ## Starting a workflow
 
 `/<name>` starts a workflow, and so does `/workflows start <name>`. Inputs follow as
@@ -70,6 +87,19 @@ you filled in back into the prompt.
 
 `/<name>` gives way to a slash command or a skill of the same name. Start the workflow with
 `/workflows start <name>` then.
+
+## The check before a start
+
+Servo checks a workflow before it runs. It asks you when something is wrong with the file, or
+when a `read only` step could still write because the sandbox is off.
+
+| Choice | What happens |
+|---|---|
+| Run anyway | The workflow starts as it is. A step that is wrong fails when its turn comes. |
+| Fix it for me | The model repairs the workflow and starts it. When the sandbox is off, Servo asks you first whether to turn it on. |
+| Cancel | Nothing starts, and your line is back in the prompt. |
+
+A file that Servo cannot read as a workflow has no Run anyway.
 
 ## Refusals
 

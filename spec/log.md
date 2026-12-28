@@ -7,6 +7,8 @@
   message of the owner. A project's workflows are trusted by name.
 - The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S985` to `S987`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- After the owner tried it, a workflow is [checked before it starts](tech/workflows.md#the-check-before-a-start), with Run anyway, Fix it for me, and Cancel; its plan is drawn
+  [above its start](tech/workflows.md#in-the-conversation); `d` on `/workflows` shows its [files](tech/workflows.md#the-definition); and a valid one in a reply has colors. Its color is a blue indigo.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.

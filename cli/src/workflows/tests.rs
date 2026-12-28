@@ -149,3 +149,26 @@ fn the_files_that_a_step_is_made_from_are_named() {
     );
     assert!(host.files(&step(at, &[])).is_empty());
 }
+
+#[test]
+fn the_sandbox_is_turned_on_in_the_owners_own_config() {
+    let dir = tree();
+    let at = dir.path().join("servo/config.json");
+    write(&at, r#"{"sandbox": {"mode": "none"}}"#);
+    let host = supported(dir.path(), json!({}));
+    let done = host.turn_sandbox_on();
+    let config = fs::read_to_string(&at).expect("the config");
+    let config: serde_json::Value = serde_json::from_str(&config).expect("JSON");
+    let mode = config["sandbox"]["mode"].as_str().expect("a mode");
+    match host.sandbox() {
+        Some(sandbox) => {
+            done.expect("it is written");
+            assert_eq!(mode, sandbox);
+        }
+        None => {
+            done.expect_err("there is none to turn on");
+            assert_eq!(mode, "none");
+        }
+    }
+    assert!(!dir.path().join("repo/.servo/servo.json").exists());
+}

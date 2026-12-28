@@ -223,3 +223,30 @@ fn a_person_starts_one_and_watches_it() {
     press(&mut terminal, "\u{1b}");
     terminal.wait_until_gone("Past runs");
 }
+
+/// The check before a start asks about a step that nothing keeps from writing. The owner runs
+/// it anyway, the step is told not to write, and the plan stands above the start.
+#[test]
+fn a_person_runs_one_anyway_that_the_check_found_something_in() {
+    let mock = Mock::start(vec![to("Look at the cart.", never())]).answering_titles("Looking");
+    let workspace = workspace();
+    let file = workspace.home.join("workflows/fix/WORKFLOW.md");
+    let text = "---\nname: fix\ndescription: Look\n---\n\n# Look\n- read only\n\nLook at the \
+                cart.\n\n# Check\n- run: npm test\n";
+    std::fs::write(&file, text).expect("a workflow");
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("/fix");
+    terminal.wait_for("Look should only read");
+    terminal.wait_for("Run anyway");
+    terminal.wait_for("Cancel");
+    assert!(mock.requests_to("Look at the cart.").is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    terminal.press("1");
+    terminal.wait_for("before the start");
+    terminal.wait_for("Started Fix workflow: Look, Check");
+    terminal.wait_for("npm test");
+    terminal.wait_for("Workflow: Fix (Look)");
+    if std::env::var_os("SHOW_SCREENS").is_some() {
+        println!("{}", terminal.text());
+    }
+}

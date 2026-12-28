@@ -622,6 +622,28 @@ For more: workflow show, or workflow show Test#3
 - **The owner does not see it** in the conversation. The log has it, marked as coming from Servo and not from the owner.
 - **It is there as long as the run is the current one**, so also while it is blocked, interrupted, or limited.
 
+### The check before a start
+
+Every start checks the workflow first, and what the check finds is settled before anything runs. That covers the mistakes that [`workflow check`](#checks) names, and a step
+that is `read only` by its own words while nothing holds it to that, because the sandbox is off or the computer has none.
+
+```
+▲ Judge and Verify should only read, but the sandbox is off, so nothing keeps them from changing files.
+
+  1. Run anyway      It is told not to write. Only for this run, and no setting changes
+› 2. Fix it for me   Servo asks you before it changes a setting
+  3. Cancel          Nothing starts, and your line is back in the prompt
+```
+
+- **`Run anyway`** is for this run only. A step that nothing holds to reading is told not to write, and any other mistake fails when its turn comes. It is not offered for
+  a file that cannot be read as a workflow.
+- **`Fix it for me`** hands the workflow and what was found to the session's model, which repairs it and makes the same start. When the sandbox is what is missing, Servo itself asks
+  whether to turn it on, writes the owner's config, and starts once the session has taken that in. It is not offered where the computer has no sandbox and nothing else is wrong.
+- **The yes stays with that start**: the same workflow and the same inputs, once. Servo keeps it in the plugin's folder of the session, which commands cannot write.
+- **The model hears of a mistake itself** when it starts one, as a refusal, and repairs it without asking the owner. It never turns the sandbox on: that goes to the owner here too.
+- **Where nobody can answer**, the start is refused with what was found.
+- **A start that is refused for the sandbox tells the model** not to change a safety setting unless the owner asks for it.
+
 ### When the model starts one
 
 **`workflow start` asks the owner first, in every permission mode**, `all` and `auto` included. One command can start many agents that work for
@@ -787,6 +809,18 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 - **A row names the step and then its input**: `Test: src/parser.js`. A workflow's name is shown as words, so `review-change` is Review Change, everywhere but where it is typed.
 - **Beside the steps stands a preview** of the one under the cursor: the last five lines of the agent's transcript or of the command's output, as they come.
 
+### The definition
+
+`d` on that screen shows the files a workflow is made of, `WORKFLOW.md` first, then its scripts, agents, skills, and references, and then the agent definitions and skills from
+elsewhere that its steps name. `Enter` on one opens it with line numbers, and `c` copies it.
+
+- **From a step it opens at that step**: `WORKFLOW.md`, scrolled to its heading.
+- **Of a run it shows the copy that the run goes by**, which can differ from the folder by now.
+- **What cannot be shown says why**: a file that is not text, or is too large.
+
+A workflow in a reply, in a block of code, has [colors of its own](plugin-system.md) once it passes the check of its text: the name in the indigo, the steps, the settings, and each `{{value}}`. The
+box says `workflow`.
+
 ### The diagram
 
 `v` on that screen, or `/workflows visualize [name]`, draws the run as a diagram that fills the terminal and stays up to date. One smaller than the terminal stands in its middle. With a name it draws that workflow, running or not.
@@ -803,7 +837,13 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 `❯` marks every line of a workflow, in a blue indigo that nothing else has: its start, a step that failed, a question, what the owner did, and its end. Steps that go well leave no line.
 
 ```
-❯  Started Convert workflow: Find, Convert, Approve, Merge
+   ╭───────╮     ╭ Convert: each file ───────╮     ╭───────╮
+   │ Find  │     │ ╭─────────╮     ╭───────╮ │     │ Merge │
+   │ agent ├────▶│ │ Rewrite ├────▶│ Test  │ ├────▶│ agent │
+   ╰───────╯     │ ╰─────────╯     ╰───────╯ │     ╰───────╯
+                 ╰───────────────────────────╯
+
+❯  Started Convert workflow: Find, Convert, Merge
 │  This session now coordinates it, and wakes by itself when a step needs a decision and when the run ends.
 └→ You can keep working here. One workflow runs at a time: /workflows shows it and stops it.
 
@@ -811,9 +851,12 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 └→ go ahead: use a merge commit
 ```
 
+- **The plan stands above the line of a start**, drawn from the file as [the diagram](#the-diagram) is. Where it is too wide from left to right it goes from top to bottom, and
+  one that fits neither way, or takes more than 60 rows, is left out. `workflow.started` has it as Mermaid, so it stays as it was when the file changes.
 - **Rows that belong together are joined** by a line that ends in an arrow. They come with every start, whoever started it.
 - **An answer stands below its question.** When something else was said in between, the question is repeated above the answer.
-- **The row over the prompt names the run first**: `Workflow: Convert / Agents: 4 / Background Jobs: 1`, with `waits for you` after the name when it does.
+- **The row over the prompt names the run first, and the step it is at**: `Workflow: Convert (Test #2) / Agents: 4 / Background Jobs: 1`. While the run waits for the owner, `Needs your input` stands in place of the step.
+- **A workflow's name has its color everywhere** that the terminal shows it, in lines, questions, titles, and lists.
 
 | Command | Behavior |
 |---|---|
