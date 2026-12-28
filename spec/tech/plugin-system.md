@@ -378,9 +378,9 @@ the model text at the events below. `additionalContext`,
 `updatedInput`, `systemMessage`, and unknown fields are ignored. A non-object
 answer, or an object with no recognized decision field, is a no-op; a recognized
 field with an invalid value is a handler error. Observational events ignore
-decision fields. On a command question (`kind: "command.permission"`), an `allow` counts
-only from a handler in the user's config and lets that line run once; from a project's it leaves the
-question to the owner. On a sandbox rerun, a permission `allow` grants only the exact offered
+decision fields. A permission `allow` counts only from a handler in the user's config; from a project's it
+leaves the question to the owner. On a command question (`kind: "command.permission"`) it lets that line run
+once. On a sandbox rerun it grants only the exact offered
 `Capabilities` once (`AllowOnce`) and never grants unsandboxed access; with no
 offer it falls through. `deny` refuses, while `ask`, `defer`, and handler errors
 fall through to the owner, or to the headless policy when there is no owner.
