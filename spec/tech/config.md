@@ -962,7 +962,7 @@ Future domains, owned by existing roadmap slices, are:
   workspace but these two. External plugins declared directly with `command` and
   `args` (`F53`, deferred; both are rejected).
 - **Agent Plugins** (`F183`): the user-only `packages.auto_update` (default `false`), `packages.min_age_days` (default 7, at most 365), and
-  `packages.overrides.<package>`, with both of these, `disabled`, and `env`. The first two are under `experimental` until a release has them
+  `packages.overrides.<package>`, with both of these, `disabled`, and `env`
   ([Agent Plugins](agent-plugins.md#updates)).
 - **Updates**: the user-only `update.check`, on by default, and `update.auto`, off by default
   ([distribution and updates](distribution.md#automatic-updates)).
@@ -973,7 +973,7 @@ Future domains, owned by existing roadmap slices, are:
   open, both maps from a site to `"allow"` or `"deny"`; and `canvas.panels.<name>`, `{ "sites": { "<site>": "allow" | "deny" },
   "sessions": "allow" | "deny" }`. Only the user's own config can allow, and a project can deny, through a new narrowing check,
   `DenyOnly` ([canvases](canvases.md#sites), [browser canvas](browser.md#which-sites)).
-- **Memory** (`F131`): the user-only `memory.approve`, `none` or `model`, experimental until released ([memory](memory.md#configuration)).
+- **Memory** (`F131`): the user-only `memory.approve`, `none` or `model` ([memory](memory.md#configuration)).
 - **Local ports in the sandbox** (`F166`): the user-only lists `sandbox.network.listen` and
   `sandbox.network.connect`, empty by default, each an array of ports from 1 to 65535 ([executors](executors.md#listening-on-this-computer)).
 - **TUI:** the user-only

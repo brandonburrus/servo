@@ -224,8 +224,6 @@ Points, marks of reflection, and the reasons that speak of them wait for [reflec
 }
 ```
 
-Until the feature is released, it stands under [`experimental`](config.md#experimental-settings).
-
 Both this and `memory.disabled` are user-only. A project can set nothing here.
 
 `approve` says whose changes wait for the owner:
