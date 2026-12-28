@@ -56,6 +56,7 @@ extension Servo.Block {
         case .question(let it): it.outcome == nil
         case .permission(let it): it.answer == nil
         case .sandbox(let it): it.answer == nil
+        case .grant(let it): it.answer == nil
         default: false
         }
     }
@@ -79,6 +80,7 @@ extension Servo.Block {
         return switch content {
         case .permission(let it): it.answer != nil && it.answer != .deny
         case .sandbox(let it): it.answer != nil && it.answer != .deny
+        case .grant(let it): it.answer != nil && it.answer != .deny
         default: folds
         }
     }

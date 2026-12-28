@@ -386,6 +386,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` is alone at the
   left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
+- **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks on a card too, with its ports, its
+  command, and `Always in this project` for `Always`. A request that is newer than the app offers only `No`.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **While the model waits for an answer to its question**, the field says `Answering: Which

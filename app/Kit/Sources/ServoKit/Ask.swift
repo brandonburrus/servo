@@ -52,6 +52,7 @@ public struct Ask: Identifiable, Hashable, Sendable {
         case .permission(let it):
             self.init(it, id: block.order, call: it.callId.flatMap(ran))
         case .sandbox(let it): self.init(it, id: block.order, call: ran(it.callId))
+        case .grant(let it): self.init(it, id: block.order, call: it.callId.flatMap(ran))
         default: return nil
         }
     }
@@ -160,6 +161,42 @@ public struct Ask: Identifiable, Hashable, Sendable {
             return "Flagged by the permission reviewer\(before): \(reason)"
         case .newer: return "Asked by a permission rule"
         }
+    }
+
+    // MARK: A job that listens
+
+    private init(_ asked: Servo.GrantBlock, id: UInt64, call: Servo.CommandBlock?) {
+        func choice(_ kind: Choice.Kind, _ name: String, _ decision: Servo.GrantDecision) -> Choice
+        {
+            let answer = Servo.Answer.Decision(decision: decision, grantId: asked.grantId)
+            return Choice(kind: kind, name: name, answer: .decision(answer))
+        }
+        let no = choice(.no, "No", .deny)
+        guard case .listen(let it) = asked.request else {
+            // What it lets happen is not known, so nobody can allow it here.
+            self.init(id: id, title: "Something that this app is too old to show")
+            reasons = ["Answer it in a terminal, or update the app"]
+            choices = [no]
+            return
+        }
+        let ports = it.ports.map(String.init)
+        let named =
+            ports.count > 1
+            ? "ports \(ports.dropLast().joined(separator: ", ")) and \(ports.last!)"
+            : "port \(ports.first ?? "?")"
+        self.init(id: id, title: "Let this job listen on \(named)?")
+        command = Seen.spelled(it.command)
+        if let agent = asked.agent {
+            reasons.append("Agent \(agent.id) (\(Seen.spelled(agent.label)))")
+        }
+        if let dir = asked.agent?.dir ?? call?.dir {
+            reasons.append("In \(Seen.spelled(short(dir)))")
+        }
+        reasons.append("Programs on this Mac can then connect to it")
+        choices = [
+            no, choice(.always, "Always in this project", .project),
+            choice(.session, "This session", .session), choice(.once, "Once", .once),
+        ]
     }
 
     // MARK: A rerun outside the sandbox

@@ -8,7 +8,7 @@ import XCTest
 
 /// The conversation's list in a window that is never shown.
 @MainActor final class ReaderTests: XCTestCase {
-    private struct Stage {
+    @MainActor private struct Stage {
         let desk: Desk
         let conversation: Conversation
         let reading: Reading
@@ -276,6 +276,15 @@ import XCTest
         try await picture(
             "card-long", CGSize(width: 720, height: 420),
             Card(conversation: it, ask: permission(long)))
+        let port = Servo.Block(
+            id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+            content: .grant(
+                .init(
+                    grantId: Servo.GrantId(rawValue: "g"),
+                    request: .listen(.init(command: "npm run dev -- --port 5173", ports: [5173])))))
+        try await picture(
+            "card-port", CGSize(width: 720, height: 230),
+            Card(conversation: it, ask: Ask(port) { _ in nil }!))
         let question = Servo.Block(
             id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
             content: .question(

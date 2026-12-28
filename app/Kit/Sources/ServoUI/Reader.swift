@@ -57,6 +57,8 @@ final class Reader: NSObject {
     private var follows = true
     /// Scrolling that is this class's own.
     private var isMoving = false
+    /// The size of the clip view when it last moved.
+    private var size = CGSize.zero
 
     // The selection, from where it began to where it ends.
     private struct Point: Equatable {
@@ -122,8 +124,10 @@ final class Reader: NSObject {
         let insets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         let old = scroll.contentInsets
         guard old.top != top || old.bottom != bottom else { return }
-        scroll.contentInsets = insets
-        scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        moving {
+            scroll.contentInsets = insets
+            scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        }
         if follows { toEnd() }
     }
 
@@ -357,14 +361,26 @@ final class Reader: NSObject {
 
     private func move(to y: CGFloat) {
         guard abs(clip.bounds.minY - y) > 0.1 else { return }
+        moving {
+            clip.scroll(to: CGPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// Do what can move the clip view without the owner.
+    private func moving(_ change: () -> Void) {
+        let was = isMoving
         isMoving = true
-        clip.scroll(to: CGPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(clip)
-        isMoving = false
+        change()
+        isMoving = was
     }
 
     /// Change the rows without moving what the owner reads.
     private func keepingPlace(_ change: () -> Void) {
+        moving { keepPlace(change) }
+    }
+
+    private func keepPlace(_ change: () -> Void) {
         let first = table.row(at: CGPoint(x: 1, y: max(inView.minY, 0)))
         let anchor =
             follows || !shown.indices.contains(first)
@@ -386,7 +402,11 @@ final class Reader: NSObject {
     }
 
     @objc private func scrolled() {
-        if !isMoving {
+        // The clip view also moves when it gets another size, and there is nothing to leave while
+        // the list is empty.
+        let isSame = clip.bounds.size == size
+        size = clip.bounds.size
+        if !isMoving, isSame, !shown.isEmpty {
             let left = table.frame.height - inView.maxY
             follows = left < 24
             if follows { reading.new = 0 }

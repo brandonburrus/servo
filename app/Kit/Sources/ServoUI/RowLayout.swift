@@ -225,7 +225,7 @@ nonisolated struct Composer {
             case .warning(let it):
                 note(block.text, "exclamationmark.triangle", Look.need, color: Look.ink)
                 if let hint = it.hint { under(hint) }
-            case .note, .skill, .question, .permission, .sandbox, .unknown, .newer:
+            case .note, .skill, .question, .permission, .sandbox, .grant, .unknown, .newer:
                 note(block.text, nil, Look.dim)
             }
         }

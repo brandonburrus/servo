@@ -188,7 +188,8 @@ struct SessionView: View {
                 focus: place.focus, pressed: pressed
             )
             .frame(height: fieldHeight)
-            .padding(.leading, 11)
+            // Its last line is beside the middle of the button.
+            .padding(.leading, 11).padding(.bottom, 2)
             sendButton
         }
         .padding(7)

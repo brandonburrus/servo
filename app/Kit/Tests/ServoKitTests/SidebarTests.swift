@@ -70,6 +70,30 @@ final class SidebarTests: XCTestCase {
 }
 
 final class WordTests: XCTestCase {
+    func testAJobThatListensIsAsked() throws {
+        func card(_ request: Servo.GrantRequest) throws -> Ask {
+            let content = Servo.GrantBlock(grantId: Servo.GrantId(rawValue: "g"), request: request)
+            let block = Servo.Block(
+                id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
+                content: .grant(content))
+            XCTAssertFalse(block.isShown)
+            return try XCTUnwrap(Ask(block) { _ in nil })
+        }
+        let ask = try card(.listen(.init(command: "npm run dev", ports: [5173, 5174, 9000])))
+        XCTAssertEqual(ask.title, "Let this job listen on ports 5173, 5174 and 9000?")
+        XCTAssertEqual(ask.command, "npm run dev")
+        XCTAssertEqual(ask.choices.map(\.kind), [.no, .always, .session, .once])
+        let decisions = ask.choices.map { choice -> Servo.GrantDecision? in
+            guard case .decision(let it) = choice.answer else { return nil }
+            return it.decision
+        }
+        XCTAssertEqual(decisions, [.deny, .project, .session, .once])
+        XCTAssertEqual(
+            try card(.listen(.init(command: "a", ports: [80]))).title,
+            "Let this job listen on port 80?")
+        XCTAssertEqual(try card(.newer(.null)).choices.map(\.kind), [.no])
+    }
+
     func testLinesThatATerminalRunsAreNotSent() {
         for line in ["/help", "/model opus", "/plugin:skill now", "!ls", "! git status"] {
             XCTAssertNotNil(Conversation.refusal(of: line), line)

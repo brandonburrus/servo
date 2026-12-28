@@ -30,7 +30,8 @@ struct UnderField: View {
             }
         }
         .font(.system(size: 13)).foregroundStyle(Color.dim)
-        .padding(.horizontal, 14).frame(height: 28)
+        // It begins where the text of the field does.
+        .padding(.leading, 18).padding(.trailing, 14).frame(height: 28)
         .lineLimit(1)
     }
 

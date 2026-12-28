@@ -238,6 +238,7 @@ struct NeedCard: View {
     }
 
     @State private var isReady = false
+    @State private var height: CGFloat = 40
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -251,8 +252,13 @@ struct NeedCard: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14).padding(.vertical, 11)
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            height = $0
+                        }
                 }
-                .frame(maxHeight: min(CGFloat(things.count) * 21 + 24, 180))
+                .frame(height: min(height, 180))
                 .background(Color.paper, in: .rect(cornerRadius: 12))
             }
             HStack(spacing: 8) { buttons }.disabled(!isReady)
