@@ -65,11 +65,15 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 
 ```
 /auto-merge [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]
+/auto-merge status [PR#]
 /auto-merge configure
 /auto-merge stop
 ```
 
-- **Without words** it starts with the defaults. When something is followed already it opens the [progress page](#what-the-owner-sees).
+- **Without words** it starts with the defaults. When something is followed already it does what `status` does.
+- **`status`** changes nothing by itself. It lists the [session's pull requests](#which-pull-requests), followed or not, each with its marks and what it waits for, and `Enter` opens the
+  [progress page](#what-the-owner-sees) of one. With one pull request there is no list. With a number, as `312` or `#312`, it opens that one's page. A number that is not the session's is
+  refused with those that are. The numbers are completed. The page of one that is not followed says so and can start it. Where there is no screen, such as `servo rpc`, the same facts are printed.
 - **With words, they are all that it does this time.** What is not named is off, merging included, and the defaults stay as they are.
   `/auto-merge ci` fixes failed checks and does not merge.
 - **`all`** is every fix, with `resolve` and `reply`. `resolve` or `reply` alone turns `comments` on.
@@ -342,6 +346,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 |---|---|
 | Settings | First time, with and without words; `configure` while one is followed; a project that sets a key; each word; an unknown one |
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
+| `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later; one by somebody else that the model checked out |
 | Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
