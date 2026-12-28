@@ -64,6 +64,22 @@ async fn a_remote_session_has_the_agents_that_its_host_has() {
     }
 }
 
+/// `/diff` asks for the views first, and then once for the agents that have a copy.
+#[tokio::test]
+async fn an_agent_that_just_started_is_listed_once_the_views_of_the_changes_are_read() {
+    let tree = Tree::new();
+    let (session, _left) = joined(&tree.host).await;
+    for n in 0..3 {
+        let before = soon("they are listed", session.agents()).await.unwrap();
+        assert_eq!(before.len(), n);
+        tree.agent("look", n).await;
+        soon("the views are read", session.change_views())
+            .await
+            .expect("they are answered");
+        assert_eq!(session.agents().await.unwrap().len(), n + 1);
+    }
+}
+
 /// As the terminal opens one: what it did first, and then what follows.
 #[tokio::test]
 async fn an_agent_is_read_and_then_followed_to_its_end() {

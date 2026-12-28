@@ -26,8 +26,7 @@ use servo_agent_sdk::{
     SlashCommandOptions,
 };
 
-pub use listing::Form;
-pub use listing::LOGGED;
+pub use listing::{DrawTable, Form, LOGGED, Table, plain_table};
 pub use manage::{Automations, NotStarted, Proposal};
 pub use words::{Paint, uncolored};
 

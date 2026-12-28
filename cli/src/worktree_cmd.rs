@@ -15,6 +15,7 @@ use servo_agent_plugin_worktree::{assess, counts_of, git, removed_message};
 
 use crate::args::{Fail, WorktreeArgs};
 use crate::bare_hooks::{BareHooks, Removal, Said};
+use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
 use crate::{app, manager, sessions, style, table};
@@ -163,9 +164,14 @@ fn ls(context: &Context, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
             .collect();
         format!("{}\n", sorted(serde_json::Value::Array(rows)))
     } else {
-        let headers = ["PATH", "BRANCH", "SERVO", "SESSION", "DIRTY", "UNMERGED"]
-            .map(str::to_owned)
-            .to_vec();
+        let headers = vec![
+            column("PATH", Gives::Start),
+            column("BRANCH", Gives::End),
+            column("SERVO", Gives::Nothing),
+            column("SESSION", Gives::Id),
+            column("DIRTY", Gives::Nothing),
+            column("UNMERGED", Gives::Nothing),
+        ];
         let rows = rows
             .iter()
             .map(|(entry, held, counts)| {

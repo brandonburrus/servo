@@ -24,7 +24,13 @@ pub(super) const ROOT: &str = "experimental";
 ///
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
-pub(super) const UNRELEASED: &[&[&str]] = &[&["automations", "day_cost"], &["packages"]];
+pub(super) const UNRELEASED: &[&[&str]] = &[
+    &["automations", "day_cost"],
+    &["packages"],
+    &["update", "auto"],
+    &["sandbox", "network", "listen"],
+    &["sandbox", "network", "connect"],
+];
 
 /// Whether the plugins of a build take the settings that core read from a config.
 ///
@@ -226,6 +232,17 @@ impl Offer<'_> {
             && self.ignored[since..].iter().any(|ignored| {
                 ignored.len() == 3 && matches!(ignored[2].as_str(), "api" | "preset")
             })
+    }
+}
+
+/// Where Servo itself writes the setting `key` in the user config: at the root, or under
+/// `experimental` while its feature is not released.
+#[must_use]
+pub fn written_key(key: &str) -> String {
+    let unreleased = UNRELEASED.iter().any(|path| path.join(".") == key);
+    match unreleased {
+        true => format!("{ROOT}.{key}"),
+        false => key.to_owned(),
     }
 }
 

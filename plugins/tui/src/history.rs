@@ -352,14 +352,7 @@ pub fn forget(home: &Path, prompts: &[String]) -> std::io::Result<()> {
     if prompts.is_empty() || !path.exists() {
         return Ok(());
     }
-    let give_up = Instant::now() + PATIENCE;
-    let _locked = loop {
-        match Lock::take(&path)? {
-            Some(locked) => break locked,
-            None if Instant::now() < give_up => std::thread::sleep(Duration::from_millis(20)),
-            None => return Err(std::io::ErrorKind::WouldBlock.into()),
-        }
-    };
+    let _locked = Lock::wait(&path)?;
     let mut entries = read(&path)?;
     let before = entries.len();
     entries.retain(|entry| !prompts.contains(entry));
@@ -367,6 +360,33 @@ pub fn forget(home: &Path, prompts: &[String]) -> std::io::Result<()> {
         true => Ok(()),
         false => write(&path, &entries),
     }
+}
+
+/// The prompts in the history of the servo home `home`, the newest last.
+///
+/// # Errors
+///
+/// The history cannot be read.
+pub fn prompts(home: &Path) -> std::io::Result<Vec<String>> {
+    read(&home.join("history"))
+}
+
+/// Add `prompt` to the history in the servo home `home`, for a surface that is not this one.
+/// It waits a moment for a session that is writing there.
+///
+/// # Errors
+///
+/// The history cannot be read or written, or is being written all along.
+pub fn add_prompt(home: &Path, prompt: &str) -> std::io::Result<()> {
+    let prompt = prompt.trim_end();
+    if prompt.is_empty() {
+        return Ok(());
+    }
+    let path = home.join("history");
+    let _locked = Lock::wait(&path)?;
+    let mut entries = read(&path)?;
+    remember(&mut entries, prompt);
+    write(&path, &entries)
 }
 
 /// Append `entry`, keeping the list to its newest prompts within both caps.
@@ -493,6 +513,18 @@ impl Lock {
             Ok(()) => Ok(Some(Self(file))),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
             Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    /// The exclusive lock, once whoever holds it has written.
+    fn wait(path: &Path) -> std::io::Result<Self> {
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            match Self::take(path)? {
+                Some(locked) => return Ok(locked),
+                None if Instant::now() < give_up => std::thread::sleep(Duration::from_millis(20)),
+                None => return Err(std::io::ErrorKind::WouldBlock.into()),
+            }
         }
     }
 }

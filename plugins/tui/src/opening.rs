@@ -18,7 +18,7 @@ use futures::future::OptionFuture;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     Dictation, EndReason, Error, EventStream, FrontendServices, FrontendStart, Opened,
-    PromptAdornment, ProviderAdmin, Result, ResumeTarget, SessionControl, SessionHandle,
+    PromptAdornment, ProviderAdmin, Result, ResumeTarget, SessionControl, SessionHandle, SessionId,
     SlashCommandEntry, StartupAnswer, StartupQuestion, StartupStep, StatusContribution, TurnReason,
     Warning,
 };
@@ -36,7 +36,7 @@ use crate::held::{self, Ahead};
 use crate::history::History;
 use crate::joining::join;
 use crate::keymap::Keymap;
-use crate::sessions::{Ask, Chosen, Screen as List, Watch, why};
+use crate::sessions::{Ask, Chosen, Place, Screen as List, Watch, why};
 use crate::setup::Purpose;
 use crate::surface::{NOT_TRUSTED, Shared, Signals, Tty, tty};
 use crate::terminal::{Events, Screen};
@@ -79,6 +79,8 @@ pub(crate) struct Ready {
     dictations: Option<Vec<Arc<dyn Dictation>>>,
     /// Whether the person declined what the start asked, and it goes on all the same.
     declined: bool,
+    /// The agent to show, which is what the person asked for and runs in this session.
+    agent: Option<SessionId>,
 }
 
 impl Ready {
@@ -130,6 +132,14 @@ impl Ready {
             shared
                 .app()
                 .give_back_because(None, "the project is not trusted");
+        }
+        if let Some(agent) = self.agent {
+            // What was sent ahead was written for the agent, not for the session it runs in.
+            shared
+                .app()
+                .give_back_because(None, "the agent runs in this session");
+            let place = Place::of_agent(agent);
+            shared.places().set(&self.session.id(), Some(place));
         }
         shared.app().waiting.unbar();
         // The first frame of the session says how long its replay waited for one.
@@ -580,6 +590,7 @@ async fn does(shared: &Shared, action: Action) -> bool {
         | Action::Resolve(..)
         | Action::ResolveQuestion(..)
         | Action::ResolvePermission(..)
+        | Action::ResolveGrant(..)
         | Action::ForceStop
         | Action::Agents(_)
         | Action::ShowSessions
@@ -835,6 +846,7 @@ async fn prepare(
         session,
         mut warnings,
         notes,
+        agent,
         ..
     } = open(&*caps.sessions, &start, &here()?).await?;
     if let Some(warming) = warming {
@@ -855,6 +867,7 @@ async fn prepare(
     // say leaves what settling the project came to, and that leaves what was installed.
     let surfaces = caps.surfaces.as_deref();
     ready.declined = declined;
+    ready.agent = agent;
     // What the start asked for and did, such as the worktree it made.
     if !notes.is_empty() {
         ready.app.feedback(notes.join("\n"));
@@ -942,6 +955,7 @@ async fn read(
         statuses: None,
         dictations: None,
         declined: false,
+        agent: None,
     })
 }
 

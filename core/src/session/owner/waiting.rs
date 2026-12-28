@@ -4,7 +4,7 @@ use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
-use servo_agent_sdk::{ApprovalId, OnAsk, OwnerNeed, PermissionId, QuestionId};
+use servo_agent_sdk::{ApprovalId, GrantId, OnAsk, OwnerNeed, PermissionId, QuestionId};
 use tokio::sync::oneshot::error::RecvError;
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
@@ -24,6 +24,7 @@ pub(super) struct Watched {
 pub(crate) enum Waiting<'a> {
     Approval(&'a ApprovalId),
     Permission(&'a PermissionId),
+    Grant(&'a GrantId),
     Question(&'a QuestionId),
 }
 
@@ -202,6 +203,7 @@ impl OwnerRequests {
         match request {
             Waiting::Approval(id) => self.waits(id, OwnerNeed::Permission),
             Waiting::Permission(id) => self.waits(id, OwnerNeed::Permission),
+            Waiting::Grant(id) => self.waits(id, OwnerNeed::Permission),
             Waiting::Question(id) => self.waits(id, OwnerNeed::Question),
         }
     }
@@ -216,6 +218,11 @@ impl OwnerRequests {
             }
             Waiting::Permission(id) => {
                 if let Some(request) = self.permissions().remove(id) {
+                    request.refuse();
+                }
+            }
+            Waiting::Grant(id) => {
+                if let Some(request) = self.grants().remove(id) {
                     request.refuse();
                 }
             }

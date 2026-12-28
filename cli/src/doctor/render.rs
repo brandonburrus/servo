@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::report::{CheckResult, DoctorReport, Status, sanitize_controls};
 use crate::style;
+use crate::table::hanging;
 
 /// Hard cap for the plain-text diagnostic bundle.
 pub(crate) const BUNDLE_LIMIT_BYTES: usize = 32 * 1024;
@@ -25,23 +26,30 @@ pub(crate) fn render_human(report: &DoctorReport) -> String {
         .map(|check| check.id.len())
         .max()
         .unwrap_or(0);
-    let detail_indent = " ".repeat(id_width + 2 + 4 + 2);
+    let indent = id_width + 2 + 4 + 2;
+    let detail_indent = " ".repeat(indent);
     for check in &report.checks {
         output.push_str(&format!(
             "{:<id_width$}  {:<4}  {}\n",
             check.id,
             check.status.as_str().to_ascii_uppercase(),
-            check.summary,
+            hanging(indent, &check.summary),
         ));
         if let Some(details) = check.data.get("details").and_then(Value::as_array) {
             for detail in details.iter().filter_map(Value::as_str) {
-                output.push_str(&format!("{detail_indent}- {detail}\n"));
+                output.push_str(&format!(
+                    "{detail_indent}- {}\n",
+                    hanging(indent + 2, detail)
+                ));
             }
         }
         if matches!(check.status, Status::Warn | Status::Fail)
             && let Some(hint) = &check.hint
         {
-            output.push_str(&format!("{detail_indent}hint: {hint}\n"));
+            output.push_str(&format!(
+                "{detail_indent}hint: {}\n",
+                hanging(indent + 6, hint)
+            ));
         }
     }
     style::stdout(output)

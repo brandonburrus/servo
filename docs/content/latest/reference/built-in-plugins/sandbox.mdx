@@ -63,7 +63,7 @@ Protected paths are denied for read and write. The user's home (`HOME`, falling
 back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
 `~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
-`credentials.json`, `trust.json`, `run`, `sessions`, `deleted`,
+`credentials.json`, `trust.json`, `grants.json`, `workspaces.json`, `run`, `sessions`, `deleted`,
 `history`, `logs`, `locks`, and every `*.lock` file directly in it; and
 the resolved user config file (`SERVO_CONFIG`, otherwise
 `<servo_home>/config.json`) is protected wherever it points, with the `.lock`
@@ -359,6 +359,13 @@ variable, or an alias.
 
 Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
 subdomains, and port `0` is rejected.
+
+`sandbox.network.listen` and `sandbox.network.connect` are user-only lists of local ports.
+A job that names a listen port with `job start --port` may bind and accept on it once
+allowed, and a server others could reach is ended with its reason; a command may connect
+to a connect-listed port in `off` and `allowlist` modes, through the broker where one runs.
+Deny rules still win, and Servo's own port is always refused. Both settings are
+experimental until released.
 
 In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
 command spawn, the executor mints a fresh 24-byte random credential scoped to

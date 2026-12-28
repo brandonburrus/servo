@@ -14,9 +14,10 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{CallId, Provider, RunTerms, TurnReason};
 use tokio_util::sync::CancellationToken;
 
-use super::Approvals;
+use super::{Approvals, listen_hint};
 use crate::attention::tests::Heard;
 use crate::config::OnAskDetached;
+use crate::dispatch::Dispatcher;
 use crate::plugins::RedactionBoundary;
 use crate::session::nobody_at;
 use crate::{
@@ -31,6 +32,11 @@ const GUARDED: &str = "if [ -n \"$GRANTED\" ]; then echo through; else echo bloc
 struct Confined {
     grants: Arc<Mutex<Vec<Option<Grant>>>>,
     offer: Option<Capabilities>,
+    denial: Denial,
+    /// Called at each spawn, as a command on the line would be.
+    spawned: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// What hosts the commands of its session.
+    dispatcher: Option<Arc<Dispatcher>>,
 }
 
 impl Confined {
@@ -38,6 +44,17 @@ impl Confined {
         Self {
             grants: Arc::default(),
             offer,
+            denial: Denial::new("file-write-create", "/opt/out/a"),
+            spawned: None,
+            dispatcher: None,
+        }
+    }
+
+    /// One that refused to let the command listen, which no grant allows.
+    fn refusing_to_listen(target: &str) -> Self {
+        Self {
+            denial: Denial::new("network-bind", target),
+            ..Self::offering(None)
         }
     }
 
@@ -56,6 +73,9 @@ impl Executor for Confined {
     }
 
     fn spawn(&self, mut spec: SpawnSpec) -> servo_agent_sdk::Result<Box<dyn ExecChild>> {
+        if let Some(spawned) = &self.spawned {
+            spawned();
+        }
         let grant = spec.grant.take();
         self.grants.lock().expect("grants").push(grant.clone());
         if grant.is_some() {
@@ -64,6 +84,7 @@ impl Executor for Confined {
         Ok(Box::new(Refused {
             inner: LocalExecutor::new().spawn(spec)?,
             granted: grant.is_some(),
+            denial: self.denial.clone(),
         }))
     }
 
@@ -75,6 +96,7 @@ impl Executor for Confined {
 struct Refused {
     inner: Box<dyn ExecChild>,
     granted: bool,
+    denial: Denial,
 }
 
 #[async_trait]
@@ -99,7 +121,7 @@ impl ExecChild for Refused {
         if self.granted {
             Vec::new()
         } else {
-            vec![Denial::new("file-write-create", "/opt/out/a")]
+            vec![self.denial.clone()]
         }
     }
 }
@@ -258,7 +280,7 @@ fn session_hooked(
         retry: RetryPolicy::immediate(),
         blobs: None,
         providers: None,
-        dispatcher: None,
+        dispatcher: executor.dispatcher.clone(),
         hooks,
         hook_timeouts: std::collections::BTreeMap::new(),
         session_dir: None,
@@ -1531,5 +1553,145 @@ async fn a_rerun_that_nobody_is_there_for_is_refused_and_says_so() {
         shell_results(&keeps)[0].1,
         "Not run: this line reads a secret, which the sandbox blocks, and running it with no \
          sandbox was refused, because nobody is there to answer."
+    );
+}
+
+#[tokio::test]
+async fn a_command_refused_a_port_is_asked_about_and_runs_without_the_sandbox() {
+    let executor = Confined::refusing_to_listen("local:*:3000");
+    let keeps = Keeps::default();
+    let mut session = session(&executor, &keeps, GUARDED, true, ApprovalPolicy::Never);
+    let queue = session.approvals();
+    let answer = async {
+        let asked = tokio::time::timeout(Duration::from_secs(10), keeps.requested());
+        let id = asked.await.expect("the owner is asked");
+        queue
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    };
+    tokio::join!(run(&mut session), answer);
+
+    assert_eq!(executor.grants().len(), 2, "run again");
+    let (code, output) = keeps.results().remove(0);
+    assert_eq!(code, Some(0));
+    assert!(output.contains("through"), "{output}");
+    assert!(!output.contains("Hint:"), "{output}");
+}
+
+#[tokio::test]
+async fn a_command_that_stays_refused_a_port_is_told_how_a_job_gets_it() {
+    let executor = Confined::refusing_to_listen("local:*:3000");
+    let keeps = Keeps::default();
+    let mut session = session(&executor, &keeps, GUARDED, false, ApprovalPolicy::Never);
+    run(&mut session).await;
+    let (_, output) = keeps.results().remove(0);
+    assert!(
+        output.contains("Hint: job start --port 3000 -- bash -c 'if ["),
+        "{output}"
+    );
+}
+
+#[test]
+fn the_hint_names_a_port_a_job_can_have_and_a_line_no_shell_changes() {
+    let hint = |port: &str, command: &str| {
+        listen_hint(
+            &[Denial::new("network-bind", format!("local:*:{port}"))],
+            command,
+        )
+    };
+    // Any free port, a system port and Servo's own.
+    for port in ["0", "80", "5470", "x"] {
+        assert_eq!(hint(port, "npm test"), None, "{port}");
+    }
+    let started = |command: &str| hint("3000", command).expect("a hint");
+    assert_eq!(
+        started("npm run dev"),
+        "Hint: job start --port 3000 -- npm run dev"
+    );
+    assert_eq!(
+        started("cd web && echo 'hi' | cat"),
+        r"Hint: job start --port 3000 -- bash -c 'cd web && echo '\''hi'\'' | cat'"
+    );
+    assert_eq!(
+        started("cat <<X\nhi\nX"),
+        "Hint: job start --port 3000 -- <command>"
+    );
+    let file = [Denial::new("file-write-create", "/opt/a:3000")];
+    assert_eq!(listen_hint(&file, "npm run dev"), None);
+}
+
+/// A command that only the model's own line may use.
+struct Serves;
+
+#[async_trait]
+impl servo_agent_sdk::Command for Serves {
+    fn spec(&self) -> servo_agent_sdk::CommandSpec {
+        servo_agent_sdk::CommandSpec::new("serve", "a server", "serve")
+    }
+
+    fn model_only(&self, _: &[Option<String>]) -> bool {
+        true
+    }
+
+    fn has_model_only(&self) -> bool {
+        true
+    }
+
+    async fn invoke(
+        &self,
+        _: servo_agent_sdk::Invocation,
+        _: servo_agent_sdk::CommandIo,
+    ) -> servo_agent_sdk::Result<i32> {
+        Ok(0)
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_runs_again_may_use_its_own_commands_again() {
+    // `serve` is on the line and never reached: the executor uses its place instead.
+    const LINE: &str =
+        "true || serve 3000; if [ -n \"$GRANTED\" ]; then echo through; else exit 1; fi";
+    let home = tempfile::tempdir().expect("temp dir");
+    let keeps = Keeps::default();
+    let mut plugins = servo_agent_sdk::Registry::new("test_plugin");
+    plugins.command(Arc::new(Serves));
+    let dispatcher = Arc::new(
+        Dispatcher::start(
+            Some("sess_1".into()),
+            Some(home.path().join("bin")),
+            plugins.into_contributions().commands(),
+            Emitter::new(Arc::new(keeps.clone())),
+            None,
+        )
+        .expect("a dispatcher starts"),
+    );
+    let used = Arc::new(Mutex::new(Vec::new()));
+    let mut executor = Confined::offering(None);
+    let (at, claims) = (Arc::downgrade(&dispatcher), Arc::clone(&used));
+    executor.spawned = Some(Arc::new(move || {
+        let caller = at
+            .upgrade()
+            .and_then(|dispatcher| dispatcher.running_call(&"call_1".into()))
+            .expect("the call is running");
+        let args = ["3000".to_owned()];
+        let twice = [(); 2].map(|()| caller.take_model_only("serve", &args).is_ok());
+        claims.lock().expect("claims").push(twice);
+    }));
+    executor.dispatcher = Some(dispatcher);
+    let mut session = session(&executor, &keeps, LINE, true, ApprovalPolicy::Never);
+    let approvals = session.approvals();
+    let answer = async {
+        let asked = tokio::time::timeout(Duration::from_secs(10), keeps.requested());
+        let id = asked.await.expect("the owner is asked");
+        approvals
+            .resolve_approval(&id, ApprovalDecision::AllowUnsandboxed)
+            .expect("pending");
+    };
+    tokio::join!(run(&mut session), answer);
+
+    assert_eq!(
+        *used.lock().expect("claims"),
+        [[true, false], [true, false]],
+        "once in each run"
     );
 }

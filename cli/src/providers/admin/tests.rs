@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
-use servo_agent_sdk::SecretValue;
+use servo_agent_sdk::{OffersState, SecretValue};
 
 use super::*;
 
@@ -48,7 +48,7 @@ impl Home {
 }
 
 /// A provider that lists two models to who has the key `good`.
-fn provider() -> String {
+pub(crate) fn provider() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let address = listener.local_addr().expect("an address");
     std::thread::spawn(move || {
@@ -116,6 +116,7 @@ async fn a_provider_is_checked_without_a_trace_and_then_added() {
         listed,
         [
             ConfiguredProvider::new("work", "chat_completions", "$GOOD (set)")
+                .with_base_url(url.clone())
                 .with_default_model(Some("small".to_owned()))
         ]
     );
@@ -172,6 +173,72 @@ async fn a_provider_is_tested_before_a_model_is_chosen() {
         unknown.to_string().contains("other is not configured"),
         "{unknown}"
     );
+}
+
+#[tokio::test]
+async fn the_models_are_listed_before_and_after_one_is_the_default() {
+    let nothing = Home::new(&json!({}), &[]);
+    let offers = nothing.admin.models(false).await.expect("it reads");
+    assert_eq!(offers, ModelOffers::default());
+
+    let entry = json!({"api": "chat_completions", "base_url": provider(), "api_key_env": "GOOD"});
+    let lost = json!({"preset": "openai", "api_key_env": "LOST"});
+    let config = json!({"providers": {"work": entry, "lost": lost}});
+    let home = Home::new(&config, &[("GOOD", "good")]);
+    let offers = home.admin.models(true).await.expect("it answers");
+    assert_eq!((offers.current.as_str(), &offers.default), ("", &None));
+    let of = |offers: &ModelOffers, name: &str| {
+        let found = offers.providers.iter().find(|it| it.name == name);
+        found.expect("it is configured").clone()
+    };
+    let ids: Vec<String> = of(&offers, "work")
+        .models
+        .into_iter()
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(
+        ids,
+        ["large", "small"],
+        "and none that stands in for a default"
+    );
+    let state = of(&offers, "lost").state;
+    assert_eq!(
+        state,
+        OffersState::KeyMissing {
+            key: "$LOST".to_owned()
+        }
+    );
+    let listed = home.admin.providers().await.expect("it reads");
+    let lost = listed.iter().find(|it| it.name == "lost").expect("listed");
+    assert!(lost.key_missing);
+    assert_eq!(lost.title.as_deref(), Some("OpenAI"));
+
+    let path = home
+        .admin
+        .set_default("work/large".to_owned(), Some("high".to_owned()));
+    assert_eq!(
+        path.await.expect("saved"),
+        home.path().display().to_string()
+    );
+    assert_eq!(home.config()["model"]["default"], "work/large");
+    let effort = "/providers/work/models/large/default_reasoning_effort";
+    assert_eq!(home.config().pointer(effort), Some(&json!("high")));
+    let offers = home.admin.models(false).await.expect("it reads");
+    assert_eq!(offers.current, "work/large");
+    assert_eq!(offers.default.as_deref(), Some("work/large"));
+
+    let again = home.admin.set_default("work/large".to_owned(), None).await;
+    again.expect("saved");
+    assert_eq!(home.config().pointer(effort), None, "left to the model");
+    let refused = home.admin.set_default("large".to_owned(), None).await;
+    let refused = refused.expect_err("whose is it").to_string();
+    assert!(refused.contains("which provider's"), "{refused}");
+    let refused = home
+        .admin
+        .set_default("nobody/large".to_owned(), None)
+        .await;
+    refused.expect_err("nobody has it");
+    assert_eq!(home.config()["model"]["default"], "work/large");
 }
 
 #[tokio::test]

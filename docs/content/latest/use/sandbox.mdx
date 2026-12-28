@@ -195,6 +195,35 @@ that is steered into asking can write anywhere inside it, though never to a
 protected path and never with an open network.
 </Callout>
 
+## Local servers
+
+A job can listen on a port of this computer when it names it:
+
+```text
+job start --port 5173 -- npm run dev
+```
+
+The first time, Servo asks in every permission mode whether to allow that port for once,
+for this session, or always in this project. `Yes, always in this project` is kept in
+`~/.servo/grants.json` by project root, which commands cannot read or write. To avoid the
+question, list the port in your own configuration under `experimental` until the feature is
+released:
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "sandbox": { "network": { "listen": [5173] } }
+  }
+}
+```
+
+Ports under 1024, port 5470, and a port something else already listens on are refused. If
+the server listens on anything other than loopback, Servo ends the job about a second
+later and says why; it checks once more after stopping it and tells you which program still
+holds the port. A command refused for listening gets a hint to start it as a job with
+`--port`. Commands may connect only to ports listed in `sandbox.network.connect`, also
+user configuration only; Servo's own port is refused even there.
+
 ## Let a project tighten the limits
 
 A project's `.servo.json` may narrow your sandbox and never widen it. It can turn the

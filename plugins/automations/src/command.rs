@@ -14,7 +14,7 @@ use servo_agent_sdk::{
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 
 use crate::file::FILE_MAX;
-use crate::listing::Form;
+use crate::listing::{Form, plain_table};
 use crate::manage::{Automations, Proposal};
 use crate::words::uncolored;
 
@@ -215,7 +215,7 @@ impl AutomationCommand {
 fn form(json: bool) -> Form<'static> {
     match json {
         true => Form::Json,
-        false => Form::Text(&uncolored),
+        false => Form::Text(&uncolored, plain_table),
     }
 }
 

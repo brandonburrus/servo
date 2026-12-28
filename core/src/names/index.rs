@@ -134,7 +134,7 @@ impl Entry {
 /// The paths a workspace holds, each with its lower-cased spelling beside it: a query has
 /// to stay cheap however large the workspace is.
 #[derive(Debug, Default)]
-struct Index {
+pub(crate) struct Index {
     entries: Vec<Entry>,
 }
 
@@ -172,7 +172,7 @@ impl Index {
     /// query only in case is not named by it: on a filesystem that tells the two apart
     /// the query names nothing, and taking the row is what corrects the spelling. A
     /// directory typed in full offers what is in it and not itself.
-    fn matching(&self, typed: &str) -> Vec<&str> {
+    pub(crate) fn matching(&self, typed: &str) -> Vec<&str> {
         let query = typed.to_ascii_lowercase();
         let mut hits: Vec<(u8, usize, usize)> = Vec::new();
         for (at, entry) in self.entries.iter().enumerate() {
@@ -210,7 +210,7 @@ impl Index {
 /// from inside the workspace. So is what the sandbox protects, whose names say
 /// something about it. The walk is sorted so that a workspace too large to be read
 /// whole is cut at the same place every time.
-fn scan(folder: &Folder) -> Index {
+pub(crate) fn scan(folder: &Folder) -> Index {
     // Compared as they really are, since either may have a link in it.
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let root = real(&folder.root);

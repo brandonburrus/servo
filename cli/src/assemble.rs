@@ -1047,6 +1047,10 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         &mut prepared.config.permissions,
     )?;
     let permissions = start.hold(&prepared.config.permissions, Path::new(&workspace))?;
+    let project_root = servo_agent_core::ProjectRoot::resolve(Path::new(&workspace))
+        .ok()
+        .map(|root| root.as_path().to_path_buf());
+    permissions.configure_grants(prepared.home.as_deref(), project_root.as_deref());
     if let Some(resumed) = &resumed {
         permissions
             .hold_to(&resumed.lineage, Path::new(&workspace))

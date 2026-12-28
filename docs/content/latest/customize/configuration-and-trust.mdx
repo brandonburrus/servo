@@ -130,13 +130,15 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 A `.servo.json` that sets plugin or built-in entries needs your trust first.
 Trust covers one project root together with the contents of its `.servo.json`
 files, its [skills](/docs/customize/skills/), and its
-[agent definitions](/docs/customize/agents/). A skill counts with its scripts and
-other files. [What trust covers](/reference/commands/trust/#what-trust-covers)
+[agent definitions](/docs/customize/agents/). [What trust covers](/reference/commands/trust/#what-trust-covers)
 lists them all.
 
-Editing, checking out, or pulling a change to any of them ends the grant, and
-Servo asks again. That includes a change Servo writes for you into the project's
-config, and one the model makes to a skill.
+Editing, checking out, or pulling a change to config or an agent definition ends
+the grant, and Servo asks again. That includes a change Servo writes for you into the
+project's config.
+
+Skills are trusted by name. A change to a skill you trusted does not ask again, whether
+you, a pull, or the model made it. A skill with a new name does.
 
 The decision is stored outside the repository, in Servo's home directory. A
 missing trust store trusts nothing, and a store written by an earlier Servo
@@ -173,8 +175,9 @@ them the same way. An agent inherits the choice of the session that started it. 
 project never unlocks the user-only keys above.
 
 A git worktree of a trusted project is trusted too, without a second question,
-while each of its `.servo.json`, skill, and agent definition files matches the
-main checkout's. When one does not, Servo names it. See
+while each of its `.servo.json` and agent definition files matches the main
+checkout's and it has no skill with a name you have not trusted there. When something
+does not match, Servo names it. See
 [`servo trust`](/reference/commands/trust/#worktrees).
 
 ### What trust unlocks
@@ -252,7 +255,8 @@ session starts or resumes; `/reload` does not apply them.
 - User config applies everywhere; project config can set only safe keys, and
   some only to make limits tighter.
 - Project plugin settings, MCP servers, hooks, skills, and agent definitions wait
-  for `servo trust grant`, and a change to one of their files asks again.
+  for `servo trust grant`. A change to one of their files asks again, except in a skill
+  you trusted.
 - A project MCP server also needs your approval, in `/mcp` or with `servo mcp approve`.
 - Credentials live in the secret store and are never written to config.
 - Config errors name the file and key and exit with status 2.

@@ -159,6 +159,8 @@ fn atomic_writes_are_private_and_read_back() {
         exit_code: Some(0),
         signal: None,
         unverified: None,
+        listen: Vec::new(),
+        reason: None,
     };
     write_record_atomic(&dir, &record).unwrap();
     let json = dir.join("1.json");
@@ -209,6 +211,8 @@ fn record_running() -> Record {
         exit_code: None,
         signal: None,
         unverified: None,
+        listen: Vec::new(),
+        reason: None,
     }
 }
 
@@ -921,6 +925,7 @@ async fn a_start_carries_how_waiting_treats_the_job() {
             Asked {
                 origin: None,
                 waits,
+                listen: Vec::new(),
             },
             1 << 20,
         )

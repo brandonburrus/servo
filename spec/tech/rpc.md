@@ -29,9 +29,9 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, and the three `sessions.*` notifications. `sessions.open` does not take `on_lost`
-or `chat` yet, a row has no `attended`, `root`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
-planned. So is the rest of this page. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), and [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`. `sessions.open` does not take `on_lost`,
+`mcp_servers`, or `chat` yet, a row has no `attended`, `source`, `chat`, `pinned`, or `fork_of`, and `sessions.present` is
+planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
 
 ## The process
@@ -84,10 +84,14 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   command is passed on, and the app opens the session it names.
 - **`leave` and `stop` are not passed on.** They are `sessions.close` and `sessions.stop`.
 - **An error** has the envelope of the session connection. Its `code` is one of that session's, or
-  `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `busy`, or `exists`.
-- **The types are generated for other languages** from the schema that is checked in today. For that
-  the schema gains a name for each event and block, the side that calls each method, and the
-  envelope and error shapes.
+  `not_open`, `too_many`, `needs_changed`, `not_available`, `not_found`, `denied`, `untrusted`, `changed`, `busy`, or `exists`.
+- **The types for other languages are generated** from the schemas that the SDK's tests hold to the code:
+  a Swift package in `clients/swift` and one TypeScript file in `clients/typescript`. `task app:types` writes both with
+  `scripts/app-types.py`, and `Lint` fails when they are stale. The schemas say which side sends each method. An event, a block,
+  or any other form is named after its own type and the word that tells it apart, such as `BlockTurnEnd`, and `Servo.Block.Content.turnEnd` in Swift.
+- **What is newer than an app is kept, not refused**: a word, a form, or a method that it doesn't know. In Swift that is the case
+  `newer`, with what was sent. TypeScript has no value for it, so a `switch` needs a `default`. An app ignores a new field. A block of a new kind still has its `text`.
+- **An answer is read once.** It doesn't say what it answers, so in Swift the app gives the decoder the type that belongs to each number (`ReplyTypes`).
 
 ### About sessions
 
@@ -96,8 +100,8 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
-| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
-| `folders.list` | `path?` | The folders inside one, and which are repositories. Without a path, the projects of stored sessions and the home folder. It lists no files. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
+| `sessions.open` | `id`, or `new` {`cwd`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
+| `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
 | `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
 | `sessions.stop` | `id` | `{}` |
@@ -120,6 +124,9 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   change to `preview` is leaving, as with `/detach`.
 - **`on_lost: "detach"`** makes an app that disappears count as detached, whatever
   `session.on_disconnect` says.
+
+- **`mcp_servers`** are servers for this session's host only, by the rules for [servers from an editor](editors.md#mcp-servers-from-the-editor).
+  Each has a `name` and either `command`, `args`, and `env`, or `type` (`http` or `sse`), `url`, and `headers`. In a session that runs, they replace the ones sent before once no turn runs.
 
 **`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
 with the reply in `answers`:
@@ -170,21 +177,28 @@ A workspace is such a `root` with what the owner calls it.
 
 | Method | Params | Answer |
 |---|---|---|
-| `workspaces.list` | none | Each project of a stored session, and each that was named: `root`, `name`, `icon`, `color`, `trusted`, for the main checkout as it is now, and `missing` when the folder is gone. A worktree is still asked about on its own |
-| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. `null` goes back to the default. A hidden one is left out of the list, with its sessions, until a session is started there | `{}` |
+| `workspaces.list` | none | Each project of a stored session, and each that was named or made, the last used first: `root`, `name`, `icon`, `color`, `trusted`, and `missing` when the folder is gone. `warnings` says why the names could not be read |
+| `workspaces.set` | `root`, and `name?`, `icon?`, `color?`, `hidden?`. An empty string goes back to the default, and what is left out stays | `{}` |
+| `workspaces.create` | `path`, `name?`, and `git` | `root` |
 
-- **`workspaces.create`** takes `path`, `name?`, and `git`, and answers `root`. It makes the folder, runs `git init`
-  there when `git` is `true`, without a commit, and trusts it, since it is empty. It refuses what
-  `sessions.make_project` refuses.
+- **`trusted` says that the main checkout has a grant**, not that nothing changed there since, which would take a walk
+  of the whole project. `sessions.open` still asks when something did, and about a worktree on its own.
+- **A hidden one is left out of the list, with its sessions**, until a session is started there. `sessions.list` still has
+  one that runs, and all of them for a `cwd`.
+- **A folder that is gone** belongs to the repository that it was in, as a removed worktree does, or stands for itself.
+- **`workspaces.create`** makes the folder, runs `git init` there when `git` is `true`, without a commit, and trusts it, since
+  it is empty. It refuses what is there already with `exists`, and a path in the Servo home or in a folder that may not be read with `denied`.
+  Without `git` it refuses a path inside a repository, since the trust would be for that repository.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
-- **They are kept in `~/.servo/workspaces.json`**, by root, as `grants.json` is. `icon` and `color` are
-  names from fixed lists. An unknown one is shown as the default and kept as it is.
-- **The file joins the [protected paths](executors.md)**, so that no sandboxed command can give a folder
+- **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
+  names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
+- **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
   the name of another.
-- **`workspaces.changed`** follows a change to every process that called `workspaces.list`.
+- **`workspaces.changed`** follows a change of a name, a look, or a grant to every process that called `workspaces.list`, within
+  2 seconds. A session that starts in a new project is told of by `sessions.changed`, whose rows have `root` too.
 
 ### About files
 
@@ -194,21 +208,22 @@ because nothing of the project runs or reaches a model.
 | Method | Params | Answer |
 |---|---|---|
 | `folders.open` | `path`, which the owner chose in the app | `root`, good for the calls below in this process |
-| `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is |
-| `files.find` | `root`, `text`, `limit?` (100) | Paths that match, best first, without ignored ones |
-| `files.read` | `root`, `path` | `text`, `lines`, and `sha256`, for UTF-8 text of at most 4 MiB. Otherwise `kind` and `bytes`, with `data` for a picture of at most 32 MiB |
-| `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second |
+| `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
+| `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
+| `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 
 - **`root` has to be the root of a listed workspace, one of its worktrees, or a folder from
   `folders.open`.** A worktree counts only when its own `.git` points back at the repository, since a
-  repository can name any folder as its worktree.
-- **Nothing outside `root` is read.** All four open each folder on the way from `root` one at a time and
+  repository can name any folder as its worktree. Any other is refused with `denied`.
+- **Nothing outside `root` is read.** All four open each folder on the way, from the top of the disk, one at a time and
   through no link. A link is listed and not followed.
 - **What an attachment [may not name](terminal-attachments.md#which-paths-may-be-read) is `denied`** and
   cannot be read here either. The opened file is what is checked. Without a session the list is that of
-  the owner's config, with the project's own `sandbox.read_deny` added, which can only deny more.
+  the owner's config, with the project's own `sandbox.read_deny` added, which can only deny more. When that config cannot be
+  read, nothing of the project can.
 - **No `git` runs**, since a repository's config can name a program for it to start. Servo reads the
-  ignore files itself.
+  ignore files itself: those of each folder on the way, `.git/info/exclude`, and the owner's own.
 - **It writes nothing.**
 
 ### About a session's records
@@ -266,30 +281,38 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
 
 | Method | Params | Answer |
 |---|---|---|
-| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `read_only`, `worktree`, `limits`, `path`, and whether it is the owner's or the project's |
-| `agents.read` | `path` from the list | The same with its `instructions` and a `hash` |
-| `agents.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` |
-| `agents.delete` | `path`, `hash` | `{}` |
+| `agents.list` | `cwd?` | Each definition that would be found there: `name`, `description`, `model`, `effort`, `read_only`, `worktree`, `limits`, `path`, `scope`, and whether it is `editable` over this connection. `warnings` names the files that could not be read |
+| `agents.read` | `path` from the list, `cwd?` | The same as `agent`, with its `instructions` and a `hash` |
+| `agents.write` | `name`, the fields above, `instructions`, `scope` as in [`config.set`](#about-servo), and the `hash` read, or none for a new one | Its `path` and new `hash` |
+| `agents.delete` | `path`, `hash`, `cwd?` | `{}` |
 
 - **Only files directly in `~/.servo/agents/`, or in the `.servo/agents/` of a trusted project, are written or deleted.** A
   project's are part of what its trust covers, so a write keeps the trust as `config.set` does, and only when it was in order before.
-- **A field that is not among the params stays in the file** as it is. A `hash` that no longer fits is refused with
+- **A field that is not among the params stays in the file** as it is, and so do comments and the order. The result is read again before it
+  is written, and a file where one field cannot be changed by itself is refused as `invalid`.
+- **No link is followed** to write or delete, which is `denied`.
+- **A `hash`** that no longer fits is refused with
   `changed`, and so is a new one whose name exists there.
 - **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
 
 ### About Servo
 
-Each takes `cwd` or `handle` where the answer depends on the project.
+Each takes `cwd` where the answer depends on the project.
 
 | Method | What it does |
 |---|---|
-| `config.list`, `config.get`, `config.set`, `config.unset` | As `/config`, with each value's source and when a change applies |
-| `providers.list`, `providers.presets`, `providers.add`, `providers.remove`, `providers.test`, `models.list` | As [provider setup](provider-setup.md). A key in `providers.add` goes to the keychain, and is in no log and no answer |
-| `prompts.list`, `prompts.add` | The prompt history that the terminal shares |
-| `usage` | As `servo usage --json` |
-| `storage`, `storage.trim` | As [`servo storage`](storage.md) |
-| `doctor` | As `servo doctor --json` |
+| `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
+| `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
+| `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
+| `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
+| `prompts.list`, `prompts.add` | The prompt history that the terminal shares, at most 1,000, the newest last |
+| `usage` | What sessions used, by day and model, for all of them or the project at `cwd`. It reads every log, so it can take seconds |
+| `storage`, `storage.trim` | As [`servo storage`](storage.md). With `preview`, trimming removes nothing. A session is deleted whole only when `delete` names it |
+| `doctor` | The checks of `servo doctor`, each with its `id`, `status`, `summary`, and `hint` |
 | `changelog` | The releases up to this version, each with its `version`, `date`, and entries: `kind`, `headline`, `text`, and `breaking` |
+
+What these save is the owner's config, whatever a project says. `providers.list` and `models.list` take a `cwd` to read the config as a
+session in that folder does.
 
 **`config.set` and `config.unset` take `scope`**, `user` when left out, or `project` for the `.servo.json` at the
 project's root. That one:
@@ -300,7 +323,9 @@ project's root. That one:
   stores the new digest only when its own change is all that differs. Otherwise the next start asks, as after any edit.
   This is for an owner who edits in an app. A write by a command in a session still ends trust
   ([ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md)).
-- **approves an MCP server** that it adds or changes, for that exact definition.
+- **approves an MCP server** that it adds or changes, for that exact definition. A change to a part of one that was not approved
+  leaves it so, since the owner has not seen the rest.
+- **takes the whole key path** of the setting, and is refused for a command that the model ran, as is `servo rpc` itself.
 
 ## The conversation as blocks
 
@@ -330,7 +355,7 @@ shows the same conversation.
 
 | Kind | Holds |
 |---|---|
-| `user` | What the owner sent: its `message`, files, skills and agents by name, and whether it steered |
+| `user` | What the owner sent: its `message`, the `files`, resources, and issues that it names, each with its `kind`, skills and agents by name, and whether it steered |
 | `outside` | A message that is not the owner's, and who sent it. It is never drawn as the owner's words |
 | `skill` | A skill that the agent loaded, by name |
 | `reply` | Markdown, and in `cut` why it stops short, when it does |
@@ -341,6 +366,7 @@ shows the same conversation.
 | `hook` | What a hook gave the model, and which hook |
 | `question` | The request's ID, what is asked, the choices, the [page](automations.md#making-one) that has to be read first, and later how it ended: `answered`, `declined`, or `cancelled`. Not what the owner answered, which the [log does not hold](protocols.md#event-schema) |
 | `permission`, `sandbox` | The request's ID, what is asked, the agent and shell behind it, and later the answer. Who gave it is `user`, `policy`, or `hook` |
+| `grant` | The request's ID, what a job asks for (`listen`, with its `ports` and `command`), the agent behind it, and later the answer and who gave it |
 | `note` | A change of model, effort, mode, or name, a compaction, a wake, a restore, with a line of text |
 | `warning`, `failure` | The text, its hint, and whether it can be tried again |
 | `turn_end` | How the turn ended and what stopped it, its time and tokens, and the messages it answered. The cost is that of those messages in `spending` |
@@ -378,15 +404,15 @@ shows the same conversation.
 
 | Call | Why |
 |---|---|
-| `output.read` | A command's full output, in ranges. The terminal reads the file itself today |
-| `blob.read` | An attached file or an image, to show it |
+| `output.read` | A command's full output, in ranges, up to the end of a line. `seq` is the `saved` of the block's output, which only one that is complete has. The terminal reads the file itself today |
+| `blob.read` | An attached file or an image, to show it, in parts of 2 MiB |
 | `present` | Whether the client is a surface or a preview, whether the owner has it in view, and what its loss means. The terminal reports its focus with it |
-| `send_id?` in `send` and `steer` | An ID the client made, kept in the log. A second message with it is not sent, and gets the answer of the first |
+| `send_id?` in `send` and `steer` | An ID the client made. A second message with it is not sent, and gets the answer of the first, also after the session was closed. The message has it as its `queue_id`, in the log, in the queue, and in its block. Its files have to be uploaded again |
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say |
 
-It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, and `send_id` are built, the others are planned. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,
@@ -426,6 +452,8 @@ The [canvases](canvases.md#how-it-fits-together) add calls of their own to the s
 | `sessions.read` of the newest 200 blocks of 10,000 messages, first time | p95 at most 300 ms | Criterion bench |
 | `sessions.open` of the same session, its host started | p95 at most 600 ms | End-to-end test |
 | Added to each piece of a reply, against the session connection alone | p95 at most 2 ms | Criterion bench |
+| A piece of a reply, read by an app in Swift | p95 at most 200 µs | `task app:speed` |
+| A page of 200 blocks, read by an app in Swift | p95 at most 50 ms | `task app:speed` |
 | Memory with 10 sessions open and no app that lags | At most 60 MB, the hosts left out. A slow app adds up to 8 MiB in all, and past that no host is read | End-to-end test |
 
 Measured so far, with the benches in `core/benches/sessions.rs`: listing stored sessions (`sessions/5k_list`), and reading one.
@@ -435,8 +463,8 @@ process that lists again keeps an index in memory and reads only the sessions wh
 sessions took 132 ms, neither is measured yet.
 
 `servo rpc` answers `hello` about 10 ms after it is started, in a debug build on Linux. A piece of a reply takes 79 µs through it and 63 µs
-without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. The other rows are not
-measured yet.
+without it (`connection/piece_passed_on` and `connection/piece` in `core/benches/connection.rs`), so it adds 16 µs. In Swift 6.2 on Linux, an app reads a piece of a reply in 8 µs and a page of 200 blocks (151 KB) in 5 ms, so JSON is not what an app waits for.
+The other rows are not measured yet.
 
 ## Testing
 
@@ -453,7 +481,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Voice | Each status; two processes; the helper killed; a closed input while it records |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
-| Types | Swift and TypeScript types generated and compiled; every recorded message decoded in both; an unknown event, block, and field |
+| Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
 | Limits | The 65th session; the 17th call, and an interrupt after it; a line of more than 1 MiB; a slow reader |
 
 ## Decisions

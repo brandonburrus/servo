@@ -1842,6 +1842,7 @@ fn a_session_is_used_once_it_holds_something_its_owner_did() {
         ),
         (
             CommittedPayload::MessageQueued {
+                reader: None,
                 typed: None,
                 queue_id: "queue_1".into(),
                 text: "later".to_owned(),

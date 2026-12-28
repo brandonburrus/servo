@@ -101,6 +101,9 @@ struct Inner {
     /// What the process that began this start found in the project, for the first session
     /// opened here.
     walk: Mutex<ProjectWalk>,
+    /// The walk that the first session was opened with, until the surface has asked what to
+    /// call the models it shows beside that session.
+    names_walk: Mutex<ProjectWalk>,
     /// Where the surface's session settings come from, once startup has found that a
     /// session to bring back is stored somewhere other than here.
     cwd: OnceLock<PathBuf>,
@@ -330,6 +333,7 @@ impl Manager {
                 question: Mutex::new(None),
                 startup_load: Mutex::new(None),
                 walk: Mutex::default(),
+                names_walk: Mutex::default(),
                 cwd: OnceLock::new(),
                 leftovers: OnceLock::new(),
                 swept: OnceLock::new(),
@@ -580,16 +584,32 @@ impl Manager {
     /// What startup found in the project, once, for a process that opens the first session in
     /// place of this one.
     ///
-    /// Nothing when a plugin is told which of the project's directories to look in: a start
-    /// opens files there too, and is told of one that is new only by a walk of its own.
+    /// The surface's first look at the names of the models is of the same start, so it is
+    /// given the walk as well.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {
-        self.take_startup()
-            .map(|startup| startup.config)
-            .filter(|config| {
-                let plugins = config.sandbox_setup().plugins;
-                !plugins.values().any(|own| own.contains_key("project_dirs"))
-            })
-            .map_or_else(ProjectWalk::default, |config| config.sources().walk())
+        let walk = self
+            .take_startup()
+            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config));
+        *self.names_walk() = walk.clone();
+        walk
+    }
+
+    /// What startup found in the project, for what else is asked before the first session is
+    /// opened. Nothing once it is, or once an edit has made what startup loaded old.
+    pub(crate) fn walk_so_far(&self) -> ProjectWalk {
+        self.inner
+            .startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .map_or_else(ProjectWalk::default, |startup| walk_of(&startup.config))
+    }
+
+    fn names_walk(&self) -> MutexGuard<'_, ProjectWalk> {
+        self.inner
+            .names_walk
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The same manager, opening its first session in a project that was walked for it.
@@ -863,6 +883,18 @@ pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<SessionMeta> {
     let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
     let opened = opening.locked?.into_session().ok()?;
     Some(opened.meta())
+}
+
+/// What the review that `config` was read under found in the project.
+///
+/// Nothing when a plugin is told which of the project's directories to look in: a start
+/// opens files there too, and is told of one that is new only by a walk of its own.
+fn walk_of(config: &LoadedConfig) -> ProjectWalk {
+    let plugins = config.sandbox_setup().plugins;
+    if plugins.values().any(|own| own.contains_key("project_dirs")) {
+        return ProjectWalk::default();
+    }
+    config.sources().walk()
 }
 
 pub(crate) fn workspace(path: &Path) -> Result<String> {
@@ -1932,7 +1964,8 @@ impl SessionSurfaces for Manager {
     }
 
     fn model_names(&self, cwd: &Path) -> ModelNames {
-        app::names_at_policy(Some(cwd), self.policy(), self.given())
+        let walk = std::mem::take(&mut *self.names_walk());
+        app::names_at_policy(Some(cwd), self.policy(), self.given(), walk)
     }
 
     fn slash_commands(
@@ -2112,7 +2145,7 @@ impl PluginAdmin for Manager {
 }
 
 /// Refuse what only a person may do when a command that the model ran started this process.
-fn for_a_person(what: &str) -> Result<()> {
+pub(crate) fn for_a_person(what: &str) -> Result<()> {
     match Access::from_env() {
         Access::Human => Ok(()),
         Access::AgentBash => Err(Error::Invalid(format!(

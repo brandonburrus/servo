@@ -13,6 +13,7 @@ use crate::app::{self, Given};
 use crate::args::{AutomationArgs, Fail};
 use crate::config::{editor, exit, open_editor};
 use crate::out::Out;
+use crate::table::{Cell, Gives, column, render, render_below};
 use crate::verbs::{self, Verb};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{sessions, style};
@@ -42,7 +43,7 @@ pub(crate) fn run(
     let runtime = crate::driving_runtime()?;
     let form = |json| match json {
         true => Form::Json,
-        false => Form::Text(&paint),
+        false => Form::Text(&paint, draw),
     };
     match args {
         AutomationArgs::Ls { json } => {
@@ -132,6 +133,28 @@ fn paint(role: Role, text: &str) -> String {
         },
         Role::Prose => text.to_owned(),
         _ => ink.paint(role, text),
+    }
+}
+
+/// A table of automations, as wide as the terminal at most.
+fn draw(table: automations::Table) -> String {
+    let columns = table.headers.into_iter().map(|header| {
+        let gives = match header {
+            "SESSION" => Gives::Id,
+            "NEXT" | "LAST RUN" | "NOTE" => Gives::End,
+            _ => Gives::Nothing,
+        };
+        column(header, gives)
+    });
+    let cell = |(role, text)| match role {
+        Role::Prose => Cell::from(text),
+        _ => Cell::from((role, text)),
+    };
+    let rows = table.rows.into_iter();
+    let rows = rows.map(|row| row.into_iter().map(cell).collect::<Vec<_>>());
+    match table.nested {
+        true => render_below(columns.collect(), rows.collect(), 2),
+        false => render(columns.collect(), rows.collect()),
     }
 }
 

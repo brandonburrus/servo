@@ -248,6 +248,9 @@ fn question(event: &Event) -> Option<(String, OwnerNeed)> {
         EventPayload::PermissionRequested { permission_id, .. } => {
             Some((permission_id.to_string(), OwnerNeed::Permission))
         }
+        EventPayload::GrantRequested { grant_id, .. } => {
+            Some((grant_id.to_string(), OwnerNeed::Permission))
+        }
         EventPayload::QuestionRequested { question_id, .. } => {
             Some((question_id.to_string(), OwnerNeed::Question))
         }
@@ -260,6 +263,7 @@ fn answered(event: &Event) -> Option<&str> {
     match &event.payload {
         EventPayload::ApprovalResolved { approval_id, .. } => Some(approval_id.as_str()),
         EventPayload::PermissionResolved { permission_id, .. } => Some(permission_id.as_str()),
+        EventPayload::GrantResolved { grant_id, .. } => Some(grant_id.as_str()),
         EventPayload::QuestionResolved { question_id, .. } => Some(question_id.as_str()),
         _ => None,
     }

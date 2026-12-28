@@ -17,7 +17,7 @@ use tokio::time::MissedTickBehavior;
 use crate::desk::Standing;
 use crate::file::Automation;
 use crate::limits::dollars;
-use crate::listing::{Form, spelled_limits};
+use crate::listing::{Form, plain_table, spelled_limits};
 use crate::log::Outcome;
 use crate::manage::{Automations, Listed, NotStarted, last, next};
 use crate::state::Day;
@@ -91,7 +91,7 @@ impl SlashCommand for AutomationSlash {
             // A surface without pages has them as text.
             match self
                 .automations
-                .ls(&ZonedDateTime::now(), Form::Text(&uncolored))
+                .ls(&ZonedDateTime::now(), Form::Text(&uncolored, plain_table))
                 .await
             {
                 Ok(text) => services.print(&format!("```\n{text}```")),

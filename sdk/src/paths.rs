@@ -7,6 +7,8 @@
 pub const PROJECT_FILE: &str = ".servo.json";
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
+/// What the owner calls their projects.
+pub const WORKSPACES_FILE: &str = "workspaces.json";
 /// User configuration file in the servo home.
 pub const CONFIG_FILE: &str = "config.json";
 /// User keybind file in the servo home.
@@ -15,6 +17,8 @@ pub const KEYBINDS_FILE: &str = "keybinds.json";
 pub const SECRETS_FILE: &str = "secrets.json";
 /// User provider credentials in the servo home.
 pub const CREDENTIALS_FILE: &str = "credentials.json";
+/// Project grants the owner gave from a question, in the servo home.
+pub const GRANTS_FILE: &str = "grants.json";
 
 /// Default directory name for the servo home under the user's home.
 pub const SERVO_HOME_DIR: &str = ".servo";
@@ -104,6 +108,8 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     SECRETS_FILE,
     CREDENTIALS_FILE,
     TRUST_FILE,
+    GRANTS_FILE,
+    WORKSPACES_FILE,
     SESSIONS_DIR,
     DELETED_DIR,
     USAGE_DIR,

@@ -34,11 +34,11 @@ Aliases: `list`. By default only sessions started
 
 | Option | Meaning |
 |---|---|
-| `--all` | List sessions from every directory. |
+| `-a`, `--all` | List sessions from every directory. |
 | `--running` | List only the sessions that are running, from every directory. |
 | `--archived` | List only the [archived](#servo-session-archive-id) sessions of the ones the other flags choose. The listing leaves them out otherwise. |
 | `--unreadable` | List only the sessions whose logs cannot be read, from every directory, with the reason for each. It cannot be used with `--running` or `--archived`. |
-| `--json` | Print one JSON object per session. |
+| `-j`, `--json` | Print one JSON object per session. |
 
 The table's `STATUS` column says what a session is doing, or how it ended:
 
@@ -118,16 +118,32 @@ The table marks a fork with `(forked)` after its title, because a fork starts
 with its source's first message. `--json` has `forked_from` for where it came
 from.
 
+It marks an agent with `(agent)` in the same way. An agent works in the folder of the
+session that started it, whose ID `--json` has as `parent_id`. That session is the one to
+resume: an agent that is still running [opens inside it](#resume-an-agent).
+
 ## Which sessions are here
 
-`servo session ls` without `--all` or `--running`, and a resume without an id, cover the
-git checkout you are in: sessions started in its root or in any folder below it.
+`servo session ls` without `--all` or `--running` covers the git repository you are in:
+sessions started in any folder of your checkout or of another
+[worktree](/docs/use/worktrees/) of the repository. When one is in another worktree, the
+table has a `DIR` column that says where each one works.
 
-- Another worktree of the repository is another checkout. So is a repository or
-  submodule inside this one.
+- A repository or submodule inside this one is a repository of its own.
 - Outside a git repository, only sessions started in exactly this directory count.
-- A session whose directory no longer exists is in no checkout.
+- A session whose directory no longer exists is in no repository.
   `servo session ls --all` still lists it.
+
+`servo -r` and `servo session resume` without an ID open the first of these that there is:
+
+1. a session running in your checkout;
+2. a session running in another worktree of the repository;
+3. the latest saved session of your checkout;
+4. the latest saved session of another worktree.
+
+When several are running in the same step, the command lists them and asks. An agent is never
+chosen. `servo run -r` without an ID takes the latest session of your checkout alone, so a run
+never edits files in a worktree you did not name.
 
 ## `servo session search <text> [options]`
 
@@ -164,10 +180,10 @@ marks a command. What the model replied has no mark.
 
 | Option | Meaning |
 |---|---|
-| `--here` | Search only this repository and its worktrees, or this directory outside git. |
-| `--since <date>` | Search only what was said on this UTC day or later, written `YYYY-MM-DD`. |
-| `--limit N` | Find at most `N` sessions. The default is 50. |
-| `--json` | Print one JSON object for each matching line, not only the newest three. |
+| `-H`, `--here` | Search only this repository and its worktrees, or this directory outside git. |
+| `-D`, `--since <date>` | Search only what was said on this UTC day or later, written `YYYY-MM-DD`. |
+| `-l`, `--limit N` | Find at most `N` sessions. The default is 50. |
+| `-j`, `--json` | Print one JSON object for each matching line, not only the newest three. |
 
 It exits `0` when nothing matches. A session whose log cannot be read is named on stderr, and the
 others are still searched.
@@ -200,8 +216,8 @@ servo -r "login test"    # by words from its title
 ```
 
 Without `<session>`, it takes the session that is running
-[here](#which-sessions-are-here). When none is, it opens the most recent one a person
-started here. A session a plugin spawned (one with a `parent_id`) is never chosen, and
+[here](#which-sessions-are-here), your checkout before other worktrees. When none is, it
+opens the most recent one a person started. A session a plugin spawned (one with a `parent_id`) is never chosen, and
 resumes by its id while the session that started it is still stored. An
 [archived](#servo-session-archive-id) one is passed over too.
 
@@ -271,13 +287,13 @@ These options also work with `servo -r`:
 | Option | Meaning |
 |---|---|
 | `-m`, `--model <model>` | Continue on this model instead of the stored one. |
-| `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
-| `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
-| `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
-| `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
-| `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
-| `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
-| `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
+| `-e`, `--effort <level>` | Continue at this reasoning level instead of the stored one. `--thinking` is an alias. |
+| `-P`, `--permissions <mode>` | Continue in permission mode `all`, `auto`, or `manual`, which is saved with the session. |
+| `-f`, `--fork` | Continue in a copy, up to the latest finished turn, in a [worktree of its own](#where-a-fork-works), and leave the original as it is. A session that is open elsewhere can be copied too. |
+| `-R`, `--read-only` | Let no command write to the project [from now on](/reference/commands/run/#keep-a-run-from-writing), in this and every later resume. |
+| `-A`, `--agent <name>` | Work as an [agent definition](/reference/commands/run/#run-as-an-agent). |
+| `-i`, `--attach <path>` | [Put a file in the prompt field](/reference/commands/#open-with-files-attached). |
+| `-S`, `--simple` | Open it [without your setup](/reference/commands/#start-without-your-setup), this time only. |
 | `-p`, `--prompt <text>` | Send `<text>` once the session is open, [as if typed there](/reference/commands/#open-with-a-first-message). |
 
 ```sh
@@ -296,6 +312,16 @@ Error: session 01K3TA... runs already, so --read-only cannot be put on it
 Hint: end it with servo session stop 01K3TA..., then resume it with --read-only
 ```
 
+### Resume an agent
+
+An agent runs inside the session that started it. The ID of an agent that is still running
+opens that session with the agent's conversation in front, as
+[`/agents`](/reference/slash-commands/agents/) shows it. `Esc` goes back to the list of
+agents, and once more to the session.
+
+What you type before the session is open, and a `--prompt`, was meant for the agent. It
+comes back to your prompt field unsent.
+
 ### When it cannot join
 
 - **It does not answer.** After 5 seconds the command gives up. End the session with
@@ -306,6 +332,15 @@ Hint: end it with servo session stop 01K3TA..., then resume it with --read-only
   ```text
   Error: session 01K3TA... runs in Servo 0.9.0, which this Servo cannot connect to
   Hint: resume it with that version, or end it with servo session stop 01K3TA...
+  ```
+
+- **You asked for more than the agent.** [An agent that runs](#resume-an-agent) opens in the
+  session that started it. `--model`, `--effort`, and `--permissions` would change that
+  session, so with one of them the command opens nothing and names the session instead:
+
+  ```text
+  Error: Locked: session 01K3TB... is an agent that runs in session 01K3TA... (pid 4242)
+  Hint: servo session resume 01K3TA... opens that session, and /agents there shows it
   ```
 
 - **`servo run` works in it.** Nothing can join that session. The command says which process
@@ -355,8 +390,8 @@ current turn. One that is not running is started for it, in the folder it is sto
 | Option | Meaning |
 |---|---|
 | `--steer` | Give it to the turn that runs now, which reads it before its next request to the model. |
-| `--attach <path>` | Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeatable. |
-| `--from <name>` | Say where the message came from when it is not your own words. See [Text from somewhere else](#text-from-somewhere-else). |
+| `-i`, `--attach <path>` | Send a file with it: a PNG, JPEG, GIF, or WebP image, a PDF, or a WAV or MP3 recording. Repeatable. |
+| `-F`, `--from <name>` | Say where the message came from when it is not your own words. See [Text from somewhere else](#text-from-somewhere-else). |
 | `--wait` | Then wait and print the answer, as [`servo session wait`](#servo-session-wait-id) does. |
 
 - The message is in the session's log when the command exits 0, so it is kept if the session
@@ -401,9 +436,9 @@ hold it up.
 
 | Option | Meaning |
 |---|---|
-| `--timeout <seconds>` | Give up after this many seconds, at least 1, and exit 124. The session goes on. |
+| `-t`, `--timeout <seconds>` | Give up after this many seconds, at least 1, and exit 124. The session goes on. |
 | `--progress` | Write to stderr what the session does from now on, as `servo run` does. |
-| `--json` | Print one JSON object in place of the answer. |
+| `-j`, `--json` | Print one JSON object in place of the answer. |
 
 While a question waits, stderr names it once, and the command goes on waiting:
 
@@ -572,7 +607,7 @@ Took 2 files from agents/brave-otter-7d2 into /home/ada/shop, uncommitted.
 
 | Option | Effect |
 |---|---|
-| `--yes` | Do not ask. Needed where there is no terminal to ask on. |
+| `-y`, `--yes` | Do not ask. Needed where there is no terminal to ask on. |
 | `--undo` | Reverse the last take that still stands. Its changes can be taken again. |
 
 - It takes what the fork committed and what it did not, from its whole checkout, also when
@@ -709,8 +744,8 @@ It can still hold secrets Servo doesn't know.
 
 | Option | Meaning |
 |---|---|
-| `--out <file>` | Write a new file that only you can read, instead of standard output. |
-| `--json` | Write the session's log instead, one event on each line. |
+| `-o`, `--out <file>` | Write a new file that only you can read, instead of standard output. |
+| `-j`, `--json` | Write the session's log instead, one event on each line. |
 | `--thinking` | Include what the model thought. `--json` always has it. |
 
 A file that exists is never overwritten. When a file cannot be written, the command exits 2 and

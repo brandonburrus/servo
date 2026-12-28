@@ -33,6 +33,7 @@ use crate::session::SessionHandle;
 use crate::status::StatusContribution;
 use crate::storage::StorageAdmin;
 use crate::theme::{Role, Theme};
+use crate::update::UpdateAdmin;
 use crate::warning::Warning;
 
 /// The session a slash command asks the surface to show next.
@@ -575,6 +576,7 @@ pub struct FrontendHost {
     library: Option<Arc<dyn SessionLibrary>>,
     storage: Option<Arc<dyn StorageAdmin>>,
     providers: Option<Arc<dyn ProviderAdmin>>,
+    updates: Option<Arc<dyn UpdateAdmin>>,
 }
 
 impl fmt::Debug for FrontendHost {
@@ -588,6 +590,7 @@ impl fmt::Debug for FrontendHost {
             .field("library", &self.library.is_some())
             .field("storage", &self.storage.is_some())
             .field("providers", &self.providers.is_some())
+            .field("updates", &self.updates.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -606,6 +609,7 @@ impl FrontendHost {
             library: None,
             storage: None,
             providers: None,
+            updates: None,
         }
     }
 
@@ -671,6 +675,13 @@ impl FrontendHost {
         self
     }
 
+    /// Add what replaces the program with a newer one.
+    #[must_use]
+    pub fn with_updates(mut self, updates: Arc<dyn UpdateAdmin>) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
     /// The session lifecycle.
     #[must_use]
     pub fn sessions(&self) -> Arc<dyn Sessions> {
@@ -717,6 +728,12 @@ impl FrontendHost {
     #[must_use]
     pub fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
         self.storage.clone()
+    }
+
+    /// What replaces the program with a newer one, when this host has it.
+    #[must_use]
+    pub fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
+        self.updates.clone()
     }
 }
 
@@ -1927,6 +1944,12 @@ pub trait FrontendServices: Send + Sync {
     /// The space that stored sessions take, when the surface is backed by a host that
     /// can say and trim it.
     fn storage(&self) -> Option<Arc<dyn StorageAdmin>> {
+        None
+    }
+
+    /// What replaces the program with a newer one, when the surface is backed by a host
+    /// that can.
+    fn updates(&self) -> Option<Arc<dyn UpdateAdmin>> {
         None
     }
 

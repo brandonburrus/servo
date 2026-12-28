@@ -243,6 +243,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         aside_word: None,
         page: None,
         startup: None,
+        grant: None,
         question: None,
         permission: None,
         permissions: 0,

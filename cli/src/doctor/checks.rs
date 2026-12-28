@@ -914,6 +914,24 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
     if words_only {
         summary.push_str(" checked in commands only, because no sandbox is on");
     }
+    let ports = |ports: &[u16]| {
+        if ports.is_empty() {
+            "none".to_owned()
+        } else {
+            ports
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    };
+    let listen = ports(&settings.sandbox_network.listen);
+    let connect = ports(&settings.sandbox_network.connect);
+    if !settings.sandbox_network.listen.is_empty() || !settings.sandbox_network.connect.is_empty() {
+        summary.push_str(&format!(
+            ", local ports: jobs may listen on {listen}; commands may connect to {connect}"
+        ));
+    }
     check(
         "permissions",
         if words_only {
@@ -930,6 +948,8 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             "command_entries": commands,
             "file_entries": files,
             "files_enforced": files > 0 && enforced,
+            "listen": settings.sandbox_network.listen.clone(),
+            "connect": settings.sandbox_network.connect.clone(),
             "reviewer": reviewer.map(|reviewer| json!({
                 "model": format!("{}/{}", reviewer.model.provider, reviewer.model.id),
                 "chosen_by": reviewer.chosen_by,

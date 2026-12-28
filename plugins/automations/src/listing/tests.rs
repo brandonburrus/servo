@@ -7,7 +7,7 @@ use crate::desk::tests::{Office, clock};
 use crate::log::By;
 use crate::words::uncolored;
 
-const PLAIN: Form<'static> = Form::Text(&uncolored);
+const PLAIN: Form<'static> = Form::Text(&uncolored, plain_table);
 
 const NOW: &str = "2026-12-28T08:00";
 
@@ -139,30 +139,28 @@ async fn the_log_is_oldest_first_and_as_long_as_asked() {
     assert_eq!(line["why"], "the machine was off");
 }
 
+/// The words of `role` as a test finds them.
+fn marked(role: Role, text: &str) -> String {
+    format!("[{}]{text}[/]", role.name())
+}
+
 #[tokio::test]
-async fn colors_go_around_the_words_and_leave_the_columns_as_they_are() {
+async fn words_and_cells_have_the_color_of_what_they_say() {
     let office = Office::new();
     let office = busy(&office).await;
-    let paint = |role: Role, text: &str| format!("[{}]{text}[/]", role.name());
-    let colored = office.ls(&clock(NOW), Form::Text(&paint)).await;
-    let colored = colored.expect("a list");
-    assert!(
-        colored.contains("[accent]news[/]") && colored.contains("[user]on[/]"),
-        "{colored}"
-    );
-    let shown = office.show("news", &clock(NOW), Form::Text(&paint)).await;
-    let shown = shown.expect("shown");
-    assert!(shown.contains("[heading]When[/]"), "{shown}");
-    assert!(shown.contains("[user]On[/]"), "{shown}");
-    let without = |text: &str| {
-        let mut text = text.replace("[/]", "");
-        for role in Role::ALL {
-            text = text.replace(&format!("[{}]", role.name()), "");
-        }
-        text
+    let draw: DrawTable = |table| {
+        let cells = table.rows.into_iter().flatten();
+        let cells: String = cells.map(|(role, text)| marked(role, &text)).collect();
+        format!("{} {}\n{cells}", table.nested, table.headers.join(" "))
     };
-    let plain = office.ls(&clock(NOW), PLAIN).await;
-    assert_eq!(Ok(without(&colored)), plain);
-    let plain = office.show("news", &clock(NOW), PLAIN).await;
-    assert_eq!(Ok(without(&shown)), plain);
+    let look = || Form::Text(&marked, draw);
+    let list = office.ls(&clock(NOW), look()).await.expect("a list");
+    assert!(list.starts_with("false NAME STATE NEXT"), "{list}");
+    assert!(list.contains("[accent]news[/][user]on[/]"), "{list}");
+    let shown = office.show("news", &clock(NOW), look()).await;
+    let shown = shown.expect("shown");
+    for part in ["[heading]When[/]", "[user]On[/]", "true WHEN OUTCOME"] {
+        assert!(shown.contains(part), "{shown}");
+    }
+    assert!(shown.contains("[user]completed[/]"), "{shown}");
 }

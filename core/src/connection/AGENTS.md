@@ -134,7 +134,9 @@ own (`cli/src/host.rs`), and that is the one place that ships which opens a sock
   compared with the last `state` is as it was read. A new text in `state` that a person, a
   model, or a plugin wrote has to be added there.
 - **Nothing says that an agent below an agent changed**, so the list is read again every
-  500 ms, once for all clients, and after each call that changed one (`Shared::listed`).
+  500 ms, once for all clients, and after each call that changed one (`Shared::listed`). A
+  client that reads `agents` can miss one that started a moment ago. `changes.views` lists
+  them before it answers, because `/diff` looks for the agents' own copies right after it.
 - **What a surface sends of its environment is lent, not kept.** `Served::lends` holds it in
   the session's `AttachedEnv` (`core/src/attached_env.rs`) for as long as the connection is
   there, so whatever ends one gives it back. A shell asks at each start of a command. Put a

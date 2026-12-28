@@ -82,7 +82,7 @@ pub use diagnose::{
     ProviderDiagnosis, RoleDiagnosis, diagnose,
 };
 pub use error::{ConfigError, ProjectTrustGate};
-pub use experimental::PluginsCheck;
+pub use experimental::{PluginsCheck, written_key};
 pub use facts::KnownFacts;
 pub(crate) use facts::published;
 pub(crate) use files::servo_home;
@@ -116,7 +116,9 @@ pub(crate) const NEW_CONFIG_FILE: &str =
     "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
-pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
+pub use entries::{
+    NewProvider, add_provider, check_provider_name, remove_provider, set_default_model,
+};
 pub use load::*;
 use narrow::*;
 use rows::narrow_project_rows;

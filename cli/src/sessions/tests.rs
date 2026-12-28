@@ -276,6 +276,55 @@ fn a_fork_is_listed_as_forked() {
 }
 
 #[test]
+fn the_folder_is_shown_once_a_session_is_in_another_worktree() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (repo, tree) = (temp.path().join("proj"), temp.path().join("fix"));
+    crate::worktree::testing::repository(&repo, false);
+    std::fs::create_dir(repo.join("src")).expect("a folder");
+    let (repo, tree) = (repo.to_str().expect("text"), tree.to_str().expect("text"));
+    crate::worktree::testing::git_in(Path::new(repo), &["worktree", "add", "--quiet", tree]);
+    let session = |cwd: &str| {
+        let mut meta = meta("a", None, "2026-01-01T00:00:00.000Z");
+        meta.cwd = cwd.to_owned();
+        meta
+    };
+    let here = [session(repo), session(&format!("{repo}/src"))];
+    assert!(!elsewhere(repo, &here));
+    assert!(!elsewhere(repo, &[]));
+    assert!(elsewhere(repo, &[session(repo), session(tree)]));
+    assert!(elsewhere(tree, &here));
+    // Outside a repository every session listed is of that very folder.
+    let outside = temp.path().to_str().expect("text");
+    assert!(!elsewhere(outside, &[session(outside)]));
+}
+
+#[test]
+fn an_agent_is_listed_as_an_agent() {
+    let parent = meta(
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        Some("write the store"),
+        "2026-01-02T03:04:05.000Z",
+    );
+    let mut agent = meta(
+        "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        Some("review the plan"),
+        "2026-01-01T00:00:00.000Z",
+    );
+    agent.parent_id = Some(parent.id.clone());
+    let mut untitled = agent.clone();
+    untitled.id = SessionId::from("c");
+    untitled.title = None;
+    let metas = [parent, agent, untitled];
+    assert_eq!(
+        table(&rows(&metas, &Running::default()), false),
+        "LAST-ACTIVITY     STATUS  BRANCH  TITLE                    ID\n\
+             2026-01-02 03:04  idle    -       write the store          01ARZ3NDEKTSV4RRFFQ69G5FAV\n\
+             2026-01-01 00:00  idle    -       review the plan (agent)  01ARZ3NDEKTSV4RRFFQ69G5FAW\n\
+             2026-01-01 00:00  idle    -       (agent)                  c\n"
+    );
+}
+
+#[test]
 fn a_turn_that_did_not_complete_is_named_in_the_fork_line() {
     assert_eq!(ended(TurnReason::Completed), "");
     assert_eq!(ended(TurnReason::Interrupted), " (interrupted)");
