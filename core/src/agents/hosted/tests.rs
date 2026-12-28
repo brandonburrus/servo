@@ -249,3 +249,61 @@ async fn a_message_of_the_owner_brings_how_the_work_stands_until_it_is_over() {
     top.session.ask("said and now").await.expect("a turn");
     assert_eq!(stated(&top.events()), 1, "it is over");
 }
+
+#[tokio::test]
+async fn a_surface_hosts_and_stops_work_as_a_command_does() {
+    let top = Top::new().await;
+    let work = Arc::new(Work::default());
+    let job = HostedJob::new("workflows", "sort-issues", work.clone());
+    let post = top.session.host_job(job).await.expect("hosted");
+    let spent = post.spent();
+    assert_eq!((spent.requests, spent.tokens), (0, 0));
+    assert!(spent.reached.is_none());
+
+    // Each side finds the work, and only under the plugin whose work it is.
+    let held = [
+        top.session.hosted_work("workflows"),
+        top.model.hosted_work("workflows"),
+    ];
+    assert!(held.iter().all(Option::is_some));
+    assert!(top.session.hosted_work("jobs").is_none());
+    assert!(top.model.assignment().is_none());
+
+    top.session.leave_note("the owner skipped Check").unwrap();
+    top.model.leave_note("the owner ran Fix again").unwrap();
+    let news = JobNews::new(vec!["The workflow sort-issues has finished.".to_owned()]);
+    post.tell(news, WorkflowState::Finished, None);
+    let notice = eventually(|| top.notices().pop()).await.0;
+    for note in ["the owner skipped Check", "the owner ran Fix again"] {
+        assert!(notice.contains(note), "{notice}");
+    }
+
+    assert!(!top.session.stop_job("9").await.unwrap());
+    assert!(top.session.stop_job(&post.id()).await.unwrap());
+    assert_eq!(work.stops(), [JobStop::Asked]);
+}
+
+/// What a line and a start need comes from the session, which gave nothing here.
+#[tokio::test]
+async fn neither_side_runs_or_starts_work_before_the_session_is_set_up() {
+    let top = Top::new().await;
+    let line = || {
+        let limit = std::time::Duration::from_secs(5);
+        servo_agent_sdk::PluginLine::new("workflows", "true", "Test", "/nowhere", limit)
+    };
+    let start = || {
+        let argv = ["workflow", "start", "sort-issues"].map(str::to_owned);
+        servo_agent_sdk::StartRequest::new(argv.to_vec(), "Start it?")
+    };
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let refused = [
+        top.session.run_line(line(), &cancel).await.map(drop),
+        top.model.run_line(line(), &cancel).await.map(drop),
+        top.session.allow_start(start(), None, &cancel).await,
+        top.model.allow_start(start(), None, &cancel).await,
+    ];
+    for refused in refused {
+        let error = refused.expect_err("nothing is set up").to_string();
+        assert!(error.contains("has not started yet"), "{error}");
+    }
+}

@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 
-use servo_agent_sdk::{ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode};
+use servo_agent_sdk::{
+    ApprovalBy, PermissionAnswer, PermissionDecision, PermissionMode, RegisteredHook,
+    ToolBeforeAnswer,
+};
 
 use super::super::Session;
 use super::super::permission::tests::{Log, config, session};
@@ -292,4 +295,118 @@ async fn nothing_runs_once_the_session_is_gone() {
     assert!(context.lines().is_ok());
     drop(session);
     assert!(context.lines().is_err());
+}
+
+/// A hook that answers each line with what a test gives it.
+struct Edits<F>(F);
+
+#[async_trait::async_trait]
+impl<F> servo_agent_sdk::ToolBeforeHook for Edits<F>
+where
+    F: Fn(BashArgs) -> ToolBeforeAnswer + Send + Sync + 'static,
+{
+    fn phase(&self) -> servo_agent_sdk::HookPhase {
+        servo_agent_sdk::HookPhase::Normal
+    }
+
+    async fn call(
+        &self,
+        input: ToolBeforeInput,
+        _: &servo_agent_sdk::SessionCtx,
+    ) -> Result<ToolBeforeAnswer> {
+        Ok((self.0)(input.call.args))
+    }
+}
+
+impl Bench {
+    /// Have the plugin `guard` answer each line with `edit`.
+    fn hook(&mut self, edit: impl Fn(BashArgs) -> ToolBeforeAnswer + Send + Sync + 'static) {
+        let hook = RegisteredHook::tool_before("guard", Arc::new(Edits(edit)));
+        self.session.hooks = crate::hooks::HookChain::new(
+            &[hook],
+            &std::collections::BTreeMap::new(),
+            self.session.settings.session_id.clone(),
+            PathBuf::from(&self.session.settings.cwd),
+            self.session.emitter.clone(),
+        );
+        self.session.share_context(&self.context);
+    }
+}
+
+#[tokio::test]
+async fn a_hook_can_refuse_a_line() {
+    let mut bench = Bench::new(PermissionMode::All, &[]);
+    bench.hook(|args| ToolBeforeAnswer::deny(format!("not {} here", args.command)));
+    let outcome = bench.run(bench.line("echo a")).await.expect("an answer");
+    let why = "guard refused it: not echo a here".to_owned();
+    assert_eq!(outcome, LineOutcome::Refused(why));
+}
+
+#[tokio::test]
+async fn a_hook_can_change_a_line_its_folder_and_its_limit() {
+    let mut bench = Bench::new(PermissionMode::All, &[]);
+    let dir = bench.own.join("sub");
+    std::fs::create_dir(&dir).expect("a folder");
+    let there = dir.display().to_string();
+    bench.hook(move |mut args| {
+        assert_eq!((args.dir.as_ref(), args.timeout), (None, Some(20)));
+        args.command = "pwd; sleep 30".to_owned();
+        args.dir = Some(there.clone());
+        args.timeout = Some(1);
+        ToolBeforeAnswer::changed(args)
+    });
+    let ran = bench.ran(bench.line("echo a")).await;
+    assert_eq!(ran.stdout.trim_end(), dir.display().to_string());
+    let why = "it ran for 1 second, which is its limit";
+    assert_eq!(ran.stopped.as_deref(), Some(why));
+}
+
+#[tokio::test]
+async fn the_rules_hold_for_what_a_hook_made_of_a_line() {
+    let entries = [("touch *", PermissionVerdict::Deny)];
+    let mut bench = Bench::new(PermissionMode::All, &entries);
+    let made = bench.own.join("made");
+    let command = format!("touch {}", made.display());
+    bench.hook(move |mut args| {
+        args.command.clone_from(&command);
+        ToolBeforeAnswer::changed(args)
+    });
+    let outcome = bench.run(bench.line("true")).await.expect("an answer");
+    assert!(matches!(outcome, LineOutcome::Refused(_)), "{outcome:?}");
+    assert!(!made.exists());
+}
+
+#[tokio::test]
+async fn a_question_that_is_called_off_starts_nothing() {
+    let bench = Bench::new(PermissionMode::Manual, &[]);
+    let (lines, around) = bench.context.lines().expect("the session runs");
+    let cancel = CancellationToken::new();
+    let made = bench.own.join("made");
+    let line = bench.line(&format!("touch {}", made.display()));
+    let (outcome, ()) = tokio::join!(lines.run(line, around.clone(), &cancel), async {
+        bench.log.question(0).await;
+        cancel.cancel();
+    });
+    assert_eq!(outcome.expect("an answer"), LineOutcome::Cancelled);
+    assert!(!made.exists());
+
+    let cancel = CancellationToken::new();
+    let start = lines.allow_start(request("sort"), None, around, &cancel);
+    let (allowed, ()) = tokio::join!(start, async {
+        bench.log.question(1).await;
+        cancel.cancel();
+    });
+    let error = allowed.expect_err("nobody said yes").to_string();
+    assert!(error.contains("the call was interrupted"), "{error}");
+}
+
+#[tokio::test]
+async fn a_line_that_floods_its_errors_is_stopped() {
+    let bench = Bench::new(PermissionMode::All, &[]);
+    let line = "head -c 53000000 /dev/zero >&2; sleep 30";
+    let ran = bench.ran(bench.line(line)).await;
+    let why = "it printed more than 50 MB to standard error";
+    assert_eq!(ran.stopped.as_deref(), Some(why));
+    assert!(ran.cut);
+    assert!(!bench.own.join(ERRORS_FILE).exists());
 }
