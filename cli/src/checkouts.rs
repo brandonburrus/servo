@@ -88,9 +88,10 @@ impl Checkouts {
             .with_env("K", "sk-test")
     }
 
-    /// Change what the main checkout is trusted for.
-    pub(crate) fn edit_skill(&self) {
-        write(&skill(&self.main()), "---\nname: other\n---\nNew.\n");
+    /// Give the main checkout a skill with a name it was not trusted with.
+    pub(crate) fn add_skill(&self) {
+        let new = self.main().join(".agents/skills/other/SKILL.md");
+        write(&new, "---\nname: other\ndescription: New.\n---\nNew.\n");
     }
 
     /// Hold the next config read in the user's file, which is the first it reads, until the

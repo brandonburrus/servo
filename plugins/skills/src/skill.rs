@@ -69,10 +69,7 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
     }
     check_metadata(&front)?;
 
-    let argument_hint = text_field(&front, "argument-hint")?
-        .map(|hint| one_line(&hint))
-        .filter(|hint| !hint.is_empty())
-        .map(|hint| cut(&hint, HINT_MAX));
+    let argument_hint = hint(&front)?;
     let model_invocable = !flag(&front, "disable-model-invocation", false)?;
     let user_invocable = flag(&front, "user-invocable", true)?;
 
@@ -84,6 +81,48 @@ pub(crate) fn parse(text: &str, dir_name: &str) -> Result<Parsed, String> {
         user_invocable,
         body: without_leading_blank_lines(body).to_owned(),
     })
+}
+
+/// Read the skill `name` of an Agent Plugin, which the name comes from.
+///
+/// Those are written for agents that ask for less than the specification does, so here a
+/// description that is too long is cut, one that is missing is the first line of the text, and
+/// the frontmatter can be left out.
+pub(crate) fn parse_packaged(name: &str, text: &str) -> Result<Parsed, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let opens = text
+        .lines()
+        .next()
+        .is_some_and(|line| line.trim_end() == "---");
+    let (front, body) = match opens {
+        true => {
+            let (yaml, body) = split(text)?;
+            (frontmatter(yaml)?, body)
+        }
+        false => (Map::new(), text),
+    };
+    let described = text_field(&front, "description")?.filter(|text| !text.is_empty());
+    let first_words = || {
+        let mut lines = body.lines().map(|line| line.trim_start_matches('#').trim());
+        lines.find(|line| !line.is_empty()).unwrap_or(name)
+    };
+    let description = described.unwrap_or_else(|| first_words().to_owned());
+    Ok(Parsed {
+        name: name.to_owned(),
+        description: cut(&description, DESCRIPTION_MAX),
+        argument_hint: hint(&front)?,
+        model_invocable: !flag(&front, "disable-model-invocation", false)?,
+        user_invocable: flag(&front, "user-invocable", true)?,
+        body: without_leading_blank_lines(body).to_owned(),
+    })
+}
+
+/// What a person is shown after the name, on one line that has room for it.
+fn hint(front: &Map<String, Value>) -> Result<Option<String>, String> {
+    let hint = text_field(front, "argument-hint")?.map(|hint| one_line(&hint));
+    Ok(hint
+        .filter(|hint| !hint.is_empty())
+        .map(|hint| cut(&hint, HINT_MAX)))
 }
 
 /// `text` cut to `max` characters, with `...` where it was cut.

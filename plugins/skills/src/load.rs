@@ -3,8 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{SKILL_FILE, Skill, read_skill_file};
-use crate::skill;
+use crate::catalog::{SKILL_FILE, Skill};
 
 /// How many lines of the body a load prints. The rest is one `cat` away, at the
 /// path the output names.
@@ -25,14 +24,7 @@ const VISIT_MAX: usize = 2000;
 /// to a skill is what the next load shows. The problem is a phrase that completes
 /// "the skill could not be loaded: ...".
 pub(crate) fn render(skill: &Skill) -> Result<String, String> {
-    let text = read_skill_file(&skill.dir)?;
-    let dir_name = skill
-        .dir
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let parsed = skill::parse(&text, &dir_name)?;
-
+    let parsed = skill.read()?;
     let body = parsed.body.trim_end();
     let lines: Vec<&str> = body.lines().collect();
     let mut out = lines[..lines.len().min(BODY_LINES)].join("\n");

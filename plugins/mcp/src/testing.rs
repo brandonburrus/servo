@@ -285,6 +285,7 @@ pub(crate) fn entry_with_env(
             description: None,
             timeout_s: None,
             disabled: false,
+            packaged: None,
         },
         scope,
         file: PathBuf::from(file),
@@ -306,6 +307,7 @@ pub(crate) fn resolved(names: &[&str]) -> Resolved {
             })
             .collect(),
         shadowed: Vec::new(),
+        left_out: Vec::new(),
         project_root: None,
         lock_dir: None,
         pid_dir: None,

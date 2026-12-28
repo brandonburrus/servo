@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
 
 use crate::attention::AttentionKind;
 use crate::manager::Listing;
@@ -423,7 +424,8 @@ impl FoundSession {
 }
 
 /// A stored session that could not be read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Skipped {
     pub id: SessionId,
@@ -474,7 +476,8 @@ impl UsageQuery {
 }
 
 /// What was used of one model on one day.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct UsageRow {
     /// A day of UTC, as `YYYY-MM-DD`.
@@ -489,6 +492,7 @@ pub struct UsageRow {
     /// What that cost, in trillionths of a US dollar
     /// ([`COST_UNITS_PER_USD`](crate::COST_UNITS_PER_USD)). Absent when the model has no
     /// known price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<u64>,
     /// What of all this is an estimate.
     pub estimated: Estimated,
@@ -519,7 +523,8 @@ impl UsageRow {
 }
 
 /// What sessions used, their agents included.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct UsageReport {
     /// How many sessions were read.
@@ -527,8 +532,10 @@ pub struct UsageReport {
     /// How many deleted sessions are counted beside them, from what was kept of each.
     pub deleted: usize,
     /// By day, the earliest first, and then by model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<UsageRow>,
     /// The sessions whose log could not be read, which count for nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<Skipped>,
     /// How many sessions were left out because their folder is gone, so that nobody can tell
     /// which project they are of.

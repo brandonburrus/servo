@@ -574,6 +574,17 @@
         "queue_id": {
           "$ref": "#/$defs/QueueId"
         },
+        "reader": {
+          "description": "The turn that was to read it, when its sender chose the `queue_id`. A sender that\nheard no answer asks again with the same one, also after the session was closed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "steering": {
           "description": "It was left for the turn that was running, which reads it at its next round,\nrather than for a turn of its own.",
           "type": "boolean"

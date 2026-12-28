@@ -137,8 +137,9 @@ pub(crate) struct Screen {
     /// key on.
     opening: u8,
     opened: Option<Opened>,
-    /// What to show as soon as the agents are known: a place in what one of them said.
-    wants: Option<(SessionId, u64, Words)>,
+    /// What to show as soon as the agents are known: one of them, and a place in what it
+    /// said if that is what was looked for.
+    wants: Option<(SessionId, Option<(u64, Words)>)>,
     notice: Option<Notice>,
     now_ms: u64,
     palette: Palette,
@@ -186,36 +187,41 @@ impl Screen {
         }
     }
 
-    /// The screen with the agent open whose session is `session`, at its event `seq` with
-    /// `words` marked.
+    /// The screen with the agent open whose session is `session`, at the event `place` names
+    /// with its words marked, or at the end.
     pub(crate) fn at(
         app: &App,
         starts: Vec<HelpEntry>,
         session: SessionId,
-        seq: u64,
-        words: Words,
+        place: Option<(u64, Words)>,
     ) -> Self {
         Self {
-            wants: Some((session, seq, words)),
+            wants: Some((session, place)),
             ..Self::new(app, starts)
         }
     }
 
     /// Open the agent that is wanted, now that all are known.
     fn goes(&mut self) {
-        let Some((session, seq, words)) = self.wants.take() else {
+        let Some((session, place)) = self.wants.take() else {
             return;
         };
         let is_it = |agent: &&AgentInfo| agent.session_id.as_ref() == Some(&session);
         let found = self.agents().iter().find(is_it);
         let Some(row) = found.and_then(|agent| self.listed.row_of(&agent.id)) else {
-            return self.refuse("The agent that said it is not listed any more".to_owned());
+            let which = match place {
+                Some(_) => "The agent that said it",
+                None => "That agent",
+            };
+            return self.refuse(format!("{which} is not listed any more"));
         };
         // The cursor is on it when the person comes back to the list, and stays there.
         self.list.show(self.listed.page(row), 0);
         self.opening = 0;
         self.open();
-        if let Some(opened) = &mut self.opened {
+        if let Some(opened) = &mut self.opened
+            && let Some((seq, words)) = place
+        {
             opened.app.aim_at(seq, words);
         }
     }

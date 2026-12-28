@@ -97,10 +97,10 @@ fn a_limited_listing_shows_the_newest_sessions() {
     assert_eq!(more, all);
 }
 
-/// Any folder of a checkout finds the sessions of all of it, a resumed one still runs
-/// where it started, and another worktree has sessions of its own.
+/// Any folder of a checkout lists the sessions of the whole repository, newest first. A
+/// headless run still continues the latest of its own checkout, where that one started.
 #[test]
-fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
+fn a_subfolder_lists_the_repository_and_continues_the_latest_of_its_checkout() {
     let work = Workspace::repo();
     let mock = Mock::start(vec![says("one"), says("two"), says("three")]);
     work.write("api/main.rs", "");
@@ -109,8 +109,13 @@ fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
     work.succeeds(&mock, &["run", "--worktree=fix", "tidy the docs"]);
     let api = work.project.join("api");
 
-    let project = work.project.display().to_string();
-    assert_eq!(listed(&work, &mock, &api, &[]), [(parser, project)]);
+    let docs = work.session_of("tidy the docs");
+    let ids = |folder: &Path| -> Vec<String> {
+        let rows = listed(&work, &mock, folder, &[]);
+        rows.into_iter().map(|(id, _)| id).collect()
+    };
+
+    assert_eq!(ids(&api), [docs.clone(), parser.clone()]);
     let mut run = work.command(&mock);
     run.current_dir(&api).args(["run", "-r", "run the tests"]);
     let output = run.output().expect("servo runs");
@@ -118,9 +123,7 @@ fn a_subfolder_continues_the_latest_session_of_its_checkout_and_no_other() {
 
     let log = serde_json::to_string(&work.log_of("repair the parser")).expect("a log");
     assert!(log.contains("run the tests"), "{log}");
-    let worktree = listed(&work, &mock, &work.worktree("fix"), &[]);
-    assert_eq!(worktree.len(), 1, "{worktree:?}");
-    assert_eq!(worktree[0].0, work.session_of("tidy the docs"));
+    assert_eq!(ids(&work.worktree("fix")), [parser, docs]);
 }
 
 /// `--cwd` is the folder a person would have gone to first: the session is that

@@ -35,6 +35,7 @@ mod model;
 mod models_dev;
 mod names;
 mod narrow;
+mod packages;
 mod permissions;
 mod presets;
 mod request;
@@ -94,6 +95,9 @@ pub use models_dev::{
     CatalogProvider, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
     ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
 };
+pub use packages::{
+    forget_package, grant_to_package, load_packages_config, packages_key, set_package_disabled,
+};
 pub(crate) use presets::by_glob;
 pub use presets::{PRESETS, Preset};
 pub use request::{RequestKnobs, RequestParam, ResponseFormat, ToolChoice};
@@ -112,7 +116,9 @@ pub(crate) const NEW_CONFIG_FILE: &str =
     "{\n  \"$schema\": \"https://getservo.dev/config.json\"\n}\n";
 
 pub use edit::*;
-pub use entries::{NewProvider, add_provider, check_provider_name, remove_provider};
+pub use entries::{
+    NewProvider, add_provider, check_provider_name, remove_provider, set_default_model,
+};
 pub use load::*;
 use narrow::*;
 use rows::narrow_project_rows;

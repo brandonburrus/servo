@@ -60,7 +60,7 @@ use crate::models::{self, Models};
 use crate::notify::{Known, Presence};
 use crate::picker::{self, Picker};
 use crate::seen;
-use crate::sessions::{Drafts, Places};
+use crate::sessions::{Drafts, Place, Places};
 use crate::setup::Purpose;
 use crate::terminal::{Events, Keyboard, Screen};
 use crate::view::{self, View};
@@ -631,6 +631,7 @@ impl Shared {
         }
         let mut settled = view::Settled::default();
         let mut more = false;
+        let mut turning = false;
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.
@@ -656,6 +657,11 @@ impl Shared {
                 if !pictures.is_empty() {
                     screen.tell(&pictures);
                 }
+                let (frames, images) = crate::pictures::spinner::turn(frame.buffer_mut());
+                turning = images;
+                if !frames.is_empty() {
+                    screen.tell(&frames);
+                }
             })
             .map_err(terminal_error)?;
         if more {
@@ -669,6 +675,7 @@ impl Shared {
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
         app.settle(settled);
+        app.turning_images = turning;
         Ok(())
     }
 
@@ -919,6 +926,10 @@ impl Shared {
         drop(opening);
         for warning in &opened.warnings {
             self.warn(warning);
+        }
+        if let Some(agent) = opened.agent {
+            let place = Place::of_agent(agent);
+            self.places().set(&opened.session.id(), Some(place));
         }
         let switched = Switched::new(opened.session.id()).with_cwd(opened.session.cwd());
         // Held until the loop has caught up: the session is open here and shown

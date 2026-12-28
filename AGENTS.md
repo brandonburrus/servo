@@ -5,10 +5,10 @@ Servo is a personal AI coding agent harness: a minimal model-facing core (one
 Code-level features shipped as removable plugins.
 
 **Two kinds of plugin.** *Harness plugins* extend Servo itself: the built-in crates in
-`plugins/`, and later external ones. *Agent Plugins* are folders of skills, MCP servers,
-and hooks in Claude Code's plugin format or the
+`plugins/`, and later external ones. *Agent Plugins* are folders of skills, commands,
+agents, MCP servers, and hooks in Claude Code's plugin format or the
 [Agent Plugins specification](https://github.com/agentplugins/agent-plugins-spec)
-([spec](spec/tech/agent-plugins.md), not built). "Plugin" alone means a harness plugin
+([spec](spec/tech/agent-plugins.md), `core/src/packages`, "package" in code). "Plugin" alone means a harness plugin
 here; write "Agent Plugin" in full.
 
 Read `spec/index.md` first: it maps the PRD, architecture, roadmap, topic specs,
@@ -113,6 +113,8 @@ Load the skill before the work, not after it goes wrong.
 `core/`, `sdk/`, `cli/`, and `plugins/<name>/` are the shipped crates;
 [Architecture](spec/ARCHITECTURE.md) says what each does. The rest:
 
+- `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
+  the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

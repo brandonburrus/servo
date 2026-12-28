@@ -395,10 +395,13 @@ pub struct PluginConfig {
 }
 
 /// Where a configuration file sits in the lookup order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ConfigScope {
     /// The user's own configuration file.
+    #[default]
     User,
     /// A `.servo.json` in the project, admitted by project trust.
     Project,
