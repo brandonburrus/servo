@@ -139,7 +139,9 @@ struct WindowView: View {
                     if columns != .detailOnly {
                         ToolbarItem { sidebarButton }.sharedBackgroundVisibility(.hidden)
                         ToolbarSpacer(.flexible)
-                        ToolbarItem { newButton }.sharedBackgroundVisibility(.hidden)
+                        // Over the button of the list, and as far from the top as from the side.
+                        ToolbarItem { newButton.padding(.trailing, 4) }
+                            .sharedBackgroundVisibility(.hidden)
                     }
                 }
         } detail: {
@@ -147,14 +149,17 @@ struct WindowView: View {
                 .frame(minWidth: 380, minHeight: 320)
                 .background(Color.base)
                 .toolbar { toolbar }
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+        // macOS would lay a band with a line under it behind the title.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 
     private var sidebarButton: some View {
         let isHidden = columns == .detailOnly
         return BarButton(
             name: isHidden ? "Show Sidebar" : "Hide Sidebar", icon: "sidebar.left",
-            help: isHidden ? "Show the sidebar" : "Hide the sidebar"
+            help: isHidden ? "Show the sidebar" : "Hide the sidebar", size: 28
         ) {
             withAnimation { columns = isHidden ? .automatic : .detailOnly }
         }
@@ -162,7 +167,8 @@ struct WindowView: View {
 
     private var newButton: some View {
         BarButton(
-            name: "New Session", icon: "plus", help: "New session (⌘N)", action: place.newHere)
+            name: "New Session", icon: "plus", help: "New session (⌘N)", size: 28,
+            action: place.newHere)
     }
 
     private func begin() {
@@ -212,9 +218,9 @@ struct WindowView: View {
         }
         ToolbarItemGroup(placement: .navigation) {
             Button("Back", systemImage: "chevron.left", action: place.goBack)
-                .disabled(!place.canGoBack).help("Back (⌘[)")
+                .disabled(!place.canGoBack).help("Back (⌘[)").hand(place.canGoBack)
             Button("Forward", systemImage: "chevron.right", action: place.goForward)
-                .disabled(!place.canGoForward).help("Forward (⌘])")
+                .disabled(!place.canGoForward).help("Forward (⌘])").hand(place.canGoForward)
         }
         if let conversation = place.conversation {
             ToolbarItem(placement: .navigation) {
@@ -250,7 +256,7 @@ private struct Way: View {
                 .layoutPriority(1)
             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(Color.dim)
-            Text(name).fontWeight(.semibold).truncationMode(.middle)
+            Text(name).fontWeight(.semibold).truncationMode(.tail)
         }
         .font(.servo(13)).lineLimit(1).frame(maxWidth: 420, alignment: .leading)
         .help(name)

@@ -89,9 +89,9 @@ struct UnderField: View {
         Button {
             open = open == kind ? nil : kind
         } label: {
-            label().contentShape(.rect)
+            label()
         }
-        .buttonStyle(.plain).fixedSize()
+        .buttonStyle(MenuButton(isOpen: open == kind)).fixedSize()
         .onGeometryChange(for: CGFloat.self) {
             $0.frame(in: .named("under")).minX
         } action: {
@@ -239,6 +239,24 @@ struct UnderField: View {
             Text(text)
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
         }
+    }
+}
+
+/// The button of a menu. Its ground, under the pointer and while the menu is open, stands out
+/// around it, so that nothing moves.
+private struct MenuButton: ButtonStyle {
+    let isOpen: Bool
+    @State private var isOver = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                Capsule().fill(isOpen ? Color.chip : isOver ? Color.over : .clear)
+                    .padding(.horizontal, -7).padding(.vertical, -5)
+            }
+            .contentShape(.rect.inset(by: -5))
+            .onHover { isOver = $0 }
+            .hand()
     }
 }
 

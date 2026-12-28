@@ -1,23 +1,46 @@
 import AppKit
 import SwiftUI
 
+extension View {
+    /// The hand of what can be clicked.
+    func hand(_ isThere: Bool = true) -> some View { pointerStyle(isThere ? .link : nil) }
+}
+
+/// A button that is only words. They are dim until the pointer is on them.
+struct WordButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isOver = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isOver ? Color.ink : .dim)
+            .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
+            // It is easier to hit than its letters.
+            .contentShape(.rect.inset(by: -4))
+            .onHover { isOver = $0 && isEnabled }
+            .hand(isEnabled)
+    }
+}
+
 /// A button of the title bar. It has a ground only under the pointer.
 struct BarButton: View {
     let name: String
     let icon: String
     let help: String
+    var size: CGFloat = 32
     let action: () -> Void
     @State private var isOver = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Color.ink)
-                .frame(width: 32, height: 32)
+                .frame(width: size, height: size)
                 .background(isOver ? Color.over : .clear, in: .circle)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .onHover { isOver = $0 }
+        .hand()
         .help(help).accessibilityLabel(name)
     }
 }

@@ -13,6 +13,10 @@ final class RowView: NSView {
     var isUnderPointer = false {
         didSet { if isUnderPointer != oldValue { needsDisplay = true } }
     }
+    /// The place of the button that the pointer is on.
+    var over: CGRect? {
+        didSet { if over != oldValue { needsDisplay = true } }
+    }
     /// The button whose text was just copied.
     private var copied: String?
     private var spinner: Spinner?
@@ -38,6 +42,7 @@ final class RowView: NSView {
 
     func show(_ layout: RowLayout) {
         laid = layout
+        if let old = over, !layout.buttons.contains(where: { $0.rect == old }) { over = nil }
         needsDisplay = true
         if layout.spinner != nil {
             let spinner = spinner ?? Spinner()
@@ -96,6 +101,7 @@ final class RowView: NSView {
         context.translateBy(x: inset, y: 0)
         let dirty = dirty.offsetBy(dx: -inset, dy: 0)
         for shape in layout.shapes { draw(shape, dirty) }
+        if let button = layout.buttons.first(where: { $0.rect == over }) { light(button) }
         for mark in layout.marks { mark.box.draw(at: mark.origin, in: context, dirty: dirty) }
         for piece in layout.pieces { draw(piece, context, dirty) }
         if let clock = layout.clock {
@@ -108,8 +114,23 @@ final class RowView: NSView {
             }
             icon(
                 copied == text ? "checkmark" : "square.on.square",
-                button.rect.insetBy(dx: 5, dy: 5), Look.dim)
+                button.rect.insetBy(dx: 5, dy: 5), button.rect == over ? Look.ink : Look.dim)
         }
+    }
+
+    /// The ground of the button that the pointer is on.
+    private func light(_ button: RowLayout.Button) {
+        var rect = button.rect
+        var radius: CGFloat = 6
+        switch button.press {
+        case .toggle:
+            rect = rect.insetBy(dx: -7, dy: -3)
+            radius = 8
+        case .copy: break
+        case .remedy: radius = rect.height / 2
+        }
+        Look.over.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
 
     private func draw(_ shape: RowLayout.Shape, _ dirty: CGRect) {
@@ -209,8 +230,7 @@ final class RowView: NSView {
     }
 
     func cursor(at point: CGPoint) -> NSCursor {
-        if button(at: point) != nil { return .arrow }
-        if link(at: point) != nil { return .pointingHand }
+        if button(at: point) != nil || link(at: point) != nil { return .pointingHand }
         return laid?.isText(at: place(point)) == true ? .iBeam : .arrow
     }
 

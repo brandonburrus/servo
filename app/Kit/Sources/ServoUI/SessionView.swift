@@ -28,6 +28,7 @@ struct SessionView: View {
                     // At its sides is the sidebar, which would move the middle.
                     .ignoresSafeArea(edges: .vertical)
                     ground
+                    head(height: room.safeAreaInsets.top)
                 }
                 VStack(spacing: 0) {
                     if conversation.isNew { heading }
@@ -76,6 +77,20 @@ struct SessionView: View {
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
+    /// Hides it behind the title bar, which has no ground of its own.
+    private func head(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Color.base.frame(height: height)
+            LinearGradient(
+                colors: [.base, Color.base.opacity(0)], startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 16)
+            Spacer(minLength: 0)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
     @ViewBuilder private var toEnd: some View {
         if place.reading.isAway, !conversation.isNew {
             Button(action: place.reading.goToEnd) {
@@ -87,7 +102,7 @@ struct SessionView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).hand()
             .glassEffect(.regular.interactive(), in: .capsule)
             .help("Go to the end").accessibilityLabel("Go to the end")
         }
@@ -152,7 +167,7 @@ struct SessionView: View {
             Text(what).fontWeight(.semibold).foregroundStyle(Color.need)
             Text(text).lineLimit(1).truncationMode(.tail).help(text)
             Spacer(minLength: 8)
-            Button(act, action: action).buttonStyle(.plain).foregroundStyle(Color.dim)
+            Button(act, action: action).buttonStyle(WordButton())
         }
         .font(.servo(13)).padding(.leading, 16).padding(.trailing, 6).frame(height: 24)
     }
@@ -176,6 +191,7 @@ struct SessionView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .contentShape(.rect(cornerRadius: 24))
         .onTapGesture { place.focus.take() }
+        .pointerStyle(.horizontalText)
     }
 
     private var hint: String {
@@ -233,7 +249,7 @@ struct SessionView: View {
             conversation.reply(to: question, conversation.draft)
             return
         }
-        place.reading.goToEnd()
+        place.reading.follow()
         conversation.send(way)
     }
 }
@@ -242,6 +258,7 @@ struct SessionView: View {
 private struct SendButton: ButtonStyle {
     let stops: Bool
     let isQuiet: Bool
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isOver = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -250,7 +267,7 @@ private struct SendButton: ButtonStyle {
             .frame(width: 34, height: 34)
             .background {
                 if stops {
-                    Circle().fill(Color.bad.opacity(0.22))
+                    Circle().fill(Color.bad.opacity(isOver ? 0.32 : 0.22))
                 } else if isQuiet {
                     Circle().fill(Color.chip)
                 } else {
@@ -260,6 +277,7 @@ private struct SendButton: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .contentShape(.circle)
             .onHover { isOver = $0 }
+            .pointerStyle(isEnabled ? .link : .default)
     }
 }
 
@@ -278,7 +296,7 @@ struct NoticeLine: View {
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Spacer(minLength: 8)
-            Button(act, action: close).buttonStyle(.plain).foregroundStyle(Color.dim)
+            Button(act, action: close).buttonStyle(WordButton())
         }
         .font(.servo(13)).lineSpacing(2)
         .padding(.horizontal, 14).padding(.vertical, 10)

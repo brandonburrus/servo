@@ -75,7 +75,8 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
   name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
   list to switch, to start a new one, and to move into a worktree.
 - **Buttons that stand together look alike.** Those at the top of the sidebar and in the toolbar have icons of one size and
-  weight on one line, and no ground of their own until the pointer is on them. In the toolbar, those that belong together share one
+  weight on one line, and no ground of their own until the pointer is on them. The one for a new session stands over the filter
+  of the list. In the toolbar, those that belong together share one
   piece of glass.
 - **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
@@ -97,7 +98,7 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
 - **When the window is narrow**, the panel goes first, then the sidebar, each with a button that
-  brings it over the conversation. Long titles are cut in the middle and shown whole under the
+  brings it over the conversation. Long titles are cut at the end and shown whole under the
   pointer.
 
 ### The sidebar
@@ -138,6 +139,8 @@ A turn that failed offers `Try again`, or `Compact and try again` when the conve
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
 - **Rows do not move** while the pointer is over the sidebar.
+- **Its rows are 30 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
+  same place. `↑` and `↓` go from session to session.
 
 What the context menu does:
 
@@ -262,6 +265,9 @@ opens the session there. The arrows and
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
   those of macOS.
 - **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
+- **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
+- **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
+  edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
   in the settings.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
@@ -308,6 +314,9 @@ How these pages work:
 - **The newest 200 blocks are shown first**, and older ones load as the owner scrolls up. The view
   stays at the end while it is there, and stays put when the owner has scrolled away, with a button
   that says how much is new.
+- **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
+  room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
+  When something folds at the end, what is above it stays where it is.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and

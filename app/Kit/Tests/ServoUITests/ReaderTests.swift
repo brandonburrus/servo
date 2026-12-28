@@ -16,9 +16,7 @@ import XCTest
         let window: NSWindow
 
         var clip: NSClipView { reader.scroll.contentView }
-        var end: CGFloat {
-            reader.table.frame.height + reader.scroll.contentInsets.bottom - clip.bounds.height
-        }
+        var end: CGFloat { reader.end }
 
         /// The row at the top, and how far it is from there.
         var top: (row: Int, away: CGFloat) {
@@ -108,6 +106,51 @@ import XCTest
         stage.reader.set(top: 50, bottom: 200)
         XCTAssertEqual(stage.clip.bounds.minY, -50, accuracy: 1)
         XCTAssertFalse(stage.reading.isAway)
+    }
+
+    /// Like the terminal: what is said next has room below, and the view moves once it is full.
+    func testItScrollsPastItsEnd() async throws {
+        let stage = try await stage((1...60).map { block($0) })
+        let past = stage.end + 300
+        stage.scroll(to: past)
+        XCTAssertFalse(stage.reading.isAway)
+        stage.conversation.transcript.put(block(61, "A question"))
+        stage.reading.follow()
+        try await settle(stage)
+        XCTAssertEqual(stage.clip.bounds.minY, past, accuracy: 1)
+        XCTAssertLessThan(stage.end, past)
+        // The field got lower, as it does when a message is sent.
+        stage.reader.set(top: 50, bottom: 100)
+        XCTAssertEqual(stage.clip.bounds.minY, past, accuracy: 1)
+        stage.conversation.transcript.put(
+            block(62, String(repeating: "More words. ", count: 600)))
+        try await settle(stage)
+        XCTAssertGreaterThan(stage.end, past)
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+        // Down to a little of the last row, and back.
+        stage.scroll(to: stage.reader.furthest)
+        XCTAssertEqual(stage.clip.bounds.minY, stage.reader.furthest, accuracy: 1)
+        stage.reading.goToEnd()
+        XCTAssertEqual(stage.clip.bounds.minY, stage.end, accuracy: 1)
+    }
+
+    /// Nor does a short one scroll out of view.
+    func testAShortConversationKeepsALittleInView() async throws {
+        let stage = try await stage([block(1), block(2)])
+        let farthest = stage.clip.constrainBoundsRect(
+            CGRect(origin: CGPoint(x: 0, y: 5000), size: stage.clip.bounds.size))
+        XCTAssertEqual(farthest.minY, stage.reader.furthest, accuracy: 1)
+    }
+
+    func testWhatCanBeClickedHasTheHand() async throws {
+        let stage = try await stage([block(1, "A question"), block(2, "[A link](https://a.b)")])
+        let view = try XCTUnwrap(
+            stage.reader.table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? RowView)
+        let button = try XCTUnwrap(view.laid?.buttons.first).rect
+        XCTAssertEqual(
+            view.cursor(at: CGPoint(x: view.inset + button.midX, y: button.midY)), .pointingHand)
+        XCTAssertEqual(view.cursor(at: CGPoint(x: view.inset + 10, y: 20)), .pointingHand)
+        XCTAssertEqual(view.cursor(at: CGPoint(x: 2, y: 20)), .arrow)
     }
 
     func testItStaysPutWhenTheOwnerReads() async throws {
@@ -393,7 +436,7 @@ import XCTest
 
     /// The whole window with its title bar, which is never on a screen.
     func testTheWindow() async throws {
-        for (name, width) in [("window", 1280.0), ("window-narrow", 760)] {
+        for (name, width) in [("window", 1280.0), ("window-narrow", 760), ("window-new", 1280)] {
             let (desk, it) = conversation()
             let id = Servo.SessionId(rawValue: "one")
             desk.show(
@@ -418,29 +461,41 @@ import XCTest
             // Off the screen the sidebar gets no width of its own.
             let split = try XCTUnwrap(find(NSSplitView.self, in: window.contentView!))
             split.setPosition(264, ofDividerAt: 0)
-            it.stage = .stored
-            it.title = "Rate limiter"
-            it.branch = "rate-limit"
-            it.transcript.replay([
-                block(1, .user(.init(message: "Add a rate limiter to the API."))),
-                block(
-                    2, .reply(.init(markdown: String(repeating: "Some words of it. ", count: 60)))),
-            ])
+            if name != "window-new" {
+                it.stage = .stored
+                it.title = "Rate limiter"
+                it.branch = "rate-limit"
+                it.transcript.replay([
+                    block(1, .user(.init(message: "Add a rate limiter to the API."))),
+                    block(
+                        2,
+                        .reply(.init(markdown: String(repeating: "Some words of it. ", count: 60)))),
+                ])
+            }
             try await Task.sleep(for: .milliseconds(700))
             window.layoutIfNeeded()
-            let table = try XCTUnwrap(find(ReaderTable.self, in: window.contentView!))
-            let row = try XCTUnwrap(
-                table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? RowView)
-            let field = try XCTUnwrap(find(FieldText.self, in: window.contentView!))
-            let column = row.convert(
-                CGRect(x: row.inset, y: 0, width: row.laid!.width, height: 1), to: nil)
-            // The text of the field starts 18 points inside its edge.
-            let edge = field.convert(field.bounds, to: nil).minX - 18
-            XCTAssertEqual(edge, column.minX, accuracy: 1, name)
-            XCTAssertEqual(table.reader?.reading.isAway, false, name)
+            if name != "window-new" {
+                let table = try XCTUnwrap(find(ReaderTable.self, in: window.contentView!))
+                let row = try XCTUnwrap(
+                    table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? RowView)
+                let field = try XCTUnwrap(find(FieldText.self, in: window.contentView!))
+                let column = row.convert(
+                    CGRect(x: row.inset, y: 0, width: row.laid!.width, height: 1), to: nil)
+                // The text of the field starts 18 points inside its edge.
+                let edge = field.convert(field.bounds, to: nil).minX - 18
+                XCTAssertEqual(edge, column.minX, accuracy: 1, name)
+                XCTAssertEqual(table.reader?.reading.isAway, false, name)
+            }
             let whole = try XCTUnwrap(window.contentView?.superview)
             let image = try XCTUnwrap(whole.bitmapImageRepForCachingDisplay(in: whole.bounds))
             whole.cacheDisplay(in: whole.bounds, to: image)
+            // The title bar has no band of its own.
+            let scale = image.pixelsWide / Int(whole.bounds.width)
+            let colors = [6, 48, 120].map { (y: Int) -> NSColor? in
+                image.colorAt(x: (Int(width) - 14) * scale, y: y * scale)
+            }
+            XCTAssertEqual(colors[0], colors[2], name)
+            XCTAssertEqual(colors[1], colors[2], name)
             if let folder = ProcessInfo.processInfo.environment["SERVO_PICTURES"] {
                 try image.representation(using: .png, properties: [:])!
                     .write(to: URL(filePath: folder).appending(path: "\(name).png"))

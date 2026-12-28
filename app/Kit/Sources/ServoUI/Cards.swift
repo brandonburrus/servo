@@ -33,7 +33,7 @@ struct AskCard: View {
                         guard gate.isReady() else { return }
                         conversation.decline(question)
                     }
-                    .buttonStyle(.plain).font(.servo(13)).foregroundStyle(Color.dim)
+                    .buttonStyle(WordButton()).font(.servo(13))
                     .focused(focus).disabled(!isReady)
                     .padding(.leading, count > 1 ? 8 : 0)
                     .help("Tell the model that you don't answer")
@@ -347,10 +347,12 @@ struct CardButton: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .contentShape(.capsule)
             .onHover { isOver = $0 && isEnabled }
+            .hand(isEnabled)
     }
 }
 
 struct RowButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isOver = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -359,7 +361,8 @@ struct RowButton: ButtonStyle {
                 Color(nsColor: configuration.isPressed || isOver ? Look.chip : Look.over),
                 in: .rect(cornerRadius: 12)
             )
-            .onHover { isOver = $0 }
+            .onHover { isOver = $0 && isEnabled }
+            .hand(isEnabled)
     }
 }
 

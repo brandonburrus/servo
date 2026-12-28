@@ -15,6 +15,8 @@ import SwiftUI
     init() {}
 
     func goToEnd() { reader?.goToEnd() }
+    /// Follow what comes, from where the owner made room for it, or else from the end.
+    func follow() { reader?.follow() }
     func forward(_ event: NSEvent) { reader?.table.keyDown(with: event) }
 }
 
@@ -53,6 +55,11 @@ final class Reader: NSObject {
 
     /// Whether it stays at the end.
     private var follows = true
+    /// Whether the owner scrolled on past the end, where what comes next has room. It is still
+    /// followed.
+    private var isPast = false
+    /// What floats over the conversation at its bottom takes this much.
+    private var foot: CGFloat = 0
     /// Scrolling that is this class's own.
     private var isMoving = false
     /// The size of the clip view when it last moved.
@@ -119,15 +126,27 @@ final class Reader: NSObject {
 
     /// The room that what floats over the conversation takes.
     func set(top: CGFloat, bottom: CGFloat) {
-        let insets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        guard scroll.contentInsets.top != top || foot != bottom else { return }
+        foot = bottom
+        makeRoom(top: top)
+        if follows { settle() }
+    }
+
+    /// Let it scroll on past its end, until only a little of the last row is left.
+    private func makeRoom(top: CGFloat) {
+        let bottom = max(foot, clip.bounds.height - top - Reader.least)
         let old = scroll.contentInsets
         guard old.top != top || old.bottom != bottom else { return }
+        let y = clip.bounds.minY
         moving {
-            scroll.contentInsets = insets
+            scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         }
-        if follows { toEnd() }
+        if !follows || isPast { move(to: y) }
     }
+
+    /// How much of the last row stays in view.
+    private static let least: CGFloat = 56
 
     /// Bring the costs at the end of each turn up to date.
     func costsChanged() {
@@ -192,7 +211,7 @@ final class Reader: NSObject {
 
     private func apply(_ change: RowsChange, _ rows: [Row]) {
         let before = shown.count
-        keepingPlace {
+        keepingPlace(onlyUp: true) {
             shown = rows
             switch change {
             case .all: table.reloadData()
@@ -221,7 +240,7 @@ final class Reader: NSObject {
         layout(of: shown[at])
         redraw(at)
         if heights[shown[at].id]?.height != old {
-            keepingPlace { table.noteHeightOfRows(withIndexesChanged: [at]) }
+            keepingPlace(onlyUp: true) { table.noteHeightOfRows(withIndexesChanged: [at]) }
         }
     }
 
@@ -328,8 +347,9 @@ final class Reader: NSObject {
         // A scroller that always shows makes the clip view narrower, and moves no text.
         let new = min(max(scroll.frame.width - 2 * Look.margin, 200), Look.column)
         table.tableColumns.first?.width = scroll.contentView.bounds.width
+        makeRoom(top: scroll.contentInsets.top)
         guard new != width else {
-            if follows { toEnd() }
+            if follows { settle() }
             return
         }
         let isFirst = width == 0
@@ -367,14 +387,30 @@ final class Reader: NSObject {
         let insets = scroll.contentInsets
         var rect = clip.bounds
         rect.origin.y += insets.top
-        rect.size.height = max(rect.height - insets.top - insets.bottom, 0)
+        rect.size.height = max(rect.height - insets.top - foot, 0)
         return rect
     }
 
-    private func toEnd() {
-        let insets = scroll.contentInsets
-        move(to: max(table.rowsEnd + insets.bottom - clip.bounds.height, -insets.top))
+    /// Where the end of the conversation is right above the field.
+    var end: CGFloat {
+        max(table.rowsEnd + foot - clip.bounds.height, -scroll.contentInsets.top)
     }
+
+    /// As far as it scrolls.
+    var furthest: CGFloat {
+        max(table.rowsEnd - Reader.least - scroll.contentInsets.top, end)
+    }
+
+    /// Go to the end, but not back up to it from `y` further down.
+    private func toEnd(from y: CGFloat? = nil) {
+        let to = min(max(y ?? end, end), furthest)
+        // What came has filled the room.
+        if to <= end + 1 { isPast = false }
+        move(to: to)
+    }
+
+    /// Something else has another height.
+    private func settle() { toEnd(from: isPast ? clip.bounds.minY : nil) }
 
     private func move(to y: CGFloat) {
         guard abs(clip.bounds.minY - y) > 0.1 else { return }
@@ -393,15 +429,20 @@ final class Reader: NSObject {
     }
 
     /// Change the rows without moving what the owner reads.
-    private func keepingPlace(_ change: () -> Void) {
-        moving { keepPlace(change) }
+    ///
+    /// At the end they move up with what comes. With `onlyUp` they stay there when something
+    /// folds, and do not fall back down.
+    private func keepingPlace(onlyUp: Bool = false, _ change: () -> Void) {
+        moving { keepPlace(onlyUp, change) }
     }
 
-    private func keepPlace(_ change: () -> Void) {
+    private func keepPlace(_ onlyUp: Bool, _ change: () -> Void) {
         let first = table.row(at: CGPoint(x: 1, y: max(inView.minY, 0)))
+        let isHeld = !follows || isPast || onlyUp
         let anchor =
-            follows || !shown.indices.contains(first)
+            !isHeld || !shown.indices.contains(first)
             ? nil : (shown[first].id, table.rect(ofRow: first).minY - clip.bounds.minY)
+        let height = anchor == nil ? 0 : table.rect(ofRow: first).height
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0
             context.allowsImplicitAnimation = false
@@ -411,7 +452,14 @@ final class Reader: NSObject {
         for _ in 0..<3 {
             table.layoutSubtreeIfNeeded()
             if follows {
-                toEnd()
+                // A row that got lower itself would leave little in view.
+                if let (id, away) = anchor, let at = index(of: id),
+                    isPast || table.rect(ofRow: at).height >= height
+                {
+                    toEnd(from: table.rect(ofRow: at).minY - away)
+                } else {
+                    toEnd()
+                }
             } else if let (id, away) = anchor, let at = index(of: id, orAfter: true) {
                 move(to: table.rect(ofRow: at).minY - away)
             }
@@ -426,6 +474,7 @@ final class Reader: NSObject {
         if !isMoving, isSame, !shown.isEmpty {
             let left = table.rowsEnd - inView.maxY
             follows = left < 24
+            isPast = left < -1 && clip.bounds.minY > end + 1
             if follows { reading.new = 0 }
         }
         look()
@@ -443,9 +492,14 @@ final class Reader: NSObject {
     }
 
     func goToEnd() {
+        isPast = false
+        follow()
+    }
+
+    func follow() {
         follows = true
         reading.new = 0
-        toEnd()
+        settle()
         look()
     }
 
@@ -544,6 +598,7 @@ final class Reader: NSObject {
             }
             // What was opened stays where it is.
             follows = false
+            isPast = false
             conversation.transcript.toggle(now)
             sync()
             scrolled()
@@ -656,8 +711,10 @@ final class Reader: NSObject {
     }
 
     func mouseMoved(_ event: NSEvent) {
+        // What floats over the conversation has a pointer of its own.
+        guard isOnTop(at: event.locationInWindow) else { return change(under: nil) }
         let hit = hit(event)
-        change(under: hit?.view)
+        change(under: hit?.view, hit?.at)
         guard let hit else { return NSCursor.arrow.set() }
         hit.view.cursor(at: hit.at).set()
         // It says where a link leads before a click goes there.
@@ -668,20 +725,35 @@ final class Reader: NSObject {
 
     func mouseLeft() { change(under: nil) }
 
-    private func change(under view: RowView?) {
-        guard view !== under else { return }
-        under?.isUnderPointer = false
-        view?.isUnderPointer = true
-        under = view
+    /// Whether nothing covers the conversation at this place in the window.
+    private func isOnTop(at point: CGPoint) -> Bool {
+        guard let frame = table.window?.contentView?.superview else { return true }
+        return frame.hitTest(point)?.isDescendant(of: scroll) ?? false
+    }
+
+    private func change(under view: RowView?, _ at: CGPoint? = nil) {
+        if view !== under {
+            under?.isUnderPointer = false
+            under?.over = nil
+            view?.isUnderPointer = true
+            under = view
+        }
+        view?.over = at.flatMap { view?.button(at: $0)?.rect }
     }
 
     /// The pointer rests, and the rows move under it.
     private func updateUnder() {
         guard let window = table.window, window.isKeyWindow else { return }
-        let point = table.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        guard table.visibleRect.contains(point) else { return change(under: nil) }
+        let place = window.mouseLocationOutsideOfEventStream
+        let point = table.convert(place, from: nil)
+        guard table.visibleRect.contains(point), isOnTop(at: place) else {
+            return change(under: nil)
+        }
         let row = table.row(at: CGPoint(x: 1, y: point.y))
-        change(under: row >= 0 ? view(row) : nil)
+        guard row >= 0, let view = view(row) else { return change(under: nil) }
+        let at = view.convert(place, from: nil)
+        change(under: view, at)
+        view.cursor(at: at).set()
     }
 
     func menu() -> NSMenu {

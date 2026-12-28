@@ -85,7 +85,7 @@ struct DropMenu: View {
                 } label: {
                     ChoiceRow(choice: choice, isAt: at == index)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).hand()
                 .onHover { if $0 { at = index } else if at == index { at = nil } }
                 .accessibilityAddTraits(choice.isOn ? .isSelected : [])
             }
