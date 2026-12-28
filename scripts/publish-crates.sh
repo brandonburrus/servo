@@ -3,12 +3,12 @@
 # scripts/publish-plan.py derives the list and order from `cargo metadata`; the
 # manifests are the source of truth (see ADR-0042).
 #
-# The release workflow runs this with `--ci` and a short-lived token, after the
-# release skill ran it with `--preflight` on the same commit. Reruns are safe: a
+# The release workflow runs this with `--ci` and a short-lived token, after another
+# of its jobs ran it with `--preflight` on the same commit. Reruns are safe: a
 # version already in the sparse index is skipped, and each new version is waited
 # on before the next dependent crate is published. Every published crate is
 # packaged before the first upload, and also compiled from its package unless
-# `--ci` is given: that takes longer than a CI job may, and the preflight did it.
+# `--ci` is given, because the preflight did it.
 #
 # A crate that crates.io has never seen stops `--ci` and `--preflight`, because
 # trusted publishing can only add a version to a crate that exists.

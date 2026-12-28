@@ -1687,6 +1687,77 @@ fn listing_puts_recent_activity_first_and_filters_by_directory() {
     assert_eq!(store.latest_in("/here").expect("latest").0, here_id);
 }
 
+/// What a listing that remembers the last one finds is what one that reads everything finds.
+#[test]
+fn a_listing_that_remembers_the_last_one_sees_every_change() {
+    let (_home, store) = store();
+    let index = SessionIndex::default();
+    let same = |what: &str| {
+        let (again, all) = (store.list_again(&index), store.list(None));
+        let (again, all) = (again.expect("list"), all.expect("list"));
+        assert_eq!(again.entries, all.entries, "{what}");
+        assert_eq!(again.unsaved, all.unsaved, "{what}");
+        assert_eq!(again.skipped.len(), all.skipped.len(), "{what}");
+        again.entries
+    };
+    assert!(same("no session").is_empty());
+
+    let (first, first_dir) = leftover(&store);
+    append(&first_dir, &jsonl(&[created(&first, "/one")]));
+    let (second, second_dir) = leftover(&store);
+    append(&second_dir, &jsonl(&[created(&second, "/two")]));
+    assert_eq!(same("two sessions").len(), 2);
+    assert_eq!(same("nothing changed").len(), 2);
+
+    append(&first_dir, &jsonl(&[user(2, "later")]));
+    let listed = same("a message");
+    assert_eq!(listed[0].id, first);
+    assert_eq!(listed[0].title.as_deref(), Some("later"));
+
+    store.rename(&second, "Named").expect("rename");
+    let listed = same("a name");
+    assert!(
+        listed
+            .iter()
+            .any(|meta| meta.title.as_deref() == Some("Named"))
+    );
+
+    // A cached entry that changes without its log.
+    let mut meta = read_meta(&second_dir).expect("meta");
+    meta.cwd = "/moved".to_owned();
+    write_meta(&second_dir, &meta).expect("write");
+    assert!(same("a new cache").iter().any(|meta| meta.cwd == "/moved"));
+
+    fs::write(first_dir.join(EVENTS_FILE), "not a log\n").expect("write");
+    let _ = same("a log that cannot be read");
+    fs::remove_dir_all(&second_dir).expect("remove");
+    assert!(same("one is gone").iter().all(|meta| meta.id != second));
+}
+
+#[test]
+fn a_session_that_has_not_changed_is_not_read_again() {
+    let (_home, store) = store();
+    let index = SessionIndex::default();
+    let (id, dir) = leftover(&store);
+    append(&dir, &jsonl(&[created(&id, "/one")]));
+    store.list_again(&index).expect("list");
+
+    // Only what is remembered can say this, since no file does.
+    let mut known = index.0.lock().expect("no listing");
+    known.get_mut(&id).expect("it was listed").meta.cwd = "/remembered".to_owned();
+    drop(known);
+    assert_eq!(
+        store.list_again(&index).expect("list").entries[0].cwd,
+        "/remembered"
+    );
+
+    append(&dir, &jsonl(&[user(2, "more")]));
+    assert_eq!(
+        store.list_again(&index).expect("list").entries[0].cwd,
+        "/one"
+    );
+}
+
 #[test]
 fn a_session_started_through_a_symlink_is_listed_where_its_directory_is() {
     let (_home, store) = store();
@@ -3292,7 +3363,7 @@ fn session_file_access_refuses_symlinks() {
 /// every earlier release readable through the store's public reads.
 const GOLDEN_V0_9_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.9.0.jsonl");
 const GOLDEN_V0_10_0: &[u8] = include_bytes!("../../tests/fixtures/logs/0.10.0.jsonl");
-/// One line per release since 0.11.1, added by the release skill.
+/// One line per release since 0.11.1, added by `scripts/prepare-release.py`.
 const RECORDED_LOGS: &[(&str, &[u8])] = &[
     (
         "0.11.1",
@@ -3363,6 +3434,7 @@ fn golden_session(store: &SessionStore) -> (SessionId, PathBuf) {
     let dir = store.dir(&id).expect("a session path");
     fs::create_dir_all(dir.join(BLOBS_DIR)).expect("blobs dir");
     fs::write(dir.join(BLOBS_DIR).join("a".repeat(64)), "the prompt").expect("a blob");
+    fs::write(dir.join(BLOBS_DIR).join("e".repeat(64)), "the tools").expect("a blob");
     fs::write(dir.join(EVENTS_FILE), GOLDEN_V0_9_0).expect("a log");
     (id, dir)
 }

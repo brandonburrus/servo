@@ -307,14 +307,17 @@ fn a_session_elsewhere_is_asked_about_as_often_as_it_takes() {
             assert!(answer.proceed && answer.commands.is_none());
             assert_eq!(answer.warnings.len(), 1);
             let without = ProjectConfigPolicy::IgnoreUntrusted;
-            assert_eq!(manager.policy_in(&other), without);
-            assert_eq!(manager.policy_in(&here), ProjectConfigPolicy::RequireTrust);
+            assert_eq!(manager.projects().policy_in(&other), without);
+            assert_eq!(
+                manager.projects().policy_in(&here),
+                ProjectConfigPolicy::RequireTrust
+            );
 
             asked(settled(&other).await);
             let answer = manager.answer_startup(true).await.expect("answered");
             assert!(answer.proceed && answer.warnings.is_empty());
             let trusted = ProjectConfigPolicy::RequireTrust;
-            assert_eq!(manager.policy_in(&other), trusted);
+            assert_eq!(manager.projects().policy_in(&other), trusted);
             ready(settled(&other).await);
 
             // Its config has changed since, so it is asked about again.
