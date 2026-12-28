@@ -9,9 +9,10 @@ use servo_agent_sdk::{
 
 use crate::agents;
 use crate::command::{SlashRequest, parse_slash};
-use crate::manager::{self, Host};
+use crate::manager::{self, Host, now_ms};
 use crate::page::{self, Jobs, Redact};
 use crate::render::{MARKDOWN_HEADER, list_rows, status_label_with};
+use crate::timer;
 
 const SUMMARY: &str = "Show this session's background jobs, read their logs, or stop one.";
 const USAGE: &str = "[list | logs <id> [--tail N | --from BYTE] | kill <id>]";
@@ -20,7 +21,8 @@ const DETAILS: &str = "Shows this session's background jobs beside what each pri
      - `/jobs list` prints them, unverified jobs and why among them\n\
      - `/jobs logs <id>` reads a log: the last 200 lines, or `--tail N` / `--from BYTE`; an \
      agent has none, so read it with `/agents`\n\
-     - `/jobs kill <id>` stops a job or an agent\n\
+     - `/jobs kill <id>` stops a job or an agent, and `/jobs kill wake` a wake that waits \
+     for time alone\n\
      - `/jobs` never starts one; the model does, with the `job` command";
 
 /// What `/jobs` lists. Agents have a screen of their own, which says more of them.
@@ -95,7 +97,13 @@ impl SlashCommand for JobsSlash {
         let redact = |text: &str| session.redact_text(text);
         match request {
             SlashRequest::Show | SlashRequest::List => {
+                let timer = host.background().and_then(|background| background.timer());
+                let timer = timer
+                    .map(|timer| format!("{} in {}", timer::NAME, timer::left(&timer, now_ms())));
                 match list_rows(&host, COMMANDS, &redact).await {
+                    Ok(rows) if rows.is_empty() && timer.is_some() => {
+                        services.print(&timer.unwrap_or_default());
+                    }
                     Ok(rows) if rows.is_empty() => {
                         services.done();
                         services.notice(NoticeKind::Feedback, "No background jobs");
@@ -105,6 +113,10 @@ impl SlashCommand for JobsSlash {
                         for row in rows {
                             out.push('\n');
                             out.push_str(&row.markdown_row());
+                        }
+                        if let Some(timer) = timer {
+                            out.push_str("\n\n");
+                            out.push_str(&timer);
                         }
                         services.print(&out);
                     }
@@ -127,6 +139,18 @@ impl SlashCommand for JobsSlash {
                         &session.redact_text(&error.to_string()),
                     ),
                 }
+            }
+            SlashRequest::Kill { id } if id == timer::ID => {
+                let background = host.background();
+                let stopped = background.is_some_and(|background| background.stop_timer());
+                services.done();
+                services.notice(
+                    NoticeKind::Feedback,
+                    match stopped {
+                        true => "Stopped the timed wake",
+                        false => "No timed wake is armed",
+                    },
+                );
             }
             SlashRequest::Kill { id } => {
                 let stopped = match agents::stop(session.as_ref(), &id).await {

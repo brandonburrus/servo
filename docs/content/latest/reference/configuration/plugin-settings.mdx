@@ -235,6 +235,24 @@ Context files load regardless of project trust.
 }
 ```
 
+## `memory`
+
+Settings of the [`memory`](/reference/built-in-plugins/memory/) plugin, which keeps short notes from one session
+to the next. Both are user-only.
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "memory": { "approve": "model" }
+  }
+}
+```
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `approve` | string | `"none"` | `"model"` holds each change of the model until you approve it in [`/memory`](/reference/slash-commands/memory/). It works only as `experimental.memory.approve` in this version, and is refused outside [`experimental`](/reference/configuration/config-json/#experimental). |
+| `disabled` | boolean | `false` | Turns the plugin off. The notes stay on disk. |
+
 ## `github`
 
 Settings of the [`github`](/reference/built-in-plugins/github/) plugin, which brings the issues and
@@ -279,6 +297,22 @@ keys are refused.
 | `limits.fixes` | integer | `5` | How many fixes it makes before it pauses. At least 1. |
 | `limits.cost` | number | `10` | What those fixes may cost together, in US dollars. |
 | `limits.same_check` | integer | `3` | How many times it tries to fix the same check. At least 1. |
+
+## `goals`
+
+Settings of the [`goals`](/reference/built-in-plugins/goals/) plugin, which starts turns until a goal is
+met. Only user config may set them, and unknown keys are refused.
+
+```jsonc
+{
+  "goals": { "limits": { "cost": 10, "turns": 30 } }
+}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `limits.cost` | number | `5` | What a goal may cost before Servo asks you, its agents included, in US dollars. Above 0. |
+| `limits.turns` | integer | `50` | How many turns Servo starts for it before it asks you. At least 1. |
 
 ## `hooks`
 

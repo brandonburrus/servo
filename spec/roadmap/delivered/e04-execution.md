@@ -83,6 +83,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S887** — Arm a wake as a job starts with `job start --wake`, and leave one out of `all` and `any` with `--exclude`. The two together exit `2`, and an excluded job that ends by itself is told with the next wake.
   - [x] **S888** — Wake after a time with `wake --within TIME`, naming what still runs and stopping nothing.
   - [x] **S889** — Wake on a line of a job's redacted log with `wake <id> --on-output TEXT`, or when the job ends first.
+- [x] **F206 — A wake at a time** (M20) (P2) (after `F187`) ([ADR-0111](../../adr/0111-waiting-is-a-command-of-its-own.md), [spec](../../tech/wakes.md))
+  - [x] **S963** — Wake after a time with `wake --in TIME` and nothing else to wait for, one for each session, up to 50 in a row without a message from the owner. ([core](../../../core/src/wake/tests.rs))
+  - [x] **S964** — Show the time that is left over the prompt and in `/jobs`, where the owner can stop the wait.
 - [x] **F192 — Long commands** (M12) (P2) (after `F33`, `F187`) ([ADR-0120](../../adr/0120-a-long-command-becomes-a-job.md), [spec](../../tech/long-commands.md))
   - [x] **S907** — Turn a `bash` call without a `timeout` into a background job at `bash.default_timeout_s`, in the same process, with its output so far, its permissions, and a wake. A `timeout` that the model sets still kills, and so does the default one without the `job` command. ([core](../../../core/src/shell/tests/handover.rs), [E2E](../../../testing/e2e/scenarios/long-command.yaml))
   - [x] **S908** — List such a job in `job list` and `/jobs` under the call's description, and end its row in the terminal with `→ Job 3 · 2m`.

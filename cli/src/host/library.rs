@@ -15,8 +15,8 @@ use servo_agent_core::{SessionIndex, SessionStore, StoreError, rfc3339_millis, s
 use servo_agent_sdk::{
     AttentionKind, Deleted, Deletion, Ended, Error, ExportRequest, HistoryPage, Input, Listing,
     Preview, Result, RunningSession, RunningState, SearchStream, SessionDriver as _, SessionId,
-    SessionLibrary, SessionOps as _, SessionQuery, SessionRef as _, StoredList, UsageQuery,
-    UsageStream, WorktreeChoice,
+    SessionLibrary, SessionMeta, SessionOps as _, SessionQuery, SessionRef as _, StoredList,
+    UsageQuery, UsageStream, WorktreeChoice,
 };
 
 use super::open::Hosts;
@@ -36,6 +36,30 @@ const CRASHED: &str = "Its process ended before the work was done";
 /// About how many events are shown of a session as it is stored. There is nobody to ask for
 /// others, and all of them are read either way.
 const NEWEST: usize = 4_000;
+
+/// What the work in `entries` came to that the owner has not seen.
+pub(crate) fn unseen(
+    home: &Path,
+    store: &SessionStore,
+    entries: &[SessionMeta],
+) -> Vec<(SessionId, Ended)> {
+    let mut ended: Vec<(SessionId, Ended)> = Vec::new();
+    // What cannot be read of a crash is only not told.
+    for (host, written) in HostFiles::new(home).crashed().unwrap_or_default() {
+        let at = rfc3339_millis(written);
+        if store.is_unseen(&host.session, &at) {
+            let crash = Ended::new(at, AttentionKind::Error, CRASHED);
+            ended.push((host.session, crash));
+        }
+    }
+    for meta in entries {
+        let told = ended.iter().any(|(id, _)| *id == meta.id);
+        if !told && let Some(what) = store.unseen(&meta.id) {
+            ended.push((meta.id.clone(), what));
+        }
+    }
+    ended
+}
 
 /// The sessions of one home, for whatever lists them: the terminal, or what serves an app.
 pub(crate) struct Library {
@@ -71,21 +95,7 @@ impl SessionLibrary for Library {
                 .with_warnings(skipped)
                 .with_entries(listed.entries)
                 .with_unsaved(listed.unsaved);
-            let mut ended: Vec<(SessionId, Ended)> = Vec::new();
-            // What cannot be read of a crash is only not told.
-            for (host, written) in HostFiles::new(&home).crashed().unwrap_or_default() {
-                let at = rfc3339_millis(written);
-                if store.is_unseen(&host.session, &at) {
-                    let crash = Ended::new(at, AttentionKind::Error, CRASHED);
-                    ended.push((host.session, crash));
-                }
-            }
-            for meta in &listing.entries {
-                let told = ended.iter().any(|(id, _)| *id == meta.id);
-                if !told && let Some(what) = store.unseen(&meta.id) {
-                    ended.push((meta.id.clone(), what));
-                }
-            }
+            let ended = unseen(&home, &store, &listing.entries);
             let marks = storage::marks(&store, &listing.entries);
             Ok(StoredList::new(listing)
                 .with_ended(ended)

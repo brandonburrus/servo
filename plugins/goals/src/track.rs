@@ -1,0 +1,922 @@
+//! What a session knows of its goal, and what Servo does about it.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use servo_agent_sdk::{
+    GoalNote, NoticeKind, OwnTurn, OwnerNews, PriceTable, QuestionReply, QuestionRequest,
+    SessionCtx, SessionId, TurnId, TurnReason,
+};
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
+
+use crate::ID;
+use crate::goal::{Goal, Stands, Wish};
+use crate::settings::Limits;
+use crate::words::{self, dollars, line};
+
+/// The file in the plugin's folder of the session.
+const FILE: &str = "goal.json";
+
+/// What Servo's turns are about, for the owner.
+const CAUSE: &str = "the goal: it is still open";
+
+/// How many turns of Servo in a row may run no command.
+const IDLE: u32 = 2;
+/// How often in a row the model may be wrong about being done.
+const REFUSED: u32 = 3;
+
+/// How often it is looked whether what the goal waits for is gone. That it starts a turn is
+/// heard at once, so this is only for what ends without one, such as a wake that the owner
+/// takes back.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// The turn that runs.
+#[derive(Debug)]
+struct Running {
+    id: TurnId,
+    /// Whether Servo started it for the goal.
+    own: bool,
+    /// Whether it ran a command.
+    worked: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) goal: Option<Goal>,
+    /// What the owner asked for with a message that no turn has read yet.
+    wish: Option<Wish>,
+    turn: Option<Running>,
+    /// Servo's turn that has not begun.
+    pending: Option<TurnId>,
+    /// What the session had cost when that was last looked at.
+    cost: Option<u64>,
+    /// The commands that run, by their calls.
+    pub(crate) calls: HashMap<String, (String, String)>,
+    /// What is said once the owner's message is in the conversation.
+    saying: Vec<(GoalNote, String)>,
+    /// The question at a limit, while it is up.
+    question: Option<AbortHandle>,
+    looks: Option<AbortHandle>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    goal: Option<Goal>,
+}
+
+/// What does not depend on the session.
+#[derive(Default)]
+pub(crate) struct Hub {
+    limits: Mutex<Limits>,
+    prices: Mutex<Option<PriceTable>>,
+    tracks: Mutex<HashMap<SessionId, Arc<Track>>>,
+}
+
+impl Hub {
+    /// Go by what was just registered.
+    pub(crate) fn set_up(&self, limits: Limits, prices: Option<PriceTable>) {
+        *lock(&self.limits) = limits;
+        *lock(&self.prices) = prices;
+    }
+
+    pub(crate) fn limits(&self) -> Limits {
+        *lock(&self.limits)
+    }
+
+    /// Whether what `model` costs is known, as far as that can be said before it is asked.
+    pub(crate) fn has_price(&self, model: &str) -> bool {
+        let prices = lock(&self.prices);
+        let named = model.split_once('/');
+        match (prices.as_ref(), named) {
+            (Some(prices), Some((provider, model))) => prices.get(provider, model).is_some(),
+            _ => false,
+        }
+    }
+
+    /// What is known of the session of `ctx`, which was started by a person.
+    pub(crate) fn track(&self, ctx: &SessionCtx) -> Arc<Track> {
+        let mut tracks = lock(&self.tracks);
+        let track = tracks
+            .entry(ctx.session_id().clone())
+            .or_insert_with(|| Arc::new(Track::load(ctx.clone())));
+        Arc::clone(track)
+    }
+
+    pub(crate) fn known(&self, id: &SessionId) -> Option<Arc<Track>> {
+        lock(&self.tracks).get(id).cloned()
+    }
+
+    /// Let go of a session, which is over.
+    pub(crate) fn forget(&self, id: &SessionId) {
+        let track = lock(&self.tracks).remove(id);
+        if let Some(track) = track {
+            track.end();
+        }
+    }
+}
+
+/// A session and its goal.
+pub(crate) struct Track {
+    pub(crate) ctx: SessionCtx,
+    state: Mutex<State>,
+    changed: watch::Sender<u64>,
+    /// Held while a claim is looked at, which takes a while.
+    pub(crate) judging: tokio::sync::Mutex<()>,
+}
+
+/// What the owner's word came to, or why it did nothing.
+pub(crate) type Said<T> = Result<T, String>;
+
+const NO_GOAL: &str = "This session has no goal. /goal sets one";
+
+impl Track {
+    fn load(ctx: SessionCtx) -> Self {
+        let kept = ctx.plugin_dir().and_then(|home| read(&home.join(FILE)));
+        let mut state = State {
+            goal: kept.and_then(|kept| kept.goal),
+            ..State::default()
+        };
+        // It worked when the process ended, so nobody said that it is to stop, and nobody is
+        // there now who said that it is to go on.
+        if let Some(goal) = &mut state.goal
+            && (goal.stands.is_live() || goal.at_limit)
+        {
+            // The clock stood still with the process.
+            goal.since_ms = None;
+            goal.stand(Stands::Paused, now_ms());
+            state.saying.push((
+                GoalNote::Paused,
+                "Goal paused, because the session was closed. /goal resume goes on".to_owned(),
+            ));
+        }
+        Self {
+            ctx,
+            state: Mutex::new(state),
+            changed: watch::Sender::new(0),
+            judging: tokio::sync::Mutex::default(),
+        }
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    /// Hears when something changed that a page shows.
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// A copy of the goal, if there is one that is not over.
+    pub(crate) fn open(&self) -> Option<Goal> {
+        let state = self.state();
+        state
+            .goal
+            .as_ref()
+            .filter(|goal| !goal.stands.is_over())
+            .cloned()
+    }
+
+    /// How the goal stands, if there is one that is not over.
+    pub(crate) fn stands(&self) -> Option<Stands> {
+        let state = self.state();
+        let stands = state.goal.as_ref()?.stands;
+        (!stands.is_over()).then_some(stands)
+    }
+
+    /// Change the goal, keep it, and have pages show it.
+    pub(crate) fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
+        let (out, goal) = {
+            let mut state = self.state();
+            let out = change(&mut state);
+            (out, state.goal.clone())
+        };
+        if let Err(error) = self.keep(goal) {
+            self.ctx.warn(
+                &format!("The goal couldn't be written down: {error}"),
+                "check the disk space and the permissions of the session's folder",
+            );
+        }
+        self.changed.send_modify(|count| *count += 1);
+        out
+    }
+
+    fn keep(&self, goal: Option<Goal>) -> io::Result<()> {
+        // A session that is not stored has nothing to go on with later.
+        let Some(home) = self.ctx.plugin_dir() else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&home)?;
+        let fresh = home.join(format!("{FILE}.tmp"));
+        std::fs::write(&fresh, serde_json::to_vec(&Kept { goal })?)?;
+        std::fs::rename(fresh, home.join(FILE))
+    }
+
+    pub(crate) fn say(&self, note: GoalNote, says: &str) {
+        self.ctx.notice(NoticeKind::Goal(note), says);
+    }
+
+    /// Say what waited for the conversation to have the message it is about.
+    pub(crate) fn say_what_waits(&self) {
+        let saying = std::mem::take(&mut self.state().saying);
+        for (note, says) in saying {
+            self.say(note, &says);
+        }
+    }
+
+    /// Say that the session was closed with an open goal, if that is still to be said. It is
+    /// about no message.
+    pub(crate) fn say_that_it_was_closed(&self) {
+        let closed = {
+            let mut state = self.state();
+            let at = state
+                .saying
+                .iter()
+                .position(|(note, _)| *note == GoalNote::Paused);
+            at.map(|at| state.saying.remove(at))
+        };
+        if let Some((note, says)) = closed {
+            self.say(note, &says);
+        }
+    }
+
+    // What the owner asks for.
+
+    /// Set `wish` as the goal once the owner's message with its text is read.
+    pub(crate) fn wish(&self, wish: Wish) {
+        self.state().wish = Some(wish);
+    }
+
+    /// Read a message of the owner, which may set a goal or go on with one. Says what the model
+    /// is to know with it.
+    pub(crate) async fn heard(self: &Arc<Self>, message: &str) -> Option<String> {
+        let wish = self
+            .state()
+            .wish
+            .take_if(|wish| message.trim().starts_with(wish.text.trim()));
+        if let Some(wish) = wish {
+            let cost = self.cost_now().await;
+            return Some(self.set(wish, cost));
+        }
+        let goal = self.open()?;
+        match goal.stands {
+            Stands::Paused => None,
+            // Its question has the answer.
+            Stands::NeedsInput if goal.at_limit => None,
+            Stands::NeedsInput => {
+                let cost = self.cost_now().await;
+                let goal = self.update(|state| {
+                    state.cost = cost;
+                    let goal = state.goal.as_mut()?;
+                    goal.go_on(now_ms());
+                    let id = state.turn.as_ref().map(|turn| turn.id.to_string());
+                    if let Some(id) = id
+                        && goal.turn().is_none()
+                    {
+                        goal.begin_turn(id);
+                    }
+                    Some(goal.clone())
+                })?;
+                self.look_after();
+                Some(words::reminder(&goal))
+            }
+            _ => Some(words::reminder(&goal)),
+        }
+    }
+
+    fn set(self: &Arc<Self>, wish: Wish, cost: Option<u64>) -> String {
+        let brief = self.update(|state| {
+            state.drop_question();
+            if state
+                .goal
+                .as_ref()
+                .is_some_and(|goal| !goal.stands.is_over())
+            {
+                state.saying.push((
+                    GoalNote::Replaced,
+                    "Goal replaced by the new one".to_owned(),
+                ));
+            }
+            let mut goal = Goal::new(wish, now_ms());
+            if let Some(turn) = &state.turn {
+                goal.begin_turn(turn.id.to_string());
+            }
+            let brief = words::brief(&goal);
+            state.saying.push((
+                GoalNote::Set,
+                format!(
+                    "Goal set. Servo goes on until it is met, for {}",
+                    words::at_most(&goal)
+                ),
+            ));
+            state.cost = Some(cost.unwrap_or(0));
+            state.goal = Some(goal);
+            brief
+        });
+        let track = Arc::clone(self);
+        tokio::spawn(async move {
+            let head = crate::run::head(&track.ctx).await;
+            track.update(|state| {
+                if let Some(goal) = &mut state.goal {
+                    goal.head = head;
+                }
+            });
+        });
+        self.look_after();
+        brief
+    }
+
+    /// Have the open goal ask for something else.
+    pub(crate) fn change(&self, wish: Wish) -> Said<()> {
+        let text = line(&wish.text, 300);
+        self.update(|state| {
+            let goal = state
+                .goal
+                .as_mut()
+                .filter(|goal| !goal.stands.is_over())
+                .ok_or_else(|| NO_GOAL.to_owned())?;
+            if goal.check != wish.check {
+                goal.checked = None;
+            }
+            goal.text = wish.text;
+            goal.check = wish.check;
+            goal.most_cost = wish.most_cost;
+            goal.most_turns = wish.most_turns;
+            Ok::<_, String>(())
+        })?;
+        self.say(GoalNote::Changed, &format!("Goal changed: {text}"));
+        Ok(())
+    }
+
+    /// Start no more turns until the owner says so. Says whether Servo's own turn runs, which
+    /// then has to be interrupted.
+    pub(crate) fn pause(&self) -> Said<bool> {
+        match self.open().map(|goal| goal.stands) {
+            None => return Err(NO_GOAL.to_owned()),
+            Some(Stands::Paused) => return Err("The goal is paused already".to_owned()),
+            Some(_) => {}
+        }
+        self.stop(
+            Stands::Paused,
+            GoalNote::Paused,
+            "Goal paused. /goal resume goes on",
+        );
+        Ok(self.runs_own())
+    }
+
+    /// Give the goal up. Says whether Servo's own turn runs.
+    pub(crate) fn give_up(&self) -> Said<bool> {
+        if self.open().is_none() {
+            return Err(NO_GOAL.to_owned());
+        }
+        self.stop(
+            Stands::Ended,
+            GoalNote::Ended,
+            "Goal ended. What was done stays",
+        );
+        Ok(self.runs_own())
+    }
+
+    fn runs_own(&self) -> bool {
+        self.state().turn.as_ref().is_some_and(|turn| turn.own)
+    }
+
+    fn stop(&self, stands: Stands, note: GoalNote, says: &str) {
+        self.update(|state| {
+            state.drop_question();
+            if let Some(goal) = &mut state.goal {
+                goal.stand(stands, now_ms());
+            }
+        });
+        self.say(note, says);
+    }
+
+    /// Go on with a goal that stopped.
+    pub(crate) async fn resume(self: &Arc<Self>) -> Said<()> {
+        let goal = self.open().ok_or_else(|| NO_GOAL.to_owned())?;
+        if goal.stands.is_live() {
+            return Err("The goal is being worked on already".to_owned());
+        }
+        if self.state().question.is_some() {
+            return Err("Servo has a question about the goal".to_owned());
+        }
+        if goal.limit().is_some() {
+            self.ask_at_limit();
+            return Ok(());
+        }
+        self.go_on("Goal goes on").await;
+        Ok(())
+    }
+
+    async fn go_on(self: &Arc<Self>, says: &str) {
+        let cost = self.cost_now().await;
+        self.update(|state| {
+            state.cost = Some(cost.unwrap_or(0));
+            if let Some(goal) = &mut state.goal {
+                goal.go_on(now_ms());
+            }
+        });
+        self.say(GoalNote::GoesOn, says);
+        self.look_after();
+        let idle = {
+            let state = self.state();
+            state.turn.is_none() && state.pending.is_none()
+        };
+        if idle {
+            self.push().await;
+        }
+    }
+
+    // What the model says.
+
+    /// The model says that the goal is met. Says what to tell it, and whether it is right.
+    pub(crate) async fn done(self: &Arc<Self>, claim: &str) -> Said<String> {
+        let _one = self.judging.lock().await;
+        let goal = self.live()?;
+        let claim = self.ctx.redact(claim);
+        let (verdict, checked) = crate::judge::look(&self.ctx, &goal, &claim).await;
+        // It may have been paused, changed or replaced meanwhile.
+        let now = self.live()?;
+        if now.text != goal.text || now.check != goal.check {
+            return Err("The owner changed the goal meanwhile. `goal show` prints it".to_owned());
+        }
+        self.count_cost();
+        match verdict {
+            crate::judge::Verdict::Met(why) => {
+                let why = line(&self.ctx.redact(&why), 300);
+                let says = self.update(|state| {
+                    let goal = state.goal.as_mut()?;
+                    goal.checked = checked;
+                    goal.missing = String::new();
+                    goal.stand(Stands::Met, now_ms());
+                    let cost = match goal.priced {
+                        true => format!(", {}", dollars(goal.spent)),
+                        false => String::new(),
+                    };
+                    Some(format!(
+                        "Goal met in {}, {}{cost}. {why}",
+                        words::turns(goal.worked),
+                        words::time(goal.took(now_ms())),
+                    ))
+                });
+                self.say(GoalNote::Met, &says.unwrap_or_default());
+                Ok(
+                    "The goal is met. Say in a few sentences what was done, and end your turn."
+                        .to_owned(),
+                )
+            }
+            crate::judge::Verdict::NotMet(why, printed) => {
+                let why = line(&self.ctx.redact(&why), 300);
+                let refused = self.update(|state| {
+                    let goal = state.goal.as_mut()?;
+                    goal.checked = checked;
+                    goal.missing.clone_from(&why);
+                    goal.refused += 1;
+                    Some(goal.refused)
+                });
+                self.say(GoalNote::NotMet, &format!("Goal not met: {why}"));
+                let mut says = format!("The goal is not met yet: {why}");
+                if let Some(printed) = printed.filter(|printed| !printed.is_empty()) {
+                    says.push_str(&format!("\nThe end of what the check printed:\n{printed}"));
+                }
+                if refused >= Some(REFUSED) {
+                    self.needs_input(&format!(
+                        "The model said {REFUSED} times that it is done, and it was not. How \
+                         should it go on?"
+                    ));
+                    says.push_str(
+                        "\nThat was the third time in a row, so the owner is asked how to go on. \
+                         Say what you tried and what is in the way, and end your turn.",
+                    );
+                }
+                Err(says)
+            }
+            crate::judge::Verdict::Unknown(why) => {
+                let why = line(&self.ctx.redact(&why), 300);
+                self.stop(
+                    Stands::Paused,
+                    GoalNote::Paused,
+                    &format!(
+                        "Goal paused, because the model that looks at it can't be asked: {why}. \
+                         /goal resume goes on"
+                    ),
+                );
+                Err(format!(
+                    "Nobody could look whether the goal is met: {why}. The goal is paused until \
+                     the owner goes on with it. Say where things stand, and end your turn."
+                ))
+            }
+        }
+    }
+
+    /// The model needs the owner.
+    pub(crate) fn blocked(&self, question: &str) -> Said<String> {
+        self.live()?;
+        self.needs_input(question);
+        Ok(
+            "The owner has your question, and their next message goes on with the goal. End your \
+             turn."
+                .to_owned(),
+        )
+    }
+
+    fn live(&self) -> Said<Goal> {
+        let goal = self.open().ok_or("this session has no goal")?;
+        match goal.stands {
+            stands if stands.is_live() => Ok(goal),
+            Stands::NeedsInput => Err("the goal waits for the owner. End your turn".to_owned()),
+            _ => Err("the owner paused the goal. Only they can go on with it".to_owned()),
+        }
+    }
+
+    fn needs_input(&self, question: &str) {
+        let question = line(&self.ctx.redact(question), 500);
+        self.stop(
+            Stands::NeedsInput,
+            GoalNote::NeedsInput,
+            &format!("Goal needs input: {question}"),
+        );
+        if let Some(session) = self.ctx.session() {
+            session.tell_owner(OwnerNews::GoalNeedsYou);
+        }
+    }
+
+    // What the session does.
+
+    /// A turn begins. `false` when it is one that Servo started for a goal that has stopped
+    /// since.
+    pub(crate) fn turn_started(&self, id: &TurnId) -> bool {
+        self.update(|state| {
+            let own = state.pending.take_if(|pending| pending == id).is_some();
+            state.turn = Some(Running {
+                id: id.clone(),
+                own,
+                worked: false,
+            });
+            let goal = state.goal.as_mut().filter(|goal| goal.stands.is_live());
+            let Some(goal) = goal else {
+                return !own;
+            };
+            if own {
+                goal.started += 1;
+            }
+            goal.stand(Stands::Working, now_ms());
+            goal.begin_turn(id.to_string());
+            true
+        })
+    }
+
+    /// Keep that the model ran a command.
+    pub(crate) fn ran(&self, what: (String, String), how: String, output: &str) {
+        let (says, command) = what;
+        let command = self.ctx.redact(&command);
+        let says = self.ctx.redact(&says);
+        let output = self.ctx.redact(output);
+        let mut state = self.state();
+        if let Some(turn) = &mut state.turn {
+            turn.worked = true;
+        }
+        let goal = state.goal.as_mut().filter(|goal| !goal.stands.is_over());
+        if let Some(goal) = goal {
+            goal.ran(&says, &how);
+            goal.evidence.add(&command, how, &output);
+        }
+        drop(state);
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    /// Keep what the model said last in the turn, which is what the turn is called.
+    pub(crate) fn said(&self, text: &str) {
+        let first = text.lines().find(|line| !line.trim().is_empty());
+        let Some(first) = first else {
+            return;
+        };
+        let first = self
+            .ctx
+            .redact(first.trim_start_matches(['#', '-', '*', ' ']));
+        if let Some(turn) = self.state().goal.as_mut().and_then(Goal::turn) {
+            turn.says = line(&first, 160);
+        }
+    }
+
+    /// Whether a request may be sent, by what the goal has cost.
+    pub(crate) fn may_ask(&self) -> Result<(), String> {
+        self.count_cost();
+        let state = self.state();
+        let goal = state.goal.as_ref().filter(|goal| goal.stands.is_live());
+        match goal {
+            Some(goal) if goal.priced && goal.spent >= goal.most_cost => Err(format!(
+                "The goal has used {}, its limit",
+                dollars(goal.most_cost)
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// A turn is over, and the session does nothing more unless something here starts it.
+    pub(crate) async fn turn_ended(self: &Arc<Self>, id: &TurnId, reason: TurnReason) {
+        self.say_what_waits();
+        self.count_cost();
+        let idle = self.update(|state| {
+            let ended = state.turn.take_if(|turn| turn.id == *id)?;
+            state.calls.clear();
+            let goal = state.goal.as_mut()?;
+            if let Some(turn) = goal.turn() {
+                turn.over = true;
+            }
+            if !goal.stands.is_live() {
+                return None;
+            }
+            goal.idle = match ended.worked {
+                true => 0,
+                false => goal.idle + u32::from(ended.own),
+            };
+            Some(goal.idle)
+        });
+        let Some(idle) = idle else {
+            return;
+        };
+        let paused = |why: &str| {
+            self.stop(
+                Stands::Paused,
+                GoalNote::Paused,
+                &format!("Goal paused, because {why}. /goal resume goes on"),
+            );
+        };
+        match reason {
+            TurnReason::Interrupted => return paused("you interrupted it"),
+            TurnReason::Error => return paused("its last turn failed"),
+            // By another plugin, unless the goal is at its limit.
+            TurnReason::Stopped if self.may_ask().is_ok() => {
+                return paused("its last turn was stopped");
+            }
+            _ => {}
+        }
+        let waits = self.waits();
+        if idle >= IDLE && !waits {
+            return self.needs_input(&format!(
+                "{IDLE} turns in a row did nothing for it. How should it go on?"
+            ));
+        }
+        self.next(waits).await;
+    }
+
+    /// Whether something else will start the next turn.
+    fn waits(&self) -> bool {
+        self.ctx.session().is_some_and(|session| session.goes_on())
+    }
+
+    /// See to it that the goal goes on.
+    async fn next(self: &Arc<Self>, waits: bool) {
+        let at_limit = self
+            .open()
+            .is_some_and(|goal| goal.stands.is_live() && goal.limit().is_some());
+        if at_limit {
+            self.ask_at_limit();
+        } else if waits {
+            self.update(|state| {
+                if let Some(goal) = &mut state.goal {
+                    goal.stand(Stands::Waiting, now_ms());
+                }
+            });
+        } else {
+            self.push().await;
+        }
+    }
+
+    /// Start a turn for the goal.
+    async fn push(&self) {
+        let Some(session) = self.ctx.session() else {
+            return;
+        };
+        let text = {
+            let state = self.state();
+            let goal = state.goal.as_ref().filter(|goal| goal.stands.is_live());
+            match goal {
+                Some(goal) if state.pending.is_none() => words::push(goal),
+                _ => return,
+            }
+        };
+        // Without an answer the session is over, and the goal with it until it is opened again.
+        if let Ok(turn) = session.start_turn(OwnTurn::new(ID, CAUSE, text)).await {
+            self.update(|state| {
+                // It can have begun already, and then nobody knew whose it is.
+                let begun = state.turn.as_mut().filter(|running| running.id == turn);
+                let has_begun = begun.is_some();
+                match begun {
+                    Some(running) => running.own = true,
+                    None => state.pending = Some(turn),
+                }
+                if let Some(goal) = state.goal.as_mut().filter(|goal| goal.stands.is_live()) {
+                    goal.started += u32::from(has_begun);
+                    goal.stand(Stands::Working, now_ms());
+                }
+            });
+        }
+    }
+
+    /// Look from now on whether the goal waits for something that is gone.
+    fn look_after(self: &Arc<Self>) {
+        let mut state = self.state();
+        if state.looks.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+        let track = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            let mut quiet = false;
+            loop {
+                tokio::time::sleep(LOOK).await;
+                let Some(track) = track.upgrade() else {
+                    return;
+                };
+                let (live, still) = {
+                    let state = track.state();
+                    let goal = state.goal.as_ref();
+                    (
+                        goal.is_some_and(|goal| goal.stands.is_live()),
+                        state.turn.is_none() && state.pending.is_none(),
+                    )
+                };
+                if !live {
+                    return;
+                }
+                // Twice, because a turn can be about to begin.
+                let was = std::mem::replace(&mut quiet, still && !track.waits());
+                if quiet && was {
+                    track.next(false).await;
+                    quiet = false;
+                }
+            }
+        });
+        state.looks = Some(task.abort_handle());
+    }
+
+    /// Ask the owner whether the goal may go further.
+    fn ask_at_limit(self: &Arc<Self>) {
+        let (Some(goal), Some(session)) = (self.open(), self.ctx.session()) else {
+            return;
+        };
+        let more = match goal.priced && goal.spent >= goal.most_cost {
+            true => More::Cost(goal.most_cost),
+            false => More::Turns(goal.most_turns),
+        };
+        let used = goal.limit().unwrap_or_default();
+        let choices = vec![
+            "Leave it paused".to_owned(),
+            match more {
+                More::Cost(cost) => format!("Go on with {} more", dollars(cost)),
+                More::Turns(count) => format!("Go on for {} more", words::turns(count)),
+            },
+            "End the goal".to_owned(),
+        ];
+        let mut text = format!("The goal has used {used}, its limit");
+        if !goal.missing.is_empty() {
+            text.push_str(&format!("\n\nStill missing: {}", goal.missing));
+        }
+        let request = QuestionRequest::new(text)
+            .with_title("Goal".to_owned())
+            .with_choices(choices.clone(), false)
+            .with_only_choices();
+        self.update(|state| {
+            state.drop_question();
+            if let Some(goal) = &mut state.goal {
+                goal.stand(Stands::NeedsInput, now_ms());
+                goal.at_limit = true;
+            }
+        });
+        let track = Arc::clone(self);
+        // Held until the question is known, since its answer looks for it.
+        let mut state = self.state();
+        let task = tokio::spawn(async move {
+            let answer = session.ask_owner(request).await;
+            let chosen = match answer {
+                Ok(Some(QuestionReply::AnsweredChoices { choices, .. })) => {
+                    choices.into_iter().next()
+                }
+                _ => None,
+            };
+            let chosen = chosen.and_then(|one| choices.iter().position(|choice| *choice == one));
+            // Taken, so that what follows does not stop this task.
+            let mine = track.state().question.take().is_some();
+            if !mine {
+                return;
+            }
+            match chosen {
+                Some(1) => track.go_further(more).await,
+                Some(2) => {
+                    let _ = track.give_up();
+                }
+                _ => track.stop(
+                    Stands::Paused,
+                    GoalNote::Paused,
+                    "Goal paused at its limit. /goal resume goes on",
+                ),
+            }
+        });
+        state.question = Some(task.abort_handle());
+    }
+
+    async fn go_further(self: &Arc<Self>, more: More) {
+        let most = self.update(|state| {
+            let goal = state.goal.as_mut()?;
+            match more {
+                More::Cost(cost) => goal.most_cost = goal.spent.max(goal.most_cost) + cost,
+                More::Turns(count) => goal.most_turns += count,
+            }
+            Some(match more {
+                More::Cost(_) => dollars(goal.most_cost),
+                More::Turns(_) => words::turns(goal.most_turns),
+            })
+        });
+        let says = format!("Goal goes on, for at most {}", most.unwrap_or_default());
+        self.go_on(&says).await;
+    }
+
+    // What it costs.
+
+    /// What the session cost so far, with everything before this process.
+    async fn cost_now(&self) -> Option<u64> {
+        let spending = self.ctx.spending()?;
+        // What can't be read is not counted, and then the goal starts at less than it should,
+        // which only has it stop later than what was spent before it.
+        let _ = spending.restore().await;
+        spending.cost_micros()
+    }
+
+    /// Put what the session cost since the last look on the goal.
+    fn count_cost(&self) {
+        let now = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
+        let mut state = self.state();
+        let before = state.cost;
+        let Some(goal) = state.goal.as_mut().filter(|goal| !goal.stands.is_over()) else {
+            return;
+        };
+        match (now, before) {
+            (Some(now), before) => {
+                goal.spent += now.saturating_sub(before.unwrap_or(now));
+                goal.priced = true;
+                state.cost = Some(now);
+            }
+            // Nothing was asked yet, or some of it has no price.
+            (None, _) => goal.priced = goal.turns.iter().all(|turn| turn.says.is_empty()),
+        }
+    }
+
+    fn end(&self) {
+        let mut state = self.state();
+        state.drop_question();
+        if let Some(task) = state.looks.take() {
+            task.abort();
+        }
+        if let Some(goal) = &mut state.goal {
+            let stands = goal.stands;
+            goal.stand(stands, now_ms());
+        }
+        let goal = state.goal.clone();
+        drop(state);
+        // Nobody is left to read that it failed.
+        let _ = self.keep(goal);
+    }
+}
+
+impl State {
+    fn drop_question(&mut self) {
+        if let Some(task) = self.question.take() {
+            task.abort();
+        }
+    }
+}
+
+/// What a goal needs more of.
+#[derive(Clone, Copy, Debug)]
+enum More {
+    Cost(u64),
+    Turns(u32),
+}
+
+fn read(path: &Path) -> Option<Kept> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Milliseconds since the Unix epoch.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+#[cfg(test)]
+mod tests;

@@ -635,6 +635,7 @@ impl SessionPlan {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             session.set_slash_commands(installed.slash_commands());
             session.set_name_sources(installed.name_sources.clone());
+            session.set_opening_texts(installed.opening_texts.clone());
             // Not by its role: the owner can open a session that another one started.
             if self.permissions.own {
                 let statuses = installed.statuses.clone();

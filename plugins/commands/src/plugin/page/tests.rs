@@ -51,10 +51,10 @@ fn the_plugins_that_are_off_are_at_the_bottom() {
         rows,
         [
             "Built in",
-            "agents         Does one thing.",
-            "tui            Does one thing.",
-            "btw            Does one thing.",
-            "voice          Does one thing.",
+            "agents            Does one thing.",
+            "tui               Does one thing.",
+            "btw               Does one thing.",
+            "voice             Does one thing.",
         ]
     );
     let marks: Vec<&str> = browser.rows.iter().map(|row| &*row.mark.text).collect();

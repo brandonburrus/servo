@@ -2,8 +2,8 @@ use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
-    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, outside_words, skill_turns,
-    split_mentions, wake_caption,
+    StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
+    memory_touches, outside_words, skill_turns, split_mentions, wake_caption,
 };
 use servo_agent_sdk::{ReasoningBlock, TextBlock};
 
@@ -202,6 +202,15 @@ impl Own {
             .filter_map(|said| shifted(Some(said), at))
             .collect();
     }
+}
+
+/// Whether `line` is a command that has all of `message` after its name, so that showing the
+/// line shows the message.
+pub(crate) fn is_command_with(line: &str, message: &str) -> bool {
+    let after = line
+        .strip_prefix('/')
+        .and_then(|line| line.split_once(char::is_whitespace));
+    !message.trim().is_empty() && after.is_some_and(|(_, words)| words.trim() == message.trim())
 }
 
 impl Conversation {
@@ -648,7 +657,8 @@ impl Conversation {
                 Self::safe(reason);
             }
             EventPayload::SessionRenamed { title, .. } => Self::safe(title),
-            EventPayload::UserMessage { content, .. } => {
+            EventPayload::UserMessage { content, typed, .. } => {
+                Self::safe_option(typed);
                 for part in content {
                     Self::safe_content(part);
                 }
@@ -942,6 +952,8 @@ impl Conversation {
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::HookContext { quiet: true, .. } => false,
+            EventPayload::HookContext { handler, .. } if is_opening_text(&handler) => false,
             EventPayload::HookContext {
                 event,
                 name,
@@ -950,6 +962,7 @@ impl Conversation {
             } => self.hook_context(event, &name, &content),
             EventPayload::UserMessage {
                 msg_id,
+                typed,
                 steered,
                 queue_id,
                 ..
@@ -957,7 +970,7 @@ impl Conversation {
                 self.heard.push(msg_id);
                 let listed = queue_id.is_some();
                 self.queue.heard(queue_id, steered);
-                self.user_message(change, steered, listed)
+                self.user_message(change, typed.as_deref(), steered, listed)
             }
             EventPayload::OutsideMessage {
                 msg_id,
@@ -1059,8 +1072,24 @@ impl Conversation {
                 self.tool_output(&call_id, &data)
             }
             EventPayload::ToolFinished {
-                call_id, outcome, ..
-            } => self.tool_finished(&call_id, outcome, person),
+                call_id,
+                outcome,
+                annotations,
+                ..
+            } => {
+                let mut memories = memory_touches(&annotations);
+                for memory in &mut memories {
+                    Self::safe(&mut memory.name);
+                    Self::safe(&mut memory.about);
+                }
+                if !memories.is_empty()
+                    && let Some(at) = self.tool(&call_id)
+                    && let Some(Block::Tool(tool)) = self.blocks.get_mut(at)
+                {
+                    tool.memories = memories;
+                }
+                self.tool_finished(&call_id, outcome, person)
+            }
             // A session that was closed mid-turn leaves a process group behind,
             // and the next surface to open it either stopped it or could not say
             // it did. Both are worth a line: the second one may still be changing
@@ -1230,6 +1259,14 @@ impl Conversation {
                 self.feedback(message);
                 true
             }
+            EventPayload::Notice {
+                kind: NoticeKind::Goal(note),
+                message,
+                ..
+            } => {
+                self.goal(note, message);
+                true
+            }
             EventPayload::Notice { .. } => false,
             EventPayload::Transient(TransientPayload::Progress {
                 kind: NoticeKind::Compaction,
@@ -1307,6 +1344,7 @@ impl Conversation {
                 allow_blank,
                 look,
                 page,
+                ..
             } => self.question_requested(
                 &call_id,
                 WaitingQuestion {
@@ -1442,7 +1480,14 @@ impl Conversation {
     }
 
     /// A committed line: the person's words, with the skills and files it carried.
-    fn user_message(&mut self, change: Change, steered: bool, listed: bool) -> bool {
+    /// A message of the person's, for which they may have typed `line`.
+    fn user_message(
+        &mut self,
+        change: Change,
+        line: Option<&str>,
+        steered: bool,
+        listed: bool,
+    ) -> bool {
         let content = match self.appended(change) {
             Some(Message::User { content, .. }) => content.clone(),
             _ => return false,
@@ -1479,12 +1524,15 @@ impl Conversation {
         } else if !typed.trim().is_empty() || !attachments.is_empty() {
             // A message of files alone is still a turn: dropping it
             // would leave the reply that answers it with nothing above.
+            // One line for a command and the message that it is.
+            let line = line.filter(|line| is_command_with(line, &typed));
+            let name = line.map(|line| line.find(char::is_whitespace).unwrap_or(line.len()));
             self.push_block(Block::User {
-                text: typed,
+                text: line.map_or(typed, str::to_owned),
                 ran: true,
                 files,
                 attachments,
-                marks: Vec::new(),
+                marks: name.map(|end| 0..end).into_iter().collect(),
                 agents: Vec::new(),
             });
         }
@@ -2312,6 +2360,7 @@ impl Conversation {
                     mcp_calls: 0,
                     agents_started: 0,
                     agents_completed: 0,
+                    memories: Vec::new(),
                 }));
                 self.mark(self.blocks.end());
                 true
@@ -2512,6 +2561,11 @@ impl Conversation {
     /// command stopped — rather than anything the person has to act on.
     pub(crate) fn feedback(&mut self, text: impl Into<String>) {
         self.note(NoteKind::Feedback, text);
+    }
+
+    /// What became of the session's goal.
+    pub(crate) fn goal(&mut self, note: GoalNote, text: impl Into<String>) {
+        self.note(NoteKind::Goal(note), text);
     }
 
     /// A compaction is running: one note, which its outcome takes the place of.

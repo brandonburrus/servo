@@ -203,7 +203,8 @@ async fn a_title_and_choices_reach_the_host() {
         host.asked(),
         [QuestionRequest::new("Pick one")
             .with_title("Which check?")
-            .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], false)]
+            .with_choices(vec!["Lint".to_owned(), "Tests".to_owned()], false)
+            .with_own_words(true)]
     );
 
     let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
@@ -234,7 +235,8 @@ async fn a_title_and_choices_reach_the_host() {
         host.asked(),
         [QuestionRequest::new("Which checks?")
             .with_title("Checks")
-            .with_choices(vec!["Lint".to_owned(), "Docs".to_owned()], true)]
+            .with_choices(vec!["Lint".to_owned(), "Docs".to_owned()], true)
+            .with_own_words(true)]
     );
 
     let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
@@ -250,6 +252,25 @@ async fn a_title_and_choices_reach_the_host() {
     assert_eq!(
         out,
         "Tests\n\nAdditional context:\nat night\nwith logging\n"
+    );
+    assert_eq!(err, "");
+}
+
+#[tokio::test]
+async fn an_answer_in_the_owners_own_words_says_that_no_choice_was_picked() {
+    let host = FakeHost::reply(Ok(QuestionReply::AnsweredChoices {
+        choices: vec![],
+        context: Some("neither, ship it".to_owned()),
+    }));
+    let (code, out, err) = run(
+        &["-c", "Lint", "-c", "Tests", "Pick", "one"],
+        Some(Arc::clone(&host) as Arc<dyn QuestionHost>),
+    )
+    .await;
+    assert_eq!(code.unwrap(), 0);
+    assert_eq!(
+        out,
+        "None of the choices was picked. In the owner's own words:\nneither, ship it\n"
     );
     assert_eq!(err, "");
 }

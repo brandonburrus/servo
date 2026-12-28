@@ -6,7 +6,7 @@ use servo_agent_sdk::{PageField, PagePreview};
 
 use servo_agent_sdk::palette::Role;
 use servo_agent_sdk::{
-    BrowserCell, FormItem, FormLevel, FormSwitch, PageFilled, PageForm, PagePart,
+    BrowserCell, FormField, FormItem, FormLevel, FormSwitch, PageFilled, PageForm, PagePart,
 };
 
 use super::*;
@@ -57,7 +57,7 @@ impl Desk {
     }
 
     fn typed(&self) -> &str {
-        &self.question.field.as_ref().expect("a field").text
+        &self.question.field.as_ref().expect("a field").line.text
     }
 
     fn screen(&self) -> Vec<String> {
@@ -210,10 +210,76 @@ fn something_is_picked_with_its_settings() {
     }
 }
 
+/// Lines to type in: a goal and its limit.
+fn lines() -> PageForm {
+    PageForm::default().with_fields(vec![
+        FormField::new("Goal", "")
+            .with_hint("What has to be true".to_owned())
+            .with_example("all tests pass".to_owned())
+            .with_needed(true),
+        FormField::new("Check", "").with_hint("Optional".to_owned()),
+        FormField::new("Spend at most", "$5.00"),
+    ])
+}
+
+#[test]
+fn enter_goes_through_the_lines_and_the_last_one_answers() {
+    let mut desk = form(lines(), 80);
+    desk.place("Goal           › ▏all tests pass");
+    desk.place("What has to be true");
+    desk.place("Check            none");
+    desk.place("Spend at most    $5.00");
+    let hints = |desk: &Desk| -> Vec<(String, String)> { desk.question.hints() };
+    assert_eq!(
+        hints(&desk),
+        [("Tab", "Other line"), ("Enter", "Next"), ("Esc", "Back")]
+            .map(|(key, verb)| (key.to_owned(), verb.to_owned()))
+    );
+    // Letters that are keys elsewhere are typed here.
+    desk.types("jk x");
+    desk.press(KeyCode::Tab);
+    desk.place("Optional");
+    desk.place("Goal             jk x");
+    desk.question.paste("cargo\ntest\n");
+    desk.press(KeyCode::Up);
+    desk.press(KeyCode::Enter);
+    desk.place("› cargo test▏");
+    assert!(matches!(
+        desk.press(KeyCode::Enter),
+        Said::Ask(_) | Said::Stay
+    ));
+    assert_eq!(hints(&desk)[1].1, "Done");
+    desk.chord(KeyModifiers::CONTROL, KeyCode::Char('u'));
+    desk.types("7");
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    let typed = ["jk x", "cargo test", "7"].map(str::to_owned).to_vec();
+    let filled = PageFilled::default().with_typed(typed);
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Filled(filled)));
+}
+
+/// It opens on the line that is wrong, and says why under it until something is typed.
+#[test]
+fn a_line_that_is_wrong_says_so() {
+    let question = PageQuestion::new("")
+        .with_path(vec!["Goal".to_owned()])
+        .with_error(Some("Not a number".to_owned()))
+        .with_verb(Some("Start".to_owned()))
+        .with_form(Some(lines().with_field(2)));
+    let mut desk = Desk::of(question);
+    let (_, wrong) = desk.place("Not a number");
+    assert_eq!(wrong, desk.place("› $5.00▏").1 + 1);
+    assert_eq!(desk.question.hints()[1].1, "Start");
+    desk.types("0");
+    assert!(!desk.screen().join("\n").contains("Not a number"));
+    let (x, y) = desk.place("needed");
+    desk.question.click(x, y);
+    desk.place("all tests pass");
+}
+
 #[test]
 fn a_form_draws_at_every_size() {
     for width in [1, 5, 12, 20, 40, 95, 96, 200] {
-        for of in [settings(), with_items(), PageForm::default()] {
+        for of in [settings(), with_items(), lines(), PageForm::default()] {
             let mut desk = form(of, width);
             desk.press(KeyCode::Tab);
             desk.press(KeyCode::Down);

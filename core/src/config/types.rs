@@ -1,7 +1,7 @@
 //! What a loaded configuration holds: the settings types, the sources they are
 //! read from, and the questions a [`Config`] answers about its own values.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -2087,10 +2087,26 @@ pub struct Sources {
     pub(super) held: Option<Arc<Held>>,
     /// What the process that began this start found (see [`Sources::with_walk`]).
     pub(super) walk: ProjectWalk,
+    /// Whether the next review may use what an earlier start found (see
+    /// [`Sources::of_a_start`]).
+    pub(super) start: Start,
     /// What says whether the plugins of this build take a config.
     pub(super) plugins_check: Option<PluginsCheck>,
     /// A project file that is read as this text, whatever is on the disk.
     pub(super) instead: Option<(PathBuf, String)>,
+}
+
+/// Whether a read is of the start of a terminal, and what its trust review may use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Start {
+    #[default]
+    Not,
+    /// The files that an earlier start found.
+    FromKnown,
+    /// A search of the whole project alone.
+    InFull,
+    /// The same, and no list is made of it, because config has a plugin look elsewhere.
+    WithoutList,
 }
 
 /// One `-c key=value` from the command line: a value for this invocation only.
@@ -2159,6 +2175,7 @@ impl Sources {
             run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
+            start: Start::default(),
             plugins_check: None,
             instead: None,
         }
@@ -2191,6 +2208,7 @@ impl Sources {
             run_trust: None,
             held: None,
             walk: ProjectWalk::default(),
+            start: Start::default(),
             plugins_check: None,
             instead: None,
         }
@@ -2262,11 +2280,42 @@ impl Sources {
             return ProjectWalk::default();
         };
         match &held.outcome {
-            Ok(review) => ProjectWalk::from(&**review),
+            Ok(review) => ProjectWalk::from(&**review).kept(held.is_kept),
             // The project was walked, and it was the store that could not be read.
             Err(error) if error.project().is_some() => ProjectWalk::default(),
             Err(error) => ProjectWalk::refused(&held.root, error.clone()),
         }
+    }
+
+    /// Read these for the first session of a terminal, which may look for the project's trust
+    /// files where an earlier start found them ([ADR-0134]). The review a read leaves held can
+    /// then have a [`PendingSearch`], which is to be finished once the session is ready.
+    ///
+    /// It counts for one review, and not when a config has a plugin look in other directories
+    /// of the project.
+    ///
+    /// [ADR-0134]: https://github.com/brandonburrus/servo/blob/main/spec/adr/0134-a-start-checks-the-files-it-knows-first.md
+    #[must_use]
+    pub fn of_a_start(mut self) -> Self {
+        self.start = Start::FromKnown;
+        self
+    }
+
+    /// The same, with nothing taken from an earlier start: what a person answered to the
+    /// trust question is about the whole project as it is.
+    #[must_use]
+    pub fn searched_in_full(mut self) -> Self {
+        if self.start == Start::FromKnown {
+            self.start = Start::InFull;
+        }
+        self
+    }
+
+    /// The search of the whole project that the held review still needs, or that is to find
+    /// its files for the next start.
+    #[must_use]
+    pub fn pending_search(&self) -> Option<PendingSearch> {
+        self.held.as_ref()?.search.clone()
     }
 
     /// Trust what `trust` covers for the run these are read in.
@@ -2319,8 +2368,75 @@ impl Sources {
     /// it has read the files: a review held before that would answer for a file written
     /// after it, so holding one is not public.
     pub(super) fn hold_review(&mut self) {
+        let held = match std::mem::take(&mut self.start) {
+            start if start != Start::Not && self.held.is_none() => self.of_known_files(start),
+            _ => None,
+        };
         // A directory that is gone has no project to hold anything about.
-        self.held = self.current().ok();
+        self.held = held.or_else(|| self.current().ok());
+    }
+
+    /// The review of a start: of the files an earlier one found if it kept any, or else of the
+    /// whole project, noting what is left to search. `None` leaves it to
+    /// [`Self::current`], which says what is wrong.
+    fn of_known_files(&self, start: Start) -> Option<Arc<Held>> {
+        if self.project_config == ProjectConfigPolicy::UserOnly {
+            return None;
+        }
+        let root = ProjectRoot::resolve(&self.cwd).ok()?;
+        let store = TrustStore::for_env(&self.env).ok()?;
+        let known = KnownFiles::beside(&store);
+        if start == Start::FromKnown
+            && let Some((walk, claim)) = known.claim(&root)
+            && let Some(held) = self.of_kept(&root, &walk)
+        {
+            return Some(Arc::new(Held {
+                search: Some(PendingSearch::of(store, root, claim)),
+                ..held
+            }));
+        }
+        let started = Instant::now();
+        let mut held = self.of_walk(root.clone(), &ProjectWalk::default());
+        let is_slow = started.elapsed() >= SLOW_SEARCH;
+        match &held.outcome {
+            Ok(review) if review.is_settled() => {
+                if is_slow && start != Start::WithoutList {
+                    held.search = Some(PendingSearch::anew(store, root, review.roots()));
+                }
+            }
+            // The next start is to ask as well, whatever a list or a search under way says.
+            _ => known.forget(&root),
+        }
+        Some(Arc::new(held))
+    }
+
+    /// The review of the project at `root` through `walk`, which an earlier start left. `None`
+    /// unless it says that the project is trusted.
+    fn of_kept(&self, root: &ProjectRoot, walk: &ProjectWalk) -> Option<Held> {
+        let held = self.of_walk(root.clone(), walk);
+        let is_settled = held
+            .outcome
+            .as_ref()
+            .is_ok_and(|review| review.is_settled());
+        is_settled.then_some(Held {
+            is_kept: true,
+            ..held
+        })
+    }
+
+    /// The review of the project at `root` through `walk`.
+    fn of_walk(&self, root: ProjectRoot, walk: &ProjectWalk) -> Held {
+        let store = TrustStore::for_env(&self.env);
+        match walk.content(root.clone(), &self.cwd) {
+            Ok(content) => Held::of(store, content, walk, self.run_trust.as_ref()),
+            Err(error) => Held {
+                root,
+                store: store_path(&store),
+                outcome: Err(error),
+                is_kept: false,
+                search: None,
+            },
+        }
     }
 
     fn current(&self) -> Result<Arc<Held>, TrustError> {
@@ -2333,22 +2449,20 @@ impl Sources {
             ));
         }
         let root = ProjectRoot::resolve(&self.cwd)?;
-        let store = TrustStore::for_env(&self.env);
-        let path = store_path(&store);
+        let path = store_path(&TrustStore::for_env(&self.env));
         if let Some(held) = &self.held
             && held.root == root
             && held.store == path
         {
             return Ok(Arc::clone(held));
         }
-        Ok(Arc::new(match self.walk.content(root.clone(), &self.cwd) {
-            Ok(content) => Held::of(store, content, &self.walk, self.run_trust.as_ref()),
-            Err(error) => Held {
-                root,
-                store: path,
-                outcome: Err(error),
-            },
-        }))
+        let held = match self.walk.is_kept() {
+            true => self
+                .of_kept(&root, &self.walk)
+                .unwrap_or_else(|| self.of_walk(root, &ProjectWalk::default())),
+            false => self.of_walk(root, &self.walk),
+        };
+        Ok(Arc::new(held))
     }
 }
 
@@ -2359,6 +2473,10 @@ pub(super) struct Held {
     /// `None` when the environment names no home, which fails every review.
     store: Option<PathBuf>,
     outcome: Result<Arc<TrustReview>, TrustError>,
+    /// Whether it was made of the files an earlier start found.
+    is_kept: bool,
+    /// The search that is left to do for it.
+    search: Option<PendingSearch>,
 }
 
 impl Held {
@@ -2376,6 +2494,8 @@ impl Held {
                 .map(Arc::new)
                 .map_err(|error| error.of_project(root.clone())),
             root,
+            is_kept: false,
+            search: None,
         }
     }
 }

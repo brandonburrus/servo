@@ -30,8 +30,8 @@ use servo_agent_sdk::{
     Warning,
 };
 use servo_agent_sdk::{
-    CommandSpec, NameSource, Plugin, PromptAdornment, Provider, Reaped, Result as PluginResult,
-    SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
+    CommandSpec, NameSource, OpeningText, Plugin, PromptAdornment, Provider, Reaped,
+    Result as PluginResult, SessionOps, SlashCommandEntry, SlashCommandSource, StatusContribution,
 };
 
 use crate::agent::{RunAs, RunSandbox, read_only_note};
@@ -799,6 +799,7 @@ pub(crate) struct Installed {
     slash_commands: Vec<Arc<SlashCommandEntry>>,
     slash_sources: Vec<Arc<dyn SlashCommandSource>>,
     pub(crate) name_sources: Vec<Arc<dyn NameSource>>,
+    pub(crate) opening_texts: Vec<Arc<dyn OpeningText>>,
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
@@ -815,6 +816,7 @@ impl Installed {
             slash_commands: crate::plugins::commands(&prepared.plugins),
             slash_sources: crate::plugins::command_sources(&prepared.plugins),
             name_sources: crate::plugins::name_sources(&prepared.plugins),
+            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
@@ -1591,6 +1593,7 @@ impl SessionRefresher for CliRefresher {
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             name_sources: crate::plugins::name_sources(&prepared.plugins),
+            opening_texts: crate::plugins::opening_texts(&prepared.plugins),
             approval: Some(wired.approval),
             permissions: self
                 .permissions

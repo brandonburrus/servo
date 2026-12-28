@@ -36,10 +36,14 @@ mod cost;
 mod diff;
 #[path = "tui/forks.rs"]
 mod forks;
+#[path = "tui/goals.rs"]
+mod goals;
 #[path = "tui/mcp.rs"]
 mod mcp;
 #[path = "tui/mentions.rs"]
 mod mentions;
+#[path = "tui/packages.rs"]
+mod packages;
 #[path = "tui/pages.rs"]
 mod pages;
 #[path = "tui/permissions.rs"]

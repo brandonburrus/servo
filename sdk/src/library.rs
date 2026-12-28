@@ -192,7 +192,9 @@ impl SessionQuery {
 }
 
 /// What a session is written down as.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ExportFormat {
     /// The conversation, for reading.
@@ -229,12 +231,14 @@ impl ExportRequest {
 }
 
 /// Something that is still there once a session is deleted.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Stays {
     /// What it is and why it stays, such as "Its worktree, with uncommitted work".
     pub what: String,
     /// Where it is, when it is a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
 }
 
@@ -253,11 +257,13 @@ impl Stays {
 }
 
 /// What goes with a session that is deleted, for the person to agree to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Deletion {
     pub id: SessionId,
     /// What a listing calls it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// How many messages the person and the model wrote in it, without its agents.
     pub messages: usize,
@@ -302,7 +308,8 @@ impl Deletion {
 }
 
 /// A session that is deleted.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Deleted {
     /// What could not be removed, and is tried again at the next start.
@@ -326,7 +333,8 @@ impl Deleted {
 }
 
 /// A worktree of a deleted session that a `worktree_remove` hook kept.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct Kept {
     /// Where the worktree is.
@@ -346,7 +354,9 @@ impl Kept {
 }
 
 /// What a line that was found is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FoundKind {
     /// The title of the session.
@@ -360,7 +370,8 @@ pub enum FoundKind {
 }
 
 /// A line of a session that matches.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct FoundLine {
     /// The session that it was said in, which is an agent's when an agent said it.

@@ -2022,6 +2022,29 @@
       ],
       "type": "object"
     },
+    "CheckGlob": {
+      "description": "Ask whether a glob would cover what a permission question that waits asks about, before\nit is answered with that glob. Nothing is remembered.",
+      "properties": {
+        "glob": {
+          "type": "string"
+        },
+        "item": {
+          "default": 0,
+          "description": "Which of the `items` of the question, counted from 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "permission_id": {
+          "$ref": "#/$defs/PermissionId"
+        }
+      },
+      "required": [
+        "permission_id",
+        "glob"
+      ],
+      "type": "object"
+    },
     "CheckPermissions": {
       "description": "Ask what would happen to a line if the model ran it now. Nothing of it is run.",
       "properties": {
@@ -2255,6 +2278,13 @@
             "string",
             "null"
           ]
+        },
+        "memories": {
+          "description": "What it did to memories.",
+          "items": {
+            "$ref": "#/$defs/MemoryTouch"
+          },
+          "type": "array"
         },
         "output": {
           "anyOf": [
@@ -2910,6 +2940,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "memories": {
+          "$ref": "#/$defs/MemoryCounts",
+          "description": "What became of memories."
         },
         "questions": {
           "description": "Questions that a command asked the owner.",
@@ -3884,6 +3918,10 @@
             "name": {
               "description": "What a person knows the hook by, such as the name of its script.",
               "type": "string"
+            },
+            "quiet": {
+              "description": "Whether only the model needs it, because the owner sees what it is about in\nanother way. A surface shows no line for it.",
+              "type": "boolean"
             },
             "type": {
               "const": "hook.context",
@@ -5619,6 +5657,10 @@
               "description": "Whether the choices are all there is to answer, so that no field offers more.",
               "type": "boolean"
             },
+            "own_words": {
+              "description": "Whether the owner may answer in their own words instead of with a choice.",
+              "type": "boolean"
+            },
             "page": {
               "anyOf": [
                 {
@@ -6156,7 +6198,31 @@
     "FailureBlock": {
       "description": "What to do about the failure that [`Block::text`] has.",
       "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What went wrong with the model, in the words of `error_kind` in `model.error`:\n`invalid_key`, `quota`, `rate_limit`, `overloaded`, `connect`, `context_length`,\n`no_model`, and others. Absent when it was not the model that failed."
+        },
         "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "The provider and the model that it is about.",
           "type": [
             "string",
             "null"
@@ -6669,6 +6735,34 @@
       ],
       "type": "object"
     },
+    "FormField": {
+      "description": "One of several lines to type in.",
+      "properties": {
+        "example": {
+          "description": "What could be typed, shown while it is empty.",
+          "type": "string"
+        },
+        "hint": {
+          "description": "What there is to know of it, while the person is on it.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "needed": {
+          "description": "Whether something has to be typed, which it says while it is empty.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What it holds to begin with.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "FormItem": {
       "description": "One thing to pick.",
       "properties": {
@@ -6817,6 +6911,26 @@
           "type": "string"
         }
       ]
+    },
+    "GlobCheck": {
+      "description": "How a glob stands to one item of a permission question.",
+      "properties": {
+        "covers": {
+          "description": "Whether the item would run without a question once the glob is allowed. A glob that\ndoes not cover it can still be remembered, for other commands.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why it is not a glob that an answer takes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "covers"
+      ],
+      "type": "object"
     },
     "GrantBlock": {
       "description": "What a [`BlockKind::Grant`] asks for.",
@@ -7434,6 +7548,95 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "MemoryCounts": {
+      "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
+      "properties": {
+        "asked_to_change": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "asked_to_remove": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "asked_to_save": {
+          "description": "Those that wait for the owner to approve that they are saved.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "loaded": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "saved": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "MemoryDid": {
+      "description": "What became of a memory.",
+      "oneOf": [
+        {
+          "enum": [
+            "saved",
+            "changed",
+            "removed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "loaded",
+          "description": "The model read it.",
+          "type": "string"
+        }
+      ]
+    },
+    "MemoryTouch": {
+      "description": "One thing that a command did to a memory.",
+      "properties": {
+        "about": {
+          "description": "The one line that says the fact.",
+          "type": "string"
+        },
+        "did": {
+          "$ref": "#/$defs/MemoryDid"
+        },
+        "everywhere": {
+          "description": "Whether the memory is for every project.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "waits": {
+          "description": "Whether it only waits for the owner's approval.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "did",
+        "name",
+        "about"
+      ],
       "type": "object"
     },
     "MentionKind": {
@@ -8164,6 +8367,16 @@
         }
       ]
     },
+    "OnLost": {
+      "description": "What the end of a connection means when nobody said that it would end.",
+      "oneOf": [
+        {
+          "const": "detach",
+          "description": "The same as [`Leave`].",
+          "type": "string"
+        }
+      ]
+    },
     "Open": {
       "description": "Join the session: the answer is one moment of it, and [`StreamItem`]s follow\nfrom exactly there.",
       "properties": {
@@ -8304,6 +8517,10 @@
         "label": {
           "description": "What it does, in a word or two, such as `Stop`.",
           "type": "string"
+        },
+        "read_first": {
+          "description": "Whether it says yes to what the row's details say, so that the surface does it only\nwhile the end of them is on screen.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8392,11 +8609,15 @@
       "type": "object"
     },
     "PageField": {
-      "description": "A line to type in.",
+      "description": "A place to type in.",
       "properties": {
         "hint": {
           "description": "What it says while it is empty.",
           "type": "string"
+        },
+        "lines": {
+          "description": "Whether it takes several lines. A terminal opens the person's own editor on it.",
+          "type": "boolean"
         },
         "secret": {
           "description": "Whether what is typed is not to be shown.",
@@ -8436,13 +8657,34 @@
             "type": "integer"
           },
           "type": "array"
+        },
+        "typed": {
+          "description": "What each line holds.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
     },
     "PageForm": {
-      "description": "Things to pick, and settings: some to turn on or off, and one with several values.\n\nWith both, the settings stand beside what is picked, or behind it where there is no room.",
+      "description": "Things to pick, and settings: lines to type in, some to turn on or off, and one with\nseveral values.\n\nWith both, the settings stand beside what is picked, or behind it where there is no room.",
       "properties": {
+        "field": {
+          "default": 0,
+          "description": "The line it opens on, by its place in `fields`. An [`error`](PageQuestion::error) of\nthe question is said under it.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fields": {
+          "description": "Lines to type in, which stand before the other settings.",
+          "items": {
+            "$ref": "#/$defs/FormField"
+          },
+          "type": "array"
+        },
         "items": {
           "description": "What can be picked, any number of them but one at least. Empty for settings alone.",
           "items": {
@@ -9825,6 +10067,45 @@
       ],
       "type": "object"
     },
+    "Present": {
+      "description": "Say how much it counts from here on that this client is connected. One that goes from a\nsurface to something else leaves, as with [`Leave`], and stays connected.",
+      "properties": {
+        "as": {
+          "$ref": "#/$defs/ClientKind"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SurfaceEnv"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As in [`Hello`], for a client that becomes a surface."
+        },
+        "in_view": {
+          "description": "Whether its owner has the session in view, which only a surface can say. A surface\nthat never said has it in view.",
+          "type": "boolean"
+        },
+        "on_lost": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnLost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it means when the connection ends without a word. `session.on_disconnect` says\nso when this does not."
+        }
+      },
+      "required": [
+        "as",
+        "in_view"
+      ],
+      "type": "object"
+    },
     "Presentation": {
       "description": "How a frontend should present a workspace's session.\n\nA resumed session runs where it was stored, so its surface reads the\npresentation settings of that workspace rather than those of the directory the\nresume was typed in.",
       "properties": {
@@ -10281,6 +10562,10 @@
           ],
           "description": "Absent while it waits."
         },
+        "own_words": {
+          "description": "Whether the owner may answer in their own words instead of with a choice.",
+          "type": "boolean"
+        },
         "page": {
           "anyOf": [
             {
@@ -10500,7 +10785,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The owner's chosen offered choices and optional non-blank free-form\ncontext. Choices are distinct and in the order submitted.",
+          "description": "The owner's chosen offered choices and optional non-blank free-form\ncontext. Choices are distinct and in the order submitted. With no choice, the\ncontext is the whole answer, which only a question that takes\n[`own_words`](QuestionRequest::own_words) accepts.",
           "properties": {
             "answered_choices": {
               "properties": {
@@ -11112,6 +11397,10 @@
     "ReqId": {
       "description": "Identifies one attempt to call the model. A retry gets a new `req_id`.",
       "type": "string"
+    },
+    "RetryTurn": {
+      "description": "Go on with the newest turn, which failed, as a turn of its own and without a new message.\nIt asks the model that is chosen now, with what the log has. Refused as `busy` while a turn\nruns, and as `not_available` when the newest turn did not fail.",
+      "type": "object"
     },
     "ReviewAnswer": {
       "description": "How a reviewer answered one question about a line.",
@@ -12959,6 +13248,13 @@
     "SubmitParams": {
       "description": "The parameters of [`METHOD_UI_SUBMIT`].",
       "properties": {
+        "line": {
+          "description": "The line that the conversation shows for it, in place of the command's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session_id": {
           "$ref": "#/$defs/SessionId"
         },
@@ -14071,6 +14367,15 @@
         "$ref": "#/$defs/DetailText"
       }
     },
+    "permission.covers": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/CheckGlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/GlobCheck"
+      }
+    },
     "permissions.check": {
       "from": "client",
       "params": {
@@ -14093,6 +14398,15 @@
       },
       "reply": {
         "$ref": "#/$defs/Settled"
+      }
+    },
+    "present": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/Present"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "queue.drop": {
@@ -14250,6 +14564,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "turn.retry": {
+      "from": "client",
+      "params": {
+        "$ref": "#/$defs/RetryTurn"
+      },
+      "reply": {
+        "$ref": "#/$defs/Sent"
       }
     },
     "ui.aside": {

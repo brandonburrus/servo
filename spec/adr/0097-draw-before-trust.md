@@ -12,6 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
+**Amended by**: [ADR-0134](0134-a-start-checks-the-files-it-knows-first.md)
 **Amends**: [ADR-0017](0017-project-trust-store.md) · [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md) · [ADR-0072](0072-linked-worktrees-inherit-trust.md)
 
 ## Context

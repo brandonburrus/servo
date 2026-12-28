@@ -52,6 +52,7 @@ pub struct Skill {
     pub name: String,
     /// Its folder, below the root of the package. Empty for the root itself.
     pub path: String,
+    pub description: Option<String>,
 }
 
 /// An agent definition, as `<package>:<agent>`.
@@ -60,6 +61,7 @@ pub struct Agent {
     pub name: String,
     /// Its file, below the root of the package.
     pub path: String,
+    pub description: Option<String>,
 }
 
 /// A prompt that only the owner sends, as `/<package>:<command>`.
@@ -150,6 +152,8 @@ pub struct Contents {
     pub format: Format,
     pub version: Option<String>,
     pub description: Option<String>,
+    /// Who made it, when it says so.
+    pub author: Option<String>,
     pub skills: Vec<Skill>,
     pub commands: Vec<Command>,
     pub agents: Vec<Agent>,
@@ -171,6 +175,7 @@ impl Contents {
             format,
             version: None,
             description: None,
+            author: None,
             skills: Vec::new(),
             commands: Vec::new(),
             agents: Vec::new(),
@@ -235,6 +240,7 @@ impl Contents {
         self.skills.push(Skill {
             name,
             path: path.to_owned(),
+            description: frontmatter::text(&fields, "description"),
         });
     }
 
@@ -244,7 +250,8 @@ impl Contents {
             Ok((fields, _)) => fields,
             Err(problem) => return self.skip(path, problem),
         };
-        if frontmatter::text(&fields, "description").is_none() {
+        let description = frontmatter::text(&fields, "description");
+        if description.is_none() {
             return self.skip(path, "it is no agent, because it has no description");
         }
         let given = frontmatter::text(&fields, "name");
@@ -266,6 +273,7 @@ impl Contents {
         self.agents.push(Agent {
             name,
             path: path.to_owned(),
+            description,
         });
     }
 
@@ -539,6 +547,17 @@ pub(super) fn object(text: &str) -> Result<Map<String, Value>, String> {
         Ok(_) => Err("it is not a JSON object".to_owned()),
         Err(error) => Err(format!("it is not valid JSON: {error}")),
     }
+}
+
+/// Who `fields` of a manifest or a list say made the package: a name, or an object that has
+/// one.
+pub(super) fn author(fields: &Map<String, Value>) -> Option<String> {
+    let author = match fields.get("author")? {
+        Value::Object(author) => author.get("name")?,
+        author => author,
+    };
+    let words: Vec<&str> = author.as_str()?.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 #[cfg(test)]

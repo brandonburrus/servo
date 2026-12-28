@@ -559,4 +559,4 @@ clock that the test moves.
 - **Webhooks**, parked by the owner. Checks and GitHub cover most of it by asking.
 - **Automations that start each other**, and steps and branches in one. An automation can [start a workflow](#starting-a-workflow), which has both.
 - **Running when the machine is off**, and more than one machine sharing automations.
-- **A session that wakes itself.** [Loops](../ROADMAP.md) (`F176`) are a proposal of their own.
+- **A session that wakes itself.** That is [`wake --in`](wakes.md) for a time and a [goal](goals.md) for an end. [Loops](../ROADMAP.md) (`F176`) are parked.

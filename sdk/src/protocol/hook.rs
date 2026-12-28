@@ -119,6 +119,16 @@ pub fn hook_words(content: &str) -> Option<(&str, &str)> {
     Some((name, words))
 }
 
+/// Whether a `hook.context` with this `handler` has a text that a plugin gave the conversation
+/// to begin with. A configured hook has a `#` and its number there.
+///
+/// People are not told of one: it is no work of the session, and the plugin has a place of
+/// its own where it can be read.
+#[must_use]
+pub fn is_opening_text(handler: &str) -> bool {
+    !handler.contains('#')
+}
+
 /// The provider and model a session is asking, as the config names them.
 ///
 /// The pair is what a price table is keyed by, so a plugin that prices a request

@@ -10,6 +10,7 @@
 //! The design is `spec/tech/agent-plugins.md`.
 
 mod claude;
+mod compare;
 mod contents;
 mod fetching;
 mod files;
@@ -23,6 +24,7 @@ mod names;
 mod node;
 mod record;
 mod settings;
+mod shelf;
 mod source;
 mod standard;
 mod update;
@@ -34,6 +36,7 @@ mod testing;
 
 use std::fmt;
 
+pub use compare::Compared;
 pub use contents::{
     Agent, Approvable, Command, CommandText, Contents, Dependencies, Format, Http, Server, Skill,
     Skipped, Stdio, Transport,
@@ -46,6 +49,7 @@ pub use load::{State, Status, load, missing_variables, states};
 pub use names::is_valid_name;
 pub use record::{At, Elsewhere, Installed, Listed, Origin, installed};
 pub use settings::{Grant, PackageOverride, PackagesConfig};
+pub use shelf::{Inside, Offer, Shelf};
 pub use source::{Address, Ref, Source};
 pub use update::{ByItself, Newer, Update, look, update_by_itself};
 
