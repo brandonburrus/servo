@@ -59,7 +59,8 @@ final class OrbitView: NSView {
             light.startPoint = CGPoint(x: 0.5, y: 0.5)
             light.endPoint = CGPoint(x: 1, y: 1)
             light.locations = isTail ? [0.25, 1] : [0, 0.45, 1]
-            light.bounds = CGRect(x: 0, y: 0, width: isTail ? 170 : 200, height: 44)
+            // High enough that the rim doesn't leave it where the ends are round.
+            light.bounds = CGRect(x: 0, y: 0, width: isTail ? 170 : 200, height: 80)
             // The light is over its tail, and that over what is further behind.
             light.zPosition = CGFloat(OrbitView.trail - index % OrbitView.trail)
             clock.addSublayer(light)
