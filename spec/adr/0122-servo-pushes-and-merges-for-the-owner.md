@@ -25,7 +25,7 @@ to merge. In the sandbox it could not anyway: `gh`'s login is not readable there
 
 1. **The model only changes files and commits.** Servo watches GitHub, starts each fix, pushes, answers comments, opens, and merges.
 2. **Only the owner turns it on, chooses what is fixed, and says how it merges**: `none`, `ask`, or `auto`. `auto` is a yes given in advance, for the pull requests
-   chosen at that moment.
+   chosen at that moment. It does not cover a person's comment that Servo resolved: there Servo asks.
 3. **A merge names one commit and one base branch.** A yes covers those, and an update from the base branch whose files Servo has checked.
 4. **Servo writes with the owner's `gh` and Git logins.** Its own sign-in stays read-only, and also reads checks, commit statuses, and logs.
 5. **Git with a network runs in a repository of Servo's own.** Commits cross over as bundles that the sandbox writes and reads.
@@ -39,6 +39,7 @@ to merge. In the sandbox it could not anyway: `gh`'s login is not readable there
 - **A sign-in that can write.** No `gh` needed. Servo would keep a token that can change the code of every repository it was chosen for.
 - **Push from the project's repository with hooks turned off.** Git reads many more settings that name a program or change an address, and the
   session's commands can write part of that folder.
+- **Let `auto` merge over any comment that Servo resolved.** It never waits. A person's concern would then be answered, resolved, and merged by the same model, before they have looked.
 - **Everybody's comments.** On a public repository a stranger could then steer the model.
 
 ## Consequences
@@ -46,7 +47,7 @@ to merge. In the sandbox it could not anyway: `gh`'s login is not readable there
 - All of this rests on the sandbox. Where there is none, the model could use the owner's logins by itself, and Servo says so.
 - What the model commits leaves the machine without a look by the owner. Servo searches it for secrets, which finds known forms only, and checks on GitHub run code
   from it, often with secrets of their own.
-- With `auto` and `resolve`, a person's comment can be answered, resolved, and merged over without them.
+- With `auto`, a pull request that a person commented on still ends in a question. Only the comments of apps are fixed and merged without one.
 - Without `gh`, opening, answering, and merging are left to the owner, with a link.
 - It works only while the session's process runs, and pauses after a restart.
 - The project's `pre-push` hook does not run, and Git LFS files have to be pushed by the owner.

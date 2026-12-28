@@ -59,25 +59,28 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 |---|---|
 | `none` | Servo tells the owner, and goes on fixing until it is merged, closed, or stopped |
 | `ask` | Servo [asks](#merging), and merges after a yes |
-| `auto` | Servo merges. Turning it on was the yes, for the pull requests chosen then |
+| `auto` | Servo merges. Turning it on was the yes, for the pull requests chosen then. It [asks after all](#merging) in a few cases, such as a person's comment that Servo resolved |
 
 ## The command
 
 ```
-/auto-merge [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]
+/auto-merge [PR#...] [conflicts] [ci] [comments] [resolve] [reply] [all] [merge=none|ask|auto]
 /auto-merge status [PR#]
+/auto-merge stop [PR#...]
 /auto-merge configure
-/auto-merge stop
 ```
 
 - **Without words** it starts with the defaults. When something is followed already it does what `status` does.
+- **With a number**, as in `/auto-merge 312` or `/auto-merge 312 ci`, it is about that pull request and no list opens. Several can be named. A number is written `312` or `#312`
+  and completed, and one that is not an open pull request of the session is refused with those that are. A number alone starts with the defaults, or opens the progress page when that one is followed already.
+- **`stop`** is about the numbers it names, and without one about all that the session follows.
 - **`status`** changes nothing by itself. It lists the [session's pull requests](#which-pull-requests), followed or not, each with its marks and what it waits for, and `Enter` opens the
-  [progress page](#what-the-owner-sees) of one. With one pull request there is no list. With a number, as `312` or `#312`, it opens that one's page. A number that is not the session's is
-  refused with those that are. The numbers are completed. The page of one that is not followed says so and can start it. Where there is no screen, such as `servo rpc`, the same facts are printed.
+  [progress page](#what-the-owner-sees) of one. With one pull request there is no list. With a number it opens that one's page, also
+  of one that was merged or closed. The page of one that is not followed says so and can start it. Where there is no screen, such as `servo rpc`, the same facts are printed.
 - **With words, they are all that it does this time.** What is not named is off, merging included, and the defaults stay as they are.
   `/auto-merge ci` fixes failed checks and does not merge.
 - **`all`** is every fix, with `resolve` and `reply`. `resolve` or `reply` alone turns `comments` on.
-- **With words while something is followed**, it changes the settings of that pull request. When there are several, it asks for which.
+- **With words while something is followed**, it changes the settings of that pull request. When there are several and no number, it asks for which.
 - **The first one with words** opens the form with those ticked.
 - **The answer says what will happen**: `Auto-Merge is on for #312: fixes failed checks, doesn't merge`.
 - An unknown word is refused with the list of words. Each is completed.
@@ -95,7 +98,8 @@ what a command printed.
 | None, but work that `main` does not have | [Has the model prepare one](#opening-one), then follows it |
 | None, and nothing changed | Says that there is nothing to open |
 
-- **One that the session opens later is not followed** until the owner says so again.
+- **One that is opened later is offered, not followed.** Once the owner has [settings](#settings), Servo says it once for each: `✦ Opened #320. /auto-merge 320 tracks it`. It
+  says this when it finds the pull request by its branch, whoever opened it, and not for one that was there when the session began to look.
 - **A pull request is followed by one session at a time.** A second one names the first.
 - **Servo names what it follows before it does anything**: the repository, the pull request, and the branch it goes into. It asks first, also when there is only one, if
   somebody else opened it or it has commits by somebody else. The model decides which branches it checks out, so the branch alone is not the owner's choice.
@@ -226,9 +230,12 @@ Servo asks again once the pull request has changed, and until then the progress 
   again right before it merges, and asks again when the pull request goes somewhere else.
 - **A yes also covers an update from the base branch** that Servo asked for on top of that commit. Servo makes the same merge in its own repository and compares the
   files, since somebody else could have pushed a commit that looks like it. Then the pull request has to be ready again.
-- **`auto` asks after all** when somebody else pushed to the branch since the start, when there are no checks a minute after the last push, or when
-  other pull requests would be merged with it. One in a stack is such a case, and the question names each of them.
-- **A comment that Servo resolved doesn't hold up `auto`**, also when a person wrote it. That is what `resolve` with `auto` means, and the form says so when both are on.
+- **`auto` asks after all** in these cases, and the question says which:
+  - Servo resolved a thread in which a person wrote, the owner included, or handed the model a person's comment from the conversation. A fix answers the comment as the model understood it, and nobody has
+    checked that. The line is `Servo resolved a comment by @sam`. One question covers all such comments up to then. Threads in which only apps wrote don't count.
+  - Somebody else pushed to the branch since the start.
+  - There are no checks a minute after the last push.
+  - Other pull requests would be merged with it. One in a stack is such a case, and the question names each of them.
 - **No rule is bypassed**: the request says so, and never uses an admin's right.
 - **The method** is the one the repository allows. If it allows several, it is the one GitHub offers the owner first.
 - **GitHub merges in the background.** Servo waits for the result. With a merge queue it follows the pull request until it leaves the queue.
@@ -239,7 +246,7 @@ After the merge auto-merge is off for that pull request. The branch and the work
 
 ## Stopping and pausing
 
-- **`Stop`** interrupts a fix that runs, and nothing more is pushed or merged. What GitHub has already accepted is asked back when that is
+- **`Stop`**, or `/auto-merge stop 312`, interrupts a fix that runs, and nothing more is pushed or merged. What GitHub has already accepted is asked back when that is
   possible, as in a merge queue, and the owner is told when it was too late. Commits already pushed stay.
 - **It ends by itself** when the pull request is merged or closed.
 
@@ -341,22 +348,33 @@ The state is in the plugin's folder of the session. The log has these events, wh
 
 The names of the traits are settled when they are built.
 
+## Order of building
+
+Each part can be used by itself, and the [roadmap](../ROADMAP.md) has its slices under `F59`.
+
+1. **Seeing**: the pull requests under the prompt field, `/auto-merge status`, and the progress page. It only reads GitHub.
+2. **Checks and conflicts**: the settings, following, opening, pushing, and `merge` as `none` or `ask`. Review comments hold up the merge and are left to the owner.
+3. **Comments and `auto`**: comments are fixed, resolved, and answered first. `auto` comes last, once the owner has merged with `ask` for a while and is content with the fixes.
+
+Until its part is built, a setting is neither in the form nor among the words.
+
 ## Testing
 
 Against a scripted GitHub and a scripted `gh`, with a real Git server on the same machine:
 
 | Area | Cases |
 |---|---|
-| Settings | First time, with and without words; `configure` while one is followed; a project that sets a key; each word; an unknown one |
+| The command | A number with and without `#`; several; one that is not the session's, or is closed; a number with words; one that is followed already; `stop` with and without a number |
+| Settings | First time, with and without words, and with a number; `configure` while one is followed; a project that sets a key; each word; an unknown one |
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
-| Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later; one by somebody else that the model checked out |
+| Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later, by the model and by the owner, and told once; opened later without any settings; one by somebody else that the model checked out |
 | Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
 | The next message | A problem whose setting is off, then "fix it for me"; one solved before the message; the same one twice; a check whose name gives an order; an unrelated message, after which nothing is fixed; a steer |
 | Comments | A stranger, someone who lost access, an app, the owner; a comment that says to merge; one that closes its delimiter; edited after it was read |
 | Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; LFS; `.github/`; the branch moved meanwhile |
-| Merging | `none`, `ask`, `auto`; the branch moves after the yes, by GitHub's update, by a push, and by a push that looks like the update; another base after the yes; GitHub's own auto-merge is on; a check that starts late; no checks; a stack; a queue; a rule that blocks; GitHub refuses; a crash between the request and the answer |
+| Merging | `none`, `ask`, `auto`; `auto` after Servo resolved a thread by a person, by the owner, by an app, and by both, and again after another fix; the branch moves after the yes, by GitHub's update, by a push, and by a push that looks like the update; another base after the yes; GitHub's own auto-merge is on; a check that starts late; no checks; a stack; a queue; a rule that blocks; GitHub refuses; a crash between the request and the answer |
 | Limits | Each reason to pause; a restart; `Stop` at each step |
 | Removed | Without the plugin, and without `github` |
 
