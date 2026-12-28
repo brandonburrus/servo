@@ -12,8 +12,9 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Index**: [Roadmap](../../ROADMAP.md) · **Delivered**: [e07-desktop.md](../delivered/e07-desktop.md)
 
 - [ ] **F67 — Visual session inspector** (M14) (P3) (after `F22`, `F157`) ([spec](../../tech/mac-app.md#the-inspector))
-  - [ ] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash, in the app's first release.
+  - [ ] **S184** — Show each step with its records, the prompt and context, and the exact request with whether it matches its hash.
 - [ ] **F66 — Mac app** (M14) (P3) (after `F157`, `F139`, `F125`, `F75`, `F95`) ([ADR-0082](../../adr/0082-native-mac-app-over-servo-rpc.md), [spec](../../tech/mac-app.md))
+  - [x] **S963** — Show every session by workspace, start or open one, and hold a conversation in it: steering, queueing, stopping, permissions, sandbox reruns, and questions, over `servo rpc` alone and through its end ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S182** — Drive Servo from a native Mac app through `servo rpc`, linking no crate of Servo's, carrying a `servo` of its own version, and leading from a folder to a first session on the first start.
   - [ ] **S183** — Open a session that a terminal has open, and the other way around, with both able to type and to answer.
   - [ ] **S722** — Show every session in a sidebar, grouped by workspace with those pinned first, or by status, with filters and the pull request of each branch, in windows and tabs, where closing one stops nothing.

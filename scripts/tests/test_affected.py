@@ -51,6 +51,7 @@ class SelectTest(unittest.TestCase):
             "e2e": json.loads(planned["e2e"]),
             "macos": json.loads(planned["macos"]),
             "lint": json.loads(planned["lint"]),
+            "app": json.loads(planned["app"]),
             "floors": planned["floors"],
         }
 
@@ -83,19 +84,28 @@ class SelectTest(unittest.TestCase):
     def test_the_spec_needs_neither_a_test_nor_lint(self) -> None:
         self.assertEqual(
             self.plan("spec/log.md"),
-            {"unit": [], "e2e": False, "macos": [], "lint": False, "floors": ""},
+            {"unit": [], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
         )
 
     def test_a_docs_page_runs_only_the_tests_of_what_reads_it(self) -> None:
         self.assertEqual(
             self.plan("docs/content/latest/use/sessions.mdx"),
-            {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "floors": ""},
+            {"unit": ["cli"], "e2e": False, "macos": [], "lint": False, "app": False, "floors": ""},
         )
         for page in ("config-json", "models", "terminal"):
             with self.subTest(page=page):
                 path = f"docs/content/latest/reference/configuration/{page}.mdx"
                 self.assertEqual(self.plan(path)["unit"], ["core", "cli"])
         self.assertEqual(self.plan("docs/src/lib/nav.ts")["unit"], [])
+
+    def test_the_mac_app_runs_its_own_checks(self) -> None:
+        for path in ("app/Kit/Package.swift", "clients/swift/Sources/ServoProtocol/Blocks.swift"):
+            with self.subTest(path=path):
+                planned = self.plan(path)
+                self.assertEqual(
+                    (planned["app"], planned["unit"], planned["macos"]), (True, [], [])
+                )
+        self.assertFalse(self.plan("cli/src/main.rs")["app"])
 
     def test_what_can_change_any_test_runs_everything(self) -> None:
         for path in (

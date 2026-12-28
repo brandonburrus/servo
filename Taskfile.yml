@@ -366,6 +366,28 @@ tasks:
     cmds:
       - swift test --package-path clients/swift -c release --filter SpeedTests
 
+  mac:build:
+    desc: Build the Mac app without a signature, into target/mac (needs Xcode 26)
+    cmds:
+      - xcodebuild -project app/Servo.xcodeproj -scheme Servo -configuration Debug -derivedDataPath target/mac -skipPackagePluginValidation build
+
+  mac:test:
+    desc: Check the format of the Mac app and run its tests that need no Servo (needs Xcode 26)
+    cmds:
+      - swift format lint --strict --recursive --configuration app/.swift-format app/Kit/Package.swift app/Kit/Sources app/Kit/Tests app/Servo
+      - swift test --package-path app/Kit
+
+  mac:sessions:
+    desc: Run the Mac app's sessions against a real `servo rpc`, also on Linux (needs Swift 6.2 and Python)
+    cmds:
+      - cargo build -p servo-agent --locked
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo swift test --package-path app/Kit
+
+  mac:fmt:
+    desc: Format the Mac app
+    cmds:
+      - swift format format --in-place --recursive --configuration app/.swift-format app/Kit/Package.swift app/Kit/Sources app/Kit/Tests app/Servo
+
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
     cmds:
@@ -375,8 +397,8 @@ tasks:
       - cargo check -p servo-agent-sdk --no-default-features --features protocol --locked
       - python3 scripts/check-sdk-non-exhaustive.py
       - python3 -m unittest discover -s scripts/tests
-      - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests
-      - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests
+      - uv run --no-project --with {{.RUFF}} ruff check scripts scripts/tests app/Kit/Tests
+      - uv run --no-project --with {{.RUFF}} ruff format --check scripts scripts/tests app/Kit/Tests
       - task: evals:lint
       - task: evals:test
 

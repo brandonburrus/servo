@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-27. Nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Being built in `app/`, and not released: [what comes first](#what-comes-first) says which part is there · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
@@ -17,15 +17,31 @@ while they work elsewhere, or show changes and pictures as a window can. This ap
 complete enough to work in all day. The terminal stays, and both show the same sessions at the same
 time.
 
-It is written in Swift for macOS 26 and later, and reaches Servo only through [`servo rpc`](rpc.md).
+It is written in Swift for macOS 26 and later, in `app/` of this repository, and reaches Servo only through [`servo rpc`](rpc.md).
 
-The owner approved what the first release holds, how it asks, what a notification can do, and how it
+The owner approved what the app holds, how it asks, what a notification can do, and how it
 is released, as below. A change to what the owner sees or does goes back to them
 before it is built. The app does everything the terminal does with a session. Only what is
 about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
 `servo run`.
 
 The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it looks, and this spec says what it does.
+
+## What comes first
+
+The first release is small: setup, the sidebar, and working sessions. The rest of this page follows in releases of its own.
+
+| Release | What it brings |
+|---|---|
+| 1, sessions (`S963`, built) | The sidebar with every session by workspace. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
+| 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
+| 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
+| 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
+| 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
+| 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
+| 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+
+Until the setup is there, the app takes the `servo` that the login shell finds, and a provider is set up in a terminal.
 
 ## The window
 
@@ -453,7 +469,7 @@ sessions until one is started there. It deletes nothing.
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
   rpc`](rpc.md#about-servo). What only the app knows, such as its theme and the file tree's side, is
   in its own preferences.
-- **A project can have defaults of its own**, in the first release. A menu at the top of a page that allows it chooses
+- **A project can have defaults of its own**. A menu at the top of a page that allows it chooses
   `All workspaces`, which is the owner's config, or one project, which is its `.servo.json`. The page says that this file is
   for everyone who works on the project. A value that differs is marked, with a button that removes it from the
   file.
@@ -660,9 +676,11 @@ Measured on an M1 with 8 GB, with the app's own signposts, in a test that runs f
 | `⌘K` to its field taking keys | The next frame |
 | Processor use with nothing working | At most 0.1% |
 
-The list of blocks is AppKit's table with SwiftUI inside each row, because SwiftUI's own lists guess
-the height of rows they have not drawn, and a reply that grows makes them jump. A prototype has to
-meet the scrolling target before the rest is built on it.
+The list of blocks is AppKit's table with one row for each block, which draws its own text with TextKit 2.
+SwiftUI's lists guess the height of rows they have not drawn, so a reply that grows makes them jump, and in a
+prototype SwiftUI inside each row was several times too slow to scroll. Rows are measured away from the main thread
+before the table has them, only those near the window keep their text laid out, and a reply that grows lays out the
+paragraph that changed.
 
 ## Testing
 
@@ -690,18 +708,21 @@ meet the scrolling target before the rest is built on it.
 | Access | Everything by keyboard; VoiceOver; larger text; more contrast; reduced motion; light and dark |
 
 Unit tests run the recorded sessions of [`servo rpc`](rpc.md#testing) through the app's own types.
-Interface tests run against a real `servo rpc` with a scripted model. The app's checks run in CI
-only when the app or the protocol changes, within the 10 minute cap.
+What the app does with sessions runs against a real `servo rpc` with a scripted model, without a window, on Linux
+(`task mac:sessions`). What it draws is drawn into a picture on a Mac (`task mac:test`). These checks run in CI only
+when the app or the protocol changes, within the 10 minute cap.
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
 | Native, for macOS first | The owner's choice. The integrations are the reason for an app |
-| The first release is for sessions and conversations, complete | The owner's choice. It can be worked in all day, and the rest is added to something in use |
+| The first release is setup, the sidebar, and working sessions | The owner's choice. Something small is in use early, and each later part is a release |
+| The app is in this repository, in `app/` | The owner's choice. The protocol and the app that speaks it change together |
+| Each block draws its own text | SwiftUI inside the rows missed the scrolling target in a prototype |
 | A short, sandboxed command can be approved from a notification, once | The owner's choice. It is offered only when all of it is in view, and macOS makes sure that the owner is there |
 | Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
-| Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
+| Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
 | The file tree is there before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
 | The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |

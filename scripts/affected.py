@@ -57,6 +57,7 @@ UNTESTED_PATHS = (
     ".claude/",
     ".github/ISSUE_TEMPLATE/",
     ".impeccable/",
+    "app/",
     "clients/",
     "docs/",
     "evals/",
@@ -65,6 +66,8 @@ UNTESTED_PATHS = (
     "spec/",
 )
 UNTESTED_FILES = ("deny.toml", "ruff.toml", "rustfmt.toml", ".gitignore", ".gitattributes")
+# The Mac app, and the types it reads `servo rpc` with, which change with the protocol.
+APP_PATHS = ("app/", "clients/swift/")
 # These scripts decide what CI runs and what passes.
 CI_SCRIPTS = ("scripts/affected.py", "scripts/check-coverage.py")
 # What `Lint` has nothing to say about.
@@ -145,11 +148,12 @@ class Selection:
     affected: set[str]
     tested: set[str]
     lint: bool
+    app: bool
 
 
 def full(crates: Workspace, why: str) -> Selection:
     names = set(crates.dirs)
-    return Selection(why, names, names, names, True)
+    return Selection(why, names, names, names, True, True)
 
 
 def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
@@ -170,7 +174,8 @@ def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
             return full(crates, f"{path} can change any test")
     affected = with_dependents(changed, crates.dependents)
     lint = any(not path.startswith(PROSE_PATHS) for path in paths)
-    return Selection(None, changed, affected, affected | read, lint)
+    app = any(path.startswith(APP_PATHS) for path in paths)
+    return Selection(None, changed, affected, affected | read, lint, app)
 
 
 def flags(chosen: set[str], crates: Workspace) -> str:
@@ -217,6 +222,7 @@ def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
         "e2e": json.dumps(e2e),
         "macos": json.dumps(macos),
         "lint": json.dumps(selection.lint),
+        "app": json.dumps(selection.app),
         "floors": " ".join(floors),
     }
 
@@ -235,6 +241,7 @@ def summary(selection: Selection, planned: dict[str, str]) -> str:
         f"- Unit test jobs: {jobs}\n"
         f"- End-to-end: {'yes' if planned['e2e'] == 'true' else 'no'}\n"
         f"- macOS: {', '.join(json.loads(planned['macos'])) or 'no'}\n"
+        f"- Mac app: {'yes' if planned['app'] == 'true' else 'no'}\n"
     )
 
 
