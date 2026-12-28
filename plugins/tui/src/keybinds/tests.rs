@@ -104,7 +104,11 @@ fn typing_narrows_the_list_by_key_context_and_action_and_backspace_widens_it() {
     let mut symbols = self::editor(&home);
     symbols.key(&press(KeyCode::Char('/')));
     symbols.type_filter("⌃o");
-    assert_eq!(found(&symbols), ["browse", "toggle"], "a key, as a Mac has it");
+    assert_eq!(
+        found(&symbols),
+        ["browse", "toggle"],
+        "a key, as a Mac has it"
+    );
 
     let mut by_words = self::editor(&home);
     by_words.key(&press(KeyCode::Char('/')));
