@@ -21,7 +21,7 @@ from pathlib import Path
 ENVELOPE = "a JSON-RPC 2.0 envelope, whose members that specification fixes"
 PAIR = "a host and an optional port are the whole of a network rule"
 THEME = "a surface draws every member, so a new one must not compile unhandled"
-PACKAGE = "a loader handles every form a package's part has, so a new one must not compile unhandled"
+PACKAGE = "a loader handles every form of a part, so a new one must not compile unhandled"
 
 # Keyed by "<path>::<Name>"; an entry that no longer excuses anything fails.
 ALLOW: dict[str, str] = {

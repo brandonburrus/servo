@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use servo_agent_sdk::{Event, EventPayload, Message, ToolCall, Transcript, display_safe};
+use servo_agent_sdk::{
+    Event, EventPayload, Message, ToolCall, Transcript, display_safe, hook_words,
+};
 
 use crate::render::{Redact, one_line};
 
@@ -61,7 +63,10 @@ pub(crate) fn render(id: &str, events: &[Event], view: View, redact: Redact<'_>)
             Message::User { .. } => "user",
             Message::Outside { from, .. } => &format!("from {}", clean(from)),
             Message::Developer { .. } => "servo",
-            Message::Report { .. } => "its agents",
+            Message::Report { content } => match hook_words(content) {
+                Some((name, _)) => &format!("hook {name}"),
+                None => "its agents",
+            },
             Message::Assistant { .. } => "agent",
             Message::Tool { tool_call_id, .. } => {
                 let call = waiting

@@ -186,7 +186,7 @@ fn add_in(
             }
         }
     }
-    let wants_packages = match (&candidate.contents().dependencies, ask.as_deref_mut()) {
+    let wants_packages = match (&candidate.contents().dependencies, ask) {
         (None, _) => false,
         (Some(_), _) if asked.install_packages => true,
         (Some(needed), Some(ask)) if !asked.yes => {

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -113,7 +114,11 @@ impl ConfiguredHandler {
                 if code == Some(2) && block_capable(payload.point) {
                     let stderr = stderr?;
                     let stderr = String::from_utf8_lossy(&stderr);
-                    return Ok(Invocation::ExitBlock(bounded_reason(&stderr, ctx)));
+                    return Ok(Invocation::ExitBlock(bounded_reason(
+                        &stderr,
+                        payload.point,
+                        ctx,
+                    )));
                 }
                 written?;
                 let stdout = stdout?;
@@ -240,6 +245,14 @@ impl ConfiguredHook for ConfiguredHandler {
         format!("{kind}#{}", self.index)
     }
 
+    /// The script that a command runs, or the host that a request goes to.
+    fn name(&self) -> String {
+        match &self.entry.transport {
+            Transport::Command { command, args } => script_name(command, args),
+            Transport::Http { url, .. } => url.host_str().unwrap_or("http").to_owned(),
+        }
+    }
+
     fn timeout(&self) -> Duration {
         self.entry.timeout
     }
@@ -261,6 +274,52 @@ impl ConfiguredHook for ConfiguredHandler {
     }
 }
 
+/// The file name of what a command handler runs. When that is an interpreter, it is the name
+/// of the script it was given, if it was given one.
+fn script_name(command: &Path, args: &[String]) -> String {
+    const INTERPRETERS: [&str; 14] = [
+        "bash", "bun", "deno", "env", "fish", "node", "perl", "php", "python", "ruby", "run", "sh",
+        "uv", "zsh",
+    ];
+    let file = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let named = |name: &str| {
+        // `python3.13` is `python`.
+        INTERPRETERS.contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
+    };
+    let program = file(command).unwrap_or_else(|| command.display().to_string());
+    if !named(&program) {
+        return program;
+    }
+    // Code or a module on the command line has no file, and what comes after it is its input.
+    let script = args
+        .iter()
+        .take_while(|arg| !matches!(arg.as_str(), "-c" | "-e" | "-m" | "-lc" | "-p"))
+        .find(|arg| !arg.starts_with('-') && !arg.contains('=') && !named(arg));
+    script
+        .and_then(|script| file(Path::new(script)))
+        .unwrap_or(program)
+}
+
+/// The text that a handler gives the model, when its answer has some and lets the event go on.
+fn context(map: &Map<String, Value>, point: HookPoint) -> Result<Option<HookOutcome>> {
+    if !matches!(
+        point,
+        HookPoint::SessionStart | HookPoint::UserMessage | HookPoint::ToolAfter
+    ) {
+        return Ok(None);
+    }
+    let text = map
+        .get("context")
+        .map(|value| expect_string(value, "context"))
+        .transpose()?;
+    Ok(text.map(|text| HookOutcome::Context {
+        text: text.to_owned(),
+    }))
+}
+
 fn verdict_block(point: HookPoint, reason: String) -> HookOutcome {
     if block_capable(point) {
         HookOutcome::Block { reason }
@@ -274,6 +333,7 @@ fn block_capable(point: HookPoint) -> bool {
         point,
         HookPoint::UserMessage
             | HookPoint::ToolBefore
+            | HookPoint::PreTurnEnd
             | HookPoint::PreCompaction
             | HookPoint::PermissionRequest
             | HookPoint::WorktreeCreate
@@ -294,8 +354,9 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
     let Some(map) = value.as_object() else {
         return Ok(None);
     };
+    let context = context(map, point)?;
     if !block_capable(point) {
-        return Ok(None);
+        return Ok(context);
     }
     let recognized = map.contains_key("decision")
         || map.contains_key("continue")
@@ -303,14 +364,18 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
         || map.contains_key("reason")
         || map.contains_key("stopReason");
     if !recognized {
-        return Ok(None);
+        return Ok(context);
     }
     let reason = map
         .get("reason")
         .map(|value| expect_string(value, "reason"))
         .transpose()?
         .map(|reason| ctx.redact(reason));
-    if let Some(keep_going) = map.get("continue") {
+    // To stop would be to end the turn, which is what happens without the hook.
+    let keep_going = map
+        .get("continue")
+        .filter(|_| point != HookPoint::PreTurnEnd);
+    if let Some(keep_going) = keep_going {
         if !keep_going.is_boolean() {
             return Err(Error::Invalid("continue must be a boolean".to_owned()));
         }
@@ -394,7 +459,7 @@ fn parse_response(bytes: &[u8], point: HookPoint, ctx: &HandlerCtx) -> Result<Op
             }
         }
     }
-    Ok(None)
+    Ok(context)
 }
 
 fn expect_string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
@@ -487,8 +552,12 @@ fn redact_value(value: &Value, ctx: &HandlerCtx) -> Value {
     }
 }
 
-fn bounded_reason(stderr: &str, ctx: &HandlerCtx) -> String {
+fn bounded_reason(stderr: &str, point: HookPoint, ctx: &HandlerCtx) -> String {
     let redacted = ctx.redact(stderr.trim());
+    // The model reads this one, and the session cuts it as it does any text of a hook.
+    if point == HookPoint::PreTurnEnd {
+        return redacted;
+    }
     if redacted.len() <= REASON_CAP {
         return redacted;
     }
