@@ -35,6 +35,7 @@ mod model;
 mod models_dev;
 mod names;
 mod narrow;
+mod packages;
 mod permissions;
 mod presets;
 mod request;
@@ -92,6 +93,9 @@ pub use model::ResolvedModel;
 pub use models_dev::{
     CatalogProvider, DEFAULT_URL as MODELS_DEV_URL, MAX_AGE as MODELS_DEV_MAX_AGE, ModelCatalog,
     ModelFacts, URL_VARIABLE as MODELS_DEV_URL_VARIABLE, refresh as refresh_models_dev,
+};
+pub use packages::{
+    forget_package, grant_to_package, load_packages_config, packages_key, set_package_disabled,
 };
 pub(crate) use presets::by_glob;
 pub use presets::{PRESETS, Preset};

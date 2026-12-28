@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::Value;
 use servo_agent_sdk::{ConfigScope, PermissionMode};
 
+use crate::packages::PackagesConfig;
 use crate::shell::applied_timeout;
 
 use super::extract::{self, Settings};
@@ -641,6 +642,12 @@ impl LoadedConfig {
     #[must_use]
     pub fn update(&self) -> UpdateConfig {
         self.settings.update
+    }
+
+    /// The settings of the Agent Plugins that are installed.
+    #[must_use]
+    pub fn packages(&self) -> &PackagesConfig {
+        &self.settings.packages
     }
 
     /// The terminal surface settings.

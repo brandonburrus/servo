@@ -16,10 +16,12 @@
 use servo_agent_sdk::{ReasoningBlock, TextBlock, grouped, joined};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
+use servo_agent_sdk::packages::Packages;
 use servo_agent_sdk::{
     AssistantBlock, CommandSpec, ConfigScope, ContentPart, Contributions, Error, ErrorKind,
     HostContext, Manifest, Message, ModelDelta, ModelRequest, NarrowCheck, NarrowRule, Plugin,
@@ -113,6 +115,8 @@ pub struct PluginSet {
     /// The disabled plugins that own a frontend, learned only by the loads that
     /// administer a config.
     dormant_frontends: Vec<String>,
+    /// The folders of the programs that Agent Plugins bring.
+    program_folders: Vec<PathBuf>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -288,6 +292,15 @@ impl PluginSet {
             )
         }));
         warnings.extend(yielded);
+        let packages = host.extension::<Packages>();
+        for warning in packages.into_iter().flat_map(|packages| &packages.warnings) {
+            warnings.push(Warning::new(&warning.problem, &warning.hint));
+        }
+        let program_folders = packages
+            .into_iter()
+            .flat_map(Packages::program_folders)
+            .map(Path::to_path_buf)
+            .collect();
 
         Ok(Self {
             linked: plugins.to_vec(),
@@ -295,7 +308,15 @@ impl PluginSet {
             dormant_frontends,
             contributions,
             warnings,
+            program_folders,
         })
+    }
+
+    /// The folders of the programs that Agent Plugins bring, which a shell finds after
+    /// everything else on `PATH`.
+    #[must_use]
+    pub fn program_folders(&self) -> &[PathBuf] {
+        &self.program_folders
     }
 
     /// The plugins themselves, in load order, enabled or not.
@@ -1017,7 +1038,9 @@ fn check_command_names(
                 ),
             ));
         }
-        if !CommandSpec::is_valid_name(&spec.name) {
+        if !CommandSpec::is_valid_name(&spec.name)
+            && !CommandSpec::is_valid_packaged_name(&spec.name)
+        {
             return Err(PluginError::new(
                 format!(
                     "the {} plugin installs a command named {}, which is not a shape PATH \
@@ -1155,7 +1178,9 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
         let mut spellings = vec![canonical];
         spellings.extend(command.aliases());
         for spelling in spellings {
-            if !CommandSpec::is_valid_spelling(spelling) {
+            if !CommandSpec::is_valid_spelling(spelling)
+                && !CommandSpec::is_valid_packaged_spelling(spelling)
+            {
                 return Err(PluginError::new(
                     format!(
                         "the {} plugin installs a slash command spelled /{spelling}, which \
