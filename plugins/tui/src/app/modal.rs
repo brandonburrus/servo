@@ -25,6 +25,7 @@ use crate::keymap::{Context, KeyAction, Keymap, Scroll};
 use crate::models::{self, Models};
 use crate::pager::{Control, Pager};
 use crate::picker::Picker;
+use crate::view::WEDGE;
 
 pub(crate) struct Modal {
     pub(crate) shown: Shown,
@@ -556,6 +557,15 @@ impl App {
             act(pager);
             let asks = pager.wants();
             ask(heard, pager, asks);
+        }
+    }
+
+    /// Turn the marks of the page on top, and say whether it has any that do.
+    pub(crate) fn spin_page(&mut self) -> bool {
+        let phase = (self.adornment_ticks / WEDGE) as u8;
+        match self.modal.as_mut().map(|up| &mut up.shown) {
+            Some(Shown::Page { pager, .. }) => pager.spin(phase),
+            _ => false,
         }
     }
 
