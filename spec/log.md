@@ -2,6 +2,7 @@
 
 ## 2026-12-28
 
+- A session that an app opens [searches its project once](tech/config.md), not twice: `servo rpc` tells the host where the files are, as the terminal does.
 - The [Mac app](tech/mac-app.md#what-comes-first) (`F66`) is being built in `app/`, and its first release is smaller, by owner decision: setup, the
   sidebar, and working sessions (`S967`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and

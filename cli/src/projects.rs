@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use servo_agent_core::ProjectConfigPolicy;
+use servo_agent_core::{ProjectConfigPolicy, ProjectWalk};
 
 use crate::app::{self, Given};
 use crate::args::Fail;
@@ -65,16 +65,19 @@ impl Projects {
         self.settled().apart.insert(dir.to_path_buf(), policy);
     }
 
-    /// Settle what the project of `dir` may bring to a session there, or give back what its
-    /// owner has to be asked first.
-    pub(crate) fn settle(&self, dir: &Path) -> Result<Option<Question>, Fail> {
+    /// Settle what the project of `dir` may bring to a session there, and give back where its
+    /// files were found, or else what its owner has to be asked first.
+    pub(crate) fn settle(&self, dir: &Path) -> Result<Result<ProjectWalk, Question>, Fail> {
         let policy = ProjectConfigPolicy::RequireTrust;
         let sources = app::sources_at(Some(dir), policy, &self.given)?;
-        let question = trust::inspect(&sources)?.question;
-        if question.is_none() {
-            self.treat(dir, policy);
-        }
-        Ok(question.map(Question::about_a_session))
+        let found = trust::inspect(&sources)?;
+        Ok(match found.question {
+            Some(question) => Err(question.about_a_session()),
+            None => {
+                self.treat(dir, policy);
+                Ok(found.loaded.sources().walk())
+            }
+        })
     }
 
     fn settled(&self) -> MutexGuard<'_, Settled> {
