@@ -675,6 +675,11 @@ pub enum WakeTrigger {
         /// The job's id.
         job: String,
     },
+    /// The time that a wake waited for, and nothing else, was up.
+    Timer {
+        /// How long it waited.
+        seconds: u64,
+    },
     /// A plugin had the session do something for the owner.
     Plugin {
         /// The plugin's id.
@@ -721,6 +726,12 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "job_output")?;
                 map.serialize_entry("job", job)?;
+                map.end()
+            }
+            Self::Timer { seconds } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "timer")?;
+                map.serialize_entry("seconds", seconds)?;
                 map.end()
             }
             Self::Plugin { plugin, cause } => {
@@ -774,6 +785,13 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 .ok_or_else(|| D::Error::missing_field("job"))?;
             let job = serde_json::from_value::<String>(job).map_err(D::Error::custom)?;
             return Ok(Self::JobOutput { job });
+        }
+        if kind == "timer" {
+            let seconds = map
+                .remove("seconds")
+                .ok_or_else(|| D::Error::missing_field("seconds"))?;
+            let seconds = serde_json::from_value::<u64>(seconds).map_err(D::Error::custom)?;
+            return Ok(Self::Timer { seconds });
         }
         if kind == "plugin" {
             let mut text = |name: &'static str| {

@@ -217,6 +217,7 @@ The terminal draws a message with a `trigger` as an activation note:
 | `{"kind":"background_jobs","count":N}` | A `wake` fired for ended jobs. |
 | `{"kind":"wake_time","count":N}` | The `--within` time of a `wake` was up, with `N` jobs still running. |
 | `{"kind":"job_output","job":"ID"}` | `--on-output` matched. |
+| `{"kind":"timer","seconds":N}` | The time of `wake --in` was up. |
 | `{"kind":"agents","count":N}` | Agents ended. |
 | `{"kind":"plugin","plugin":"ID","cause":"TEXT"}` | A plugin has work for the model, such as a fix of [Auto-Merge](/docs/use/auto-merge/). |
 

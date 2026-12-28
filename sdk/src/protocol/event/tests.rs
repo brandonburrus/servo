@@ -1514,3 +1514,15 @@ fn an_output_wake_trigger_keeps_its_wire_shape() {
     assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output"}"#).is_err());
     assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"job_output","job":3}"#).is_err());
 }
+
+#[test]
+fn a_timer_trigger_says_how_long_it_waited() {
+    let trigger = WakeTrigger::Timer { seconds: 600 };
+    let written = r#"{"kind":"timer","seconds":600}"#;
+    assert_eq!(serde_json::to_string(&trigger).unwrap(), written);
+    assert_eq!(
+        serde_json::from_str::<WakeTrigger>(written).unwrap(),
+        trigger
+    );
+    assert!(serde_json::from_str::<WakeTrigger>(r#"{"kind":"timer"}"#).is_err());
+}

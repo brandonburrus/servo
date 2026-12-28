@@ -113,12 +113,13 @@ An agent has [states of its own](/reference/built-in-plugins/agents/#ids-and-sta
 
 ## Wakes
 
-`wake` has the session start a new turn when background jobs or agents end. It
-does not block: it arms a watch and returns, so the model can end its turn.
+`wake` has the session start a new turn when background jobs or agents end, or
+after a time. It does not block: it arms a watch and returns, so the model can end its turn.
 
 ```text
 wake [all | any | <id>...] [--only agents|commands] [--within TIME]
 wake <id> --on-output TEXT [--within TIME]
+wake --in TIME
 ```
 
 The command is part of [core](/reference/built-in-plugins/core/). A session has it
@@ -136,6 +137,7 @@ read-only session has it too. It runs without a question in `manual`.
 | `--only agents\|commands` | Narrows `all` or `any` to one kind. Not allowed with an ID. |
 | `--within TIME` | Also wakes after `TIME`, a whole number with `s`, `m`, or `h`, if nothing has fired. The message names what still runs, and nothing is stopped. |
 | `--on-output TEXT` | Wakes at the first line of the job's log that contains `TEXT`, or when the job ends first. Takes the ID of one command. |
+| `--in TIME` | Wakes after `TIME`, from `1m` to `24h`, whatever runs. Nothing else goes beside it. |
 
 ### What is covered
 
@@ -153,6 +155,17 @@ without terminal escapes and redacted. A line that is already in the log is
 printed, cut to 500 characters, and no wake is armed. Output past the log's size
 cap is never matched.
 
+### Waiting for a time
+
+`wake --in 10m` is for looking again at something outside your computer that no
+command can wait for, such as a review. It needs no job.
+
+- A session has one at a time. A new one takes the place of the one before.
+- [`/jobs`](/reference/slash-commands/jobs/) lists it and can take it back, and
+  `Wake: 10m` stands above the prompt field until it fires.
+- After 50 of them in a row without a message from you, the next one is refused
+  and you get a warning. Send a message to have the session go on.
+
 ### When it fires
 
 The session gets a developer message with the ID, name, status, and run time of
@@ -166,6 +179,7 @@ The terminal shows a cyan `↵` note instead of a user message:
 | Jobs ended | `Servo activated from N background job(s) completing` |
 | `--within` was up | `Servo activated with N background job(s) still running` |
 | `--on-output` matched | `Servo activated from the output of background job N` |
+| The time of `--in` was up | `Servo activated from a wake: 10m is up` |
 
 - **Each end is reported once**, however many wakes cover the job.
 - **A job the model stops with `job kill` wakes nobody.** One that you stop, with

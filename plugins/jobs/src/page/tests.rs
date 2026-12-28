@@ -167,7 +167,7 @@ fn a_search_reads_the_name_the_command_and_the_log() {
 }
 
 fn jobs(listed: Vec<Listed>, now: u64) -> Jobs {
-    Jobs::new(listed, now, Arc::new(redact))
+    Jobs::new(listed, None, now, Arc::new(redact))
 }
 
 /// The rows of `page`, each with its mark, and `#` before a heading.
@@ -327,6 +327,44 @@ async fn stopping_a_job_asks_first_and_says_that_it_did() {
     assert_eq!(said, ["Stopping web", "Stopped web"]);
     assert_eq!(killed, ["1"]);
     assert_eq!(*shown.borrow(), ["# Ended", "– 1 web"]);
+}
+
+#[test]
+fn a_timed_wake_stands_among_what_runs_and_says_when() {
+    let timer = WakeTimer::new(Duration::from_secs(600), NOW - 90_000);
+    let with = |listed| Jobs::new(listed, Some(timer), NOW, Arc::new(redact));
+    let alone = with(vec![job("1", JobStatus::Exited, Some(0))]);
+    assert_eq!(
+        rows(&alone.page()),
+        ["# Running", "○ wake Timed wake x", "# Ended", "✓ 1 build"]
+    );
+    let details = read(&alone.read(1, Sheet::Details));
+    assert!(details.contains("Wakes in: 9m"), "{details}");
+    assert_eq!(alone.find("timed"), [1]);
+    let later = Jobs::new(
+        alone.listed.clone(),
+        Some(timer),
+        NOW + 60_000,
+        alone.redact.clone(),
+    );
+    assert!(alone.differs(&later));
+}
+
+#[tokio::test]
+async fn a_timed_wake_stops_without_a_question() {
+    let desk = desk(None).await;
+    *desk.fake.timer.lock().unwrap() = Some(WakeTimer::new(Duration::from_secs(600), now_ms()));
+    for _ in 0..2 {
+        let stop = PageAct::new(STOP, vec![timer::ID.to_owned()]);
+        desk.acts.send(stop).unwrap();
+    }
+    drop(desk.acts);
+    desk.up.await.unwrap();
+    assert!(desk.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        *desk.said.lock().unwrap(),
+        ["Stopped the timed wake", "The timed wake has fired already"]
+    );
 }
 
 #[tokio::test]

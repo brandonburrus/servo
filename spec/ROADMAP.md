@@ -174,7 +174,7 @@ Each count links to the file that holds those features:
 | E1 | Core Agent Harness | [6](roadmap/open/e01-core.md) | [33](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
-| E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [11](roadmap/delivered/e04-execution.md) |
+| E4 | Execution Engine | [6](roadmap/open/e04-execution.md) | [12](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [16](roadmap/open/e05-plugins.md) | [19](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |

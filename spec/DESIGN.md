@@ -1836,7 +1836,7 @@ What the person has to act on comes first. It stands under a screen too, without
   `BackgroundJobs` adornment shows an `ACCENT` wedge spinner and
   `Background Jobs: N`, the words in `DIM` and the count in `ACCENT`, in the above-right slot before the turn clock. `Agents: N`
   comes before it for the agents queued or working, with a `FAINT` slash between the
-  two (`Agents: 2 / Background Jobs: 1`). The total session work clock stays visually
+  two (`Agents: 2 / Background Jobs: 1`). A wake for a time adds `Wake: 10m`. The total session work clock stays visually
   last at the right edge, and the row
   stays visible with its spinner turning even while the session is idle. On a
   narrow terminal the turn clock sheds first, then whole right-edge adornments

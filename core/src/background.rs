@@ -21,7 +21,7 @@ use servo_agent_sdk::{
     BackgroundProcesses, BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeEvent, BackgroundWakeListener, CallId, Error, ExecChild,
     Executor, ExitStatus, FileAccess, ProcessSignal, Reaped, RedactionStream, Result, Signal,
-    SpawnSpec, WakeReason, WakeRequest, without_escapes,
+    SpawnSpec, WakeReason, WakeRequest, WakeTimer, readable_time, without_escapes,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, watch};
@@ -36,6 +36,14 @@ use crate::supervisor::Supervisor;
 
 /// How long a job that was sent KILL may take to be observed exiting.
 const KILL_SETTLE: Duration = Duration::from_secs(2);
+
+/// How many wakes on time alone may fire with nothing from the owner in between. Each one
+/// is a turn, and nothing else ends a session that keeps looking.
+const MOST_TIMERS: u32 = 50;
+
+/// What the one after those is refused with.
+pub(crate) const TOO_MANY_TIMERS: &str = "50 timed wakes fired with nothing from the owner in between, so no more are armed until they \
+     send a message. End your turn and say where things stand";
 
 /// The largest job id accepted from a caller, in bytes.
 const MAX_ID_LEN: usize = 64;
@@ -126,6 +134,17 @@ struct WakeState {
     told: BTreeMap<String, Told>,
     /// The excluded jobs, whose ends go out with the next message a wake brings.
     excluded: Vec<Excluded>,
+    /// The wake that waits for time alone.
+    timer: Option<Timer>,
+    /// How many of those fired since the owner last said something.
+    fired: u32,
+}
+
+struct Timer {
+    wake: WakeTimer,
+    task: JoinHandle<()>,
+    /// Tells it from the one that took its place.
+    number: u64,
 }
 
 /// A job that a wake for all or for any leaves out.
@@ -140,6 +159,23 @@ impl WakeState {
         for (_, task) in self.tasks.drain(..) {
             task.abort();
         }
+        self.stop_timer();
+    }
+
+    fn stop_timer(&mut self) -> bool {
+        let timer = self.timer.take();
+        timer.map(|timer| timer.task.abort()).is_some()
+    }
+
+    /// Say that the time of the wake `number` is up, unless another took its place.
+    fn timer_up(&mut self, number: u64) {
+        let Some(timer) = self.timer.take_if(|timer| timer.number == number) else {
+            return;
+        };
+        self.fired += 1;
+        self.send(
+            BackgroundWakeEvent::new(Vec::new()).with_why(WakeReason::Timer(timer.wake.time)),
+        );
     }
 
     /// Mark job `id`, and say whether it had no mark yet.
@@ -314,10 +350,18 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
         WakeReason::TimeUp(within) => Some(within),
         _ => None,
     };
+    if let WakeReason::Timer(time) = event.why {
+        return timer_prompt(event, time, line);
+    }
     let mut input = match time_up {
-        Some(within) if event.still_running.is_empty() => format!("{} is up.\n", span(within)),
+        Some(within) if event.still_running.is_empty() => {
+            format!("{} is up.\n", readable_time(within.as_secs()))
+        }
         Some(within) => {
-            let mut said = format!("{} is up. Still running:\n", span(within));
+            let mut said = format!(
+                "{} is up. Still running:\n",
+                readable_time(within.as_secs())
+            );
             said.extend(event.still_running.iter().map(|(id, kind, at_work)| {
                 let agent = match kind {
                     BackgroundKind::Agent => "agent ",
@@ -360,6 +404,28 @@ pub fn wake_prompt(event: &BackgroundWakeEvent) -> String {
     input
 }
 
+/// What a wake on time alone says.
+fn timer_prompt(
+    event: &BackgroundWakeEvent,
+    time: Duration,
+    line: impl Fn(&(String, BackgroundStatus)) -> String,
+) -> String {
+    let mut input = format!(
+        "{} is up, which you asked to wait.\n",
+        readable_time(time.as_secs())
+    );
+    if !event.also_ended.is_empty() {
+        input.push_str("Excluded jobs that ended:\n");
+        input.extend(event.also_ended.iter().map(line));
+        input.push_str("Use job logs <id> for the output.\n");
+    }
+    input.push_str(
+        "This wake is used up: run wake again to keep waiting, or continue with what you \
+         waited for.",
+    );
+    input
+}
+
 /// What a wake on output says.
 fn printed_prompt(
     event: &BackgroundWakeEvent,
@@ -379,15 +445,6 @@ fn printed_prompt(
     }
     input.push_str(&format!("Use job logs {id} for the output, then continue."));
     input
-}
-
-/// A time as it would be typed: `90s`, `20m`, `1h`.
-fn span(time: Duration) -> String {
-    match time.as_secs() {
-        seconds if seconds % 3600 == 0 => format!("{}h", seconds / 3600),
-        seconds if seconds % 60 == 0 => format!("{}m", seconds / 60),
-        seconds => format!("{seconds}s"),
-    }
 }
 
 /// A time as its largest whole unit, as `job list` shows an age.
@@ -455,6 +512,8 @@ pub struct Background {
     jobs: Mutex<BTreeMap<String, Arc<Job>>>,
     inflight: Mutex<BTreeSet<String>>,
     wake: Arc<Mutex<WakeState>>,
+    /// The number of the next wake on time alone.
+    timers: AtomicU64,
     /// The session's agents, which share its ids and its wakes with its processes.
     agents: Mutex<AgentTable>,
 }
@@ -494,6 +553,7 @@ impl Background {
             jobs: Mutex::new(BTreeMap::new()),
             inflight: Mutex::new(BTreeSet::new()),
             wake: Arc::new(Mutex::new(WakeState::default())),
+            timers: AtomicU64::new(0),
             agents: Mutex::default(),
         })
     }
@@ -1471,6 +1531,11 @@ impl Background {
             BackgroundWake::Any => (None, false),
             BackgroundWake::AllOf(kind) => (Some(*kind), true),
             BackgroundWake::AnyOf(kind) => (Some(*kind), false),
+            BackgroundWake::Timer => {
+                return Err(Error::Invalid(
+                    "a wake on time alone needs the time".to_owned(),
+                ));
+            }
             _ => {
                 return Err(Error::Invalid(
                     "unknown background wake selector".to_owned(),
@@ -1634,6 +1699,9 @@ impl Background {
                 "no session is listening for background wake-ups".to_owned(),
             ));
         }
+        if let (BackgroundWake::Timer, Some(time), None) = (selector, within, text) {
+            return self.set_timer(&mut state, time).map(|()| Vec::new());
+        }
         if text.is_some()
             && !matches!(selector, BackgroundWake::Job(_))
             && !matches!(selector, BackgroundWake::Jobs(ids) if ids.len() == 1)
@@ -1693,6 +1761,33 @@ impl Background {
         }
     }
 
+    /// Wake after `time`, in place of the wake that waits for time already.
+    fn set_timer(&self, state: &mut WakeState, time: Duration) -> Result<()> {
+        if state.fired >= MOST_TIMERS {
+            return Err(Error::Invalid(TOO_MANY_TIMERS.to_owned()));
+        }
+        state.stop_timer();
+        let number = self.timers.fetch_add(1, Ordering::Relaxed);
+        let wake = Arc::clone(&self.wake);
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(time).await;
+            wake.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .timer_up(number);
+        });
+        state.timer = Some(Timer {
+            wake: WakeTimer::new(time, now_ms()),
+            task,
+            number,
+        });
+        Ok(())
+    }
+
+    /// The owner said something, so the wakes on time alone are counted anew.
+    pub(crate) fn heard_owner(&self) {
+        self.wake.lock().unwrap_or_else(|e| e.into_inner()).fired = 0;
+    }
+
     /// Take over from the session when it reads what its agents answered: `listener` is
     /// told that an answer is waiting, and [`Closer::read_answers`](crate::Closer::read_answers)
     /// has it read. Like the wake listener, it is gone once the session ends.
@@ -1719,16 +1814,16 @@ impl Background {
     pub fn has_pending_wake(&self) -> bool {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         state.tasks.retain(|(_, task)| !task.is_finished());
-        !state.tasks.is_empty()
+        !state.tasks.is_empty() || state.timer.is_some()
     }
 }
 
 impl Drop for Background {
     fn drop(&mut self) {
-        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
-        for (_, task) in &state.tasks {
-            task.abort();
-        }
+        self.wake
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .call_off();
     }
 }
 
@@ -1905,6 +2000,18 @@ impl BackgroundProcesses for Background {
             .map(|number| number.to_string())
     }
 
+    fn timer(&self) -> Option<WakeTimer> {
+        let state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
+        state.timer.as_ref().map(|timer| timer.wake)
+    }
+
+    fn stop_timer(&self) -> bool {
+        self.wake
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_timer()
+    }
+
     fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {
         let mut state = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         state.listener = listener;
@@ -2067,6 +2174,7 @@ impl BackgroundProcesses for Background {
     }
 
     async fn stop_all(&self) -> Result<()> {
+        self.stop_timer();
         let targets: Vec<(String, bool)> = self
             .jobs
             .lock()
