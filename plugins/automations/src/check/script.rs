@@ -102,13 +102,13 @@ pub(super) fn read(
             .collect::<Result<Vec<_>, _>>(),
         Some(other) => Err(said(format!("{key} is {other}, and must be a list"))),
     };
-    let (reads, hosts, secrets) = (list("reads")?, list("hosts")?, list("secrets")?);
+    let (reads, hosts, names) = (list("reads")?, list("hosts")?, list("secrets")?);
     let reads = reads.iter().map(|path| {
         let read = folder(path, home);
         read.map_err(|why| said(why.replacen("cwd", "a path in reads", 1)))
     });
     let mut variables = BTreeSet::new();
-    for name in &secrets {
+    for name in &names {
         let variable = check_variable(name);
         let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
         let starts = variable.starts_with(|c: char| c.is_ascii_uppercase() || c == '_');
@@ -142,7 +142,7 @@ pub(super) fn read(
         file: file.clone(),
         reads: reads.collect::<Result<_, _>>()?,
         hosts: hosts.collect::<Result<_, _>>()?,
-        secrets,
+        secrets: names,
     }))
 }
 
