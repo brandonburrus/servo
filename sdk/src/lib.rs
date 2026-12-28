@@ -371,7 +371,7 @@ pub use rows::{
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
     SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
 #[cfg(feature = "schema")]

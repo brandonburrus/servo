@@ -3,10 +3,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE,
-    LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED,
-    SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE,
-    WORKTREES_DIR, follow_links, lock_beside,
+    AUTOMATIONS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED, HOME_WRITE_PROTECTED,
+    LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILE, ReadScope, Result, SERVO_HOME_DIR,
+    SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR,
+    TURN_LOCK_FILE, WORKTREES_DIR, follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -27,6 +27,33 @@ pub(crate) struct Layout {
     pub(crate) write_denied_patterns: Vec<String>,
     /// Patterns for Servo's lock files, which no command may read or write.
     pub(crate) locks: Vec<String>,
+    /// All that can be read, when that is not everything.
+    pub(crate) only: Option<Only>,
+}
+
+/// The places that a command can read when it can read no others.
+#[derive(Debug, Default)]
+pub(crate) struct Only {
+    /// Each with what is below it, and with no link on the way.
+    pub(crate) paths: Vec<PathBuf>,
+    /// The links that lead to them.
+    pub(crate) links: Vec<PathBuf>,
+}
+
+impl Only {
+    fn new(reads: &[PathBuf]) -> Self {
+        let mut only = Self::default();
+        for path in reads {
+            let (path, links) = follow_links(path);
+            only.paths.push(path);
+            only.links.extend(links);
+        }
+        only.paths.sort();
+        only.paths.dedup();
+        only.links.sort();
+        only.links.dedup();
+        only
+    }
 }
 
 /// Resolve symlinks in the longest existing prefix, then append any missing
@@ -483,11 +510,16 @@ impl Layout {
                 .map(|name| normalized(&session.join(name)))
                 .any(|path| overlaps(&candidate, &path));
             // The only protected ancestor the scratch may sit under is the
-            // sessions directory in the servo home; a symlink elsewhere still
-            // cannot open another protected directory.
+            // sessions directory in the servo home, or for the check of an automation
+            // the one of those; a symlink elsewhere still cannot open another
+            // protected directory.
+            let closed = context.reads != ReadScope::Open;
+            let checks = servo_home.as_ref().filter(|_| closed);
+            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_DIR)));
+            let may_hold = [sessions_root, checks];
             let protected_conflict = protected
                 .iter()
-                .any(|path| overlaps(&candidate, path) && Some(path) != sessions_root.as_ref());
+                .any(|path| overlaps(&candidate, path) && !may_hold.contains(&Some(path.clone())));
             if candidate == expected && !state_conflict && !protected_conflict {
                 scratch.push(candidate);
             }
@@ -540,6 +572,10 @@ impl Layout {
             write_denied_entries,
             write_denied_patterns,
             locks,
+            only: match &context.reads {
+                ReadScope::Only(reads) => Some(Only::new(reads)),
+                _ => None,
+            },
         }
     }
 }

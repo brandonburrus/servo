@@ -622,6 +622,23 @@ pub struct ExecutorContext {
     /// nothing does, an executor can leave out what it needs to know that. It refuses
     /// the same things either way.
     pub reads_denials: bool,
+    /// What commands can read. Only an executor whose factory
+    /// [`enforces_read_scope`](ExecutorFactory::enforces_read_scope) holds to it.
+    pub reads: ReadScope,
+}
+
+/// What an executor lets commands read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReadScope {
+    /// Everything but what is protected or denied.
+    #[default]
+    Open,
+    /// These files and folders, the session's own directory, and the few files of the system
+    /// that no program starts without. What is protected or denied stays closed also when it
+    /// is below one of them. Commands write to their temporary folder and nowhere else, and
+    /// nothing can be granted to one of them.
+    Only(Vec<PathBuf>),
 }
 
 impl fmt::Debug for ExecutorContext {
@@ -642,6 +659,7 @@ impl fmt::Debug for ExecutorContext {
             .field("redactor", &self.redactor.as_ref().map(|_| "<redactor>"))
             .field("read_only", &self.read_only)
             .field("reads_denials", &self.reads_denials)
+            .field("reads", &self.reads)
             .finish()
     }
 }
@@ -678,6 +696,7 @@ impl ExecutorContext {
             redactor: None,
             read_only: false,
             reads_denials: true,
+            reads: ReadScope::Open,
         }
     }
 
@@ -692,6 +711,7 @@ impl ExecutorContext {
         with_redactor => redactor: Option<Arc<dyn TextRedactor>>,
         with_read_only => read_only: bool,
         with_reads_denials => reads_denials: bool,
+        with_reads => reads: ReadScope,
     );
 }
 
@@ -712,6 +732,11 @@ pub trait ExecutorFactory: Send + Sync {
     /// Whether an executor built with [`ExecutorContext::read_only`] refuses every
     /// write to the project.
     fn enforces_read_only(&self) -> bool {
+        false
+    }
+
+    /// Whether an executor built with [`ReadScope::Only`] holds to it.
+    fn enforces_read_scope(&self) -> bool {
         false
     }
 

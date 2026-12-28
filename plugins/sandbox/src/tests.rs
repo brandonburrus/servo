@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
+#[cfg(target_os = "macos")]
+use servo_agent_sdk::ReadScope;
 use servo_agent_sdk::{
     HostPort, NetworkDenial, NetworkMode, NetworkPolicy, SessionId, TextRedactor,
 };
@@ -53,6 +55,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
             locks: Vec::new(),
+            only: None,
         },
         policy,
         broker_port,
@@ -134,6 +137,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
             locks: Vec::new(),
+            only: None,
         },
         policy: policy(NetworkMode::Off, &[], &[]),
         broker_port: None,
@@ -188,6 +192,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             write_denied_entries: Vec::new(),
             write_denied_patterns: Vec::new(),
             locks: Vec::new(),
+            only: None,
         },
         policy: NetworkPolicy::default(),
         broker_port: None,
@@ -510,6 +515,7 @@ fn executor_with_broker() -> MacosExecutor {
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
                 locks: Vec::new(),
+                only: None,
             },
             policy: network,
             broker_port: Some(port),
@@ -1551,6 +1557,60 @@ pub(crate) fn context_in(root: &Path, workspace: &Path) -> ExecutorContext {
         std::env::temp_dir(),
     )
     .with_read_deny(Vec::new())
+}
+
+/// The check of an automation reads its own folder and what it is given, and no more.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_closed_command_reads_and_writes_only_what_is_its_own() {
+    let root = home_scratch("servo-closed");
+    let base = std::fs::canonicalize(root.path()).expect("canonical");
+    let check = base.join("home/.servo/automations/checks/prices");
+    let notes = check.join("tmp");
+    std::fs::create_dir_all(&notes).expect("a folder");
+    std::fs::create_dir_all(base.join("home/data")).expect("a folder");
+    let [given, other, script, secret] = [
+        base.join("home/data/given"),
+        base.join("home/data/other"),
+        check.join("script"),
+        base.join("home/.servo/automations/state.json"),
+    ];
+    for file in [&given, &other, &script, &secret] {
+        std::fs::write(file, "held").expect("written");
+    }
+    let programs = ["/bin/cat", "/usr/bin/touch"].map(PathBuf::from);
+    let reads = [&programs[..], &[given.clone(), secret.clone()]].concat();
+    let context = context_in(&base, &notes)
+        .with_session_dir(Some(check.clone()))
+        .with_reads(ReadScope::Only(reads));
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let read = async |path: &Path| {
+        let path = path.to_str().expect("text");
+        let (status, said) = run(&executor, &notes, "/bin/cat", &[path], Vec::new()).await;
+        assert!(status.success() == said.starts_with("held"), "{said}");
+        status.success()
+    };
+    assert!(read(&given).await, "what it is given");
+    assert!(read(&script).await, "its own folder");
+    assert!(!read(&other).await, "another file of the owner's");
+    // What is protected stays so, though it was given.
+    assert!(!read(&secret).await, "what Servo keeps");
+    assert!(
+        !read(Path::new("/private/etc/passwd")).await,
+        "a file of the system"
+    );
+
+    let write = async |path: PathBuf| {
+        let args = [path.to_str().expect("text")];
+        run(&executor, &notes, "/usr/bin/touch", &args, Vec::new())
+            .await
+            .0
+            .success()
+    };
+    assert!(write(notes.join("new")).await, "its notes");
+    for path in [check.join("new"), base.join("home/data/new"), given] {
+        assert!(!write(path.clone()).await, "{}", path.display());
+    }
 }
 
 /// A session records where its directory resolves to, so a link found there later
@@ -3593,6 +3653,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             write_denied_entries: vec![own_session.clone(), events.clone()],
             write_denied_patterns: vec![pattern.to_owned()],
             locks: Vec::new(),
+            only: None,
         },
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
@@ -3690,6 +3751,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 write_denied_entries: Vec::new(),
                 write_denied_patterns: Vec::new(),
                 locks: Vec::new(),
+                only: None,
             },
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
@@ -5831,6 +5893,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         write_denied_entries: Vec::new(),
         write_denied_patterns: Vec::new(),
         locks: Vec::new(),
+        only: None,
     };
     let profile = Profile {
         layout,
@@ -5863,6 +5926,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         write_denied_entries: Vec::new(),
         write_denied_patterns: Vec::new(),
         locks: Vec::new(),
+        only: None,
     };
     let policy = NetworkPolicy::default()
         .with_connect(vec![3000, 5432, servo_agent_sdk::DEFAULT_WEB_PORT])
