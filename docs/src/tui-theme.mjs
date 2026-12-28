@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+
 // Syntax palette derived from the terminal UI (`plugins/tui/src/neonchalk.rs`).
 // Dark hues are the raw neonchalk palette. Light hues are clamped against the
 // cool docs code surface, which stands in for the TUI's warm paper here.
@@ -313,6 +315,43 @@ const LANGUAGE_KINDS = {
   zsh: 'other',
 };
 
+// Read from the command pages so a new command is colored without a second list to keep.
+const SERVO_COMMANDS = [
+  'help',
+  ...readdirSync(new URL('../content/latest/reference/commands/', import.meta.url)).map((file) =>
+    file.replace(/\.mdx?$/, ''),
+  ),
+].join('|');
+// Not part of a path, a file name, or a `servo:` message prefix.
+const SERVO_WORD = String.raw`(?<![\w./-])servo(?![\w./:-])`;
+const SERVO_CALL = new RegExp(`${SERVO_WORD} +(?:(?:${SERVO_COMMANDS})(?![\\w-])|-)`);
+const SERVO_OUTPUT = new RegExp(
+  [
+    String.raw`(?<prompt>^\$ )`,
+    `(?<=${SERVO_WORD} +)(?<command>${SERVO_COMMANDS})(?![\\w-])`,
+    `(?<name>${SERVO_WORD})`,
+    String.raw`(?<flag>(?<![\w-])--?[a-z][\w-]*)`,
+    String.raw`(?<version>\b\d+\.\d+\.\d+\b)`,
+  ].join('|'),
+  'g',
+);
+const SERVO_OUTPUT_GROUPS = { command: 'variable', name: 'function', flag: 'constant', version: 'constant' };
+
+/** Splits one line of terminal text that shows `servo` commands into colored tokens. */
+function servoOutputTokens(text, hues, promptColor) {
+  const tokens = [];
+  const push = (content, color) => content && tokens.push({ content, color, fontStyle: 0 });
+  let end = 0;
+  for (const match of text.matchAll(SERVO_OUTPUT)) {
+    push(text.slice(end, match.index), hues.normal);
+    const kind = Object.keys(match.groups).find((name) => match.groups[name] !== undefined);
+    push(match[0], kind === 'prompt' ? promptColor : hues[SERVO_OUTPUT_GROUPS[kind]]);
+    end = match.index + match[0].length;
+  }
+  push(text.slice(end), hues.normal);
+  return tokens;
+}
+
 const RUST_KEYWORDS = new Set(
   `as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return static struct super trait try type unsafe use where while yield`.split(' '),
 );
@@ -359,7 +398,15 @@ export function tuiTokenTransformer() {
     name: 'servo-tui-parity',
     tokens(tokenLines) {
       const kind = kindOf(this.options.lang);
-      const hues = themeIsDark(this.options.theme) ? DARK_HUES : LIGHT_HUES;
+      const isDark = themeIsDark(this.options.theme);
+      const hues = isDark ? DARK_HUES : LIGHT_HUES;
+
+      if (kind === 'plain') {
+        const lines = tokenLines.map((line) => line.map((token) => token.content).join(''));
+        if (lines.some((line) => SERVO_CALL.test(line))) {
+          return lines.map((line) => servoOutputTokens(line, hues, isDark ? DARK_DIM : LIGHT_DIM));
+        }
+      }
 
       return tokenLines.map((line) => {
         const text = line.map((token) => token.content).join('');

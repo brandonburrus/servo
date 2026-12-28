@@ -71,16 +71,18 @@ change was made on top of the state the picked one produced.
 - A file the change created is removed.
 - Symbolic links and executable bits are restored too.
 
-Only files git does not ignore take part. Files that git ignores (in a
-`.gitignore`, `.git/info/exclude`, or your global excludes file) are never
-recorded and never touched, in either direction, so an ignored file the model
-deleted cannot be brought back. Files matching
-[`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are treated
-the same way, and so is a file that started being ignored after the restore
-point you pick was recorded. A file larger than
-[`checkpoints.max_file_size`](/reference/built-in-plugins/checkpoints/#large-files)
-is left as it is, and the report names it if the restore point has it. Nested repositories and submodules are left as they
-are.
+Only files git does not ignore take part. Files that git ignores (in a `.gitignore`,
+`.git/info/exclude`, or your global excludes file) are never recorded and never touched,
+in either direction, so an ignored file the model deleted cannot be brought back.
+
+Files matching [`checkpoints.exclude`](/reference/built-in-plugins/checkpoints/) are
+treated the same way, and so is a file that started being ignored after the restore
+point you pick was recorded.
+
+A file larger than
+[`checkpoints.max_file_size`](/reference/built-in-plugins/checkpoints/#large-files) is
+left as it is, and the report names it if the restore point has it. Nested repositories
+and submodules are left as they are.
 
 If you changed files by hand or with a `!` command, or a background job did,
 since the last restore point, Servo records that state as a restore point of its
@@ -125,7 +127,7 @@ itself is not rewound: to go back in the conversation, use
 
 ## Undoing an undo
 
-An undo is itself a restore point, labelled `/undo to before ...`, so it appears
+An undo is itself a restore point, labeled `/undo to before ...`, so it appears
 in the next `/undo` list. Picking it puts the files back to what they were
 before that undo. The same applies to the changes Servo saved first.
 

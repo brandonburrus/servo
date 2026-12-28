@@ -30,6 +30,8 @@ Docs guides teach a task or a plain-language idea. Reference pages answer exact 
 - Define a term the first time it appears. Keep new subject-specific terms to one or two per paragraph.
 - End every Docs page with one to three Next links that follow the learning path.
 - Keep page titles in Title Case in frontmatter. Body headings use sentence case.
+- Use US spelling: color, gray, labeled, canceled, behavior. Quote program output and identifiers as they are. `scripts/spelling.test.mjs` fails on British forms.
+- Use `openai/gpt-6.2-sol` as the example model, unless the example is about another provider or a cheaper model.
 
 ## Internals boundary
 

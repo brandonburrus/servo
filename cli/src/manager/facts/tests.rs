@@ -214,7 +214,7 @@ fn a_cost_limit_needs_a_known_price_and_a_free_model_has_one() {
         .expect_err("refused")
         .message();
     assert!(refused.contains("p/m has no known price"), "{refused}");
-    assert!(refused.contains("config-json/#pricing"), "{refused}");
+    assert!(refused.contains("models/#pricing"), "{refused}");
     assert!(missing(&unpriced, &costing(1)));
     let counts = SpendLimits::default()
         .with_requests(Some(1))

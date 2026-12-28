@@ -1,5 +1,5 @@
 ---
-title: Plugin SDK
+title: Servo SDK
 description: "The servo-agent-sdk contract: manifest, registration, commands, prompts, hooks, frontends, providers, and errors."
 order: 60
 ---
@@ -37,46 +37,56 @@ cargo add servo-agent-sdk --dev --features host,testing
 
 The crate root re-exports four areas:
 
-- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`,
-  `CommandIo`, `CommandSpec`, `Invocation`, `QuestionHost`, the typed hook
-  traits (`SessionStartHook`, `SessionEndHook`, `TurnStartHook`,
-  `UserMessageHook`, `ModelRequestHook`, `ModelResponseHook`, `ToolBeforeHook`,
-  `ToolAfterHook`, `ConfiguredHook`), `PromptContribution`, `PromptAdornment`,
-  `PromptAdornmentEnv`, `PromptAdornmentSlot`, `PromptAdornmentSpan`,
-  `Dictation`, `DictationEvent`, `RecordMode`, `Recording`,
-  `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
-  `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, `HelpTopic`,
-  `HelpSection`, `HelpEntry`, the session traits
-  (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
-  (`CreateOpts`, `ResumeOpts`, `OpenOptions`), `EventSink`, `DiscardEvents`,
-  `SessionHandle` with the `SessionRef`, `SessionOps`, and `SessionDriver`
-  traits it is made of, `ReasoningInfo`, `ReloadReport`, `Provider`,
-  `ProviderFactory`, `ProviderEndpoint`, `ContextPolicy`,
-  `IdentityContextPolicy`, `Executor`, `ExecutorFactory`, `ExecutorContext`,
-  `ProcessExecutor`, `Reviewer`, `Decider`, `DecisionFactory`, `DecisionModel`, and
-  `UndoCheck`.
+- **Seams and wire types** at the root:
+  - Plugins and commands: `Plugin`, `Registry`, `Command`, `CommandIo`, `CommandSpec`,
+    `Invocation`, `QuestionHost`.
+  - The typed hook traits: `SessionStartHook`, `SessionEndHook`, `TurnStartHook`,
+    `UserMessageHook`, `ModelRequestHook`, `ModelResponseHook`, `ToolBeforeHook`,
+    `ToolAfterHook`, `ConfiguredHook`.
+  - Prompts: `PromptContribution`, `PromptAdornment`, `PromptAdornmentEnv`,
+    `PromptAdornmentSlot`, `PromptAdornmentSpan`.
+  - Dictation: `Dictation`, `DictationEvent`, `RecordMode`, `Recording`.
+  - Frontends: `Frontend`, `FrontendHost`, `FrontendStart`, `FrontendServices`,
+    `SlashCommand`, `SlashCommandEntry`, `SlashCommandOptions`, `HelpTopic`,
+    `HelpSection`, `HelpEntry`.
+  - The session traits (`Sessions`, `SessionControl`, `SessionSurfaces`) and their options
+    (`CreateOpts`, `ResumeOpts`, `OpenOptions`), `EventSink`, `DiscardEvents`, and
+    `SessionHandle` with the `SessionRef`, `SessionOps`, and `SessionDriver` traits it is
+    made of, `ReasoningInfo`, `ReloadReport`.
+  - Providers and context: `Provider`, `ProviderFactory`, `ProviderEndpoint`,
+    `ContextPolicy`, `IdentityContextPolicy`.
+  - Executors: `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`.
+  - Reviews and undo: `Reviewer`, `Decider`, `DecisionFactory`, `DecisionModel`, and
+    `UndoCheck`.
 
-  The same root exports the admin listing and toggle types (`ThemeEntry`,
-  `ThemeList`), the plugin setting edit types (`SettingEdit`, `SettingChange`,
-  `SettingEditReport`), the per-file settings types (`ConfigScope`,
-  `SettingsLayer`), the manifest narrowing types (`Manifest`, `NarrowRule`,
-  `NarrowCheck`), the page types (`Page`, `PageContent`, `PageDetail`,
-  `PageRow`, `PagePart`, `Browser`, `BrowserView`, `BrowserColumn`, `BrowserRow`,
-  `BrowserRowKind`, `BrowserCell`, `BrowserSource`, `BrowserSheets`, `Sheet`), the
-  inspection types (`Inspection`, `InspectedMessage`, `InspectedStep`,
-  `InspectedAgent`, `StepKind`, `StoredRecord`, `SentRequest`, `SentReview`, `SentRequests`), the background process types (`BackgroundProcesses`,
-  `BackgroundState`, `BackgroundStatus`, `BackgroundUnverified`,
-  `BackgroundWake`, `BackgroundWakeEvent`, `BackgroundWakeListener`,
-  `DEFAULT_BACKGROUND_LOG_CAP`), the process executor types (`ExecChild`,
-  `ExecutorInfo`, `ExitStatus`, `ProcessSignal`, `Reaped`, `Signal`,
-  `SpawnSpec`, `Stdin`), `SecretsHandle`, the sandbox policy types
-  (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`,
-  `NetworkDenial`, `AuditSink`), the price types (`PriceTable`, `PriceCatalog`,
-  `Pricing`, `Rates`, `Tier`, `CacheRates`, `PricingError`), `ModelRef`,
-  `TurnOutcome`, the agent types (`ChildSpec`, `ChildHandle`, `AgentInfo`,
-  `AgentLoad`, `AgentOutcome`, `AgentSent`), the spend types (`SpendCap`,
-  `Spending`), the secret and redaction traits (`SecretStore`, `Redactor`,
-  `RedactionStream`), and all protocol types.
+  The same root exports:
+
+  - the admin listing and toggle types (`ThemeEntry`, `ThemeList`)
+  - the plugin setting edit types (`SettingEdit`, `SettingChange`, `SettingEditReport`)
+  - the per-file settings types (`ConfigScope`, `SettingsLayer`)
+  - the manifest narrowing types (`Manifest`, `NarrowRule`, `NarrowCheck`)
+  - the page types (`Page`, `PageContent`, `PageDetail`, `PageRow`, `PagePart`, `Browser`,
+    `BrowserView`, `BrowserColumn`, `BrowserRow`, `BrowserRowKind`, `BrowserCell`,
+    `BrowserSource`, `BrowserSheets`, `Sheet`)
+  - the inspection types (`Inspection`, `InspectedMessage`, `InspectedStep`,
+    `InspectedAgent`, `StepKind`, `StoredRecord`, `SentRequest`, `SentReview`,
+    `SentRequests`)
+  - the background process types (`BackgroundProcesses`, `BackgroundState`,
+    `BackgroundStatus`, `BackgroundUnverified`, `BackgroundWake`, `BackgroundWakeEvent`,
+    `BackgroundWakeListener`, `DEFAULT_BACKGROUND_LOG_CAP`)
+  - the process executor types (`ExecChild`, `ExecutorInfo`, `ExitStatus`,
+    `ProcessSignal`, `Reaped`, `Signal`, `SpawnSpec`, `Stdin`)
+  - `SecretsHandle`, and the secret and redaction traits (`SecretStore`, `Redactor`,
+    `RedactionStream`)
+  - the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`,
+    `SandboxPosture`, `NetworkDenial`, `AuditSink`)
+  - the price types (`PriceTable`, `PriceCatalog`, `Pricing`, `Rates`, `Tier`,
+    `CacheRates`, `PricingError`)
+  - `ModelRef` and `TurnOutcome`
+  - the agent types (`ChildSpec`, `ChildHandle`, `AgentInfo`, `AgentLoad`,
+    `AgentOutcome`, `AgentSent`)
+  - the spend types (`SpendCap`, `Spending`)
+  - all protocol types
 
   `split_mentions` takes the files a person named with `@` back out of the text of a
   message, as `MentionedFile` values, and `mention_block` writes one file as the session
@@ -90,12 +100,12 @@ The crate root re-exports four areas:
   snapshot, hook, prompt, and usage types.
 - **`servo_agent_sdk::resume`**: which stored sessions a resume chooses among,
   and which of them an id or the words of a title names.
-- **`servo_agent_sdk::palette`**: the role-based colours both terminal surfaces
+- **`servo_agent_sdk::palette`**: the role-based colors both terminal surfaces
   share. `Theme` carries the five built-in themes (`Theme::BUILTIN`,
   `Theme::builtin(name)`, and `Default`, which is `dark`) and the builders
   `named`, `with_role`, `with_code`, and `without_page` that a user theme is
   made with. `Role` (sixteen, with `Page`) and `Code` (fourteen groups) name
-  what a theme colours.
+  what a theme colors.
 
   `Palette::for_terminal(theme)` resolves a theme for the terminal this process
   talks to, from `COLORTERM` and `NO_COLOR`, and
@@ -103,7 +113,7 @@ The crate root re-exports four areas:
   `Palette::paint(role)` and `Palette::code(group)` return a `Paint` to turn
   into a drawing library's style, and `Palette::ansi(role)` the escape for a
   written stream. `is_theme_name`, `parse_hex`, and `hex` check and spell the
-  names and `#rrggbb` colours a theme file uses.
+  names and `#rrggbb` colors a theme file uses.
 
   The palette reads no environment variable except `COLORTERM` and `NO_COLOR`;
   the theme comes from the host.
@@ -164,7 +174,7 @@ re-exported at the root.
 
 - [Servo Events](/reference/servo-events/)
 - [Servo Protocol](/reference/servo-protocol/)
-- [Built-in Plugins](/reference/built-in-plugins/)
+- [Harness Built-ins](/reference/built-in-plugins/)
 
 ## Example
 
