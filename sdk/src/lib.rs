@@ -70,6 +70,7 @@ mod executor;
 mod extensions;
 #[cfg(feature = "plugin")]
 mod frontend;
+#[cfg(feature = "plugin")]
 mod github;
 #[cfg(feature = "plugin")]
 mod given;
