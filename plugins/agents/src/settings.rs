@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::Value;
+use servo_agent_sdk::packages::{Package, Packages};
 use servo_agent_sdk::{
     AGENT_DEFINITION_PARENTS, Error, HostContext, PluginConfig, Result, SpendLimits, joined,
 };
@@ -207,6 +208,8 @@ pub(crate) struct Dirs {
     pub(crate) home: Option<PathBuf>,
     /// Whether the project's own files may define agents.
     pub(crate) project_trusted: bool,
+    /// The Agent Plugins, which may bring definitions.
+    pub(crate) packages: Vec<Package>,
     /// Entries that could not be used here, one line each.
     pub(crate) warnings: Vec<String>,
 }
@@ -248,6 +251,7 @@ impl Dirs {
             project_root,
             home: host.home().map(Path::to_path_buf),
             project_trusted: host.project_trusted(),
+            packages: Packages::of(host).cloned().collect(),
             warnings: without_home(&homeless).into_iter().collect(),
         })
     }

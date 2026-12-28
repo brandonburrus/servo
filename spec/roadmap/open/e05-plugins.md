@@ -22,16 +22,21 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
   - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients.
 - [ ] **F183 — Agent Plugins** (M19) (P3) (after `F49`, `F50`, `F54`, `F184`) ([ADR-0103](../../adr/0103-packages-in-the-formats-of-other-agents.md), [spec](../../tech/agent-plugins.md))
-  - [ ] **S842** — Install, list, and remove packages in the Agent Plugins format and in Claude Code's with `servo plugin add <source> [<name>]`, `ls`, and `rm`, from a git repository, a branch, a tag, a whole commit SHA, a folder, or a plugin list, after an approval that shows what runs and what is skipped. A changed copy is off until it is approved again.
-  - [ ] **S843** — Load a package's skills, agents, and MCP servers under its name, with the variables that the owner granted and no others.
+  - [x] **S842** — Install, list, and remove packages in the Agent Plugins format and in Claude Code's with `servo plugin add <source> [<name>]`, `ls`, and `rm`, from a git repository, a branch, a tag, a whole commit SHA, a folder, or a plugin list, after an approval that shows what runs and what is skipped. npm and Bun packages are fetched after a yes of their own. A changed copy is off until it is approved again.
+  - [x] **S843** — Load a package's skills, agents, MCP servers, and `bin/` programs under its name, with the variables that the owner granted and no others.
   - [ ] **S844** — Run a package's hooks by the rules of its format, where they can refuse and never approve, and name at approval the ones that can never fire.
-  - [ ] **S845** — Load a package's commands as `/<package>:<command>`, with their arguments filled in. Only packages have commands.
+  - [x] **S845** — Load a package's commands as `/<package>:<command>`, with their arguments filled in. Only packages have commands.
   - [ ] **S846** — Install, update, and remove packages in a session with `/plugin add`, `update`, and `rm`, applied when no turn runs (after `S842`).
   - [ ] **S847** — Update packages with `servo plugin update [<name>] [--latest]`, and by themselves with `packages.auto_update`, off by default, once a version has been known for `packages.min_age_days`. One that changes what runs waits for the owner.
-- [ ] **F56 — Web search and fetch (proposed)** (M20) (P3) (after `F38`)
-  - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
-  - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
-  - [ ] **S152** — Add bounded page retrieval separately from search.
+- [ ] **F56 — Web search and fetch** (M20) (P3) (after `F38`) ([ADR-0129](../../adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md), [spec](../../tech/web-search.md))
+  - [ ] **S150** — Return a bounded set of search results with source URLs through `search`, with keyless Exa as a trial that the owner agrees to before the first query is sent.
+  - [ ] **S151** — Hold `search` to its network and credential boundary: one host, no redirects, no query with a known secret, a user-only config, and results marked as data.
+  - [ ] **S950** — Halt the session when the trial's limit is reached, until the owner sets up Tavily with a key in a masked field, or continues without search, which the model is told as an error (after `S150`).
+  - [ ] **S951** — Search through `exa` and `firecrawl` with the owner's key (after `S950`).
+  - [ ] **S952** — Search through the owner's own server with `searxng` (after `S950`).
+  - [ ] **S953** — Ask Exa for its keyless limit and for written permission, repeat the limit's test from a second network, and settle whether the trial takes filters (before `S150`).
+  - [ ] **S954** — Halt an agent whose search reaches the limit, and ask through the top session, with one answer for all of its agents (after `S950`).
+  - [ ] **S152** — Add bounded page retrieval separately from search. Not designed yet.
 - [ ] **F85 — External plugin session operations (deferred)** (after `F53`)
   - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
   - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
@@ -94,6 +99,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S930** — Reflect in the background with `reflection.auto`, off by default and set with `/reflect auto [on|off]`, on sessions and context files, within `reflection.day_cost`, after naming the provider that gets the sessions. It is released only after `S932` (after `S929`).
   - [ ] **S931** — Watch an accepted change for 30 days, and suggest a stronger kind when the owner has to repeat themself (after `S928`).
   - [ ] **S932** — Measure false and missed lessons with evals on long sessions that hold hidden instructions, before `reflection.auto` is released.
+- [ ] **F195 — User-level context files** (P3) ([ADR-0125](../../adr/0125-user-level-context-files.md), [spec](../../tech/extensions.md))
+  - [ ] **S940** — Read `AGENTS.md` and `CONTEXT.md` from the Servo home as user-level context files, both loaded, before the workspace root's files, which win where they differ, under the same caps and deduplication.
+- [ ] **F196 — Project `.mcp.json` interoperability** (P3) ([ADR-0127](../../adr/0127-project-mcp-json-interoperability.md), [spec](../../tech/mcp.md))
+  - [ ] **S941** — Read the project root's `.mcp.json`, in Claude Code's format with its `${VAR}`, as the lowest MCP server source, skipping what Servo cannot run, under project trust, which it makes Servo ask for, and per-server approval, with Servo config overriding it and Servo never writing it, and write-protect it in the sandbox.
+- [ ] **F197 — Agent help on first mention** (P3) ([spec](../../tech/agent-mentions.md))
+  - [ ] **S942** — Preload the `agent start` help as a quiet harness message with the first agent-mention note in a conversation, and again only when it is no longer in context.
+- [ ] **F198 — Remove `agent run`** (P2) ([ADR-0128](../../adr/0128-no-agent-run.md), [spec](../../tech/subagents.md))
+  - [ ] **S943** — Remove `agent run` from the `agent` command, its summary, usage, help, and docs, and from the result delivery and permission paths; move the tests and e2e scenarios that used it to `agent start` and its results.
 - [ ] **F175 — Goals (proposed)** (M20) (P4)
   - [ ] **S799** — Decide how a session keeps working until a condition the owner set is met: who judges it and on what evidence, how it waits for jobs and agents without spending, its default cap, and what a missing verdict, an interrupt, a compaction, and a restart do to it.
 - [ ] **F176 — Loops (proposed)** (M20) (P4)

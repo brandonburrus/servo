@@ -1,10 +1,12 @@
 //! The `skills` config entry, resolved against the session's workspace.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Deserialize;
+use servo_agent_sdk::packages::{Package, Packages};
 use servo_agent_sdk::{Error, PluginConfig, Result, joined};
 
 /// The tool directories searched, in precedence order. Each holds `skills/`.
@@ -44,6 +46,8 @@ pub(crate) struct Dirs {
     pub(crate) project_root: Option<PathBuf>,
     /// Whether the project's own files may register skills.
     pub(crate) project_trusted: bool,
+    /// The Agent Plugins that bring skills or commands.
+    pub(crate) packages: Vec<Arc<Package>>,
     /// Entries that could not be used here, one line each.
     pub(crate) warnings: Vec<String>,
 }
@@ -89,6 +93,7 @@ impl Dirs {
             project,
             project_root,
             project_trusted: host.project_trusted(),
+            packages: Packages::of(host).cloned().map(Arc::new).collect(),
             warnings: without_home(&homeless).into_iter().collect(),
         })
     }

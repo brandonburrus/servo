@@ -140,7 +140,7 @@ servo.saved;                                            // what was kept, or nul
 
 ### Notes
 
-`Note`, or `Cmd+Shift+N`, turns the pointer into a marker. The owner clicks something on the canvas,
+`Note`, or `⇧⌘N`, turns the pointer into a marker. The owner clicks something on the canvas,
 drags over an area, or has text selected, and types what should change. It works in every kind of
 canvas, the browser included.
 

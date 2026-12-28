@@ -1,5 +1,6 @@
 use serde_json::json;
 use servo_agent_sdk::HostContext;
+use servo_agent_sdk::packages::{Package, PackageAgent, PackageSkill, Packages};
 
 use super::*;
 use crate::settings::Settings;
@@ -234,4 +235,31 @@ fn a_link_to_nothing_and_a_pipe_are_reported_and_not_waited_on() {
         "{problems:?}"
     );
     assert_eq!(problems[1], "it is not a file");
+}
+
+#[test]
+fn a_package_brings_definitions_under_its_own_name() {
+    let tree = Tree::new();
+    let file = tree.write(
+        "p/agents/x.md",
+        "---\nname: Any Name\ndescription: d\nskills: a, b\ntools: Read\n---\nSee ${CLAUDE_PLUGIN_ROOT}/x.\n",
+    );
+    let broken = tree.write(
+        "p/agents/y.md",
+        "---\ndescription: d\nread_only: ture\n---\n",
+    );
+    let mut package = Package::new("demo", tree.path("p"), tree.path("data"));
+    package.skills = vec![PackageSkill::new("demo:a", tree.path("p/a"))];
+    package.agents = vec![
+        PackageAgent::new("demo:x", file),
+        PackageAgent::new("demo:y", &broken),
+    ];
+    let host = HostContext::new().with_extension(Packages::new(vec![package], Vec::new()));
+    let catalog = discover(&Settings::read(&config(json!({}), host)).unwrap().dirs);
+    assert_eq!(names(&catalog), ["demo:x"]);
+    let found = catalog.find("demo:x").unwrap();
+    assert_eq!(found.skills, ["demo:a", "b"]);
+    let text = found.instructions.as_deref().unwrap();
+    assert_eq!(text, format!("See {}/x.", tree.path("p").display()));
+    assert_eq!(catalog.skipped[0].path, broken);
 }
