@@ -61,11 +61,22 @@ public enum Words {
     public static func folded(_ counts: Servo.Counts) -> String {
         var parts: [String] = []
         if counts.thoughtMs > 0 { parts.append("Thought for \(took(counts.thoughtMs))") }
+        let kept = counts.memories ?? Servo.MemoryCounts()
+        func memories(_ number: UInt64, _ did: String) -> String? {
+            count(number, "memory", "memories").map { "\(did) \($0)" }
+        }
         let rest = [
             count(counts.commands, "command", "commands").map { "ran \($0)" },
             count(counts.jobs, "background job", "background jobs").map { "started \($0)" },
             count(counts.questions, "question", "questions").map { "asked \($0)" },
             count(counts.skills, "skill", "skills").map { "loaded \($0)" },
+            memories(kept.loaded, "loaded"),
+            memories(kept.saved, "saved"),
+            memories(kept.changed, "changed"),
+            memories(kept.removed, "removed"),
+            memories(kept.askedToSave, "asked to save"),
+            memories(kept.askedToChange, "asked to change"),
+            memories(kept.askedToRemove, "asked to remove"),
             count(counts.mcpCalls, "MCP tool", "MCP tools").map { "called \($0)" },
             count(counts.agentsStarted, "agent", "agents").map { "started \($0)" },
             count(counts.agentsFinished, "agent", "agents").map { "\($0) completed" },

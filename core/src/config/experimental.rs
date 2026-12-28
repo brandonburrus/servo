@@ -33,6 +33,8 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["auto_merge", "merge"],
     &["auto_merge", "limits"],
     &["automations", "day_cost"],
+    &["goals", "limits"],
+    &["memory", "approve"],
     &["packages", "auto_update"],
     &["packages", "min_age_days"],
     &["packages", "overrides", "*", "auto_update"],
@@ -247,6 +249,20 @@ impl Offer<'_> {
 #[must_use]
 pub fn written_key(key: &str) -> String {
     placed_key(key, UNRELEASED)
+}
+
+/// The same for a key that is given name by name, whatever the names in it hold.
+pub(super) fn placed_path(path: &[&str]) -> Vec<String> {
+    let is = |pattern: &&&[&str]| {
+        let names = pattern.iter().zip(path);
+        pattern.len() == path.len()
+            && names
+                .into_iter()
+                .all(|(want, name)| *want == "*" || want == name)
+    };
+    let root = UNRELEASED.iter().find(is).map(|_| ROOT);
+    let path = root.into_iter().chain(path.iter().copied());
+    path.map(str::to_owned).collect()
 }
 
 fn placed_key(key: &str, unreleased: &[&[&str]]) -> String {

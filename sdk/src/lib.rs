@@ -97,6 +97,8 @@ mod names;
 #[cfg(feature = "plugin")]
 mod offers;
 #[cfg(feature = "plugin")]
+mod opening_text;
+#[cfg(feature = "plugin")]
 pub mod packages;
 #[cfg(feature = "plugin")]
 mod page_actions;
@@ -201,7 +203,7 @@ pub use background::{
     BackgroundEntry, BackgroundEntryState, BackgroundKill, BackgroundKind, BackgroundProcesses,
     BackgroundStart, BackgroundState, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeEvent, BackgroundWakeListener, DEFAULT_BACKGROUND_LOG_CAP, WakeReason,
-    WakeRequest,
+    WakeRequest, WakeTimer,
 };
 #[cfg(feature = "plugin")]
 pub use base_env::BASE_ENV;
@@ -298,9 +300,11 @@ pub use offers::{
     ModelOffers, ModelPick, OfferedModel, OfferedPrice, OffersState, ProviderOffers, Unusable,
 };
 #[cfg(feature = "plugin")]
+pub use opening_text::OpeningText;
+#[cfg(feature = "plugin")]
 pub use page_actions::{
-    FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer, PageChoice,
-    PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
+    FormField, FormItem, FormLevel, FormSwitch, OpenPage, PageAct, PageAction, PageAnswer,
+    PageChoice, PageField, PageFilled, PageForm, PageKey, PagePreview, PageQuestion,
 };
 #[cfg(feature = "palette")]
 pub use palette::Palette;
@@ -330,8 +334,8 @@ pub use plugin::{
     PluginConfig, PluginWarning, ProjectApproval, Registered, RegisteredChangeSource,
     RegisteredCommand, RegisteredContextPolicy, RegisteredDecisionProvider, RegisteredDictation,
     RegisteredExecutor, RegisteredExternalCommand, RegisteredFrontend, RegisteredNameSource,
-    RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider, RegisteredRedactor,
-    RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
+    RegisteredOpeningText, RegisteredPrompt, RegisteredPromptAdornment, RegisteredProvider,
+    RegisteredRedactor, RegisteredReviewer, RegisteredSecretStore, RegisteredSlashCommand,
     RegisteredSlashCommandSource, RegisteredSpendingSource, RegisteredStatus, RegisteredUndoCheck,
     Registry, SettingsLayer,
 };
@@ -391,7 +395,7 @@ pub use session::{
     PromptReport, PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
     SessionHandle, SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem,
     SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
-    ViewStream, Viewed, WatchFrom, Watched, counts_as_request,
+    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
@@ -413,7 +417,7 @@ pub use storage::{
 #[cfg(feature = "protocol")]
 pub use telling::{
     Composing, agent_answers, ended_caption, hook_caption, is_skill_name, model_error_hint,
-    skill_turns, wake_caption,
+    readable_time, skill_turns, wake_caption,
 };
 #[cfg(feature = "plugin")]
 pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name, parse_hex};

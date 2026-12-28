@@ -19,6 +19,7 @@ mod settings;
 mod slash;
 #[cfg(test)]
 mod stubs;
+mod timer;
 
 use std::sync::Arc;
 
@@ -62,6 +63,7 @@ impl Plugin for Jobs {
             Arc::new(JobsSlash),
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
+        registry.prompt_adornment(Arc::new(timer::Readout::default()));
         for hook in hooks::all(settings) {
             registry.register(hook);
         }

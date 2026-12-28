@@ -124,12 +124,17 @@ fn inspect_with(sources: &Sources) -> Result<Option<Question>, Fail> {
     Ok(inspect(sources)?.question)
 }
 
+/// Whether the project at `cwd` has anything that needs the owner's trust.
+pub(crate) fn asks_about(cwd: &Path) -> bool {
+    in_repository(cwd) || !project_config_files(cwd).is_empty()
+}
+
 pub(crate) fn inspect(sources: &Sources) -> Result<Inspection, Fail> {
     let mut reviewed = sources.clone();
     match LoadedConfig::read_reviewed(&mut reviewed) {
         Ok(loaded) => {
             let setup = loaded.prompt_setup();
-            if !in_repository(&sources.cwd) && project_config_files(&sources.cwd).is_empty() {
+            if !asks_about(&sources.cwd) {
                 return Ok(Inspection {
                     question: None,
                     loaded,

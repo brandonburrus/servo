@@ -128,7 +128,19 @@ extension Servo.Counts {
         sum.mcpCalls += other.mcpCalls
         sum.agentsStarted += other.agentsStarted
         sum.agentsFinished += other.agentsFinished
+        if let more = other.memories { sum.memories = (sum.memories ?? .init()) + more }
         return sum
+    }
+}
+
+extension Servo.MemoryCounts {
+    static func + (one: Self, other: Self) -> Self {
+        Self(
+            askedToChange: one.askedToChange + other.askedToChange,
+            askedToRemove: one.askedToRemove + other.askedToRemove,
+            askedToSave: one.askedToSave + other.askedToSave,
+            changed: one.changed + other.changed, loaded: one.loaded + other.loaded,
+            removed: one.removed + other.removed, saved: one.saved + other.saved)
     }
 }
 

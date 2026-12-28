@@ -26,6 +26,8 @@ pub(crate) enum Value {
     /// An agent definition.
     Agent,
     Skill,
+    /// A memory of the project here, or for every project.
+    Memory,
     McpServer,
     /// A plugin that can be turned off.
     Plugin,

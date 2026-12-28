@@ -54,6 +54,16 @@ time is up while the job goes on:
   far it got
 </Prompt>
 
+Some things have no command that waits for them, such as a colleague's review. The model
+can then set itself a time and look again:
+
+<Prompt>
+  Look at the pull request every 10 minutes, and answer the review once it is there
+</Prompt>
+
+`Wake: 10m` above the prompt field says how long it still waits. Each look is a turn that
+you pay for.
+
 ## Run a server
 
 A server is a good fit, because it has to stay up while the model changes the code

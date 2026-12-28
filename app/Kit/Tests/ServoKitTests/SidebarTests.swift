@@ -145,6 +145,9 @@ final class WordTests: XCTestCase {
         XCTAssertEqual(
             Words.folded(.init(agentsStarted: 2, commands: 1, skills: 1)),
             "Ran 1 command, loaded 1 skill, started 2 agents")
+        let one = Servo.Counts(memories: .init(loaded: 1))
+        let other = Servo.Counts(memories: .init(askedToSave: 1, loaded: 1))
+        XCTAssertEqual(Words.folded(one + other), "Loaded 2 memories and asked to save 1 memory")
     }
 
     func testWhatIsHiddenIsSpelledOutAndMarksFollow() {

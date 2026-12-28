@@ -3,13 +3,13 @@ type: Architecture Decision Record
 title: "ADR-0103: Plugins are installed as packages in the formats of other agents"
 description: Servo installs Agent Plugins and Claude Code packages, approved by content, updated only on request or after a delay, and parks its own external plugin protocol.
 tags: [spec, adr, plugins, security]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 ---
 
 # ADR-0103: Plugins are installed as packages in the formats of other agents
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md)

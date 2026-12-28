@@ -19,11 +19,11 @@ use servo_agent_sdk::Media;
 use servo_agent_sdk::{
     Allowance, AllowedBy, AssistantBlock, AutomationRun, BASH_TOOL_NAME, BashArgs, BlobRef, CallId,
     CommittedPayload, ContentPart, DefaultTimeout, EventPayload, FinishReason, HookPoint, Message,
-    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OutputAnnotation, PERMISSIONS_ID,
-    PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome, ReasoningEffort,
-    ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, ShellRecord, StopKind,
-    StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript, TranscriptEntry,
-    TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
+    ModelDelta, ModelReply, ModelRequest, MsgId, NameSource, OpeningText, OutputAnnotation,
+    PERMISSIONS_ID, PluginRef, PromptReport, PromptSize, ProviderOpaque, QueueId, ReapOutcome,
+    ReasoningEffort, ReasoningField, ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex,
+    ShellRecord, StopKind, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, Transcript,
+    TranscriptEntry, TransientPayload, TurnId, TurnReason, Usage, WakeTrigger, Warning, Withdrawal,
 };
 use servo_agent_sdk::{
     AnswerResult, ApprovalReport, BashCall, BashOutput, ContextEntry, ContextInfo, ContextPolicy,
@@ -39,6 +39,7 @@ mod backup;
 mod elicit;
 mod escalation;
 mod model_round;
+mod opening;
 mod owner;
 mod permission;
 mod person_shell;
@@ -431,6 +432,8 @@ pub struct SessionRefresh {
     pub slash_commands: Vec<Arc<SlashCommandEntry>>,
     /// What a message can name after an `@` besides files.
     pub name_sources: Vec<Arc<dyn NameSource>>,
+    /// What plugins give a conversation to begin with.
+    pub opening_texts: Vec<Arc<dyn OpeningText>>,
     /// Who answers approval requests from now on, when the reloaded config says
     /// differently from what the session started with.
     pub approval: Option<ApprovalReport>,
@@ -1013,6 +1016,7 @@ pub struct Session {
     beside_first: Option<(String, String)>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
+    openings: opening::Openings,
     /// Where it sits in its tree, with the agents it started and its mail.
     place: Place,
     /// The host-selected context policy shaping the messages each round sends.
@@ -1198,6 +1202,7 @@ impl Session {
             ids: Ids::new(),
             turn: TurnState::new(),
             start_texts: Vec::new(),
+            openings: opening::Openings::default(),
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
@@ -2719,6 +2724,11 @@ impl Session {
         self.names.sources.replace(sources);
     }
 
+    /// Install what plugins give a conversation to begin with.
+    pub fn set_opening_texts(&mut self, texts: Vec<Arc<dyn OpeningText>>) {
+        self.openings.texts = texts;
+    }
+
     /// Read the names in the first message this session is sent as `first` says, for a
     /// session that takes the place of the one the message was typed in. Every later
     /// message is read where this session works, and so is one that comes after a command
@@ -2945,6 +2955,7 @@ impl Session {
         self.settings.reasoning_effort = retained;
         self.names.skills.replace(refresh.slash_commands);
         self.names.sources.replace(refresh.name_sources);
+        self.openings.texts = refresh.opening_texts;
         self.names.protect(self.shell.posture().protected_paths);
         // The reload can have changed the model or the endpoint behind it.
         self.last_fingerprint = None;
@@ -4019,6 +4030,11 @@ impl Session {
         {
             self.place.tree.attention().owner_spoke(sent);
         }
+        if from.is_none()
+            && let Some(background) = self.shell.background()
+        {
+            background.heard_owner();
+        }
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut text);
             if let Some(from) = &mut from {
@@ -4028,13 +4044,16 @@ impl Session {
         let typed = typed.filter(|typed| *typed != text);
         let msg_id = MsgId::from(self.mint("msg"));
         let payload = match from {
-            Some(from) => CommittedPayload::OutsideMessage {
-                msg_id,
-                content: outside::fenced(&from, attachments, text.clone()),
-                from,
-                steered,
-                queue_id,
-            },
+            Some(from) => {
+                self.place.outside.store(true, Ordering::SeqCst);
+                CommittedPayload::OutsideMessage {
+                    msg_id,
+                    content: outside::fenced(&from, attachments, text.clone()),
+                    from,
+                    steered,
+                    queue_id,
+                }
+            }
             None => {
                 let mut content = attachments;
                 // A provider may refuse a part that says nothing, and files are a message.
@@ -4392,7 +4411,18 @@ impl Session {
         mut origin: TurnOrigin,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        let outside = match &origin {
+            // What a plugin starts a turn with can hold a stranger's comment.
+            TurnOrigin::Developer {
+                trigger: Some(WakeTrigger::Plugin { .. }),
+            } => true,
+            // It has what the turn before it had, which is not known of one that ran
+            // before the session was opened again.
+            TurnOrigin::Retry => !self.turn.any_began || self.place.outside.load(Ordering::SeqCst),
+            _ => false,
+        };
         self.turn.begin();
+        self.place.outside.store(outside, Ordering::SeqCst);
         // A turn cancelled before it starts asks nothing of the provider, so nobody knows
         // the key that a person's message may have in it. What the harness says is recorded
         // all the same, because nobody would say it again.
@@ -4447,6 +4477,7 @@ impl Session {
         };
         let at_start = std::mem::take(&mut self.start_texts);
         self.tell_of_hooks(at_start);
+        self.open_with_texts(cancel).await;
         if matches!(origin, TurnOrigin::Mail) {
             self.deliver_mail(false).await;
         } else {
@@ -4928,6 +4959,7 @@ impl Session {
             handler: said.handler.clone(),
             name: said.name.clone(),
             content: said.framed(),
+            quiet: said.quiet,
         };
         self.emitter.commit(payload.clone());
         self.transcript.apply(&EventPayload::from(payload));

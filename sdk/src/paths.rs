@@ -122,6 +122,7 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     LOCKS_DIR,
     AUTOMATIONS_DIR,
     PACKAGES_DATA_DIR,
+    PLUGIN_STATE_DIR,
 ];
 
 /// Host-owned directories inside a session directory that a sandboxed command

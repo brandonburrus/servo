@@ -110,7 +110,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0100 | [A side question outlives its sidebar, in memory only](0100-a-side-question-outlives-its-sidebar.md) | Accepted, amends 0032 | 2026-12-26 |
 | 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
-| 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Proposed, amends 0002 | 2026-12-26 |
+| 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Accepted, amends 0002 | 2026-12-26 |
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
 | 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043, amended by 0131 | 2026-12-26 |
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089, amended by 0118 | 2026-12-26 |
@@ -130,7 +130,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0120 | [A long command becomes a job](0120-a-long-command-becomes-a-job.md) | Accepted, amends 0036 | 2026-12-27 |
 | 0121 | [Merging the release pull request starts the release](0121-merging-the-release-pull-request-releases.md) | Accepted, amends 0014, 0081, 0114 | 2026-12-27 |
 | 0122 | [In auto-merge the model fixes, and Servo pushes and merges](0122-servo-pushes-and-merges-for-the-owner.md) | Accepted, amends 0110 | 2026-12-27 |
-| 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Proposed | 2026-12-27 |
+| 0123 | [Memory belongs to the owner, and the model keeps it](0123-memory-is-the-owners-and-the-model-keeps-it.md) | Accepted | 2026-12-27 |
 | 0124 | [Reflection edits memory by itself, and proposes every other change](0124-reflection-edits-memory-and-proposes-the-rest.md) | Proposed, amends 0043, 0109 | 2026-12-27 |
 | 0125 | [User-level context files come from the Servo home](0125-user-level-context-files.md) | Accepted | 2026-12-28 |
 | 0126 | [A shared user config file at ~/.agents/servo.json](0126-shared-user-config.md) | Accepted, amends 0011 | 2026-12-28 |
@@ -142,3 +142,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
 | 0133 | [The owner can have updates installed without being asked](0133-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |
 | 0134 | [A start checks the files it knows first, and searches the project once it is ready](0134-a-start-checks-the-files-it-knows-first.md) | Accepted, amends 0043, 0097 | 2026-12-28 |
+| 0135 | [A goal is met when a second model says so, asked only when the first one claims it](0135-a-goal-is-judged-by-a-second-model.md) | Accepted | 2026-12-28 |

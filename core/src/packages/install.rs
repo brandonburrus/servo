@@ -16,6 +16,7 @@ use super::files::{self, Findings, Fingerprint};
 use super::git::{self, Fetched, Reached};
 use super::list::{self, List, Place};
 use super::record::{self, At, Elsewhere, Installed, Listed, Origin, Places};
+use super::shelf::{From, Shelf};
 use super::{Address, PackageError, Ref, Source, node};
 
 /// What a source led to.
@@ -24,7 +25,7 @@ pub enum Found {
     /// One package, which nothing of is installed yet.
     Package(Box<Candidate>),
     /// A list of several, and none was named.
-    List(Vec<String>),
+    List(Box<Shelf>),
 }
 
 /// A package that was fetched and read, and waits for the owner's answer. Dropping it
@@ -44,7 +45,7 @@ pub struct Candidate {
 }
 
 #[derive(Debug)]
-struct Scratch(PathBuf);
+pub(super) struct Scratch(PathBuf);
 
 impl Scratch {
     fn copy(&self) -> PathBuf {
@@ -116,7 +117,7 @@ pub(super) fn find_again(
     }
 }
 
-struct Finding<'a> {
+pub(super) struct Finding<'a> {
     places: Places,
     scratch: Scratch,
     name: Option<&'a str>,
@@ -127,12 +128,12 @@ struct Finding<'a> {
 enum Chosen {
     /// There is no list, or the root is a package itself.
     Root,
-    Names(Vec<String>),
+    Several(List),
     Entry(Map<String, Value>, Place),
 }
 
 impl<'a> Finding<'a> {
-    fn new(places: &Places, name: Option<&'a str>) -> Result<Self, PackageError> {
+    pub(super) fn new(places: &Places, name: Option<&'a str>) -> Result<Self, PackageError> {
         let scratch = Scratch(places.scratch());
         git::scratch(&scratch.0)?;
         Ok(Self {
@@ -164,7 +165,7 @@ impl<'a> Finding<'a> {
                     "leave the name out to install the plugin itself",
                 ));
             }
-            (Some(list), None) => return Ok(Chosen::Names(list.names())),
+            (Some(list), None) => return Ok(Chosen::Several(list)),
             (Some(list), Some(name)) => (list, name),
         };
         let entry = list.find(name).ok_or_else(|| {
@@ -176,7 +177,7 @@ impl<'a> Finding<'a> {
         Ok(Chosen::Entry(entry.clone(), list.place(entry)?))
     }
 
-    fn in_folder(self, folder: &Path) -> Result<Found, PackageError> {
+    pub(super) fn in_folder(self, folder: &Path) -> Result<Found, PackageError> {
         let read = |path: &str| files::read_text(folder, path);
         let last = folder_name(folder);
         let origin = |folder: &Path| {
@@ -185,7 +186,7 @@ impl<'a> Finding<'a> {
         };
         let copy = self.scratch.copy();
         match self.choose(&read)? {
-            Chosen::Names(names) => Ok(Found::List(names)),
+            Chosen::Several(list) => Ok(self.several(list, From::Folder(folder.to_path_buf()))),
             Chosen::Root => {
                 let findings = files::copy_folder(folder, &copy)?;
                 self.found(&last, None, findings, origin(folder), None)
@@ -210,7 +211,7 @@ impl<'a> Finding<'a> {
         }
     }
 
-    fn in_repository(
+    pub(super) fn in_repository(
         self,
         fetched: &Fetched,
         address: &Address,
@@ -231,7 +232,14 @@ impl<'a> Finding<'a> {
         let read = |path: &str| fetched.read_text(path);
         let copy = self.scratch.copy();
         match self.choose(&read)? {
-            Chosen::Names(names) => Ok(Found::List(names)),
+            Chosen::Several(list) => {
+                let from = From::Repository {
+                    fetched: fetched.clone(),
+                    address: address.clone(),
+                    at: at.clone(),
+                };
+                Ok(self.several(list, from))
+            }
             Chosen::Root => {
                 let findings = fetched.write("", &copy)?;
                 self.found(last, None, findings, origin(None), fetched.date)
@@ -248,6 +256,10 @@ impl<'a> Finding<'a> {
             }
             Chosen::Entry(entry, Place::Elsewhere(place)) => self.elsewhere(&entry, place, origin),
         }
+    }
+
+    fn several(self, list: List, from: From) -> Found {
+        Found::List(Box::new(Shelf::new(self.places, self.scratch, list, from)))
     }
 
     /// The package of a list's `entry` that is in the repository `place`.
@@ -391,6 +403,13 @@ impl Candidate {
     #[must_use]
     pub fn date(&self) -> Option<Timestamp> {
         self.date
+    }
+
+    /// Who made it: whom it names, or the owner of the repository that it is in.
+    #[must_use]
+    pub fn author(&self) -> Option<String> {
+        let author = self.contents.author.clone();
+        author.or_else(|| self.origin.owner().map(str::to_owned))
     }
 
     /// The folder it was read from, which is there until this is dropped.

@@ -1138,6 +1138,8 @@ export interface CommandBlock {
   exit_code?: number | null;
   /** The background job that it goes on as. */
   job?: string | null;
+  /** What it did to memories. */
+  memories?: MemoryTouch[];
   output?: CommandOutput | null;
   /** Why it did not run. */
   problem?: Problem | null;
@@ -1560,6 +1562,8 @@ export interface Counts {
   commands?: number;
   jobs?: number;
   mcp_calls?: number;
+  /** What became of memories. */
+  memories?: MemoryCounts;
   /** Questions that a command asked the owner. */
   questions?: number;
   skills?: number;
@@ -2174,6 +2178,11 @@ export interface EventHookContext {
   msg_id: MsgId;
   /** What a person knows the hook by, such as the name of its script. */
   name: string;
+  /**
+   * Whether only the model needs it, because the owner sees what it is about in
+   * another way. A surface shows no line for it.
+   */
+  quiet?: boolean;
 }
 
 export interface EventAgentDirected {
@@ -3349,6 +3358,19 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** One of several lines to type in. */
+export interface FormField {
+  /** What could be typed, shown while it is empty. */
+  example?: string;
+  /** What there is to know of it, while the person is on it. */
+  hint?: string;
+  name: string;
+  /** Whether something has to be typed, which it says while it is empty. */
+  needed?: boolean;
+  /** What it holds to begin with. */
+  text?: string;
+}
+
 /** One thing to pick. */
 export interface FormItem {
   /** What it is called for short, such as `#312`. */
@@ -3847,6 +3869,39 @@ export interface LocalPortGrants {
   project?: number[];
   /** Ports allowed for this session, in the order they were given. */
   session?: number[];
+}
+
+/** How many memories were loaded, saved, changed, and removed. What is left out is 0. */
+export interface MemoryCounts {
+  asked_to_change?: number;
+  asked_to_remove?: number;
+  /** Those that wait for the owner to approve that they are saved. */
+  asked_to_save?: number;
+  changed?: number;
+  loaded?: number;
+  removed?: number;
+  saved?: number;
+}
+
+/** What became of a memory. */
+export type MemoryDid =
+  | "saved"
+  | "changed"
+  | "removed"
+  /** The model read it. */
+  | "loaded"
+  | NewerWord;
+
+/** One thing that a command did to a memory. */
+export interface MemoryTouch {
+  /** The one line that says the fact. */
+  about: string;
+  did: MemoryDid;
+  /** Whether the memory is for every project. */
+  everywhere?: boolean;
+  name: string;
+  /** Whether it only waits for the owner's approval. */
+  waits?: boolean;
 }
 
 /** What a `MentionedFile` is. */
@@ -4383,6 +4438,11 @@ export interface PageAction {
   key?: PageKey | null;
   /** What it does, in a word or two, such as `Stop`. */
   label: string;
+  /**
+   * Whether it says yes to what the row's details say, so that the surface does it only
+   * while the end of them is on screen.
+   */
+  read_first?: boolean;
 }
 
 /** The choice, by its place. */
@@ -4419,10 +4479,12 @@ export interface PageChoice {
   note?: string;
 }
 
-/** A line to type in. */
+/** A place to type in. */
 export interface PageField {
   /** What it says while it is empty. */
   hint?: string;
+  /** Whether it takes several lines. A terminal opens the person's own editor on it. */
+  lines?: boolean;
   /** Whether what is typed is not to be shown. */
   secret?: boolean;
   /** What it holds to begin with. */
@@ -4437,14 +4499,24 @@ export interface PageFilled {
   on?: boolean[];
   /** The items that are picked, by their places. */
   picked?: number[];
+  /** What each line holds. */
+  typed?: string[];
 }
 
 /**
- * Things to pick, and settings: some to turn on or off, and one with several values.
+ * Things to pick, and settings: lines to type in, some to turn on or off, and one with
+ * several values.
  *
  * With both, the settings stand beside what is picked, or behind it where there is no room.
  */
 export interface PageForm {
+  /**
+   * The line it opens on, by its place in `fields`. An `error` of
+   * the question is said under it.
+   */
+  field?: number;
+  /** Lines to type in, which stand before the other settings. */
+  fields?: FormField[];
   /** What can be picked, any number of them but one at least. Empty for settings alone. */
   items?: FormItem[];
   /** The value it opens on, by its place in `levels`. */
@@ -7110,6 +7182,8 @@ export type StreamItem =
 
 /** The parameters of `METHOD_UI_SUBMIT`. */
 export interface SubmitParams {
+  /** The line that the conversation shows for it, in place of the command's own. */
+  line?: string | null;
   session_id: SessionId;
   text: string;
 }

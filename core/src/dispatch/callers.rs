@@ -149,8 +149,19 @@ impl Caller {
         self.settled.iter().any(|words| spells(words, argv))
     }
 
-    /// Claim the one place on the model's own line that names `name` with `args`.
-    pub(crate) fn take_model_only(&self, name: &str, args: &[String]) -> Result<(), String> {
+    /// Claim the one place on the model's own line that names `name` with `args`, and that
+    /// writes out what it reads from `stdin`.
+    pub(crate) fn take_model_only(
+        &self,
+        name: &str,
+        args: &[String],
+        stdin: &[u8],
+    ) -> Result<(), String> {
+        if self.origin == Origin::Job {
+            return Err(format!(
+                "`{name}` can't run in a job, so run it again on a line of its own"
+            ));
+        }
         if self.origin != Origin::Model || self.call_id.is_none() || !self.is_live() {
             return Err(format!(
                 "`{name}` can only run from the model's own command line"
@@ -160,9 +171,8 @@ impl Caller {
             .model_only
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if places.iter().any(|place| {
+        let says = |place: &ModelOnlyPlace| {
             place.name == name
-                && !place.used
                 && place.all_known
                 && place.argv.len() == args.len()
                 && place
@@ -170,33 +180,30 @@ impl Caller {
                     .iter()
                     .zip(args)
                     .all(|(word, arg)| word.as_deref() == Some(arg.as_str()))
-        }) {
-            if let Some(place) = places.iter_mut().find(|place| {
-                place.name == name
-                    && !place.used
-                    && place.all_known
-                    && place.argv.len() == args.len()
-                    && place
-                        .argv
-                        .iter()
-                        .zip(args)
-                        .all(|(word, arg)| word.as_deref() == Some(arg.as_str()))
-            }) {
-                place.used = true;
-            }
+        };
+        if let Some(place) = places
+            .iter_mut()
+            .find(|place| !place.used && says(place) && place.input.is(stdin))
+        {
+            place.used = true;
             return Ok(());
         }
-        let named = places.iter().any(|place| place.name == name);
-        if named
-            && places
-                .iter()
-                .any(|place| place.name == name && !place.all_known)
-        {
+        if places.iter().any(|place| !place.used && says(place)) {
+            return Err(format!(
+                "`{name}` was given input that is not written out on the line, so use a \
+                 here-document with a quoted end, such as <<'END'"
+            ));
+        }
+        let mut named = places.iter().filter(|place| place.name == name).peekable();
+        if named.peek().is_none() {
+            return Err(format!("`{name}` was not on the model's own line"));
+        }
+        if named.clone().any(|place| !place.all_known) {
             return Err(format!(
                 "`{name}` has an argument known only when the line runs, so write it out on the line"
             ));
         }
-        if named && places.iter().any(|place| place.name == name && place.used) {
+        if named.any(|place| place.used) {
             return Err("This was already used on this line".to_owned());
         }
         Err(format!("`{name}` was not on the model's own line"))

@@ -56,6 +56,8 @@ pub(super) struct TurnState {
     /// provider that panics leaves the log with a `turn.started` and no ending
     /// unless something outside the turn knows which turn it was.
     pub(super) open: Option<TurnId>,
+    /// Whether a turn began since the session was opened.
+    pub(super) any_began: bool,
     /// The calls the reply whose record is being committed announced, from just
     /// before that commit until the transcript holds the reply.
     pub(super) announcing: Option<Vec<ToolCall>>,
@@ -84,6 +86,7 @@ impl TurnState {
     pub(super) fn new() -> Self {
         Self {
             open: None,
+            any_began: false,
             announcing: None,
             degrade_noted: AtomicBool::new(false),
             last_reply_truncated: false,
@@ -98,6 +101,7 @@ impl TurnState {
 
     /// Reset the per-turn flags before a new turn starts.
     pub(super) fn begin(&mut self) {
+        self.any_began = true;
         self.last_reply_truncated = false;
         self.last_reply_refused = false;
         self.last_reply = None;

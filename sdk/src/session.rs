@@ -245,6 +245,23 @@ impl Activity {
     );
 }
 
+/// Whose work a session's running turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WorkOrigin {
+    /// The owner's, in a session that they started.
+    Owner,
+    /// An agent's, in a session that another session started.
+    Agent,
+    /// A `servo run` that a command of another session started.
+    Nested,
+    /// An automation's, in a run that a time started.
+    Automation,
+    /// Text from somewhere else, such as an issue, is part of the turn, or a plugin
+    /// started it.
+    Outside,
+}
+
 /// Read-only facts about a session.
 ///
 /// The handle a command is invoked with is the session that command is running
@@ -471,6 +488,10 @@ pub trait SessionOps: SessionRef {
     fn read_only(&self) -> bool {
         false
     }
+    /// Whose work the running turn is, or `None` for a handle that cannot say.
+    fn work_origin(&self) -> Option<WorkOrigin> {
+        None
+    }
     /// Whether an `allow` entry of the owner covers the command `argv` and spells out
     /// its name and its first argument, with no wildcard in either.
     ///
@@ -559,6 +580,17 @@ pub trait SessionOps: SessionRef {
     /// A surface that they have in front of them shows nothing, so this stands beside what
     /// the plugin says in the session. Does nothing for a handle that cannot.
     fn tell_owner(&self, _news: crate::OwnerNews) {}
+
+    /// Whether something will have the session take another turn, or may, once the one that
+    /// runs is over: a message that waits, a wake, an agent that works, a question to the
+    /// owner, or a plugin that keeps the session open.
+    ///
+    /// A plugin that would have the session go on by itself asks this first, so that it does
+    /// not start a turn while there is something to wait for. A handle that cannot say
+    /// answers with `false`.
+    fn goes_on(&self) -> bool {
+        false
+    }
 
     /// Keep the session from being empty for as long as what this gives is held, because
     /// something goes on that is part of its work and no process of its own.

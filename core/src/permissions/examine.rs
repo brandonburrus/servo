@@ -15,7 +15,7 @@ use super::builtins::BUILTINS;
 use super::entries::{Entries, Name};
 use super::files;
 use super::git;
-use super::line::{LineCommand, Reading, Word};
+use super::line::{LineCommand, LineInput, Reading, Word};
 use super::links::Links;
 use super::plain;
 use super::policy::{Allowed, Policy};
@@ -134,6 +134,8 @@ pub(crate) struct ModelOnlyPlace {
     pub(crate) argv: Vec<Option<String>>,
     /// Whether every word of `argv` is known.
     pub(crate) all_known: bool,
+    /// What the line writes out for its standard input.
+    pub(crate) input: LineInput,
     /// Whether an invocation already used this place.
     pub(crate) used: bool,
 }
@@ -291,6 +293,7 @@ fn decide(reading: &Reading, policy: &Policy, around: &Surroundings) -> Examined
                     name: command.name().to_owned(),
                     argv,
                     all_known,
+                    input: command.input.clone(),
                     used: false,
                 });
             }

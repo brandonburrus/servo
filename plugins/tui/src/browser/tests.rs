@@ -1431,6 +1431,40 @@ fn a_page_says_what_it_is_under_and_why_it_is_empty() {
     desk.closes();
 }
 
+/// A yes that has to be read first does nothing until the end was on screen. Its key goes
+/// on reading instead, and it is not in the list of what can be done.
+#[test]
+fn an_action_that_is_read_first_waits_for_the_end() {
+    let mut page = rules();
+    for row in &mut page.rows {
+        let yes = PageAction::new("yes", Some(PageKey::Letter('y')), "Approve");
+        row.actions = vec![yes.with_read_first(true)];
+    }
+    let mut desk = Desk::of(page.clone(), 140, 24);
+    let approve = |desk: &Desk| {
+        let actions = desk.browser.actions();
+        let yes = actions.iter().find(|action| action.id == "yes");
+        desk.browser.is_unread(yes.expect("the row has it"))
+    };
+    assert!(approve(&desk));
+    desk.press(KeyCode::Char('y'));
+    assert_eq!(desk.browser.told(), Some("Read it to the end first"));
+    let mut pages = 0;
+    while approve(&desk) {
+        desk.press(KeyCode::Char('y'));
+        pages += 1;
+        assert!(pages < 9, "it comes to the end");
+    }
+    let (action, _) = acted(desk.chord(KeyModifiers::NONE, KeyCode::Char('y')));
+    assert_eq!(action, "yes");
+
+    // Beside nothing, a list alone says no more than the first line.
+    let mut desk = Desk::of(page, 60, 200);
+    assert!(approve(&desk));
+    desk.press(KeyCode::Char('y'));
+    assert_eq!(desk.browser.told(), Some("Read it to the end first"));
+}
+
 /// Two automations in a table that has the whole page. The first one has three runs, of
 /// which each can be taken.
 #[derive(Clone)]

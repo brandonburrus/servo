@@ -284,6 +284,7 @@ pub(crate) struct FakeBackground {
     log_dir: PathBuf,
     wait_outcome: std::sync::Mutex<Option<BackgroundState>>,
     listener: std::sync::Mutex<Option<BackgroundWakeListener>>,
+    pub(crate) timer: std::sync::Mutex<Option<servo_agent_sdk::WakeTimer>>,
     pub(crate) stopped: std::sync::atomic::AtomicU64,
     pub(crate) stop_all_fails: std::sync::atomic::AtomicBool,
     pub(crate) log_cap: std::sync::atomic::AtomicU64,
@@ -308,6 +309,7 @@ impl FakeBackground {
             log_dir: session.join("jobs"),
             wait_outcome: std::sync::Mutex::new(None),
             listener: std::sync::Mutex::new(None),
+            timer: std::sync::Mutex::new(None),
             stopped: std::sync::atomic::AtomicU64::new(0),
             stop_all_fails: std::sync::atomic::AtomicBool::new(false),
             log_cap: std::sync::atomic::AtomicU64::new(0),
@@ -440,6 +442,14 @@ impl BackgroundProcesses for FakeBackground {
             return Err(Error::Invalid("this service hands out no ids".to_owned()));
         }
         Ok(self.give_id(above))
+    }
+
+    fn timer(&self) -> Option<servo_agent_sdk::WakeTimer> {
+        *self.timer.lock().unwrap()
+    }
+
+    fn stop_timer(&self) -> bool {
+        self.timer.lock().unwrap().take().is_some()
     }
 
     fn set_wake_listener(&self, listener: Option<BackgroundWakeListener>) {

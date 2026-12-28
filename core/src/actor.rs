@@ -588,6 +588,10 @@ pub(crate) fn launch(
         Arc::clone(&idle),
         ids.clone(),
         Arc::downgrade(&approvals),
+        session
+            .background()
+            .map(|background| Arc::downgrade(&background))
+            .unwrap_or_default(),
     );
     let watch = Watch {
         own,
@@ -1023,6 +1027,10 @@ impl SessionOps for Driven {
 
     fn read_only(&self) -> bool {
         self.hosted.read_only()
+    }
+
+    fn work_origin(&self) -> Option<servo_agent_sdk::WorkOrigin> {
+        self.hosted.work_origin()
     }
 
     fn allowed_by_name(&self, argv: &[String]) -> bool {

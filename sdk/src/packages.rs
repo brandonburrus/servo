@@ -8,6 +8,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod admin;
+
+pub use admin::{
+    ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
+    PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
+    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageState, PackageUpdate,
+    PackageVariable,
+};
+
 /// The packages that may load, in the order they were installed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]

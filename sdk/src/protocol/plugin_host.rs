@@ -142,6 +142,9 @@ impl WarnParams {
 pub struct SubmitParams {
     pub session_id: SessionId,
     pub text: String,
+    /// The line that the conversation shows for it, in place of the command's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
 }
 
 impl SubmitParams {
@@ -150,8 +153,11 @@ impl SubmitParams {
         Self {
             session_id,
             text: text.into(),
+            line: None,
         }
     }
+
+    with_fields!(with_line => line: Option<String>);
 }
 
 /// The parameters of [`METHOD_UI_ASK`].

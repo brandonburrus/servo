@@ -1271,6 +1271,10 @@ pub trait PluginAdmin: Send + Sync + 'static {
             "this manager keeps no approvals".to_owned(),
         ))
     }
+    /// The owner's Agent Plugins, on a manager that has any.
+    fn packages(&self) -> Option<std::sync::Arc<dyn crate::packages::PackageAdmin>> {
+        None
+    }
 }
 
 #[async_trait]
