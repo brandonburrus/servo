@@ -22,7 +22,7 @@ use servo_agent_sdk::{
 };
 
 use crate::catalog::{Catalog, Skill, discover};
-pub use crate::command::Audience;
+pub use crate::command::{Audience, DrawTable};
 use crate::command::{Form, SkillCommand};
 pub use crate::preload::preload;
 use crate::prompt::SkillsIndex;
@@ -46,10 +46,17 @@ pub fn plugin() -> Arc<dyn Plugin> {
 /// session pays. A person running `servo skill ls` still wants the answer "none,
 /// and here is where I looked", which is what this serves. The same command run
 /// from the model's own shell is the model's audience, so it cannot be used to load
-/// a skill that is held back from it.
-pub fn skill_command(config: &PluginConfig, audience: Audience) -> Result<Arc<dyn Command>> {
+/// a skill that is held back from it. `draw` lays out the listing, so that it looks like
+/// the caller's other ones.
+pub fn skill_command(
+    config: &PluginConfig,
+    audience: Audience,
+    draw: DrawTable,
+) -> Result<Arc<dyn Command>> {
     let catalog = Arc::new(discover(&Dirs::resolve(config)?));
-    Ok(Arc::new(SkillCommand::new(catalog, audience, Form::Cli)))
+    Ok(Arc::new(
+        SkillCommand::new(catalog, audience, Form::Cli).drawn_by(draw),
+    ))
 }
 
 /// The name and description of every skill a person can load, in the order of a listing.

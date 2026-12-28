@@ -97,6 +97,11 @@ impl Ink {
         Self::of(Palette::for_terminal(theme.clone()).with_colour(colour))
     }
 
+    /// No colour at all, for text that something else paints.
+    pub(crate) fn plain_text() -> Self {
+        Self::of(Palette::none())
+    }
+
     pub(crate) fn of(palette: Palette) -> Self {
         Self { palette }
     }

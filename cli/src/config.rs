@@ -24,6 +24,7 @@ use crate::args::{ConfigArgs, Fail};
 use crate::out::Out;
 use crate::plugins;
 use crate::table::printable_json;
+use crate::table::{Gives, column};
 use crate::verbs::Needs;
 
 /// What `servo config edit` opens when there is no config file yet: the line naming
@@ -200,7 +201,11 @@ fn resolved_table(settings: &[ResolvedSetting]) -> String {
         false => setting.source.clone(),
     };
     crate::table::render(
-        ["KEY", "SOURCE", "VALUE"].map(str::to_owned).to_vec(),
+        vec![
+            column("KEY", Gives::Nothing),
+            column("SOURCE", Gives::Start),
+            column("VALUE", Gives::TwoLines),
+        ],
         settings
             .iter()
             .map(|setting| {
@@ -564,7 +569,10 @@ fn plain(value: &Value) -> String {
 
 fn table(entries: &[ConfigEntry]) -> String {
     crate::table::render(
-        vec!["KEY".to_owned(), "VALUE".to_owned()],
+        vec![
+            column("KEY", Gives::Nothing),
+            column("VALUE", Gives::TwoLines),
+        ],
         entries
             .iter()
             .map(|entry| vec![entry.key.clone(), entry.value.to_string()])

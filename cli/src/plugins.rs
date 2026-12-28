@@ -29,6 +29,7 @@ use servo_agent_sdk::{
 use crate::args::Fail;
 use crate::blocking::block_on;
 use crate::out::Out;
+use crate::table::{self, Gives};
 use crate::verbs::{self, Load, Verb};
 
 /// The ids this build cannot start a session without.
@@ -697,7 +698,11 @@ fn render_table(rows: &[Row]) -> String {
         "EXTERNAL",
         "DESCRIPTION",
     ]
-    .map(str::to_owned)
+    .map(|header| match header {
+        "ID" | "VERSION" | "STATE" => table::column(header, Gives::Nothing),
+        "DESCRIPTION" => table::column(header, Gives::TwoLines),
+        parts => table::column(parts, Gives::Nothing).extra(),
+    })
     .to_vec();
     let body = rows
         .iter()

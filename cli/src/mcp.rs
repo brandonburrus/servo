@@ -26,6 +26,7 @@ use servo_agent_sdk::{ConfigScope, SecretsHandle};
 use crate::app;
 use crate::args::{Fail, McpArgs};
 use crate::out::{self, Out};
+use crate::table::{Gives, column};
 use crate::verbs::{Needs, Verb};
 use crate::waits::Waits;
 use crate::{plugins, style, table};
@@ -389,9 +390,14 @@ fn trust_fail(error: TrustError) -> Fail {
 
 /// The listing as a table: the columns the spec names, one row per definition.
 fn table(rows: &[Row]) -> String {
-    let headers = ["NAME", "TYPE", "SCOPE", "STATUS", "TOOLS", "SOURCE"]
-        .map(str::to_owned)
-        .to_vec();
+    let headers = vec![
+        column("NAME", Gives::Nothing),
+        column("TYPE", Gives::Nothing),
+        column("SCOPE", Gives::Nothing),
+        column("STATUS", Gives::Wraps),
+        column("TOOLS", Gives::Nothing),
+        column("SOURCE", Gives::Start),
+    ];
     let rows = rows
         .iter()
         .map(|row| {

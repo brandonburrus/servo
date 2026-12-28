@@ -24,6 +24,7 @@ use crate::app::sources_for;
 use crate::args::{Access, Fail, UsageArgs};
 use crate::manager::failed;
 use crate::out::Out;
+use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::{sessions, table};
 
@@ -307,7 +308,14 @@ fn say(
     let stdout = if json {
         format!("{}\n", report.to_json())
     } else {
-        report.render_text(table::render)
+        report.render_text(|headers, rows| {
+            let columns = headers.into_iter().map(|header| match header.as_str() {
+                "MODEL" => column(header, Gives::Title),
+                "TURNS" | "CACHE READ" | "CACHE WRITE" => column(header, Gives::Nothing).extra(),
+                _ => column(header, Gives::Nothing),
+            });
+            table::render(columns.collect(), rows)
+        })
     };
     Ok(Said { stdout, warnings })
 }

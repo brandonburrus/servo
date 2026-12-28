@@ -16,6 +16,7 @@ use servo_agent_sdk::{Error, redacted_url};
 use crate::args::{Fail, ProviderAddArgs, ProviderArgs, ProviderKey};
 use crate::out::Out;
 use crate::providers::{Added, Adding};
+use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::waits::Waits;
 use crate::{app, providers, style};
@@ -265,7 +266,12 @@ fn ls(verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fail> {
         out.line("No provider is set up. Add one with servo provider add <preset|url>")?;
         return Ok(0);
     }
-    let headers = ["NAME", "API", "KEY", ""].map(str::to_owned).to_vec();
+    let headers = vec![
+        column("NAME", Gives::Nothing),
+        column("API", Gives::Wraps),
+        column("KEY", Gives::Wraps),
+        column("", Gives::Nothing),
+    ];
     out.text(crate::table::render(headers, rows))?;
     Ok(0)
 }
@@ -367,7 +373,7 @@ fn show(name: &str, verb: &Verb, overrides: &[ConfigOverride]) -> Result<u8, Fai
     let mut last = "";
     for (label, value) in rows {
         let shown = if label == last { "" } else { label };
-        let value = crate::table::printable(&value);
+        let value = crate::table::hanging(width + 4, &crate::table::printable(&value));
         text.push_str(&format!("  {shown:<width$}  {value}\n"));
         last = label;
     }

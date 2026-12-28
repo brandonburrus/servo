@@ -28,6 +28,7 @@ use crate::args::{Fail, Resume, StorageArgs, StorageTrimArgs};
 use crate::deleting::ForSpace;
 use crate::out::Out;
 use crate::table::{self, printable, printable_json};
+use crate::table::{Gives, column};
 use crate::verbs::Verb;
 use crate::worktree::Worktrees;
 use crate::{app, manager, memory, plugins, sessions, style};
@@ -691,7 +692,12 @@ fn space_of(gone: &[Gone]) -> u64 {
 
 /// Which sessions something goes from, and what.
 fn listed(would: &Trimmed) -> String {
-    let headers = ["FREES", "WHAT", "TITLE", "ID"].map(str::to_owned).to_vec();
+    let headers = vec![
+        column("FREES", Gives::Nothing),
+        column("WHAT", Gives::Wraps),
+        column("TITLE", Gives::Title),
+        column("ID", Gives::Id),
+    ];
     let rows = would.freed.iter().map(|freed| {
         let kinds: Vec<&str> = freed.kinds.keys().map(String::as_str).collect();
         vec![

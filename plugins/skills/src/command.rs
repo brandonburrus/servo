@@ -67,12 +67,16 @@ pub enum Audience {
     Person,
 }
 
+/// Lays out rows under headers, one line break after each row.
+pub type DrawTable = fn(Vec<String>, Vec<Vec<String>>) -> String;
+
 /// The `skill` command over one session's catalog.
 #[derive(Debug)]
 pub(crate) struct SkillCommand {
     catalog: Arc<Catalog>,
     audience: Audience,
     form: Form,
+    draw: DrawTable,
 }
 
 impl SkillCommand {
@@ -81,7 +85,13 @@ impl SkillCommand {
             catalog,
             audience,
             form,
+            draw: plain_table,
         }
+    }
+
+    /// The same command, whose listing `draw` lays out.
+    pub(crate) fn drawn_by(self, draw: DrawTable) -> Self {
+        Self { draw, ..self }
     }
 
     /// The skills this audience is shown.
@@ -158,18 +168,15 @@ impl SkillCommand {
                 }
             }
         } else {
-            let name = column(skills.iter().map(|skill| skill.name.as_str()), "NAME");
-            let scope = column(skills.iter().map(|skill| skill.scope.as_str()), "SCOPE");
-            out.push_str(&format!("{:name$}  {:scope$}  PATH\n", "NAME", "SCOPE"));
-            for skill in skills {
-                out.push_str(&format!(
-                    "{:name$}  {:scope$}  {}{}\n",
-                    skill.name,
-                    skill.scope.as_str(),
-                    skill.dir.display(),
-                    self.limit(skill)
-                ));
-            }
+            let headers = ["NAME", "SCOPE", "PATH"].map(str::to_owned).to_vec();
+            let rows = skills.iter().map(|skill| {
+                vec![
+                    skill.name.clone(),
+                    skill.scope.as_str().to_owned(),
+                    format!("{}{}", skill.dir.display(), self.limit(skill)),
+                ]
+            });
+            out.push_str(&(self.draw)(headers, rows.collect()));
         }
         if self.visible_shadowed().next().is_some() {
             out.push_str("\nshadowed (an earlier skill has the name):\n");
@@ -252,12 +259,24 @@ pub(crate) fn render(skill: &Skill) -> std::result::Result<String, Failure> {
 }
 
 /// A column wide enough for its header and every value.
-fn column<'a>(values: impl Iterator<Item = &'a str>, header: &str) -> usize {
-    values
-        .map(str::len)
-        .chain([header.len()])
-        .max()
-        .unwrap_or(0)
+/// The table as the model reads it: aligned, and as wide as it is.
+pub(crate) fn plain_table(headers: Vec<String>, rows: Vec<Vec<String>>) -> String {
+    let widths: Vec<usize> = (0..headers.len())
+        .map(|at| {
+            let cells = rows.iter().chain([&headers]).filter_map(|row| row.get(at));
+            cells.map(String::len).max().unwrap_or(0)
+        })
+        .collect();
+    let mut out = String::new();
+    for row in std::iter::once(&headers).chain(&rows) {
+        let cells = row.iter().zip(&widths);
+        let line: String = cells
+            .map(|(cell, width)| format!("{cell:width$}  "))
+            .collect();
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
 }
 
 /// An `error:` and `hint:` pair, and the exit code that goes with it.

@@ -54,6 +54,15 @@ servo session ls -al 5
 
 A flag that loosens what a run may do, such as `--allow` or `--trust`, has no short form.
 
+## Tables in a narrow terminal
+
+A table keeps to the width of your terminal. Long titles, branches, and folders are cut with
+`…`, and a session id is shortened to its first 12 characters, which every command accepts in
+place of the whole id. A description takes at most two lines. Columns that do not fit are left out, and a line below the table names
+them. In a very narrow window, each row becomes a block with one line for each column.
+
+Piped output is never cut. Use `--json` for a script.
+
 ## Other running sessions
 
 Each session you open in a terminal runs in a process of its own, which

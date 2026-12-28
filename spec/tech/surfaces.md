@@ -145,6 +145,13 @@ loosens what a run may do, deletes more, or costs money (`--allow`, `--approve`,
 `uninstall --data`, `provider test --probe`) has none, and neither has [`--cwd`](starting-sessions.md). `--dry-run` has none
 because `-n` is `--name`.
 
+**Tables fit the terminal.** Every table is laid out by `cli/src/table.rs`, and on a terminal it is never wider than that.
+Each column says how it gives way. First the columns the table can do without are left out, from the right, and a line
+below names them. Then titles and branches are cut at the end with `…`, paths at the start, a description or
+a config value takes two lines before it is cut, and what is of no use in part, such as a reason, wraps inside its column. A session id is shortened to its first 12 characters, which every command takes. Where even that is
+too wide, each row is a block with a line for each column. Output that goes to no terminal, what the model reads, and `--json` are whole.
+A plugin that prints a table for the command line takes the function that draws it.
+
 An output table that has a time or date column puts it first, ahead of names, identifiers, and
 the other columns.
 

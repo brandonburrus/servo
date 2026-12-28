@@ -10,6 +10,7 @@ use servo_agent_sdk::{ResumeTarget, SessionId, SessionMeta};
 use super::running::{Running, unread};
 use super::{fail, home, stamp, store};
 use crate::args::{Access, Fail, Resume};
+use crate::table::{Gives, column};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{assemble, table};
 
@@ -54,7 +55,13 @@ fn choose<'a>(
     running: &Running,
     ask: Option<Ask<'_>>,
 ) -> Result<&'a SessionMeta, Fail> {
-    let headers = ["#", "STATUS", "LAST-ACTIVITY", "TITLE", "ID"].map(str::to_owned);
+    let headers = vec![
+        column("#", Gives::Nothing),
+        column("STATUS", Gives::Nothing),
+        column("LAST-ACTIVITY", Gives::Nothing),
+        column("TITLE", Gives::Title),
+        column("ID", Gives::Id),
+    ];
     let rows = sessions.iter().enumerate().map(|(at, meta)| {
         vec![
             (at + 1).to_string(),
@@ -65,7 +72,7 @@ fn choose<'a>(
         ]
     });
     let mut listed = format!("{} sessions are running here:", sessions.len());
-    for line in table::render(headers.to_vec(), rows.collect()).lines() {
+    for line in table::render_message(headers, rows.collect(), 2).lines() {
         listed.push_str("\n  ");
         listed.push_str(line);
     }
