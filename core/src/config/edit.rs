@@ -307,8 +307,7 @@ pub fn edit_plugin_setting(
                 .parent()
                 .map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
             if edit.keep_trust {
-                let lock_dir = lock_dir.as_deref();
-                edit_trusted(sources, &store, &file, lock_dir, &keys, &change, |_| Ok(()))?
+                edit_trusted(sources, &file, &keys, &change, |_| Ok(()))?
             } else {
                 files::edit_setting(&file, lock_dir.as_deref(), &keys, &change)?
             }
@@ -335,11 +334,8 @@ pub fn edit_project_key(
     value: Option<&Value>,
     check: impl Fn(&LoadedConfig) -> Result<(), ConfigError>,
 ) -> Result<ConfigEdit, ConfigError> {
-    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
     let root = files::repository_root(&sources.cwd).unwrap_or_else(|| sources.cwd.clone());
     let file = root.join(files::PROJECT_FILE);
-    let lock_dir = store.path().parent();
-    let lock_dir = lock_dir.map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
     let change = match value {
         Some(value) => files::Change::Set(value.clone()),
         None => files::Change::Remove,
@@ -351,24 +347,25 @@ pub fn edit_project_key(
         candidate.instead = Some((file.clone(), text.to_owned()));
         check(&LoadedConfig::read(&candidate)?)
     };
-    let lock_dir = lock_dir.as_deref();
-    edit_trusted(sources, &store, &file, lock_dir, key, &change, accept)
+    edit_trusted(sources, &file, key, &change, accept)
 }
 
 /// Change a project file and keep the project trusted, when it is trusted with the file as it
 /// was and nothing else changed meanwhile.
 fn edit_trusted(
     sources: &Sources,
-    store: &TrustStore,
     file: &Path,
-    lock_dir: Option<&Path>,
     keys: &[String],
     change: &files::Change,
     accept: impl Fn(&str) -> Result<(), ConfigError>,
 ) -> Result<files::ConfigEdit, ConfigError> {
+    let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+    let lock_dir = store.path().parent();
+    let lock_dir = lock_dir.map(|home| home.join(servo_agent_sdk::LOCKS_DIR));
+    let lock_dir = lock_dir.as_deref();
     let mut before = None;
     let trusted = || {
-        before = Some(still_trusted(sources, store)?);
+        before = Some(still_trusted(sources, &store)?);
         Ok(())
     };
     let (edited, replaced) = files::edit_setting_if(file, lock_dir, keys, change, trusted, accept)?;
@@ -377,7 +374,7 @@ fn edit_trusted(
     };
     keep_trust(
         sources,
-        store,
+        &store,
         &before,
         file,
         &replaced.old,
