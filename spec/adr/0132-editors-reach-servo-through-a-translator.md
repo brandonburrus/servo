@@ -28,7 +28,7 @@ conversation as blocks.
 1. **`servo acp` translates between ACP and the messages of `servo rpc`**, in one process. It holds no session and has no rules of its own for trust or for a lost client.
 2. **Only the owner trusts a project.** The editor's own trust is no answer. An editor that can show a form asks. In one that cannot, the session is refused with the command to
    run in a terminal.
-3. **The editor's MCP servers become `mcp-<server>` commands**, through the same plugin as configured ones. They count as the owner's, last no longer than the session's host, and are in no
+3. **The editor's MCP servers become `mcp-<server>` commands**, through the same plugin as configured ones. They count as the owner's unless a project's file names them, last no longer than the session's host, and are in no
    file.
 4. **Quitting the editor leaves the session running**, as losing a terminal does.
 5. **ACP version 1 only.** Version 2 waits until Zed offers it to everyone.
@@ -41,15 +41,15 @@ conversation as blocks.
 - **The official ACP library.** It brings its own connection and task handling and many crates, for a few dozen messages.
 - **Opening an untrusted project without its configuration** when the editor has no form. The owner chose the refusal: a session that quietly lacks the project's rules is harder to notice than an error.
 - **Passing the servers' tools to the model as tools.** It breaks [ADR-0001](0001-single-bash-tool-progressive-disclosure.md), and every request would carry them all.
-- **Asking about each server that the editor sends.** It would ask about every one that the owner set up themselves, for a file that the editor has asked about.
+- **Asking about each server that the editor sends.** It would ask about every one that the owner set up themselves. Only those that a project names need it.
 - **Running commands in the editor's terminal.** It looks native, and is outside the sandbox and the permission rules.
 - **Supporting both ACP versions.** Version 2 still changes, and is behind a flag in Zed.
 
 ## Consequences
 
-- **An editor can start programs through Servo** outside the sandbox: whatever it sends as an MCP server. It could already start any program as the owner, but one that takes servers from
-  a project's files passes those on, and Servo cannot tell. So a sandboxed command may not write the files that editors are known to read them from. One that comes with
-  the repository is left to the editor's own question.
+- **An editor can start programs through Servo** outside the sandbox: whatever it sends as an MCP server. It could already start any program as the owner. One that a
+  project's file names for the editor is held to [the promise](../SECURITY.md#what-servo-promises) for a project's servers: a sandboxed command may not write that file, and the server
+  needs approval of its exact definition. This covers the files that Servo knows, and an editor that reads another one is a gap.
 - **`servo rpc` gains [a few things](../tech/editors.md#what-servo-rpc-gains)**, which any app can use.
 - **The editor draws the questions.** Servo decides their words and what counts as a yes, and nothing about how they look.
 - **ACP has no word for work that no message started**, so an editor may show Servo as idle while it works.

@@ -170,7 +170,8 @@ An editor sends the MCP servers that it knows with each session. Servo starts th
   not have them, and an editor sends them again.
 - **An editor that opens a running session replaces the ones sent before**, once no turn runs, as `/reload` does for the config. A
   server on loopback is dropped when the editor leaves, so that its key does not go to whatever listens on that port next.
-- **They count as the owner's**, like servers in user config, so they need no approval of their own. The owner set them up in the editor.
+- **They count as the owner's**, like servers in user config, so they need no approval of their own, except [those that the project
+  names](#a-project-that-names-servers-for-the-editor). The owner set them up in the editor.
   They start only once the project's trust is settled, and only when one is first used. The chat names each server and its program or
   address when the session opens.
 - **Names**: Servo makes a [valid name](mcp.md#configuration) from the editor's, so `My Server` is `mcp-my-server`. One that has no usable letters or is too long is left
@@ -192,8 +193,10 @@ tell them from the owner's, and the program runs outside the sandbox.
 
 - **A sandboxed command cannot write such a file.** `.zed/settings.json` and the files of other editors that turn out to do this are write-protected, as
   [`.servo.json`](executors.md) is.
-- **A file that comes with the repository is the editor's to judge.** Zed asks whether a project is trusted before it reads one. Servo's own question
-  does not cover these files.
+- **A server that such a file names is the project's**, whoever sends it. It stays off until the owner approves its exact definition with
+  `servo mcp approve <name>`, as with [the project's own](mcp.md#scopes-and-precedence), and the chat says so. That keeps
+  [what Servo promises](../SECURITY.md#what-servo-promises) about a project's servers.
+- **An editor that reads another file is a gap** until Servo knows that file. The editor's own trust question is all there is then.
 
 ## What `servo rpc` gains
 
@@ -235,7 +238,7 @@ entry in the public ACP registry, until Servo 1.0.
 | Sessions | New, list, load, resume, and close; more than 1,000 blocks; open in a terminal too; stdin closed with a turn running, for each `session.on_disconnect` |
 | Trust | Yes, no, closed, changed meanwhile, and no form; a project server that is not approved |
 | Questions | Each choice and what it writes; answered elsewhere first; a line with several commands; control characters and Markdown in a command; a choice that was not offered |
-| MCP | Local and remote; a clash of names, with the config and with each other; a relative path; plain `http` elsewhere; a secret in the output, the log, and the host's files; a host that runs already; a loopback server after the editor left; a command that writes `.zed/settings.json` |
+| MCP | Local and remote; a clash of names, with the config and with each other; a relative path; plain `http` elsewhere; a secret in the output, the log, and the host's files; a host that runs already; a loopback server after the editor left; a command that writes `.zed/settings.json`; a server that this file names, before and after approval, and changed |
 
 They run the real `servo` against a scripted editor. Five things need a real one, and are tried in Zed and in a JetBrains IDE before `F73` is
 finished:
