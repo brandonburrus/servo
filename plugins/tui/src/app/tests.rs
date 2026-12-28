@@ -7983,7 +7983,7 @@ fn paged_question(id: &str) -> StreamItem {
     use servo_agent_sdk::{QuestionLine, QuestionPage, QuestionSection};
 
     let text = "Look at the issues".to_owned();
-    let task = QuestionSection::new("Task", vec![QuestionLine::Text { text }]);
+    let task = QuestionSection::new("Task", vec![QuestionLine::text(text)]);
     let page = QuestionPage::new(vec!["Proposed".to_owned()], "about", vec![task]);
     event(CommittedPayload::QuestionRequested {
         question_id: QuestionId::from(id.to_owned()),

@@ -169,6 +169,7 @@ pub use provider::{
 pub use recover::{
     Descendant, Leftover, Recovery, StoredLog, recovery, recovery_with, turn_left_open,
 };
+pub use redact::given_server_secrets;
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};

@@ -2994,6 +2994,32 @@ async fn question_text_is_redacted_before_it_reaches_the_log() {
 }
 
 #[tokio::test]
+async fn a_surface_that_cannot_ask_is_no_refusal_of_the_owner() {
+    let log = QuestionLog::default();
+    let requests = Arc::new(OwnerRequests::default());
+    let clocks = Arc::new(CallClocks::default());
+    let call = CallId::from("call_1");
+    let host = Arc::new(model_host(&log, &requests, &call, &clocks, None));
+    let asking =
+        tokio::spawn(async move { host.ask_question(&QuestionRequest::new("why?")).await });
+    while requests.pending_questions() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let Some(EventPayload::QuestionRequested { question_id, .. }) = events(&log).into_iter().next()
+    else {
+        panic!("it was asked");
+    };
+    requests
+        .resolve_question(&question_id, QuestionReply::Unavailable)
+        .expect("it is taken");
+    let error = asking.await.expect("task").expect_err("no answer");
+    assert!(
+        error.to_string().contains("ask it in your reply"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn question_metadata_is_redacted_and_revalidated_before_registration() {
     let log = QuestionLog::default();
     let requests = Arc::new(OwnerRequests::default());
@@ -3071,9 +3097,7 @@ async fn the_page_of_a_question_is_redacted_before_it_reaches_the_log() {
     let boundary = crate::plugins::RedactionBoundary::new(Some(Arc::new(MaskSecrets)), None);
     let host = Arc::new(model_host(&log, &requests, &call, &clocks, Some(boundary)));
     let page = |secret: &str| {
-        let task = servo_agent_sdk::QuestionLine::Text {
-            text: format!("use {secret}"),
-        };
+        let task = servo_agent_sdk::QuestionLine::text(format!("use {secret}"));
         let section = servo_agent_sdk::QuestionSection::new("Task", vec![task]);
         servo_agent_sdk::QuestionPage::new(vec![secret.to_owned()], "about", vec![section])
     };

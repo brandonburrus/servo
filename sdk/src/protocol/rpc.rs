@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "schema")]
 use super::connection::Piece;
-use super::connection::{Call, DetailText, FoundRows, OnLost, Running, Tell};
+use super::connection::{Call, DetailText, FoundRows, GivenServer, OnLost, Running, Tell};
 use crate::admin::ConfigChange;
 use crate::changes::FileDiff;
 use crate::library::{Deleted, Deletion, UsageReport};
@@ -602,6 +602,11 @@ pub struct OpenSession {
     /// The replies to what the last answer said it [needs](Need).
     #[serde(default)]
     pub answers: Answers,
+    /// MCP servers of the app, for a host that starts for this. To replace those of one that
+    /// runs, and to hear what came of them, the app gives them again with
+    /// [`GiveServers`](super::connection::GiveServers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_servers: Option<Vec<GivenServer>>,
 }
 
 impl OpenSession {
@@ -612,6 +617,7 @@ impl OpenSession {
             shown: Shown::default(),
             on_lost: None,
             answers: Answers::default(),
+            mcp_servers: None,
         }
     }
 
@@ -619,6 +625,7 @@ impl OpenSession {
         with_shown => shown: Shown,
         with_on_lost => on_lost: Option<OnLost>,
         with_answers => answers: Answers,
+        with_mcp_servers => mcp_servers: Option<Vec<GivenServer>>,
     );
 }
 
@@ -900,6 +907,10 @@ impl Holder {
 #[non_exhaustive]
 pub struct CloseSession {
     pub handle: String,
+    /// End the session too when nobody else has it open, and otherwise only interrupt its
+    /// turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end: bool,
 }
 
 impl CloseSession {
@@ -907,7 +918,14 @@ impl CloseSession {
     pub fn new(handle: impl Into<String>) -> Self {
         Self {
             handle: handle.into(),
+            end: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_end(mut self, end: bool) -> Self {
+        self.end = end;
+        self
     }
 }
 

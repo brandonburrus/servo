@@ -677,6 +677,8 @@ pub(crate) struct First {
     pub(crate) source: Option<SessionSource>,
     /// What the run before it of that automation answered.
     pub(crate) last_answer: Option<String>,
+    /// What a check of that automation found.
+    pub(crate) item: Option<String>,
     /// `--base`: where the branch of the worktree asked for starts.
     pub(crate) base: Option<String>,
     /// `--agent`, until [`define`](Self::define) has read the definition.
@@ -908,6 +910,8 @@ pub(crate) struct Built {
 
 /// What the model is told the answer of an automation's last run is from.
 const LAST_RUN: &str = "last-run";
+/// The same for what the run is for.
+const ITEM: &str = "check";
 
 /// The name the request gives the output schema. The wire format needs one, and it means
 /// nothing to anything else.
@@ -1003,6 +1007,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         automation,
         source,
         last_answer,
+        item,
         ..
     } = first;
     let recorded_read_only = recorded_read_only(&log.events);
@@ -1277,6 +1282,9 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         session
             .name(name)
             .map_err(|refusal| Fail::new(refusal.to_string(), "give --name a title of one line"))?;
+    }
+    if let Some(item) = item {
+        session.read_beside_first(ITEM, item);
     }
     if let Some(answer) = last_answer {
         session.read_beside_first(LAST_RUN, answer);

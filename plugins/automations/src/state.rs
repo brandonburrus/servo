@@ -7,11 +7,12 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, SessionId, Sha256Hex};
+use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunItem, SessionId, Sha256Hex};
 
+use crate::check::script::Scripts;
 use crate::limits::Limits;
 
 const STATE_FILE: &str = "state.json";
@@ -28,6 +29,16 @@ const NEXT_LOOK: Duration = Duration::from_millis(5);
 
 const VERSION: u32 = 1;
 
+/// How long after a run something still counts as its work.
+const AFTER: SignedDuration = SignedDuration::from_secs(60);
+
+/// How far the start of a run's work is put back: a repository keeps whole seconds, and that
+/// a run goes on is seen only at the next look.
+const BEFORE: SignedDuration = SignedDuration::from_secs(10);
+
+/// How long it is known when a run worked. No check waits longer than half of it.
+const KNOWN: SignedDuration = SignedDuration::from_hours(48);
+
 /// Everything that is kept.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct State {
@@ -40,6 +51,37 @@ pub(crate) struct State {
     /// When the owner last started Servo, and was told what ran before that.
     #[serde(default)]
     pub(crate) greeted: Option<Timestamp>,
+    /// When runs worked, so that no check starts one for what another did.
+    #[serde(default)]
+    pub(crate) worked: Vec<Worked>,
+}
+
+/// A time in which a run worked, from its start or from the owner's answer up to its end or
+/// to its next question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Worked {
+    /// The automation, and when its run started.
+    pub(crate) name: String,
+    pub(crate) started: Timestamp,
+    pub(crate) cwd: PathBuf,
+    /// Whether the run has a worktree, and leaves the files of `cwd` alone.
+    pub(crate) worktree: bool,
+    pub(crate) from: Timestamp,
+    /// Absent while it still does.
+    pub(crate) to: Option<Timestamp>,
+}
+
+impl Worked {
+    /// Whether what happened `at` a time may be its work.
+    pub(crate) fn covers(&self, at: Timestamp) -> bool {
+        let since = self.from.duration_since(at) <= BEFORE;
+        since && self.to.is_none_or(|to| at.duration_since(to) <= AFTER)
+    }
+
+    /// Whether it worked in `folder`, in one below, or in one around it.
+    pub(crate) fn is_at(&self, folder: &Path) -> bool {
+        self.cwd.starts_with(folder) || folder.starts_with(&self.cwd)
+    }
 }
 
 impl Default for State {
@@ -50,6 +92,7 @@ impl Default for State {
             day: Day::default(),
             told: None,
             greeted: None,
+            worked: Vec::new(),
         }
     }
 }
@@ -66,6 +109,10 @@ pub(crate) struct Entry {
     pub(crate) since: Timestamp,
     /// The times up to here were looked at.
     pub(crate) seen: Timestamp,
+    /// When one of its checks is due next. Absent before the first.
+    pub(crate) check_at: Option<Timestamp>,
+    /// Why a check could not be made, which the owner is told once.
+    pub(crate) check_problem: Option<String>,
     pub(crate) line: VecDeque<Waiting>,
     pub(crate) runs: Vec<Run>,
     pub(crate) day: Day,
@@ -84,6 +131,9 @@ pub(crate) struct Approved {
     /// The digest of the agent definition that it names.
     #[serde(default)]
     pub(crate) agent_sha256: Option<Sha256Hex>,
+    /// The scripts of its checks.
+    #[serde(default)]
+    pub(crate) scripts: Scripts,
 }
 
 /// A run that has yet to start.
@@ -93,6 +143,9 @@ pub(crate) struct Waiting {
     /// Whether the machine was off or asleep at that time.
     #[serde(default)]
     pub(crate) late: bool,
+    /// What a check found, when it is not for a time.
+    #[serde(default)]
+    pub(crate) item: Option<RunItem>,
 }
 
 /// A run that has not ended.
@@ -100,6 +153,9 @@ pub(crate) struct Waiting {
 pub(crate) struct Run {
     /// The time it is for. Absent for one that a person started.
     pub(crate) due: Option<Timestamp>,
+    /// What it is for, when a check found something.
+    #[serde(default)]
+    pub(crate) item: Option<RunItem>,
     pub(crate) started: Timestamp,
     /// Absent until its session is there.
     pub(crate) session: Option<SessionId>,
@@ -237,12 +293,48 @@ impl State {
         taken
     }
 
-    /// Set the share of a run of `name` aside, from now on.
-    pub(crate) fn begin(&mut self, name: &str, run: Run) {
+    /// Set the share of a run of `name` in `cwd` aside, from now on.
+    pub(crate) fn begin(&mut self, name: &str, run: Run, cwd: &Path, worktree: bool) {
+        self.worked.push(Worked {
+            name: name.to_owned(),
+            started: run.started,
+            cwd: cwd.to_path_buf(),
+            worktree,
+            from: run.started,
+            to: None,
+        });
         let entry = self.automations.entry(name.to_owned()).or_default();
         entry.day.runs += 1;
         self.day.runs += 1;
         entry.runs.push(run);
+    }
+
+    /// Take in whether the run of `name` that was `started` then works `now`.
+    pub(crate) fn works(&mut self, name: &str, started: Timestamp, works: bool, now: Timestamp) {
+        let is = |worked: &Worked| worked.name == name && worked.started == started;
+        let Some(last) = self.worked.iter_mut().rev().find(|worked| is(worked)) else {
+            return;
+        };
+        match (last.to, works) {
+            (None, false) => last.to = Some(now),
+            (Some(_), true) => {
+                let again = Worked {
+                    from: now,
+                    to: None,
+                    ..last.clone()
+                };
+                self.worked.push(again);
+            }
+            _ => {}
+        }
+        let automations = &self.automations;
+        self.worked.retain(|worked| {
+            let recent = worked.to.is_none_or(|to| now.duration_since(to) < KNOWN);
+            let entry = automations.get(&worked.name);
+            // One that waits for the owner may work again.
+            let goes_on = |entry: &Entry| entry.runs.iter().any(|r| r.started == worked.started);
+            recent || entry.is_some_and(goes_on)
+        });
     }
 
     /// Take in what the run of `name` that `is` the one has spent by now.
@@ -309,6 +401,21 @@ impl Store {
     /// A change to it that was saved and not turned on.
     pub(crate) fn draft(&self, name: &str) -> PathBuf {
         self.dir().join(format!("{name}.new.md"))
+    }
+
+    /// The script `file` of the automations that name it.
+    pub(crate) fn script(&self, file: &str) -> PathBuf {
+        self.dir().join(file)
+    }
+
+    /// A change to it that was saved with an automation and not turned on.
+    pub(crate) fn script_draft(&self, file: &str) -> PathBuf {
+        self.dir().join(format!("{file}.new"))
+    }
+
+    /// Where the checks of `name` have what is their own.
+    pub(crate) fn checks_dir(&self, name: &str) -> PathBuf {
+        self.dir().join("checks").join(name)
     }
 
     pub(crate) fn state_file(&self) -> PathBuf {

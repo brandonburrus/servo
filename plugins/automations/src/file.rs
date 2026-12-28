@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use servo_agent_sdk::{PermissionMode, ReasoningEffort};
 
+use crate::check::Check;
 use crate::limits::Limits;
 use crate::schedule::{Schedule, duration};
 
@@ -26,7 +27,10 @@ pub(crate) struct Automation {
     pub(crate) description: String,
     /// Whole, with the home folder in place of `~`.
     pub(crate) cwd: PathBuf,
+    /// The times at which it starts.
     pub(crate) on: Vec<Schedule>,
+    /// What else starts it. It has one of the two at least.
+    pub(crate) checks: Vec<Check>,
     pub(crate) worktree: bool,
     pub(crate) on_ask: Asking,
     pub(crate) model: Option<String>,
@@ -86,7 +90,7 @@ impl Automation {
         }
         let cwd = text_of(&mut front, "cwd")?.ok_or("cwd is missing")?;
         let cwd = folder(&cwd, home)?;
-        let on = triggers(front.remove("on"))?;
+        let (on, checks) = triggers(front.remove("on"), home)?;
         match text_of(&mut front, "goes_to")?.as_deref() {
             None | Some("new") => {}
             Some(other @ ("continue" | "dispatch")) => return Err(unavailable("goes_to", other)),
@@ -148,6 +152,7 @@ impl Automation {
             description,
             cwd,
             on,
+            checks,
             worktree,
             on_ask,
             model,
@@ -182,36 +187,63 @@ fn unavailable(key: &str, value: &str) -> String {
 }
 
 /// What starts it.
-fn triggers(on: Option<Value>) -> Result<Vec<Schedule>, String> {
-    const EXAMPLE: &str = "such as `- cron: \"0 9 * * 1-5\"`, `- every: 2h`, or \
-                           `- once: 2027-01-04T09:00`";
+fn triggers(on: Option<Value>, home: Option<&Path>) -> Result<(Vec<Schedule>, Vec<Check>), String> {
+    const EXAMPLE: &str = "such as `- cron: \"0 9 * * 1-5\"`, `- every: 2h`, \
+                           `- once: 2027-01-04T09:00`, or `- git: { branch: main }`";
     let Some(Value::Array(entries)) = on.filter(|on| *on != Value::Array(Vec::new())) else {
         return Err(format!("on must be a list of what starts it, {EXAMPLE}"));
     };
-    let read = entries.into_iter().map(|entry| {
-        let mut entry = match entry {
-            Value::Object(entry) if entry.len() == 1 => entry.into_iter(),
-            _ => return Err(format!("each entry of on has one key, {EXAMPLE}")),
+    let (mut times, mut checks) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let Value::Object(entry) = entry else {
+            return Err(format!("each entry of on has one key, {EXAMPLE}"));
         };
-        let (key, value) = entry.next().unwrap_or_default();
-        match (key.as_str(), &value) {
-            ("cron", Value::String(line)) => Schedule::cron(line),
-            ("every", Value::String(every)) => Schedule::every(every),
-            ("once", Value::String(at)) => Schedule::once(at),
-            ("cron" | "every" | "once", other) => {
-                Err(format!("{key} is {other}, and must be text, {EXAMPLE}"))
+        let (key, value, rest) = first(entry).ok_or_else(|| {
+            format!("each entry of on has one key that says what starts it, {EXAMPLE}")
+        })?;
+        if let Some(check) = Check::read(&key, value.clone(), rest.clone(), home) {
+            let check = check?;
+            let file = check.script().map(|script| &script.file);
+            let mut others = checks.iter().filter_map(Check::script);
+            if let Some(file) = file.filter(|file| others.any(|other| other.file == **file)) {
+                return Err(format!("on: check: {file} is there twice"));
             }
-            ("check" | "github" | "git" | "files" | "session", _) => {
-                Err(format!("on: {key} does not work in this version of Servo"))
-            }
-            _ => Err(format!("on: {key} starts nothing; use one {EXAMPLE}")),
+            checks.push(check);
+            continue;
         }
-    });
-    read.collect()
+        if let Some(beside) = rest.keys().next() {
+            return Err(format!("on: {key} stands alone, without {beside}"));
+        }
+        times.push(match (key.as_str(), &value) {
+            ("github", _) => return Err(unavailable("on", &key)),
+            ("cron", Value::String(line)) => Schedule::cron(line)?,
+            ("every", Value::String(every)) => Schedule::every(every)?,
+            ("once", Value::String(at)) => Schedule::once(at)?,
+            ("cron" | "every" | "once", other) => {
+                return Err(format!("{key} is {other}, and must be text, {EXAMPLE}"));
+            }
+            _ => return Err(format!("on: {key} starts nothing; use one {EXAMPLE}")),
+        });
+    }
+    Ok((times, checks))
+}
+
+/// The key of an entry that says what starts it, with its value, and what stands beside it.
+fn first(mut entry: Map<String, Value>) -> Option<(String, Value, Map<String, Value>)> {
+    const KINDS: [&str; 7] = ["cron", "once", "check", "github", "git", "files", "session"];
+    let known = KINDS.iter().find(|kind| entry.contains_key(**kind));
+    // Beside what is asked, `every` is how often. By itself it is a time.
+    let key = match known {
+        Some(kind) => (*kind).to_owned(),
+        None if entry.contains_key("every") => "every".to_owned(),
+        None => entry.keys().next()?.clone(),
+    };
+    let value = entry.remove(&key)?;
+    Some((key, value, entry))
 }
 
 /// The folder that `written` names.
-fn folder(written: &str, home: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn folder(written: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let path = match written.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             let home = home.ok_or("cwd starts with ~, and the home folder is not known")?;

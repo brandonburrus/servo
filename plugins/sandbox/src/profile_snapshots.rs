@@ -5,11 +5,12 @@ use std::path::PathBuf;
 
 use servo_agent_sdk::{
     Capabilities, ExecutorContext, FileAccess, FileRule, HostPort, NetworkMode, NetworkPolicy,
-    PathGlob, PermissionAccess, PermissionVerdict,
+    PathGlob, PermissionAccess, PermissionVerdict, ReadScope,
 };
 
 use super::*;
 use crate::layout::regex_escape;
+use crate::profile::CLOSED_SYSTEM;
 
 const TAG: &str = "servo-t-0";
 
@@ -235,6 +236,43 @@ fn the_profile_of_a_read_only_linked_worktree_matches_its_snapshot() {
     let profile = render(&context, None, None, None);
 
     insta::assert_snapshot!("read_only_linked_worktree", tree.portable(&profile));
+}
+
+#[test]
+fn the_profile_of_a_check_that_reads_only_what_it_is_given_matches_its_snapshot() {
+    let tree = Tree::new();
+    tree.write("tools/3.14.2/python", "");
+    tree.write("home/data/prices.csv", "");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("3.14.2", tree.root.join("tools/current")).expect("a link");
+    let check = "home/.servo/automations/checks/prices";
+    tree.write(&format!("{check}/tmp/notes"), "");
+    let reads = ["tools/current/python", "home/data/prices.csv"].map(|path| tree.root.join(path));
+    let allowlist = NetworkPolicy::default().with_mode(NetworkMode::Allowlist);
+    let context = tree
+        .context(&format!("{check}/tmp"), allowlist)
+        .with_session_dir(Some(tree.root.join(check)))
+        .with_reads(ReadScope::Only(reads.to_vec()));
+    // A grant changes nothing.
+    let mut grant = Capabilities::default();
+    grant.write.push("/granted".to_owned());
+
+    let profile = render(&context, Some(4242), None, Some(&grant));
+
+    // Only where its folder is depends on the machine.
+    let above: Vec<_> = tree.root.ancestors().skip(1).collect();
+    let lines = profile.lines().filter(|line| {
+        let is = |folder: &&Path| {
+            line.contains("file-read-metadata")
+                && line.contains(&format!("\"{}\"", folder.display()))
+        };
+        !above.iter().any(is) || CLOSED_SYSTEM.contains(line)
+    });
+    let profile = lines.collect::<Vec<_>>().join("\n");
+    let in_pattern = regex_escape(tree.root.to_str().expect("utf-8")).replace('\\', "\\\\");
+    let profile = profile.replace(&in_pattern, "<root>");
+    let profile = profile.replace(tree.root.to_str().expect("utf-8"), "<root>");
+    insta::assert_snapshot!("closed_check", profile);
 }
 
 #[test]

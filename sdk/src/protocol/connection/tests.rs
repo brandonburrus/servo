@@ -135,7 +135,22 @@ fn the_calls_that_drive_a_session_have_their_shapes() {
     called(&Interrupt::default(), "interrupt", json!({"jobs": false}));
     called(&RunShell::new("ls"), "shell", json!({"command": "ls"}));
     called(&Reload {}, "reload", json!({}));
-    called(&Leave {}, "leave", json!({}));
+    called(&Leave::default(), "leave", json!({}));
+    called(
+        &Leave::default().with_end(true),
+        "leave",
+        json!({"end": true}),
+    );
+    let program = ServerReached::Stdio {
+        command: "npx".to_owned(),
+        args: Vec::new(),
+        env: std::collections::BTreeMap::new(),
+    };
+    called(
+        &GiveServers::new(vec![GivenServer::new("docs", program)]),
+        "servers.give",
+        json!({"servers": [{"name": "docs", "transport": "stdio", "command": "npx"}]}),
+    );
 }
 
 #[test]
@@ -599,10 +614,12 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
         PagePart::Text {
             text: "words".into(),
             marker: Some("[core.base]".into()),
+            language: None,
         },
         PagePart::Text {
             text: "more".into(),
             marker: None,
+            language: Some("python".into()),
         },
     ];
     called(
@@ -612,7 +629,7 @@ fn a_page_is_sent_without_the_details_behind_its_rows() {
             {"type": "note", "text": "about"},
             {"type": "rule"},
             {"type": "text", "text": "words", "marker": "[core.base]"},
-            {"type": "text", "text": "more"},
+            {"type": "text", "text": "more", "language": "python"},
         ]}}),
     );
 }

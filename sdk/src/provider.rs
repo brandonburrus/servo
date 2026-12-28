@@ -333,6 +333,10 @@ pub struct ListedModel {
     /// Whether the model can be held to a JSON schema.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structured_output: Option<bool>,
+    /// Whether the endpoint says that the model only answers questions with probabilities,
+    /// and so holds no conversation.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub decides: bool,
 }
 
 impl ListedModel {
@@ -354,6 +358,7 @@ impl ListedModel {
         with_pdf_input => pdf_input: Option<bool>,
         with_audio_input => audio_input: Option<bool>,
         with_structured_output => structured_output: Option<bool>,
+        with_decides => decides: bool,
     );
 }
 

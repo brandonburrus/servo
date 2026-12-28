@@ -5,11 +5,13 @@
 
 /// Project configuration file at a repository root and its ancestors.
 pub const PROJECT_FILE: &str = ".servo.json";
+/// Where a project has settings for the Zed editor, which can name MCP servers to start.
+pub const EDITOR_SETTINGS_FILE: &str = ".zed/settings.json";
 /// The MCP servers that Claude Code keeps at a project's root, which Servo reads too.
 pub const PROJECT_MCP_FILE: &str = ".mcp.json";
-/// The files of a project that can name programs Servo starts outside the sandbox, so no
-/// command in it writes them, wherever they are.
-pub const PROJECT_FILES: [&str; 2] = [PROJECT_FILE, PROJECT_MCP_FILE];
+/// The files of a project that can name programs Servo starts outside the sandbox, by
+/// themselves or through an editor, so no command in it writes them, wherever they are.
+pub const PROJECT_FILES: [&str; 3] = [PROJECT_FILE, PROJECT_MCP_FILE, EDITOR_SETTINGS_FILE];
 /// Project trust store in the servo home.
 pub const TRUST_FILE: &str = "trust.json";
 /// Where a start last found the trust files of each project, in the servo home.

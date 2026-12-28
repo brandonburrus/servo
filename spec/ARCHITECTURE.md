@@ -71,6 +71,8 @@ flowchart LR
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
   DESK[Mac app, later web and Linux, planned] -->|stdin and stdout| RPC[servo rpc]
+  ED[Editors] -->|Agent Client Protocol| ACP[servo acp]
+  ACP -->|messages of servo rpc| RPC
   RPC -->|session connection| SERVE[session host]
   TUI -->|session connection| SERVE
   RUN --> CORE
@@ -85,7 +87,7 @@ flowchart LR
   CORE --> FS[(~/.servo/sessions)]
 ```
 
-- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md); [editors](tech/editors.md) through the planned `servo acp`.
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned [Mac app](tech/mac-app.md) and [web interface](tech/web.md) through [`servo rpc`](tech/rpc.md); [editors](tech/editors.md) through `servo acp`.
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
   - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. A refused command can run once more, with more access or unsandboxed, only on an approval ([executors](tech/executors.md#escalation-on-denial)). Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
@@ -120,9 +122,9 @@ flowchart LR
 | `plugins/checkpoints` | `servo-agent-plugin-checkpoints` | FSL | yes | Restore points for the session's git checkout: a shadow repository in the session's plugin state directory written by `ToolBefore`/`ToolAfter` hooks, and `/undo`, with the `checkpoints.max_history` setting ([F52](ROADMAP.md), [ADR-0034](adr/0034-checkpoints-plugin.md)) | sdk |
 | `plugins/worktree` | `servo-agent-plugin-worktree` | FSL | yes | `/worktree` and `/branch`, and the library the CLI calls to create a session's worktree and read branches ([F101](ROADMAP.md), [ADR-0028](adr/0028-worktree-plugin.md)) | sdk |
 | `plugins/hooks` | `servo-agent-plugin-hooks` | FSL | yes | User-configured command and HTTP handlers across 18 lifecycle events with block vetoes, permission decisions, and MCP elicitation ([F51](ROADMAP.md), [ADR-0040](adr/0040-user-hooks-and-mcp-elicitation.md)) | sdk |
-| `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | Empty placeholder that holds the name for the planned [editor support](tech/editors.md), `servo acp` ([F73](ROADMAP.md)) | — |
+| `plugins/acp` | `servo-agent-plugin-acp` | FSL | yes | `servo acp`: turns the Agent Client Protocol of an editor into the messages of `servo rpc`, and holds no session ([F73](ROADMAP.md), [editors](tech/editors.md), [ADR-0132](adr/0132-editors-reach-servo-through-a-translator.md)) | sdk |
 | `plugins/auto-merge` | `servo-agent-plugin-auto-merge` | FSL | yes | Takes a pull request of the session to a merge: starts the fixes, pushes them from a repository of its own, and merges as the owner chose ([auto-merge](tech/auto-merge.md), [ADR-0122](adr/0122-servo-pushes-and-merges-for-the-owner.md)) | sdk |
-| `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Tasks that start at set times: the file of each and the page that turns it on, the limits, the log, the loop of the service, `automation`, and `/automation`. It asks the CLI for sessions through `RunHost` ([automations](tech/automations.md), [F100](ROADMAP.md), [ADR-0083](adr/0083-automations-run-from-a-small-service.md)) | sdk |
+| `plugins/automations` | `servo-agent-plugin-automations` | FSL | yes | Tasks that start at set times or by a check: the file of each and the page that turns it on, the limits, the log, the loop of the service, `automation`, and `/automation`. It asks the CLI for sessions through `RunHost` ([automations](tech/automations.md), [F100](ROADMAP.md), [ADR-0083](adr/0083-automations-run-from-a-small-service.md)) | sdk |
 | `plugins/canvas` | `servo-agent-plugin-canvas` | FSL | yes | Empty placeholder that holds the name for the planned [canvas](tech/canvases.md) plugin ([F68, F165](ROADMAP.md)) | — |
 | `plugins/goals` | `servo-agent-plugin-goals` | FSL | yes | `/goal`: starts the session's next turn until what the owner asked for is true, by their check and a second model ([goals](tech/goals.md), [ADR-0135](adr/0135-a-goal-is-judged-by-a-second-model.md)) | sdk |
 | `plugins/github` | `servo-agent-plugin-github` | FSL | yes | Issues and pull requests that a prompt names with `#`, read through the owner's `gh` ([GitHub](tech/github.md)) | servo-agent-sdk |

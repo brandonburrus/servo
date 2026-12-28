@@ -941,6 +941,15 @@ export interface ChangeViewTurn {
   kind: "turn";
 }
 
+/**
+ * The same for one turn, whatever started since. A source keeps it for the last few
+ * turns only, and offers it in no list.
+ */
+export interface ChangeViewOneTurn {
+  kind: "one_turn";
+  turn_id: TurnId;
+}
+
 /** From before the session's first turn until now. */
 export interface ChangeViewSession {
   kind: "session";
@@ -966,6 +975,7 @@ export interface ChangeViewAgent {
 /** Two states of the files that can be compared. */
 export type ChangeView =
   | ChangeViewTurn
+  | ChangeViewOneTurn
   | ChangeViewSession
   | ChangeViewUncommitted
   | ChangeViewBranch
@@ -1123,6 +1133,11 @@ export interface CloseRecords {
 
 /** Let go of a session, which goes on without this app. Its handle is good for nothing after. */
 export interface CloseSession {
+  /**
+   * End the session too when nobody else has it open, and otherwise only interrupt its
+   * turn.
+   */
+  end?: boolean;
   handle: string;
 }
 
@@ -3519,6 +3534,51 @@ export type GithubState =
   | "not_planned"
   | NewerWord;
 
+/**
+ * Give the session `servers` in place of those that a client gave it before. They are in use
+ * once no turn runs, and stay when the client leaves, except for those on this machine's
+ * loopback.
+ */
+export interface GiveServers {
+  servers: GivenServer[];
+}
+
+/** A program that speaks on its standard input and output. */
+export interface GivenServerStdio {
+  transport: "stdio";
+  args?: string[];
+  command: string;
+  env?: { [key: string]: string };
+}
+
+export interface GivenServerHttp {
+  transport: "http";
+  headers?: { [key: string]: string };
+  url: string;
+}
+
+export interface GivenServerSse {
+  transport: "sse";
+  headers?: { [key: string]: string };
+  url: string;
+}
+
+/** What every form of GivenServer has. */
+export interface GivenServerCommon {
+  /** What the client calls it. The session makes a name for its command from that. */
+  name: string;
+}
+
+/**
+ * An MCP server that a client knows and the session has for as long as its host runs. It is
+ * the owner's, and in no config.
+ */
+export type GivenServer = GivenServerCommon & (
+  | GivenServerStdio
+  | GivenServerHttp
+  | GivenServerSse
+);
+
 /** How a glob stands to one item of a permission question. */
 export interface GlobCheck {
   /**
@@ -4429,6 +4489,12 @@ export interface OpenSessionCommon {
   /** How much it counts that this app has it open. */
   as?: Shown;
   /**
+   * MCP servers of the app, for a host that starts for this. To replace those of one that
+   * runs, and to hear what came of them, the app gives them again with
+   * `GiveServers`.
+   */
+  mcp_servers?: GivenServer[] | null;
+  /**
    * What it means when this app is gone without a word, if not what
    * `session.on_disconnect` says.
    */
@@ -4637,6 +4703,8 @@ export type PageKey =
 /** What is being read, drawn exactly as given. */
 export interface PagePartText {
   type: "text";
+  /** The language that it is code in, such as `python`, for a surface that colors code. */
+  language?: string | null;
   /**
    * What the part is called, drawn at the right of its first line and again
    * at the top while it is scrolled through.
@@ -5600,6 +5668,8 @@ export interface QuestionLineField {
 /** Text exactly as it is, of any number of lines. */
 export interface QuestionLineText {
   type: "text";
+  /** The language that it is code in, such as `python`, for a surface that colors code. */
+  language?: string | null;
   text: string;
 }
 
@@ -5690,7 +5760,8 @@ export interface QuestionReplyAnsweredChoices {
 export type QuestionReply =
   | QuestionReplyAnswered
   | QuestionReplyAnsweredChoices
-  | "declined";
+  | "declined"
+  | "unavailable";
 
 /** A part of a `QuestionPage` under a title of its own. */
 export interface QuestionSection {
@@ -6481,6 +6552,27 @@ export interface ServedBy {
   system_fingerprint?: string | null;
 }
 
+/** What came of one `GivenServer`. */
+export interface ServerOutcome {
+  /** The command it is, or nothing for one that is left out. */
+  command?: string | null;
+  /** Its program or the address of its host, or why it is left out. */
+  detail: string;
+  /** What the client calls it. */
+  name: string;
+}
+
+/** What came of `GiveServers`. */
+export interface ServersGiven {
+  /**
+   * What came of each, in the order they were given. The project's own servers that wait for
+   * an approval come after them.
+   */
+  servers: ServerOutcome[];
+  /** Whether the turn that runs has to end first. Nothing is known of them until then. */
+  waits: boolean;
+}
+
 /** A command that Servo itself has, which a command of the model ran. */
 export interface ServoCommand {
   /** Its first word, such as `start`, or the tool of the MCP server. */
@@ -6886,6 +6978,11 @@ export interface SlashState {
   kind?: string | null;
   /** The name, without the slash. */
   name: string;
+  /**
+   * Whether it opens a page or a list, changes to another session, or acts on the terminal
+   * itself, so that a surface without these has no use for it.
+   */
+  opens?: boolean;
   /** What it adds to `/help` besides itself. */
   section?: HelpSection | null;
   /** The subcommands it takes, each documented like a command of its own. */
@@ -7727,6 +7824,11 @@ export interface ViewMoment {
   unsent?: UnsentInput[];
   /** What there was to say of how the session started, for a client that did not see it start. */
   warnings?: Warning[];
+  /**
+   * Those that were taken back or dropped since the last time this was told, so that no
+   * turn will read them. A reader that fell behind may not be told of one.
+   */
+  withdrawn?: QueueId[];
 }
 
 /**
@@ -7744,6 +7846,11 @@ export interface ViewQueue {
   queue?: QueuedInput[];
   /** Those that wait for a person to send them. */
   unsent?: UnsentInput[];
+  /**
+   * Those that were taken back or dropped since the last time this was told, so that no
+   * turn will read them. A reader that fell behind may not be told of one.
+   */
+  withdrawn?: QueueId[];
 }
 
 /**
@@ -8114,6 +8221,7 @@ export interface SessionCalls {
   "queue.take": { params: TakeQueued; reply: Taken };
   "reload": { params: Reload; reply: ReloadReport };
   "send": { params: SendInput; reply: Sent };
+  "servers.give": { params: GiveServers; reply: ServersGiven };
   "session.models": { params: ReadModels; reply: ModelOffers };
   "session.take": { params: ForkTake; reply: EmptyResult };
   "set": { params: Set; reply: EmptyResult };

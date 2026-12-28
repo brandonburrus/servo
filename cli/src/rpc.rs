@@ -86,16 +86,50 @@ const SESSIONS_MOST: usize = 64;
 /// How long the hosts have to answer that an app leaves, and an app to read what is left.
 const LETS_GO: Duration = Duration::from_secs(5);
 
+/// How long a host has to end its session, with every job and agent of it.
+const ENDS: Duration = Duration::from_secs(30);
+
 /// Serve the app at standard input and output until it goes.
 pub(crate) fn run(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
-    let home = sessions::home()?;
-    let hosts = host::hosts()?;
+    let app = app(overrides)?;
     let runtime = crate::driving_runtime()?;
-    let app = Arc::new(App::new(home, hosts, Given::from(overrides)));
     let served = runtime.block_on(app.serve(tokio::io::stdin(), tokio::io::stdout()));
     // An app that is gone can have left its end of the input open, and a read of it never ends.
     runtime.abandon();
     served.map(|()| 0)
+}
+
+/// Serve the editor at standard input and output until it goes. The plugin that speaks its
+/// protocol is an app of this same process.
+pub(crate) fn run_acp(overrides: Vec<ConfigOverride>) -> Result<u8, Fail> {
+    let app = app(overrides)?;
+    let runtime = crate::driving_runtime()?;
+    let served = runtime.block_on(async {
+        let (near, far) = tokio::io::duplex(PIPE);
+        let (from_app, to_app) = tokio::io::split(far);
+        let editor = (tokio::io::stdin(), tokio::io::stdout());
+        let agent = servo_agent_plugin_acp::serve(SERVO_VERSION, editor, tokio::io::split(near));
+        let (served, translated) = tokio::join!(app.serve(from_app, to_app), agent);
+        translated.map_err(|error| {
+            Fail::new(
+                format!("the editor could not be understood: {error}"),
+                "servo acp is for editors, which write one JSON-RPC message on each line",
+            )
+        })?;
+        served
+    });
+    // As for an app.
+    runtime.abandon();
+    served.map(|()| 0)
+}
+
+/// How much is on its way between the two sides of `servo acp`.
+const PIPE: usize = 64 * 1024;
+
+fn app(overrides: Vec<ConfigOverride>) -> Result<Arc<App>, Fail> {
+    let home = sessions::home()?;
+    let hosts = host::hosts()?;
+    Ok(Arc::new(App::new(home, hosts, Given::from(overrides))))
 }
 
 /// The app at the other end, and what it has open.
@@ -189,7 +223,7 @@ impl App {
         // and take the app for lost.
         if matches!(read, Ok(true)) {
             let links = std::mem::take(&mut self.open().links);
-            futures::future::join_all(links.values().map(|link| link.leave())).await;
+            futures::future::join_all(links.values().map(|link| link.leave(false))).await;
         }
         self.out.close();
         let _ = tokio::time::timeout(LETS_GO, writing).await;
@@ -266,10 +300,11 @@ impl App {
                 Err(error) => self.refuse(id, &error),
             },
             CloseSession::METHOD => {
-                let link = read::<CloseSession>(params).and_then(|asked| self.close(&asked.handle));
-                match link {
-                    Ok(link) => self.begin(id, async move {
-                        link.leave().await;
+                let closed = read::<CloseSession>(params)
+                    .and_then(|asked| Ok((self.close(&asked.handle)?, asked.end)));
+                match closed {
+                    Ok((link, end)) => self.begin(id, async move {
+                        link.leave(end).await;
                         Ok(EmptyResult::new())
                     }),
                     Err(error) => self.refuse(id, &error),

@@ -31,6 +31,10 @@ impl SlashCommand for Plugin {
         "See what each plugin does, and turn it on or off"
     }
 
+    fn opens(&self) -> bool {
+        true
+    }
+
     fn details(&self) -> &str {
         "Opens a page of the plugins and your Agent Plugins, with what each one adds and the \
          settings it reads.\n\n\

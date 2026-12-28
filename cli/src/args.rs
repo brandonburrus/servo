@@ -79,6 +79,10 @@ pub(crate) enum Command {
     VoiceRm,
     Completions(CompletionsArgs),
     Rpc,
+    /// With `setup`, set up a provider for the editor and end.
+    Acp {
+        setup: bool,
+    },
     Update(UpdateArgs),
     Uninstall(UninstallArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -542,9 +546,19 @@ pub(crate) struct TerminalArgs {
     pub simple: bool,
     /// `-s`: open the list of sessions, and none of them yet.
     pub sessions: bool,
+    /// Set up a provider, and open no session.
+    pub setup: bool,
 }
 
 impl TerminalArgs {
+    /// The start that only sets up a provider.
+    pub(crate) fn for_setup() -> Self {
+        Self {
+            setup: true,
+            ..Self::default()
+        }
+    }
+
     /// The start at the list of sessions.
     fn at_the_sessions() -> Self {
         Self {
@@ -667,6 +681,11 @@ pub(crate) enum AutomationArgs {
     /// Start a run now.
     Run {
         name: String,
+    },
+    /// Run its check once, and start nothing.
+    Test {
+        name: String,
+        json: bool,
     },
     Log {
         name: String,
@@ -981,6 +1000,7 @@ pub(crate) enum HelpTopic {
     AutomationEnable,
     AutomationDisable,
     AutomationRun,
+    AutomationTest,
     AutomationLog,
     AutomationRm,
     AutomationServe,
@@ -1026,6 +1046,7 @@ pub(crate) enum HelpTopic {
     StorageTrim,
     Completions,
     Rpc,
+    Acp,
     Update,
     Uninstall,
     Docs,
@@ -1723,6 +1744,19 @@ pub(crate) fn no_arguments(line: &mut Line<'_>, command: Command) -> Result<Comm
     }
 }
 
+/// `servo acp [--setup]`.
+pub(crate) fn acp_args(line: &mut Line<'_>) -> Result<Command, Fail> {
+    let mut setup = false;
+    while let Some(arg) = line.parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(line.verb.topic)),
+            Long("setup") => setup = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Acp { setup })
+}
+
 /// `servo trust revoke [<path>]`.
 pub(crate) fn trust_revoke_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let mut path = None;
@@ -1780,6 +1814,12 @@ pub(crate) struct AutomationFlags {
 pub(crate) fn automation_show(line: &mut Line<'_>) -> Result<Command, Fail> {
     automation(line, &["json"], |name, AutomationFlags { json, .. }| {
         AutomationArgs::Show { name, json }
+    })
+}
+
+pub(crate) fn automation_test(line: &mut Line<'_>) -> Result<Command, Fail> {
+    automation(line, &["json"], |name, AutomationFlags { json, .. }| {
+        AutomationArgs::Test { name, json }
     })
 }
 
@@ -4267,6 +4307,7 @@ Commands:
   doctor [options]       Diagnose the installation and environment
   docs [page]            Read or search the manual built into servo
   completions <shell>    Print a completion script for zsh, bash, or fish
+  acp                    Run Servo inside an editor, such as Zed or a JetBrains IDE
   update [options]       Install the newest version of Servo
   uninstall [options]    Remove Servo from this computer
   help [command]         Show this text, or one command's
@@ -4350,6 +4391,23 @@ This is for Servo's own apps, not for use by hand. The protocol can change with
 any version. In a script, use `servo run` and `servo session send`.
 
 Exits 2 when the app sends something that is not JSON-RPC.
+";
+
+pub(crate) const ACP_HELP: &str = "\
+Usage: servo acp [options]
+
+Run Servo as an agent inside an editor that speaks the Agent Client Protocol,
+such as Zed or a JetBrains IDE. The editor starts this command itself: it is
+named in the editor's settings. `servo docs use/editors` says how.
+
+Each conversation is a session like any other. It goes on when the editor quits,
+and `servo session resume` opens it in the terminal.
+
+Options:
+      --setup            Choose a provider and sign in, then end. An editor offers
+                         this when there is none
+
+Exits 2 when the editor sends something that is not JSON-RPC.
 ";
 
 pub(crate) const COMPLETIONS_HELP: &str = "\
@@ -5237,9 +5295,9 @@ Options:
 pub(crate) const AUTOMATION_HELP: &str = "\
 Usage: servo automation <cmd>
 
-Tasks that Servo starts by itself at set times. Without a command, list them. Each is
-one file in ~/.servo/automations, and it runs only once you have seen all of it and
-turned it on.
+Tasks that Servo starts by itself, at set times or when something new turns up. Without
+a command, list them. Each is one file in ~/.servo/automations, and it runs only once
+you have seen all of it and turned it on.
 
 Sub-commands:
   ls [options]               List them, with when each runs next (alias: list)
@@ -5248,6 +5306,7 @@ Sub-commands:
   enable <name>              Show all of it, and turn it on when you say so
   disable <name>             Turn it off
   run <name>                 Start a run now, and print the ID of its session
+  test <name> [options]      Run its check once, and start nothing
   log <name> [options]       List what it did
   rm <name> [options]        Delete it. Its sessions stay (aliases: remove, delete)
   serve                      Start the runs that are due, as the background service does
@@ -5267,7 +5326,8 @@ Options:
 pub(crate) const AUTOMATION_SHOW_HELP: &str = "\
 Usage: servo automation show <name> [options]
 
-Print an automation: its settings, its task, when it runs next, and its last runs.
+Print an automation: its settings, its task, its script, when it runs next, and its
+last runs.
 
 Options:
   -j, --json    Print one JSON object
@@ -5303,6 +5363,18 @@ Start a run of an automation now, inside its limits, and print the ID of its ses
 You must have turned it on once, and its file must be as you approved it.
 ";
 
+pub(crate) const AUTOMATION_TEST_HELP: &str = "\
+Usage: servo automation test <name> [options]
+
+Look once for what would start an automation, and print what was found and which of it
+is new. A script runs as it does in the background, with the same limits. No run
+starts, and nothing counts as seen. For one that starts at set times, print the next
+three. You are shown a script that you have not approved, and asked, before it runs.
+
+Options:
+  -j, --json    Print one JSON object
+";
+
 pub(crate) const AUTOMATION_LOG_HELP: &str = "\
 Usage: servo automation log <name> [options]
 
@@ -5317,7 +5389,7 @@ Options:
 pub(crate) const AUTOMATION_RM_HELP: &str = "\
 Usage: servo automation rm <name> [options]
 
-Delete an automation and its log, after asking. The sessions of its runs stay.
+Delete an automation, its script, and its log, after asking. The sessions of its runs stay.
 Aliases: `remove`, `delete`.
 
 Options:

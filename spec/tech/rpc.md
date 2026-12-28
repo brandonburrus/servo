@@ -29,8 +29,8 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, search, names, marks, deletion, exports, and forks of [stored sessions](#about-sessions), every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, `pulls.list`, and `pulls.read`, [the records of a session](#about-a-sessions-records), and [voice](#voice). `sessions.open` does not take
-`mcp_servers` yet, and signing in to GitHub is planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, `pulls.list`, and `pulls.read`, [the records of a session](#about-a-sessions-records), and [voice](#voice).
+Signing in to GitHub is planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
 
 ## The process
@@ -102,7 +102,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
-| `sessions.close` | `handle` | `{}`. Leaves it running, as `/detach` does |
+| `sessions.close` | `handle`, `end?` | `{}`. Leaves it running, as `/detach` does. With `end`, it ends when no other surface has it open, and otherwise only its turn is interrupted |
 | `sessions.stop` | `id` | `{}` |
 | `sessions.search` | `text`, `project?`, `since?`, `limit?` (50) | `sessions`, each with its row as `session`, its `matches`, and how many `more`, and the `skipped`. Another search ends the one before, which answers what it found with `cut: true` |
 | `sessions.rename` | `id`, `name` | `title`, the name as it is kept |
@@ -128,7 +128,8 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
   `session.on_disconnect` says.
 
 - **`mcp_servers`** are servers for this session's host only, by the rules for [servers from an editor](editors.md#mcp-servers-from-the-editor).
-  Each has a `name` and either `command`, `args`, and `env`, or `type` (`http` or `sse`), `url`, and `headers`. In a session that runs, they replace the ones sent before once no turn runs.
+  Each has a `name` and a `transport`: `stdio` with `command`, `args`, and `env`, or `http` or `sse` with `url` and `headers`. They are for a host that starts for this. A session that runs takes them with
+  [`session.servers.give`](#what-the-session-connection-gains).
 
 **`needs` is a question the app has to ask first.** The app shows it and calls `sessions.open` again
 with the reply in `answers`:
@@ -443,10 +444,11 @@ shows the same conversation.
 | `permission.covers` | Takes the `permission_id`, which `item` of it, and a `glob`. Answers whether the glob `covers` it, by the rules that will use it, or the `problem` with the glob. An app does not match globs itself |
 | `answer` to a question with choices, in the owner's own words | `context` without a choice, where the question says `own_words`. The model hears that none was chosen, and the words |
 | `excerpts?` in `send` and `steer` | [Lines of a file](terminal-attachments.md#lines-of-a-file) that the owner selected |
+| `servers.give` | `servers`, the MCP servers of this client, in place of the ones given before. The answer has `waits` when a turn has to end first, and what came of each: its `command`, or why it is left out |
 | `budget.set` | `cost`, what this session and its agents may cost in all, or `null` for none. It takes the place of `budgeting.limits.cost` for this session, and its log keeps it for a resume. Only a surface can call it, never the agent |
 | `warnings` in the answer to `open` | What startup had to say. `sessions.open` gives the same ones for a session that it starts, so an app shows them once |
 
-`output.read`, `blob.read`, `present`, `send_id`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
+`output.read`, `blob.read`, `present`, `send_id`, `servers.give`, `turn.retry`, `permission.covers`, answers in the owner's own words, `excerpts`, `budget.set`, and `warnings` are built. It has the rest already: `complete` finishes files and the arguments of slash commands, `changes.*` and `spending.*` answer
 what changed and what it cost, and `ui.progress` says how far something is.
 
 A surface that shows every slash command implements `ui.print`, `ui.warn`, `ui.ask`, `ui.pick`,

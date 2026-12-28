@@ -297,6 +297,57 @@ async fn the_owner_is_asked_to_turn_on_what_is_saved() {
     assert_eq!(desk.asked(), 1);
 }
 
+const CHECKED: &str = "---\ndescription: Tell me when a price falls\ncwd: ~/news\non:\n  - check: \
+     prices.py\n    every: 15m\n---\nCompare it.\n";
+const SCRIPT: &str = "#!/usr/bin/env python3\nprint()\n";
+
+#[tokio::test]
+async fn a_script_is_proposed_with_the_file_that_names_it() {
+    let desk = Desk::new(Some(ON));
+    let home = desk.office.host.home.clone();
+    std::fs::write(home.join("news.md"), CHECKED).expect("written");
+    let refused = |why: &'static str| {
+        let desk = &desk;
+        async move {
+            let (code, said) = desk.run("propose news.md").await;
+            assert_eq!((code, desk.asked()), (2, 0), "{said}");
+            assert!(said.contains(why), "{said}");
+        }
+    };
+    refused("prices.py could not be read").await;
+    std::fs::write(home.join("prices.py"), "print()\n").expect("written");
+    refused("must start with a line such as").await;
+    std::fs::write(home.join("prices.py"), "#!/bin/sh\n").expect("written");
+    refused("/bin/sh is not Python or Node").await;
+    std::fs::write(home.join("prices.py"), "#".repeat(FILE_MAX + 1)).expect("written");
+    refused("larger than 64 KiB").await;
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(home.join("prices.py")).expect("removed");
+        std::fs::write(home.join("other.py"), SCRIPT).expect("written");
+        std::os::unix::fs::symlink("other.py", home.join("prices.py")).expect("a link");
+        refused("is a link").await;
+        std::fs::remove_file(home.join("prices.py")).expect("removed");
+    }
+    std::fs::write(home.join("prices.py"), SCRIPT).expect("written");
+    // The model could write what nothing holds.
+    let loose = crate::desk::tests::python().with_confined(false);
+    *desk.office.host.runner.lock().expect("runner") = Some(loose);
+    refused("no sandbox would hold prices.py").await;
+    *desk.office.host.runner.lock().expect("runner") = None;
+
+    let (code, said) = desk.run("propose news.md").await;
+    assert_eq!(code, 0, "{said}");
+    let when = "It runs when prices.py finds something new.";
+    assert!(said.ends_with(&format!("{when}\n")), "{said}");
+    let saved = desk.office.desk.store.script("prices.py");
+    assert_eq!(std::fs::read_to_string(saved).expect("saved"), SCRIPT);
+    let approved = desk.office.entry().approved.expect("approved");
+    assert_eq!(approved.scripts["prices.py"].text, SCRIPT);
+    let (_, said) = desk.run("show news").await;
+    assert!(said.contains("Script: prices.py\n  #!/usr/bin"), "{said}");
+}
+
 #[tokio::test]
 async fn it_stays_off_when_the_owner_says_no_or_cannot_be_asked() {
     for (says, depth, automation, code) in [

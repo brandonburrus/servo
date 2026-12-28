@@ -11,6 +11,7 @@ use servo_agent_sdk::{
     SessionStartInput, SlashCommandOptions,
 };
 
+use crate::changes;
 use crate::command::McpCommand;
 use crate::config::{self, Resolved};
 use crate::connection::{Connections, Starter, Transports};
@@ -55,6 +56,8 @@ pub(crate) struct Setup {
     pub(crate) connections: Arc<Connections>,
     pub(crate) resolved: Resolved,
     pub(crate) secrets: SecretsHandle,
+    /// Which servers of the editor these are, counted from the first.
+    given: u64,
 }
 
 impl Hub {
@@ -79,7 +82,13 @@ impl Hub {
         starter: Arc<dyn Starter>,
     ) -> Arc<Setup> {
         let keep = self.keep.swap(false, Ordering::SeqCst);
+        let version = resolved.given.version();
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        // Others from the editor are no reason to start the rest again.
+        let regiven = current
+            .as_ref()
+            .is_some_and(|before| before.given != version);
+        let keep = keep || regiven;
         let connections = match &*current {
             Some(before) => Connections::after(
                 &before.connections,
@@ -94,7 +103,11 @@ impl Hub {
             connections: Arc::new(connections),
             resolved,
             secrets,
+            given: version,
         });
+        if regiven && let Some(before) = &*current {
+            changes::retire(before, &setup);
+        }
         *current = Some(Arc::clone(&setup));
         setup
     }
