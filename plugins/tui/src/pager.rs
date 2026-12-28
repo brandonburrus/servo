@@ -59,7 +59,7 @@ pub(crate) const UNKNOWN: &str = "This page holds something this surface cannot 
 /// What a tab becomes. A terminal's own tab stop is its business and not the
 /// page's, so the width a tab takes is the same everywhere and a wrapped line is
 /// the width it was measured at.
-const TAB: &str = "    ";
+pub(crate) const TAB: &str = "    ";
 
 /// The fewest cells a column that is not the last is cut down to before the last
 /// column is cut further: a column of two letters and an ellipsis says nothing.
@@ -1016,7 +1016,7 @@ fn lay(body: Body<'_>, width: usize) -> Vec<Laid> {
         Body::Parts(parts) => parts
             .iter()
             .flat_map(|part| match part {
-                PagePart::Text { text, marker } => {
+                PagePart::Text { text, marker, .. } => {
                     named(inked(text, width, Ink::Prose), marker.as_deref(), width)
                 }
                 PagePart::Note { text } => inked(text, width, Ink::Note),
@@ -1187,9 +1187,14 @@ pub(crate) fn spell(text: &str) -> String {
 /// A part with everything a terminal would act on spelled out, its marker too.
 fn spelled(part: PagePart) -> PagePart {
     match part {
-        PagePart::Text { text, marker } => PagePart::Text {
+        PagePart::Text {
+            text,
+            marker,
+            language,
+        } => PagePart::Text {
             text: spell(&text),
             marker: marker.map(|marker| one_line(&marker)),
+            language,
         },
         PagePart::Note { text } => PagePart::Note { text: spell(&text) },
         other => other,

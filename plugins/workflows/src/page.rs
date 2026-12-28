@@ -505,10 +505,7 @@ impl Screen {
         }
         parts.push(match printed(moment, work, told).trim_end() {
             "" => PagePart::note("It has printed nothing."),
-            text => PagePart::Text {
-                text: self.clean(text),
-                marker: None,
-            },
+            text => PagePart::text(self.clean(text)),
         });
         parts
     }

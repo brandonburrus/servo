@@ -145,6 +145,10 @@ async fn files_and_names_are_completed() {
     // `tidy` cannot be read.
     assert_eq!(offered("start ").await, ["start fix "]);
     assert_eq!(offered("visualize f").await, ["visualize fix"]);
+    // What stands for a verb is as good as the verb: there is nothing left to complete.
+    assert_eq!(offered("vi").await, ["visualize "]);
+    assert_eq!(offered("viz").await, [""; 0]);
+    assert_eq!(offered("vis f").await, ["vis fix"]);
     assert_eq!(offered("start fix g").await, ["start fix goal="]);
     assert_eq!(offered("start none g").await, [""; 0]);
     assert_eq!(offered("stop now").await, [""; 0]);

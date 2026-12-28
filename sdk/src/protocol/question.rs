@@ -136,7 +136,7 @@ impl QuestionPage {
         let sections = self.sections.iter_mut().flat_map(|section| {
             let lines = section.lines.iter_mut().flat_map(|line| match line {
                 QuestionLine::Field { name, value, .. } => [Some(name), Some(value)],
-                QuestionLine::Text { text }
+                QuestionLine::Text { text, .. }
                 | QuestionLine::Note { text }
                 | QuestionLine::Added { text }
                 | QuestionLine::Removed { text } => [Some(text), None],
@@ -185,7 +185,12 @@ pub enum QuestionLine {
         warns: bool,
     },
     /// Text exactly as it is, of any number of lines.
-    Text { text: String },
+    Text {
+        text: String,
+        /// The language that it is code in, such as `python`, for a surface that colors code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+    },
     /// Words of Servo's own about the rest.
     Note { text: String },
     /// A line that a change adds.
@@ -195,6 +200,26 @@ pub enum QuestionLine {
     /// Something that this version does not know.
     #[serde(other)]
     Unknown,
+}
+
+impl QuestionLine {
+    /// Text exactly as it is.
+    #[must_use]
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            language: None,
+        }
+    }
+
+    /// Code in `language`, such as `python`.
+    #[must_use]
+    pub fn code(text: impl Into<String>, language: impl Into<String>) -> Self {
+        Self::Text {
+            text: text.into(),
+            language: Some(language.into()),
+        }
+    }
 }
 
 impl QuestionRequest {

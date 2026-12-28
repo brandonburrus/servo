@@ -1016,7 +1016,7 @@ pub struct Session {
     /// Whether the spend limits of a run that is over still hold.
     run_limits: bool,
     /// What the model is to read with the first message, and the name of where that is from.
-    beside_first: Option<(String, String)>,
+    beside_first: Vec<(String, String)>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
     openings: opening::Openings,
@@ -1212,7 +1212,7 @@ impl Session {
             run: None,
             run_at_work: RunAtWork::default(),
             run_limits: false,
-            beside_first: None,
+            beside_first: Vec::new(),
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
@@ -4031,9 +4031,9 @@ impl Session {
     }
 
     /// Have the model read `text` with the first message, as words that are not its sender's
-    /// but `from` somewhere else.
+    /// but `from` somewhere else. What is said first is read first.
     pub fn read_beside_first(&mut self, from: impl Into<String>, text: impl Into<String>) {
-        self.beside_first = Some((from.into(), text.into()));
+        self.beside_first.push((from.into(), text.into()));
     }
 
     /// Commit `text` as a message from the person and add it to the transcript, or as one
@@ -4711,7 +4711,7 @@ impl Session {
                     queue_id,
                     from,
                 );
-                if let Some((from, text)) = self.beside_first.take() {
+                for (from, text) in std::mem::take(&mut self.beside_first) {
                     self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
                 }
                 if first {

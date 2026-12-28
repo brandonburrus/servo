@@ -19,8 +19,8 @@ use crate::manage::{Automations, Proposal};
 use crate::words::uncolored;
 
 /// Neutral on purpose: it says what the command does and never when to use it.
-const SUMMARY: &str = "Propose a task that starts by itself at set times, or look at the ones \
-                       there are. The owner sees each proposal and decides.";
+const SUMMARY: &str = "Propose a task that starts by itself, at set times or when something new \
+                       turns up, or look at the ones there are. The owner sees each proposal and decides.";
 
 const USAGE: &str = "usage: automation propose <file>
        automation enable <name>
@@ -30,7 +30,8 @@ const USAGE: &str = "usage: automation propose <file>
 const HELP: &str = "Run `automation <subcommand> --help` for one of them.
 
 An automation is one file: settings between two `---` lines, then the task. At each of
-its times a new session gets the task, with nobody there. `automation propose` shows
+its times, or for each new thing that a check finds, a new session gets the task, with
+nobody there. `automation propose` shows
 the owner all of a file, and they save it, turn it on, or say no. `automation enable`
 asks them to turn on one that is saved.
 
@@ -66,6 +67,13 @@ Settings:
                  cron: \"0 9 * * 1-5\"      minute, hour, day, month, weekday, in local time
                  every: 2h                from the time it was turned on
                  once: 2030-01-31T09:00   one time, in local time
+                 git: { branch: main }            new commits on a branch of cwd
+                 files: { paths: [\"docs/**\"] }   files in cwd that changed
+                 session: { ends: true }          a session of the owner's in cwd that ended
+                 check: watch-prices.py           what a script prints, see below
+               The last four are looked at every 5 minutes, or as `every: 15m` beside them
+               says. What is there when it is turned on starts nothing, and neither does
+               what an automation did. The run is told what was found.
   worktree     true for a git worktree of its own for each run
   on_ask       when a run needs the owner: wait, refuse, or a time to wait (24h)
   model        provider/model; the owner's by default
@@ -81,6 +89,19 @@ A time that the owner gave without AM or PM, such as \"at 5\": look at the time 
 `date`, and take the reading that fits the task and their day. For one time that is the
 next 5 o'clock, unless that is in the night. When both readings make sense, ask with
 `ask-user` before you propose it.
+
+A check script is a Python or Node file next to <file>, for what no other entry can look
+up. The owner sees all of it. It starts with a line such as `#!/usr/bin/env python3` and
+prints one JSON object on a line for each thing that is there now:
+  {\"id\": \"order-41\", \"title\": \"Price fell below 40\", \"text\": \"...\", \"url\": \"...\"}
+Each `id` that was not there before starts one run; id and title are required. It exits
+with 0, also when there is nothing, and has 60 seconds. It has the standard library only,
+and its working folder for notes. It reads no other file, reaches no host, and gets no
+secret unless these stand beside `check`:
+  reads: [~/data/prices.csv]    hosts: [api.example.com]    secrets: [shop-token]
+A host is reached over HTTPS at port 443. The secret shop-token comes as $SHOP_TOKEN.
+Try the script here before you propose it. Without a sandbox on this computer a script
+is refused.
 
 A run has no memory of this conversation, so the task says everything it needs. It gets
 the last answer of the run before it.
@@ -107,7 +128,7 @@ Exit codes: 0 on success, 2 for bad usage, 1 for any other failure.";
 
 const SHOW: &str = "usage: automation show <name> [--json]
 
-Print an automation's settings, its task, how it stands, and its last runs. To change
+Print an automation's settings, its task, its script, how it stands, and its last runs. To change
 it, write a file with the same name and use `automation propose`.
 
 Exit codes: 0 on success, 2 for bad usage or an unknown name, 1 for any other failure.";
@@ -162,8 +183,10 @@ impl AutomationCommand {
         let path = invocation.cwd.join(file);
         let own = self.automations.scratch(&session.id());
         let (name, text) = read(&path, &own, session).map_err(refused)?;
-        let proposal = self.automations.propose(&name, text, now).await;
+        let beside = |file: &str| read_text(&path.with_file_name(file), &own, session);
+        let proposal = self.automations.propose(&name, text, beside, now).await;
         let proposal = proposal.map_err(refused)?;
+        confined(&proposal).map_err(refused)?;
         let question = format!("Save the automation {name}?");
         let chosen = ask(question, &[ON, SAVE, NO], &proposal, invocation, io).await?;
         match chosen.as_deref() {
@@ -171,9 +194,7 @@ impl AutomationCommand {
                 let now = ZonedDateTime::now();
                 let next = self.automations.turn_on(&proposal, &now).await;
                 let next = next.map_err(Error::Other)?;
-                Ok(format!(
-                    "The owner turned {name} on. It runs next {next}.\n"
-                ))
+                Ok(format!("The owner turned {name} on. {next}.\n"))
             }
             Some(SAVE) => {
                 self.automations.save(&proposal).map_err(Error::Other)?;
@@ -196,6 +217,7 @@ impl AutomationCommand {
         attended(invocation).map_err(Error::Invalid)?;
         let proposal = self.automations.saved(name, now).await;
         let proposal = proposal.map_err(Error::Invalid)?;
+        confined(&proposal).map_err(Error::Invalid)?;
         let question = format!("Turn on the automation {name}?");
         let chosen = ask(question, &[TURN_ON, NO], &proposal, invocation, io).await?;
         if chosen.as_deref() != Some(TURN_ON) {
@@ -206,9 +228,7 @@ impl AutomationCommand {
         let now = ZonedDateTime::now();
         let next = self.automations.turn_on(&proposal, &now).await;
         let next = next.map_err(Error::Other)?;
-        Ok(format!(
-            "The owner turned {name} on. It runs next {next}.\n"
-        ))
+        Ok(format!("The owner turned {name} on. {next}.\n"))
     }
 }
 
@@ -235,6 +255,19 @@ fn attended(invocation: &Invocation) -> std::result::Result<&dyn SessionOps, Str
         return Err("a run of an automation cannot propose another one or turn one on".to_owned());
     }
     Ok(session)
+}
+
+/// Refuse a `proposal` with a script that nothing would hold, because the model can have
+/// written it.
+fn confined(proposal: &Proposal) -> std::result::Result<(), String> {
+    match proposal.unconfined() {
+        None => Ok(()),
+        Some(file) => Err(format!(
+            "no sandbox would hold {file} here, so you cannot propose it; the owner can put both \
+             files in ~/.servo/automations and run servo automation enable {}",
+            proposal.name()
+        )),
+    }
 }
 
 /// Show the owner all of `proposal`, and wait for which of `choices` they take. The last one
@@ -331,6 +364,16 @@ fn read(
         format!("{shown} must end in .md; the rest of its name is the automation's name")
     })?;
     crate::file::check_name(name)?;
+    Ok((name.to_owned(), read_text(path, own, session)?))
+}
+
+/// The text of the file at `path`, in the same way.
+fn read_text(
+    path: &Path,
+    own: &Path,
+    session: &dyn SessionOps,
+) -> std::result::Result<String, String> {
+    let shown = path.display();
     let cannot = |error: std::io::Error| format!("{shown} could not be read: {error}");
     let meta = fs::symlink_metadata(path).map_err(cannot)?;
     if !meta.is_file() {
@@ -357,8 +400,10 @@ fn read(
     if fs::canonicalize(&real).map_err(cannot)? != real {
         return Err(format!("{shown} changed while it was read"));
     }
-    let text = String::from_utf8(text).map_err(|_| format!("{shown} is not text"))?;
-    Ok((name.to_owned(), text))
+    if text.len() > FILE_MAX {
+        return Err(format!("{shown} is larger than {} KiB", FILE_MAX / 1024));
+    }
+    String::from_utf8(text).map_err(|_| format!("{shown} is not text"))
 }
 
 #[derive(Debug, PartialEq, Eq)]

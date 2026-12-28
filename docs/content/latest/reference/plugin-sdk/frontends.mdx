@@ -199,9 +199,12 @@ command printed goes with it.
 | `Page::browser(title, browser, source)` | A [page to look through](#a-page-to-look-through). |
 | `Page::diagram(title, diagram)` | A `Diagram` of boxes, groups, and arrows to move through, from left to right. |
 
-A `PagePart` is `Text { text, marker }` as given, its `marker` shown at the right and repeated
-while the part is scrolled through, `Note { text }` dimmed, `Rule`, a line across the
+A `PagePart` is `Text { text, marker, language }` as given, its `marker` shown at the right and
+repeated while the part is scrolled through, `Note { text }` dimmed, `Rule`, a line across the
 page, or `Preview`, the last lines of something that is still going, in a dim box.
+With a `language`, such as `python`, a text is code, and a [browser](#a-page-to-look-through)
+colors it as code in a reply. `PagePart::text(text)` and `PagePart::code(text, language)` make one
+without a marker.
 
 The detail of a row is given with `with_detail(text)` or built on open with
 `with_detail_lazy(provider)`. A frontend reads a detail through `PageDetail::text()` when the

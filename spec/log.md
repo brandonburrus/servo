@@ -7,6 +7,10 @@
   message of the owner. A project's workflows are trusted by name.
 - The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S984` to `S986`): the check, agent and command steps, groups and loops, `/workflows`
   with its diagram, `/<name>` with a form, and `servo workflow`.
+- [Automations](tech/automations.md#what-starts-it) also start by a check: new commits, changed files, a session that ended, or a
+  [script](tech/automations.md#a-check-script) of the owner's or the model's (`S779`, and all of `S732` but GitHub). A script runs in a sandbox that starts
+  from nothing (`ReadScope`), and is approved with what runs it. `servo automation test` tries a check and starts nothing. Checks wait at most
+  a day, scripts are Python or Node by the ending of their name, and what an automation did is in the log as `ignored`.
 - The [Mac app](tech/mac-app.md) changed after a second look at its design, by owner decision: sessions that need the owner are in a group on top, a
   [question of the model](tech/mac-app.md#a-question-of-the-model) has its choices on the card, an approval shows the rule it would save, a
   [failed turn](tech/mac-app.md#when-a-turn-fails) has buttons that help, only what floats is glass, the panel stays closed until a file changed, and a workspace has

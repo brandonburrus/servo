@@ -212,7 +212,8 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    RunGlance, RunHost, RunOutlook, RunRequest, RunState, RunStatus, RunTells, StartRun,
+    CheckScript, Checked, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus,
+    RunTells, Runner, SeenSession, StartRun, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
@@ -401,7 +402,7 @@ pub use rows::{
 #[cfg(feature = "plugin")]
 pub use sandbox::{
     AuditSink, DEFAULT_ENV_ALLOW, DEFAULT_WEB_PORT, ExecutorContext, ExecutorFactory, HostPort,
-    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy,
+    MAX_LISTEN_PORTS, MIN_UNPRIVILEGED_PORT, NetworkDenial, NetworkMode, NetworkPolicy, ReadScope,
     SandboxPosture, TextRedactor, default_env_allow, env_allowed,
 };
 #[cfg(feature = "schema")]

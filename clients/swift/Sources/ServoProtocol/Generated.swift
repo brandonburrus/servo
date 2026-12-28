@@ -1883,6 +1883,8 @@ extension Servo {
         public var mark: Servo.BrowserCell
         /// What it is called in the path to where the person is, when `text` is not it.
         public var name: Swift.String?
+        /// Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.
+        public var numbered: Swift.Bool
         /// What it says in a view with `BrowserView::other`, when that is something else.
         public var other: Swift.String?
         /// Whether what it says is in the background.
@@ -1913,6 +1915,7 @@ extension Servo {
             kind: Servo.BrowserRowKind = Servo.BrowserRowKind.item,
             mark: Servo.BrowserCell,
             name: Swift.String? = nil,
+            numbered: Swift.Bool = false,
             other: Swift.String? = nil,
             quiet: Swift.Bool = false,
             sheets: [Servo.Sheet],
@@ -1932,6 +1935,7 @@ extension Servo {
             self.kind = kind
             self.mark = mark
             self.name = name
+            self.numbered = numbered
             self.other = other
             self.quiet = quiet
             self.sheets = sheets
@@ -1953,6 +1957,7 @@ extension Servo {
             case kind
             case mark
             case name
+            case numbered
             case other
             case quiet
             case sheets
@@ -1975,6 +1980,7 @@ extension Servo {
             kind = try box.decodeIfPresent(Servo.BrowserRowKind.self, forKey: .kind) ?? Servo.BrowserRowKind.item
             mark = try box.decode(Servo.BrowserCell.self, forKey: .mark)
             name = try box.decodeIfPresent(Swift.String.self, forKey: .name)
+            numbered = try box.decodeIfPresent(Swift.Bool.self, forKey: .numbered) ?? false
             other = try box.decodeIfPresent(Swift.String.self, forKey: .other)
             quiet = try box.decodeIfPresent(Swift.Bool.self, forKey: .quiet) ?? false
             sheets = try box.decode([Servo.Sheet].self, forKey: .sheets)
@@ -1997,6 +2003,7 @@ extension Servo {
             if kind != Servo.BrowserRowKind.item { try box.encode(kind, forKey: .kind) }
             try box.encode(mark, forKey: .mark)
             try box.encodeIfPresent(name, forKey: .name)
+            if numbered != false { try box.encode(numbered, forKey: .numbered) }
             try box.encodeIfPresent(other, forKey: .other)
             if quiet != false { try box.encode(quiet, forKey: .quiet) }
             try box.encode(sheets, forKey: .sheets)
@@ -13440,20 +13447,25 @@ extension Servo {
 
         /// What is being read, drawn exactly as given.
         public struct Text: Codable, Hashable, Sendable {
+            /// The language that it is code in, such as `python`, for a surface that colors code.
+            public var language: Swift.String?
             /// What the part is called, drawn at the right of its first line and again
             /// at the top while it is scrolled through.
             public var marker: Swift.String?
             public var text: Swift.String
 
             public init(
+                language: Swift.String? = nil,
                 marker: Swift.String? = nil,
                 text: Swift.String
             ) {
+                self.language = language
                 self.marker = marker
                 self.text = text
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
+                case language
                 case marker
                 case text
             }
@@ -16178,15 +16190,20 @@ extension Servo {
 
         /// Text exactly as it is, of any number of lines.
         public struct Text: Codable, Hashable, Sendable {
+            /// The language that it is code in, such as `python`, for a surface that colors code.
+            public var language: Swift.String?
             public var text: Swift.String
 
             public init(
+                language: Swift.String? = nil,
                 text: Swift.String
             ) {
+                self.language = language
                 self.text = text
             }
 
             private enum CodingKeys: Swift.String, CodingKey {
+                case language
                 case text
             }
         }

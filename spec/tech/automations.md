@@ -23,13 +23,12 @@ The owner approved the file and its keys, the triggers, where a run goes, the li
 
 ## What is built
 
-Automations that start at a time: the file, `cron`, `every`, and `once`, the page that turns one on, the limits, the line, the
-log, the service, `automation propose|enable|ls|show`, `/automation`, and `servo automation` without `test` and `--item`. A file that
-uses a key of a later part is refused with the name of that key.
+Automations that start at a time or by a check: the file, `cron`, `every`, and `once`, `git`, `files`, `session`, and `check` with its
+sandbox, the page that turns one on, the limits, the line, the log, the service, `automation propose|enable|ls|show`, `/automation`, and
+`servo automation` without `--item`. A file that uses a key of a later part is refused with the name of that key.
 
-Planned are the checks with `servo automation test` (`S732`, `S779`), `continue` and `dispatch` (`S733`), workflows, `auto`
-(`S850`), and what follows a [fix that fails](#when-a-fix-fails-too) (`S849`). With them come `RunHost::send`, `ask_model`, and
-`check`, `ReadScope`, and `SendInput::terms`.
+Planned are GitHub (`S732`), `continue` and `dispatch` (`S733`), workflows, `auto` (`S850`), and what follows a
+[fix that fails](#when-a-fix-fails-too) (`S849`). With them come `RunHost::send`, `ask_model`, and `SendInput::terms`.
 
 ## The file
 
@@ -84,19 +83,19 @@ If the failure is a flaky test, say so and change nothing.
 
 **All but the times are checks**: something that is asked again and again and answers with items.
 Four come with Servo, and `check` runs a script. `every` sets how often, 5 minutes unless it says
-otherwise and at least 1 minute.
+otherwise, at least 1 minute, and at most 1 day. Checks are asked one after another, once every time that has come has started its run.
 
 ### A check script
 
-The file is in `~/.servo/automations/`, beside the automation, and starts with `#!`. The model can
-write it.
+The file is in `~/.servo/automations/`, beside the automation. Its name ends in `.py`, `.js`, `.mjs`, or `.cjs`, it
+starts with `#!`, and Python or Node runs it. The model can write it. An automation can have several.
 
 ```json
 {"id": "order-4182", "title": "Price fell below 40", "text": "The price of X is 38.90.", "url": "https://..."}
 ```
 
 - **It prints one JSON object on each line**, of at most 16 KiB. `id` is what makes an item new.
-  Servo remembers the last 1,000. The first 20 new ones of a check are taken, and the rest are new
+  Servo remembers the last 1,000, and a script that prints more fails. The first 20 new ones of a check are taken, and the rest are new
   again at the next one.
 - **What the first check finds is remembered and starts nothing**, so turning one on does not start
   twenty runs. Turning it on again counts as a first check when it was off for more than a day.
@@ -113,12 +112,12 @@ write it.
   same interpreter. A move to another package, such as `python@3.15`, is a change.
 - **It has no network and no secrets** unless the automation names them: `hosts: [api.example.com]`,
   which means port 443, and `secrets: [shop-token]`, each as a variable of the same name in
-  capitals. The owner's own denied hosts still win. A script with a host can send that host anything
+  capitals and `_` for `-`. A name that would be a variable with a meaning, such as `PATH`, is refused. The owner's own denied hosts still win. A script with a host can send that host anything
   it can read, and the page says so.
 - **Of the owner's environment it gets** `PATH`, `HOME`, `LANG`, and `TZ`, and no more. Servo adds its
   own for the notes, the secrets, and the hosts, and [what the interpreters need](#what-an-interpreter-needs).
 - **After 5 failures in a row** the automation is turned off, and the owner is told with the
-  script's last line of error.
+  script's last line of error. Fewer than that are only shown. A line that cannot be read is a failure too.
 
 ### GitHub
 
@@ -307,7 +306,8 @@ turns the new one on.
 The owner then sees one page:
 
 - when it runs, in words, with the next three times
-- the task and the script, whole, with long lines wrapped and hidden characters spelled out
+- the task and the script, whole, with long lines wrapped and hidden characters spelled out, and the
+  script in the colors that code has in a reply
 - **every setting**, with those that differ from the default first: the folder, what it may reach
   and read, which secrets it is given, `by: anyone`, the agent it runs as, a session it goes on in,
   whether it waits, and whether it tells
@@ -319,8 +319,8 @@ The owner then sees one page:
   the page has been shown
 
 Only a session with an owner there can propose one, and never an agent or a run of an automation.
-**Without a sandbox, a script that the model wrote cannot be proposed.** The owner can still add one
-by hand.
+**Without a sandbox, a script that the model wrote cannot be proposed**, and `automation enable` refuses one too. The owner can still
+add one by hand, and the page then says that nothing holds it.
 
 **`automation enable <name>` asks for one that is saved.** The model runs it, the owner sees the same page with `Turn on` and
 `No`, and need not leave the conversation. It is refused where `propose` is.
@@ -332,7 +332,7 @@ says so.
 
 **What was approved is what runs.** Turning one on records the whole text of the file, which later shows
 what is different, and a digest of its script, the interpreter, and the definition that `agent` names.
-A change that was saved and not turned on waits in `<name>.new.md`. The service reads the script, checks it, and
+A change that was saved and not turned on waits in `<name>.new.md`, with its script in `<script>.new`. The service reads the script, checks it, and
 runs that copy. When any of them changes, by whoever, the automation stops, and its state says
 `changed`. `servo automation enable` shows the same page with what is different, and asks again.
 
@@ -361,12 +361,12 @@ servo automation serve                       the service itself, where none can 
   or finishes. One that waits for the owner still counts in `2 sessions need you`.
 - **`ls`** shows for each: on, off, `changed`, or why it was turned off; the next time or check; the
   last outcome; and what it spent today.
-- **`test`** runs the check as the service would, with the same sandbox and time limit, and prints the items
+- **`test`** runs the check as the service would, with the same sandbox and time limit, on a copy of the script's notes, and prints the items
   it found and which of them are new. It starts no run and marks nothing as seen. It works while the
   automation is off, and one that was never approved, or has changed, asks first as `enable` does. For an
   automation that starts at a time it prints the next three.
 - **`enable`** has no `--yes`, and is refused where nobody can be asked. A script could turn one on otherwise.
-- **`rm`** removes the file and its script after a yes or no, and keeps the sessions.
+- **`rm`** removes the file and its script, unless another automation has it too, after a yes or no, and keeps the sessions.
 
 ## The service
 
@@ -404,13 +404,13 @@ Mac, and a systemd user unit on Linux. Both run only while the owner is logged i
 
 - **The plugin cannot start a session, so it asks its host** through [`RunHost`](#names-in-the-sdk). The CLI answers with what
   `servo run --detach` and `servo session` use. The [web interface](web.md) shares the installer.
-- **A check script needs a sandbox that does not exist yet.** Today's lets a command read everything but what is protected or denied.
+- **A check script has a sandbox of its own**, because a session's lets a command read everything but what is protected or denied.
   This one starts from nothing: the folders of the system, the interpreter, the approved copy of the script, its notes,
   and what `reads` names. What is protected stays closed, also when `reads` names it. An executor says whether it can do this, and one that cannot counts as no sandbox.
 
 ### What an interpreter needs
 
-A prototype ran Python from Homebrew, python.org, pyenv, uv, and Apple, and Node from Homebrew and nvm,
+A prototype, on which this is built, ran Python from Homebrew, python.org, pyenv, uv, and Apple, and Node from Homebrew and nvm,
 on macOS 15 and 26. All of them work with this:
 
 - **Servo works out the files at each start**: the program, every library that it and its extension
@@ -429,7 +429,7 @@ on macOS 15 and 26. All of them work with this:
 
 ### Names in the SDK
 
-Approved by the owner on 2026-12-26. `send`, `ask_model`, `check`, `ReadScope`, and `SendInput::terms` are planned.
+Approved by the owner on 2026-12-26. `send`, `ask_model`, and `SendInput::terms` are planned.
 
 **`RunHost`** is a trait that the CLI implements and hands to the plugin:
 
@@ -444,7 +444,9 @@ Approved by the owner on 2026-12-26. `send`, `ask_model`, `check`, `ReadScope`, 
 | `stop(SessionId)` | Ends the run and everything it started |
 | `ask_model(ModelQuestion)` | Asks the [dispatch](#dispatch) question, with no commands |
 | `tell(title, line)` | Notifies the owner of something that belongs to no session |
-| `check(CheckScript)` | Runs a check script in its sandbox |
+| `sessions(cwd, since, known)` | The sessions of a folder that are open, changed since a time, or are among those named, for `session: { ends: true }` |
+| `runner(line, cwd)` | The `Runner` that the first line of a script leads to: the program, its Homebrew package or its digest, and whether a sandbox will hold the script |
+| `check(CheckScript)` | Runs a check script in its sandbox, and gives a `Checked`: what it printed, how it failed, that there is no network, or that its program is another one |
 | `install_service()`, `remove_service()` | Adds or removes [the service](#the-service) |
 
 **`ReadScope`** is what a sandbox lets a command read. `ExecutorContext::reads` is `Open`, the default, or `Only` with a list of paths.
@@ -463,8 +465,10 @@ Approved by the owner on 2026-12-26. `send`, `ask_model`, `check`, `ReadScope`, 
 - **A session that an automation started** says so in its `session.created`, with the automation's
   name and the item's `id`. Lists show the name.
 - **Each automation has a log**, `~/.servo/automations/log/<name>.jsonl`: every item, where it went
-  and why, the session, how it ended, and what it cost. It keeps the last 1,000 lines.
-- **`state.json`** in the same folder has what was approved, the line, the items seen, what runs caused, their
+  and why, the session, how it ended, and what it cost. What an automation did itself is in it as `ignored`. It keeps the last 1,000 lines.
+- **What a check knows** is in `checks/<name>.json`, apart from the state because it grows, and the notes of its script are in
+  `checks/<name>/tmp/`.
+- **`state.json`** in the same folder has what was approved, with the text of each script, the line, when runs worked, their
   commits and the tries for each branch, and the day's totals. Only one process writes it, under a lock in
   [`locks`](executors.md). When it is missing or cannot be
   read, every automation is off until the owner turns it on again.

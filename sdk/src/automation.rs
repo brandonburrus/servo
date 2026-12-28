@@ -1,7 +1,8 @@
 //! What a plugin that starts work by itself asks of its host: sessions that go on without
 //! anybody, and the small service that starts them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 
@@ -36,6 +37,23 @@ pub trait RunHost: Send + Sync {
     /// nothing that grows.
     fn glance(&self, session: &SessionId) -> RunGlance;
 
+    /// The sessions of the folder `cwd` that are open, those whose log has changed since
+    /// `since`, and those of `known` that are still there. The agents of a session are not
+    /// among them.
+    async fn sessions(
+        &self,
+        cwd: &Path,
+        since: SystemTime,
+        known: &[SessionId],
+    ) -> Result<Vec<SeenSession>>;
+
+    /// What would run a script whose first line, after its `#!`, is `line`, for work in `cwd`.
+    /// An error says why nothing can.
+    async fn runner(&self, line: &str, cwd: &Path) -> Result<Runner>;
+
+    /// Run a check script once, and wait for it. An error means that it never began.
+    async fn check(&self, script: CheckScript) -> Result<Checked>;
+
     /// End the run in `session` and everything that it started.
     async fn stop(&self, session: &SessionId) -> Result<()>;
 
@@ -48,6 +66,113 @@ pub trait RunHost: Send + Sync {
 
     /// Stop the service and take it away. It is no error when there is none.
     async fn remove_service(&self) -> Result<()>;
+}
+
+/// The program that runs a check script, as the owner approved it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct Runner {
+    /// Its whole path, with no link and no program between it and the script.
+    pub program: PathBuf,
+    /// What stands after the program in the script's first line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// The Homebrew package it is from, any version of which is the same program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// What tells it from another in its place, when it is from no such package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<Sha256Hex>,
+    /// Whether a sandbox holds the script to what it is given.
+    pub confined: bool,
+}
+
+impl Runner {
+    #[must_use]
+    pub fn new(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            args: Vec::new(),
+            package: None,
+            sha256: None,
+            confined: false,
+        }
+    }
+
+    with_fields!(
+        with_args => args: Vec<String>,
+        with_package => package: Option<String>,
+        with_sha256 => sha256: Option<Sha256Hex>,
+        with_confined => confined: bool,
+    );
+}
+
+/// One run of a check script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CheckScript {
+    /// The automation it belongs to, which gives it its folder for notes.
+    pub automation: String,
+    /// The name of its file, and the text that was approved.
+    pub file: String,
+    pub text: String,
+    pub runner: Runner,
+    /// The files and folders of the owner's that it can read.
+    pub reads: Vec<PathBuf>,
+    /// The hosts that it can reach, at port 443.
+    pub hosts: Vec<String>,
+    /// The names of the stored secrets that it is given.
+    pub secrets: Vec<String>,
+    /// Whether the owner only tries it, so that nothing it does may be left.
+    pub trial: bool,
+}
+
+impl CheckScript {
+    #[must_use]
+    pub fn new(
+        automation: impl Into<String>,
+        file: impl Into<String>,
+        text: impl Into<String>,
+        runner: Runner,
+    ) -> Self {
+        Self {
+            automation: automation.into(),
+            file: file.into(),
+            text: text.into(),
+            runner,
+            reads: Vec::new(),
+            hosts: Vec::new(),
+            secrets: Vec::new(),
+            trial: false,
+        }
+    }
+
+    with_fields!(
+        with_reads => reads: Vec<PathBuf>,
+        with_hosts => hosts: Vec<String>,
+        with_secrets => secrets: Vec<String>,
+        with_trial => trial: bool,
+    );
+}
+
+/// The variable in which a check script gets the stored secret `name`.
+#[must_use]
+pub fn check_variable(name: &str) -> String {
+    name.to_ascii_uppercase().replace('-', "_")
+}
+
+/// How the run of a check script went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Checked {
+    /// It ended well, and printed this.
+    Printed(String),
+    /// It failed: how, in words that go on from its name, and the end of what it said.
+    Failed { how: String, said: String },
+    /// None of its hosts can be found, so it says nothing that it failed.
+    Offline,
+    /// Its program is not the one that was approved, for this reason.
+    Changed(String),
 }
 
 /// The session that a run would have.
@@ -139,6 +264,8 @@ pub struct StartRun {
     pub terms: RunTerms,
     /// The answer of the run before it, which the model is told is not the owner's words.
     pub last_answer: Option<String>,
+    /// What was found that it is for, which the model is told is not the owner's words either.
+    pub item: Option<RunItem>,
     /// Which ends the owner is told of. They always hear of a question.
     pub tells: RunTells,
 }
@@ -153,6 +280,7 @@ impl StartRun {
             automation,
             terms: RunTerms::default(),
             last_answer: None,
+            item: None,
             tells: RunTells::default(),
         }
     }
@@ -161,7 +289,87 @@ impl StartRun {
         with_title => title: String,
         with_terms => terms: RunTerms,
         with_last_answer => last_answer: Option<String>,
+        with_item => item: Option<RunItem>,
         with_tells => tells: RunTells,
+    );
+}
+
+/// Something that a check found, which starts a run.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub struct RunItem {
+    /// What tells it from the others that the same check finds.
+    pub id: String,
+    /// One line for lists.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+impl RunItem {
+    #[must_use]
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            text: None,
+            url: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    /// Everything that it says, for the model.
+    #[must_use]
+    pub fn whole(&self) -> String {
+        let parts = [Some(&self.title), self.text.as_ref(), self.url.as_ref()];
+        let parts: Vec<_> = parts.into_iter().flatten().map(String::as_str).collect();
+        parts.join("\n")
+    }
+}
+
+/// A session as somebody who waits for its end sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SeenSession {
+    pub id: SessionId,
+    pub title: Option<String>,
+    /// Whether a process has it.
+    pub open: bool,
+    /// Whether an automation started it.
+    pub automation: bool,
+    /// When its log last changed.
+    pub changed: SystemTime,
+}
+
+impl SeenSession {
+    #[must_use]
+    pub fn new(id: SessionId, changed: SystemTime) -> Self {
+        Self {
+            id,
+            title: None,
+            open: false,
+            automation: false,
+            changed,
+        }
+    }
+
+    with_fields!(
+        with_title => title: Option<String>,
+        with_open => open: bool,
+        with_automation => automation: bool,
     );
 }
 

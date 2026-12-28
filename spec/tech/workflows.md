@@ -821,7 +821,7 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 | `/workflows list` | The current run, the workflows, and past runs as text. `ls` is the same |
 | `/workflows start <name> [input=value]... [text]` | Start one, as `/<name>` does |
 | `/workflows stop` | Stop the current run |
-| `/workflows visualize [name]` | The [diagram](#the-diagram) of the current run or of a workflow |
+| `/workflows visualize [name]` | The [diagram](#the-diagram) of the current run or of a workflow. `vis` and `viz` do the same |
 | `/workflows save <name> [--global]` | Keep the run's workflow. The owner's own request is the yes to trust it. `--global` writes to `~/.servo/workflows/`, which commands cannot |
 
 **`/<name>` starts a workflow**, as `/<name>` loads a skill:

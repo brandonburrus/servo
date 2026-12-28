@@ -234,10 +234,31 @@ const VERBS: [(&str, &str, &str); 4] = [
     ),
 ];
 
+/// The other words for `verb`.
+fn aliases(verb: &str) -> &'static [&'static str] {
+    match verb {
+        "list" => &["ls"],
+        "visualize" => &["vis", "viz"],
+        _ => &[],
+    }
+}
+
+/// The verb that `typed` stands for.
+fn verb_of(typed: &str) -> &str {
+    let mut verbs = VERBS.iter().map(|(verb, ..)| *verb);
+    verbs
+        .find(|verb| aliases(verb).contains(&typed))
+        .unwrap_or(typed)
+}
+
 #[async_trait]
 impl SlashCommand for Manage {
     fn name(&self) -> &str {
         "workflows"
+    }
+
+    fn aliases(&self) -> Vec<&str> {
+        vec!["workflow"]
     }
 
     fn summary(&self) -> &str {
@@ -259,12 +280,8 @@ impl SlashCommand for Manage {
         VERBS
             .map(|(name, usage, summary)| {
                 let doc = CommandDoc::new(name, summary).with_usage(usage);
-                let aliases = if name == "list" {
-                    vec!["ls".to_owned()]
-                } else {
-                    Vec::new()
-                };
-                doc.with_aliases(aliases)
+                let aliases = aliases(name).iter().map(|&alias| alias.to_owned());
+                doc.with_aliases(aliases.collect())
             })
             .to_vec()
     }
@@ -299,7 +316,7 @@ impl SlashCommand for Manage {
         let Some((verb, rest)) = args.split_once(' ') else {
             let verbs = VERBS
                 .iter()
-                .filter(|(verb, ..)| verb.starts_with(args) && *verb != args);
+                .filter(|(verb, ..)| verb.starts_with(args) && *verb != verb_of(args));
             return verbs
                 .map(|(verb, _, about)| {
                     let takes_a_name = matches!(*verb, "start" | "visualize");
@@ -308,7 +325,7 @@ impl SlashCommand for Manage {
                 })
                 .collect();
         };
-        let (is_start, end) = match verb {
+        let (is_start, end) = match verb_of(verb) {
             "start" => (true, " "),
             "visualize" => (false, ""),
             _ => return Vec::new(),
@@ -342,11 +359,11 @@ impl SlashCommand for Manage {
     ) -> Result<()> {
         let args = args.trim();
         let (verb, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
-        match (verb, rest.trim()) {
+        match (verb_of(verb), rest.trim()) {
             ("", "") if page::attend(&self.workflows, services, Arc::clone(&session)).await => {
                 Ok(())
             }
-            ("" | "list" | "ls", "") => {
+            ("" | "list", "") => {
                 let said = list(&self.workflows, session.as_ref());
                 services.print(&format!("```\n{}\n```", session.redact_text(&said)));
                 Ok(())
