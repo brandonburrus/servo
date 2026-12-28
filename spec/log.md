@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- Release 0.21.0 is the first that [merging its pull request started](tech/distribution.md#how-a-release-is-made), from the tag to the comment on that
+  pull request, so `S910` and `S911` are delivered, and with them `F193`.
 - [Servo security](SECURITY.md) says what Servo promises on each platform, what only helps, when a security question may interrupt, and what
   counts as a vulnerability. The owner approved it. By owner decision a trusted skill or workflow of the project or the
   owner is to be trusted by its name, so that an edit does not ask again.
