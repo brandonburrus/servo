@@ -214,14 +214,12 @@ fn the_host_of_a_session_is_told_where_the_files_are() {
             let given = Given::default();
             for accept in [Some(false), Some(true), None] {
                 let projects = Projects::new(ProjectConfigPolicy::RequireTrust, given.clone());
-                let settle = |reply| opening::trusted(&projects, &project, reply).expect("settled");
-                let settled = match accept {
-                    None => settle(None),
-                    Some(accept) => {
-                        let need = settle(None).expect_err("it is not trusted yet");
-                        settle(Some(TrustAnswer::new(accept, need.digest)))
-                    }
-                };
+                let settle = |reply| opening::trusted(&projects, &project, reply);
+                let mut settled = settle(None).expect("settled");
+                if let Some(accept) = accept {
+                    let need = settled.expect_err("it is not trusted yet");
+                    settled = settle(Some(TrustAnswer::new(accept, need.digest))).expect("settled");
+                }
                 let (walk, _) = settled.expect("it can be opened");
 
                 let before = project_walks(&project);
