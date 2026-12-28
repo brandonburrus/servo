@@ -5530,7 +5530,7 @@ export interface PromptReport {
 }
 
 /**
- * Where one contribution's block stands in `PromptReport::text`.
+ * Where one contribution's block stands in a system prompt.
  *
  * Built with `PromptSection::new`: the struct is `#[non_exhaustive]` so that a
  * field added later does not stop a frontend from compiling.

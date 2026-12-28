@@ -21,7 +21,6 @@ use crate::protocol::{
     ReviewResult, RunTerms, ServedBy, SessionSource, ToolCall, UnsentInput, Usage, Withdrawal,
     display_safe, id_type,
 };
-use crate::session::PromptSection;
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -995,6 +994,35 @@ impl PromptPart {
             kind,
             name: name.into(),
             hash,
+        }
+    }
+}
+
+/// Where one contribution's block stands in a system prompt.
+///
+/// Built with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a
+/// field added later does not stop a frontend from compiling.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PromptSection {
+    /// The contribution id, such as `core.base`. One that rendered two blocks is
+    /// named by two sections.
+    pub id: String,
+    /// The byte of the text the block begins at.
+    pub start: usize,
+    /// The byte after the block's last.
+    pub end: usize,
+}
+
+impl PromptSection {
+    /// The block of `id` that stands from byte `start` up to byte `end`.
+    #[must_use]
+    pub fn new(id: impl Into<String>, start: usize, end: usize) -> Self {
+        Self {
+            id: id.into(),
+            start,
+            end,
         }
     }
 }

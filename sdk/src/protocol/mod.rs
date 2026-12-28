@@ -64,8 +64,9 @@ pub use event::{
     BlobRef, CallId, ChildKind, ChildSpawnSpec, CommittedPayload, ContextOp, EVENT_SCHEMA_VERSION,
     ErrorKind, Event, EventPayload, ExecOutcome, GoalNote, InvocationId, LogSchema, Logged,
     MIN_EVENT_SCHEMA_VERSION, ModelChangeReason, MsgId, NoticeKind, PluginRef, PromptLayout,
-    PromptPart, ReapOutcome, ReqId, SessionId, Sha256Hex, ShellRecord, Stamp, StopKind, StoppedBy,
-    ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger, log_schema,
+    PromptPart, PromptSection, ReapOutcome, ReqId, SessionId, Sha256Hex, ShellRecord, Stamp,
+    StopKind, StoppedBy, ToolCallDelta, TransientPayload, TurnId, TurnReason, WakeTrigger,
+    log_schema,
 };
 pub use grant::{GrantDecision, GrantId, GrantRequest};
 pub use hook::{HookPoint, ModelRef, SessionView, hook_words, is_opening_text};

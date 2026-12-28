@@ -10843,7 +10843,7 @@
       "type": "object"
     },
     "PromptSection": {
-      "description": "Where one contribution's block stands in [`PromptReport::text`].\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
+      "description": "Where one contribution's block stands in a system prompt.\n\nBuilt with [`PromptSection::new`]: the struct is `#[non_exhaustive]` so that a\nfield added later does not stop a frontend from compiling.",
       "properties": {
         "end": {
           "description": "The byte after the block's last.",

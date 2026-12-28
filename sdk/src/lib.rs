@@ -400,10 +400,10 @@ pub use secrets::{
 pub use session::{
     Activity, ApprovalReport, BTW_PURPOSE, COMPACTION_PURPOSE, ChildSpec, ConfigApplied, Delivery,
     EventStream, HistoryPage, InspectedMessage, Inspection, ModelInfo, Moment, OwnTurn,
-    PromptReport, PromptSection, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver,
-    SessionHandle, SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem,
-    SummarizerReply, SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages,
-    ViewStream, Viewed, WatchFrom, Watched, WorkOrigin, counts_as_request,
+    PromptReport, PromptSize, ReasoningInfo, ReloadReport, ReplyEnd, SessionDriver, SessionHandle,
+    SessionOps, SessionRef, Spawned, StayOpen, StoredRecord, StreamItem, SummarizerReply,
+    SummarizerRequest, TITLE_PURPOSE, TurnOutcome, ViewItem, ViewPages, ViewStream, Viewed,
+    WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
 pub use spend::{
