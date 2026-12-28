@@ -165,6 +165,10 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
         )
         .map_err(write_error)?;
     }
+    for warning in &loaded.resolved.left_out {
+        let problem = style::stderr(format_args!("warning: {}", warning.problem));
+        writeln!(err, "{problem}\n{}", style::hint(&warning.hint)).map_err(write_error)?;
+    }
     Ok(0)
 }
 

@@ -460,13 +460,17 @@ impl Shown {
             State::Ready(_) => actions.push(more(act::RESTART, "Restart")),
             State::Starting => {}
         }
-        if !matches!(self.state, State::Off | State::NeedsApproval) {
+        // One of an Agent Plugin has no entry in a config to change.
+        let own = self.entry.def.packaged.is_none();
+        if own && !matches!(self.state, State::Off | State::NeedsApproval) {
             actions.push(more(act::TURN_OFF, "Turn off"));
         }
         if self.logged_in && !matches!(self.state, State::NeedsLogin) {
             actions.push(more(act::LOG_OUT, "Log out"));
         }
-        actions.push(more(act::REMOVE, "Remove"));
+        if own {
+            actions.push(more(act::REMOVE, "Remove"));
+        }
         actions
     }
 

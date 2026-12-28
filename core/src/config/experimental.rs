@@ -32,6 +32,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["auto_merge", "reply"],
     &["auto_merge", "merge"],
     &["auto_merge", "limits"],
+    &["packages"],
 ];
 
 /// Whether the plugins of a build take the settings that core read from a config.

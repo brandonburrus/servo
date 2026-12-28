@@ -1,0 +1,291 @@
+use std::fs;
+
+use serde_json::json;
+use servo_agent_sdk::packages::PackageTransport;
+use tempfile::TempDir;
+
+use super::super::testing::write;
+use super::super::{Candidate, Found, PackageOverride, Source, find};
+use super::*;
+
+struct World {
+    dir: TempDir,
+    config: PackagesConfig,
+}
+
+impl World {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let world = Self {
+            dir: tempfile::tempdir().unwrap(),
+            config: PackagesConfig::default(),
+        };
+        write(&world.dir.path().join("demo"), files);
+        world.candidate().install().unwrap();
+        world
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    fn candidate(&self) -> Candidate {
+        let source = Source::Folder(self.dir.path().join("demo"));
+        match find(&self.home(), &source, None).unwrap() {
+            Found::Package(candidate) => *candidate,
+            Found::List(_) => panic!("a list"),
+        }
+    }
+
+    fn load(&self) -> Packages {
+        load(&self.home(), &self.config, Path::new("/project"))
+    }
+
+    fn state(&self) -> State {
+        states(&self.home(), &self.config).unwrap().remove(0).state
+    }
+
+    fn copy(&self) -> PathBuf {
+        let installed = record::installed(&self.home()).unwrap().remove(0);
+        Places::new(&self.home()).copy(&installed.name, &installed.digest)
+    }
+
+    fn grant(&mut self, grants: &[(&str, Grant)]) {
+        let env = grants
+            .iter()
+            .map(|(name, grant)| ((*name).to_owned(), grant.clone()));
+        let given = PackageOverride {
+            disabled: false,
+            env: env.collect(),
+        };
+        self.config.overrides.insert("demo".to_owned(), given);
+    }
+}
+
+#[test]
+fn nothing_is_read_where_nothing_was_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let packages = load(dir.path(), &PackagesConfig::default(), Path::new("/"));
+    assert_eq!(packages, Packages::default());
+    assert!(
+        fs::read_dir(dir.path()).unwrap().next().is_none(),
+        "and nothing was made"
+    );
+}
+
+#[test]
+fn a_package_whose_files_changed_is_off() {
+    let world = World::new(&[("skills/a/SKILL.md", "a"), ("lib/x.js", "1")]);
+    assert_eq!(world.state(), State::On);
+    write(&world.copy(), &[("node_modules/left/behind.js", "")]);
+    assert_eq!(
+        world.load().list.len(),
+        1,
+        "what programs leave behind does not count"
+    );
+
+    write(&world.copy(), &[("lib/x.js", "2")]);
+    let packages = world.load();
+    assert!(packages.list.is_empty());
+    let warning = &packages.warnings[0];
+    assert!(
+        warning.problem.contains("not the ones you approved"),
+        "{warning:?}"
+    );
+    assert!(warning.hint.contains("servo plugin rm demo"), "{warning:?}");
+    assert_eq!(world.state(), State::Changed);
+
+    fs::remove_dir_all(world.copy()).unwrap();
+    assert!(world.load().warnings[0].problem.contains("files are gone"));
+}
+
+#[test]
+fn a_package_that_is_turned_off_loads_nothing() {
+    let mut world = World::new(&[("skills/a/SKILL.md", "a")]);
+    let off = PackageOverride {
+        disabled: true,
+        env: BTreeMap::new(),
+    };
+    world.config.overrides.insert("demo".to_owned(), off);
+    assert_eq!(world.load(), Packages::default());
+    assert_eq!(world.state(), State::Off);
+}
+
+#[test]
+fn a_part_that_was_never_shown_stays_off() {
+    let world = World::new(&[
+        ("skills/a/SKILL.md", "a"),
+        (".mcp.json", r#"{"s":{"command":"x"}}"#),
+    ]);
+    // As a Servo that did not know MCP servers would have recorded it.
+    let path = world.home().join("packages/packages.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let approved = record["packages"][0]["approved"].as_array_mut().unwrap();
+    approved.retain(|part| part["kind"] != "mcp");
+    fs::write(&path, record.to_string()).unwrap();
+
+    let packages = world.load();
+    assert_eq!(packages.list[0].skills.len(), 1);
+    assert!(packages.list[0].servers.is_empty());
+    assert!(packages.warnings[0].problem.contains("never shown"));
+    assert_eq!(world.state(), State::PartlyApproved(1));
+}
+
+/// The server `name` as it would start, or why it does not.
+fn server(world: &World, name: &str) -> Result<PackageTransport, PackageWarning> {
+    let packages = world.load();
+    let mut servers = packages.list[0].servers.iter();
+    let server = servers.find(|server| server.name == name).unwrap();
+    server.transport.clone()
+}
+
+#[test]
+fn a_program_gets_its_folders_and_what_was_granted() {
+    let servers = json!({ "s": {
+        "command": "./bin/${KIND}",
+        "args": ["${CLAUDE_PLUGIN_ROOT}/x", "a${KEY}b", "${MODE:-fast}", "$HOME ${not a name}"],
+        "env": { "PORT": "9", "WHERE": "${CLAUDE_PROJECT_DIR}" },
+        "cwd": "${CLAUDE_PLUGIN_DATA}",
+    } });
+    let mut world = World::new(&[(".mcp.json", &servers.to_string())]);
+    world.config = PackagesConfig::default();
+    let error = server(&world, "s").unwrap_err();
+    assert!(
+        error.problem.contains("needs the variable KIND"),
+        "{error:?}"
+    );
+    assert!(error.hint.contains("overrides.demo.env.KIND"), "{error:?}");
+
+    world.grant(&[
+        ("KIND", Grant::Value("run".to_owned())),
+        ("KEY", Grant::Secret("pat".to_owned())),
+        ("PORT", Grant::Value("1".to_owned())),
+        ("HERE", Grant::Env("THERE".to_owned())),
+    ]);
+    let PackageTransport::Stdio {
+        program,
+        args,
+        env,
+        cwd,
+    } = server(&world, "s").unwrap()
+    else {
+        panic!("it is a program");
+    };
+    let root = world.copy();
+    let data = world.home().join("packages-data/demo");
+    assert_eq!(
+        program.to_string(),
+        root.join("bin/run").display().to_string()
+    );
+    let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+    let first = root.join("x").display().to_string();
+    assert_eq!(
+        args,
+        [&*first, "a(secret pat)b", "fast", "$HOME ${not a name}"]
+    );
+    assert_eq!(cwd, data);
+    let env: BTreeMap<String, String> = env
+        .into_iter()
+        .map(|(name, value)| (name, value.to_string()))
+        .collect();
+    assert_eq!(env["PORT"], "9", "what the package sets for itself counts");
+    assert_eq!(env["WHERE"], "/project");
+    assert_eq!(env["HERE"], "${THERE}");
+    assert_eq!(env["KEY"], "(secret pat)");
+    assert_eq!(env["PLUGIN_ROOT"], env["CLAUDE_PLUGIN_ROOT"]);
+    assert_eq!(env["CLAUDE_PLUGIN_DATA"], data.display().to_string());
+    assert!(data.is_dir());
+}
+
+#[test]
+fn an_address_is_checked_once_it_is_filled_in() {
+    let servers = json!({ "s": {
+        "type": "http", "url": "${URL}/mcp", "headers": { "Authorization": "Bearer ${KEY}" },
+    } });
+    let mut world = World::new(&[(".mcp.json", &servers.to_string())]);
+    let key = ("KEY", Grant::Secret("pat".to_owned()));
+    world.grant(&[
+        ("URL", Grant::Value("http://x.org".to_owned())),
+        key.clone(),
+    ]);
+    assert!(
+        server(&world, "s")
+            .unwrap_err()
+            .problem
+            .contains("not https")
+    );
+    world.grant(&[("URL", Grant::Value("https://x.org".to_owned())), key]);
+    let PackageTransport::Http { url, headers, sse } = server(&world, "s").unwrap() else {
+        panic!("it is an address");
+    };
+    assert_eq!(
+        (url.to_string().as_str(), sse),
+        ("https://x.org/mcp", false)
+    );
+    assert_eq!(headers[0].1.to_string(), "Bearer (secret pat)");
+}
+
+#[test]
+fn the_standard_fills_in_its_two_folders_and_nothing_else() {
+    let schema = |file: &str| format!("https://agent-plugins.org/schemas/1.1.0/{file}.schema.json");
+    let manifest = json!({ "$schema": schema("plugin"), "name": "demo" }).to_string();
+    let servers = json!({ "$schema": schema("mcp"), "mcpServers": {
+        "s": { "type": "stdio", "command": "node", "args": ["${PLUGIN_ROOT}/a", "${TOKEN}"], "cwd": "./sub" },
+        "h": { "type": "sse", "url": "https://x.org/${PLUGIN_ROOT}" },
+    } });
+    let world = World::new(&[
+        ("plugin.json", &manifest),
+        ("mcp.json", &servers.to_string()),
+    ]);
+    let PackageTransport::Stdio {
+        program,
+        args,
+        env,
+        cwd,
+    } = server(&world, "s").unwrap()
+    else {
+        panic!("it is a program");
+    };
+    assert_eq!(program.to_string(), "node");
+    assert_eq!(
+        args[0].to_string(),
+        world.copy().join("a").display().to_string()
+    );
+    assert_eq!(args[1].to_string(), "${TOKEN}");
+    assert_eq!(cwd, world.copy().join("sub"));
+    assert!(!env.iter().any(|(name, _)| name.starts_with("CLAUDE")));
+    let PackageTransport::Http { url, .. } = server(&world, "h").unwrap() else {
+        panic!("it is an address");
+    };
+    assert_eq!(url.to_string(), "https://x.org/${PLUGIN_ROOT}");
+}
+
+#[test]
+fn every_part_is_handed_on_with_its_place() {
+    let world = World::new(&[
+        ("SKILL.md", "root"),
+        ("agents/a.md", "---\ndescription: d\n---\n"),
+        ("commands/c.md", "---\ndescription: does c\n---\nC"),
+        (".claude-plugin/plugin.json", r#"{"name":"demo"}"#),
+        ("bin/tool*", ""),
+        (
+            ".mcp.json",
+            r#"{"s":{"command":"x","args":["${A}","${B:-}"]}}"#,
+        ),
+    ]);
+    let packages = world.load();
+    let package = &packages.list[0];
+    let root = world.copy();
+    assert_eq!(package.root, root);
+    assert_eq!(package.skills[0].dir, root);
+    assert_eq!(package.agents[0].file, root.join("agents/a.md"));
+    assert_eq!(package.commands[0].description.as_deref(), Some("does c"));
+    assert_eq!(
+        package.commands[0].text,
+        PackageText::File(root.join("commands/c.md"))
+    );
+    assert_eq!(package.programs, Some(root.join("bin")));
+    let contents = world.candidate();
+    let missing = missing_variables(contents.contents(), &world.config);
+    assert_eq!(missing, ["A".to_owned()].into());
+}

@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use servo_agent_sdk::{
-    COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
+    BASE_ENV, COMMAND_PERMISSION_KIND, ConfigScope, ConfiguredHook, Error, HandlerCtx, HookOutcome,
     HookPayload, HookPoint, Result, SecretsHandle,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -39,27 +39,9 @@ pub(crate) fn forwarded_env(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     vars.into_iter()
-        .filter(|(name, _)| {
-            name.to_str()
-                .is_some_and(|name| FORWARDED_ENV.contains(&name))
-        })
+        .filter(|(name, _)| name.to_str().is_some_and(|name| BASE_ENV.contains(&name)))
         .collect()
 }
-
-const FORWARDED_ENV: &[&str] = &[
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "TMP",
-    "TEMP",
-    "USER",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TZ",
-    "SYSTEMROOT",
-    "PATHEXT",
-];
 
 pub(crate) struct ConfiguredHandler {
     index: usize,
