@@ -29,7 +29,7 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, search, names, marks, deletion, exports, and forks of [stored sessions](#about-sessions), every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, [the records of a session](#about-a-sessions-records), and [voice](#voice). `sessions.open` does not take
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, `pulls.list`, and `pulls.read`, [the records of a session](#about-a-sessions-records), and [voice](#voice). `sessions.open` does not take
 `mcp_servers` or `chat` yet, a row has no `source` or `chat`, and `sessions.make_project` is
 planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
 `sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
@@ -198,6 +198,11 @@ A workspace is such a `root` with what the owner calls it.
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
   `no_repository`, `signed_out`, `not_visible` for one that GitHub does not show to this sign-in, or `failed` with the `reason`.
+- **`pulls.list`** takes `root` and answers `pulls`, the open ones, at most 100, the one that changed last first. Each has `number`, `title`, `state`, `url`, `branch`,
+  `base`, `author`, `updated_at`, `comments`, `checks` (how many `passed`, `failed`, and `running`, with the `name` and start of each that failed or runs), and `asks_me`, whether it waits for this login's review. `more` says that there are others,
+  and `repository`, `why`, and `reason` are those of `workspaces.pulls`.
+- **`pulls.read`** takes `root` and `number` and answers one of them, whatever its state, [with the rest](github.md#one-pull-request): its text, commits, checks, reviews, comments, and files.
+  Neither call changes anything at GitHub.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
 - **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
@@ -301,6 +306,25 @@ The [definitions](subagents.md#definition-files) of the owner and of a project, 
 - **A `hash`** that no longer fits is refused with
   `changed`, and so is a new one whose name exists there.
 - **No sandboxed command can write the owner's agents**, since the [sandbox](executors.md) denies writes to the whole Servo home.
+
+### About Agent Plugins and MCP servers
+
+**Not built** (`S981`). For the settings of an app, over the functions that [`servo plugin`](agent-plugins.md) and [`servo mcp`](mcp.md) use. It
+follows their rules, and only names what the terminal can do already.
+
+| Method | Params | Answer |
+|---|---|---|
+| `packages.list` | none | Each Agent Plugin: name, version, source, commit, whether it is on, what it brings, what was left out and why, the variables it may see, and what waits for the owner: an update, or files that changed |
+| `packages.find` | `source` and `name?`, or the name of an installed one as `update` with `latest?` | What the owner would approve, and `seen`, a token for exactly that. It fetches and runs nothing |
+| `packages.approve` | `seen`, and `install_packages`, whether npm and Bun may be used | `{}`. Refused with `changed` when it would install anything else |
+| `packages.set`, `packages.remove` | `name`, and one setting of it, or `saved`, whether what its programs saved goes too | `{}` |
+| `mcp.list` | `cwd?` | Each server: name, scope, whether it is on, approved, and signed in, its definition without the value of a secret, its state with what went wrong, and its tools and prompts as last seen. It starts none |
+| `mcp.check` | A definition, or the `name` of a server | What it offers, or why it cannot be reached. Saves nothing |
+| `mcp.save`, `mcp.remove` | `name`, `scope` as in [`config.set`](#about-servo), and a definition, whose secrets are a reference or `{"given": value}` | `{}`. A given one goes to the keychain, and is in no log and no answer |
+| `mcp.sign_in`, `mcp.cancel`, `mcp.sign_out` | `name` | `url` for signing in, which the app opens. `mcp.signed_in` follows, or says why not |
+
+- **`packages.approve`, `mcp.check`, and `mcp.save` let a program run outside the sandbox**, so an app calls them only for what the person has just seen and clicked.
+- **A project's server is only written while the project is trusted**, and stays approved for exactly that change.
 
 ### About Servo
 
@@ -490,6 +514,7 @@ End-to-end tests must cover every row. They are the acceptance test for `F157`.
 | Records | Each sheet against the terminal's `/inspect`; a session that runs; a hash that does not match |
 | Failures | Each `cause`; `turn.retry` after a fixed key, a restart, and a second failure, with every message in the log once; refused in each case |
 | Voice | Each status; two processes; the helper killed; a closed input while it records |
+| Pull requests | Each `why`; more than 100 open; one with no checks, 300 files, and a comment on a line that is gone; a number that does not exist; neither call sends a request that writes |
 | Servo | Each method against the command it stands for, with the same result; a key that is in no log |
 | Blocks | Every kind; a fold whose first, middle, and last member fails; a block replaced, loaded and not; the same IDs live, after a resume, and read from the log; a call that is still being written; paging both ways and around a search result, with an agent that started 5,000 messages back; an unknown kind; the recorded sessions through the terminal's own code and through blocks, with the same result |
 | Types | `task app:test`: a sample of every form of every type, full and with only what is required, read and written again in Swift and checked by TypeScript; a recorded conversation (`core/tests/fixtures/app/`) in both; a word, form, field, and method from a newer Servo |
