@@ -2075,6 +2075,12 @@ fn extract_session(merged: &Value, origins: &Origins) -> Result<SessionConfig, C
         storage: extract_storage(session, origins)?,
         on_disconnect,
         on_ask_detached,
+        output_instructions: string_field(
+            session,
+            "output_instructions",
+            origins,
+            &key("session.output_instructions"),
+        )?,
     })
 }
 

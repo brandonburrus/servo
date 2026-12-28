@@ -1,12 +1,24 @@
 //! A `mermaid` fence drawn as a diagram, or nothing when the drawing would say
-//! less than its source does (ADR-0070).
+//! less than its source does (ADR-0070, ADR-0137).
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
 
 use unicode_width::UnicodeWidthStr;
-use vt_mermaid::{Error, GlyphSet};
+use vt_mermaid::{Canvas, Error, GlyphSet, Paint};
+
+pub(crate) mod kinds;
+mod labels;
+mod members;
+mod outline;
+mod page;
+mod read;
+mod words;
+
+use labels::Labels;
+use members::Members;
+pub(crate) use outline::{Part, Piece};
 
 /// What the renderer draws in place of the rest of a label it cut.
 const CUT: char = '⋯';
@@ -15,17 +27,19 @@ const CUT: char = '⋯';
 const KEPT: usize = 8;
 
 /// One drawing asked for, and what came of it.
-type Drawn = (String, u16, Option<Vec<String>>);
+type Drawn = (String, u16, Option<Vec<Vec<Piece>>>);
 
 /// The newest drawings, newest last. A reply still arriving lays its tail out
 /// again for every delta, and laying one diagram out costs milliseconds.
 static RECENT: Mutex<VecDeque<Drawn>> = Mutex::new(VecDeque::new());
 
-/// The rows of `source` drawn in at most `width` columns.
+/// The rows of `source` drawn in at most `width` columns, each as its pieces from
+/// the left. They say what they are part of and not in which colour, so a drawing
+/// that is kept outlives a change of theme.
 ///
 /// `None` means the source is what to show: the diagram does not parse, is of a
 /// kind that is not drawn, does not fit, or would lose a label.
-pub(crate) fn draw(source: &str, width: usize) -> Option<Vec<String>> {
+pub(crate) fn draw(source: &str, width: usize) -> Option<Vec<Vec<Piece>>> {
     let width = u16::try_from(width).unwrap_or(u16::MAX);
     let mut recent = RECENT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, _, rows)) = recent
@@ -44,14 +58,12 @@ pub(crate) fn draw(source: &str, width: usize) -> Option<Vec<String>> {
     rows
 }
 
-fn rows_of(source: &str, width: u16) -> Option<Vec<String>> {
-    let canvas = vt_mermaid::render(source, width).ok()?;
-    Some(
-        canvas
-            .lines(GlyphSet::Unicode)
-            .map(|row| row.trim_end().to_owned())
-            .collect(),
-    )
+/// The text of each row of a drawing, as the renderer gives it.
+fn text_of(canvas: &Canvas<Paint>) -> Vec<String> {
+    canvas
+        .lines(GlyphSet::Unicode)
+        .map(|row| row.trim_end().to_owned())
+        .collect()
 }
 
 /// Whether every text at the ends of a class diagram's relations is drawn.
@@ -97,28 +109,42 @@ fn keeps_its_ends(source: &str, width: u16) -> bool {
         marked.push('\n');
     }
     runs.is_empty()
-        || rows_of(&marked, width).is_some_and(|rows| {
+        || vt_mermaid::render(&marked, width).is_ok_and(|canvas| {
+            let rows = text_of(&canvas);
             runs.iter()
                 .all(|run| rows.iter().any(|row| row.contains(run)))
         })
 }
 
-fn whole(source: &str, width: u16) -> Option<Vec<String>> {
-    let mut rows = rows_of(source, width)?;
-    while rows.last().is_some_and(String::is_empty) {
-        rows.pop();
+fn whole(source: &str, width: u16) -> Option<Vec<Vec<Piece>>> {
+    if let Some(drawn) = kinds::draw(source, usize::from(width)) {
+        return drawn;
     }
-    if rows.iter().any(|row| row.contains(CUT)) || !keeps_its_ends(source, width) {
+    laid_out(source, usize::from(width), None)
+}
+
+/// The drawing that `vt-mermaid` makes of `source`, when it says all that the source
+/// does.
+fn laid_out(source: &str, width: usize, labels: Option<&Labels>) -> Option<Vec<Vec<Piece>>> {
+    let width = u16::try_from(width).unwrap_or(u16::MAX);
+    let canvas = vt_mermaid::render(source, width).ok()?;
+    let cut = text_of(&canvas).iter().any(|row| row.contains(CUT));
+    if cut || !keeps_its_ends(source, width) {
         return None;
     }
     // The renderer drops a label it finds no room for without a mark, and only
     // this report says so. It does not cover sequence diagrams, gantt charts, git
     // graphs, or timelines, which cut a label with `CUT` instead.
     match vt_mermaid::measure(source, width) {
-        Ok(measures) if !measures.violations.is_empty() => None,
-        Ok(_) | Err(Error::Unsupported { .. }) => (!rows.is_empty()).then_some(rows),
-        Err(_) => None,
+        Ok(measures) if !measures.violations.is_empty() => return None,
+        Ok(_) | Err(Error::Unsupported { .. }) => {}
+        Err(_) => return None,
     }
+    let mut rows = outline::pieces(&canvas, labels, Members::of(source))?;
+    while rows.last().is_some_and(Vec::is_empty) {
+        rows.pop();
+    }
+    (!rows.is_empty()).then_some(rows)
 }
 
 #[cfg(test)]

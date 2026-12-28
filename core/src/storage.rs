@@ -413,10 +413,12 @@ fn survey_with(
         .partition(|meta| family.top(&meta.id) == meta.id);
     for meta in tops.into_iter().chain(agents) {
         let dir = store.dir(&meta.id)?;
-        let sizes = index.sizes(kinds, &meta.id, &dir).unwrap_or_else(|error| {
-            unmeasured.push((meta.id.clone(), error.to_string()));
-            Sizes::default()
-        });
+        let sizes = index
+            .sizes(store, kinds, &meta.id, &dir)
+            .unwrap_or_else(|error| {
+                unmeasured.push((meta.id.clone(), error.to_string()));
+                Sizes::default()
+            });
         let used = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
         // One whose record does not read could be a kept one.
         let kept = Record::read(&dir).map_or(true, |record| record.kept);
@@ -447,7 +449,7 @@ fn survey_with(
     for skipped in &listed.skipped {
         let dir = store.dir(&skipped.id)?;
         unreadable += index
-            .sizes(kinds, &skipped.id, &dir)
+            .sizes(store, kinds, &skipped.id, &dir)
             .map_or(0, |sizes| sizes.total());
     }
     let mut units: Vec<Unit> = units.into_values().collect();

@@ -3,10 +3,14 @@
 //! One compiled pattern set backs the secrets plugin, the host boundary, and
 //! the core sanitizer so every surface recognizes the same credential shapes.
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use std::sync::OnceLock;
 
 use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
+
+mod separator;
+
+use separator::Around;
 
 /// The fixed placeholder every match is replaced with.
 pub const MARKER: &str = "[redacted]";
@@ -140,6 +144,8 @@ struct Rule {
     group: Option<usize>,
     /// Optional validator for the captured span to reject prose or code.
     accept: Option<fn(&str) -> bool>,
+    /// What stands around the separator of every match, for a pattern that is found by it.
+    around: Option<Around>,
 }
 
 impl Rule {
@@ -148,6 +154,7 @@ impl Rule {
             regex: Regex::new(pattern).expect("redaction pattern is valid"),
             group,
             accept: None,
+            around: None,
         }
     }
 
@@ -156,7 +163,14 @@ impl Rule {
             regex: Regex::new(pattern).expect("redaction pattern is valid"),
             group,
             accept: Some(accept),
+            around: None,
         }
+    }
+
+    /// Look for the matches at their separators, which finds the same ones sooner.
+    fn found_by(mut self, around: Around) -> Self {
+        self.around = Some(around);
+        self
     }
 
     fn matches(&self, text: &str, ranges: &mut Vec<(usize, usize)>) {
@@ -171,35 +185,33 @@ impl Rule {
     }
 
     fn collect(&self, text: &str, ranges: &mut Vec<(usize, usize)>, whole: bool) {
-        for captures in self.regex.captures_iter(text) {
-            let Some(complete) = captures.get(0) else {
-                continue;
-            };
-            let matched = match self.group {
-                Some(group) => captures.get(group),
-                None => Some(complete),
-            };
-            let Some(matched) = matched else { continue };
-            let matched_text = matched.as_str();
-            if is_complete_placeholder(matched_text) {
-                continue;
-            }
-            if let Some(accept) = self.accept
-                && !accept(matched_text)
-            {
-                continue;
-            }
-            if matched.start() < matched.end() {
-                let (start, end) = if whole {
-                    (complete.start(), complete.end())
-                } else {
-                    trim_matching_quotes(text, matched.start(), matched.end())
-                };
-                if start < end {
-                    ranges.push((start, end));
-                }
-            }
+        let mut add = |captures: &Captures<'_>| ranges.extend(self.range(text, captures, whole));
+        match self.around {
+            Some(around) => separator::matches(&self.regex, around, text, add),
+            None => self.regex.captures_iter(text).for_each(|it| add(&it)),
         }
+    }
+
+    /// What of a match to redact, or all of it for `whole`; nothing when it is no secret.
+    fn range(&self, text: &str, captures: &Captures<'_>, whole: bool) -> Option<(usize, usize)> {
+        let complete = captures.get(0)?;
+        let matched = match self.group {
+            Some(group) => captures.get(group)?,
+            None => complete,
+        };
+        let matched_text = matched.as_str();
+        if is_complete_placeholder(matched_text)
+            || self.accept.is_some_and(|accept| !accept(matched_text))
+            || matched.is_empty()
+        {
+            return None;
+        }
+        let (start, end) = if whole {
+            (complete.start(), complete.end())
+        } else {
+            trim_matching_quotes(text, matched.start(), matched.end())
+        };
+        (start < end).then_some((start, end))
     }
 }
 
@@ -241,7 +253,8 @@ fn compiled_rules() -> &'static [Rule] {
             Rule::new(
                 r#"(?i)\bauthorization["']?\s*[:=]\s*["']?(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})"#,
                 Some(1),
-            ),
+            )
+            .found_by(Around::Authorization),
             Rule::with_accept(
                 r"(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{8,})",
                 Some(1),
@@ -252,17 +265,20 @@ fn compiled_rules() -> &'static [Rule] {
                 &format!(r#"(?i){named}\s*[:=]\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"#),
                 Some(1),
                 is_quoted_named_credential_value,
-            ),
+            )
+            .found_by(Around::Quoted),
             Rule::with_accept(
                 &format!(r#"(?i){named}\s*=\s*([^\s"'&;,}}]+)"#),
                 Some(1),
                 is_named_credential_value,
-            ),
+            )
+            .found_by(Around::Bare(b'=')),
             Rule::with_accept(
                 &format!(r#"(?i){named}\s*:\s*([^\s"'&;,}}]+)"#),
                 Some(1),
                 is_named_credential_value,
-            ),
+            )
+            .found_by(Around::Bare(b':')),
             // URL userinfo (`scheme://user:password@host`).
             Rule::new(r"(?i)\b[a-z][a-z0-9+.-]*://([^/\s@]+)@", Some(1)),
         ]
@@ -661,7 +677,8 @@ impl PatternStream {
             }
             let cut = self.redactor.stream_cut(&self.pending, &self.known);
             if cut > 0 {
-                let prefix: String = self.pending.drain(..cut).collect();
+                let rest = self.pending.split_off(cut);
+                let prefix = std::mem::replace(&mut self.pending, rest);
                 if let Some((redacted, _)) =
                     self.redactor.redact_without_notice(&prefix, &self.known)
                 {
@@ -889,6 +906,24 @@ fn redact_url_ranges(text: &str, ranges: &mut Vec<(usize, usize)>) {
     }
 }
 
+/// The name of a credential and its separator, and the quote its value has, if any.
+fn named_opening() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(&format!(r#"(?i)({NAMED_CREDENTIAL})\s*([:=])\s*(["']?)"#))
+            .expect("named credential opener pattern is valid")
+    })
+}
+
+/// The same for a value that has a quote.
+fn quoted_opening() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*[:=]\s*(["'])"#))
+            .expect("quoted credential opener pattern is valid")
+    })
+}
+
 /// A named credential can be split between its keyword, separator, and value,
 /// and an authorization header between its scheme and token. Emitting any part
 /// of that context before the value ends would drop the context the later
@@ -899,24 +934,15 @@ fn unresolved_context_start(text: &str) -> Option<usize> {
         start = Some(start.map_or(at, |held: usize| held.min(at)));
     };
 
-    static NAMED_OPEN: OnceLock<Regex> = OnceLock::new();
-    let named_open = NAMED_OPEN.get_or_init(|| {
-        Regex::new(&format!(r#"(?i)({NAMED_CREDENTIAL})\s*([:=])\s*(["']?)"#))
-            .expect("named credential opener pattern is valid")
-    });
-    for captures in named_open.captures_iter(text) {
+    separator::matches(named_opening(), Around::Opening, text, |captures| {
         let Some(full) = captures.get(0) else {
-            continue;
+            return;
         };
-        let quote = captures.get(3).map_or("", |matched| matched.as_str());
-        if !quote.is_empty() {
-            continue;
-        }
-        let rest = &text[full.end()..];
-        if rest.is_empty() || !rest.chars().any(is_named_value_delimiter) {
+        let quoted = captures.get(3).is_some_and(|quote| !quote.is_empty());
+        if !quoted && !text[full.end()..].contains(is_named_value_delimiter) {
             hold(full.start());
         }
-    }
+    });
 
     static NAMED_TRAILING: OnceLock<Regex> = OnceLock::new();
     let named_trailing = NAMED_TRAILING.get_or_init(|| {
@@ -1039,36 +1065,27 @@ fn partial_pem_start(text: &str) -> Option<usize> {
 /// Where a quoted credential value that has not closed yet starts, including
 /// the name and separator before it.
 fn unclosed_credential_quote_start(text: &str) -> Option<usize> {
-    static OPENER: OnceLock<Regex> = OnceLock::new();
-    let opener = OPENER.get_or_init(|| {
-        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*[:=]\s*(["'])"#))
-            .expect("quoted credential opener pattern is valid")
+    let mut start = None;
+    separator::matches(quoted_opening(), Around::Opening, text, |captures| {
+        let (Some(full), Some(open)) = (captures.get(0), captures.get(1)) else {
+            return;
+        };
+        // The first that is not closed is the answer, and the rest are in it.
+        if start.is_none() && !closes(&text[open.end()..], open.as_str()) {
+            start = Some(full.start());
+        }
     });
-    for captures in opener.captures_iter(text) {
-        let Some(open) = captures.get(1) else {
-            continue;
-        };
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
-        let quote = open.as_str().chars().next()?;
-        let mut escaped = false;
-        let mut closed = false;
-        for ch in text[open.end()..].chars() {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == quote {
-                closed = true;
-                break;
-            }
-        }
-        if !closed {
-            return Some(full.start());
-        }
-    }
-    None
+    start
+}
+
+/// Whether `text` has the end of a string that began with `quote` before it.
+fn closes(text: &str, quote: &str) -> bool {
+    let mut escaped = false;
+    text.bytes().any(|byte| {
+        let ends = !escaped && quote.as_bytes() == [byte];
+        escaped = !escaped && byte == b'\\';
+        ends
+    })
 }
 
 /// Redact a tool call's JSON arguments without changing keys, key order,
@@ -1242,3 +1259,6 @@ fn json_value_prefix(text: &str) -> Option<&str> {
     values.next()?.ok()?;
     Some(&text[..values.byte_offset()])
 }
+
+#[cfg(test)]
+mod tests;

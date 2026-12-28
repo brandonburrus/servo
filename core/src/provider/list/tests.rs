@@ -73,7 +73,7 @@ fn efforts(names: &[&str]) -> Option<Vec<ReasoningEffort>> {
 #[tokio::test]
 async fn the_openai_apis_list_ids_and_nothing_else() {
     let body = json!({"object": "list", "data": [
-        {"id": "gpt-6.2-sol", "object": "model", "owned_by": "openai"},
+        {"id": "gpt-6.2-sol", "object": "model", "owned_by": "openai", "type": "chat"},
         {"object": "model"},
         {"id": 7},
     ]});
@@ -90,6 +90,12 @@ async fn the_openai_apis_list_ids_and_nothing_else() {
         assert!(asked[0].contains("authorization: bearer sk-test-key"));
         assert!(asked[0].contains("x-team: blue-team"));
     }
+    let judge = json!([{"id": "judge-1", "type": "decision"}]).to_string();
+    let (listed, _) = ask(&ChatCompletionsFactory, vec![("200 OK", judge)]).await;
+    assert_eq!(
+        listed.expect("lists"),
+        Some(vec![ListedModel::new("judge-1").with_decides(true)])
+    );
     let bare = json!([{"id": "local"}]).to_string();
     let (listed, _) = ask(&ChatCompletionsFactory, vec![("200 OK", bare)]).await;
     assert_eq!(

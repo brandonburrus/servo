@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 use serde_json::{Value, json};
 use servo_agent_sdk::kept::KeptUsage;
@@ -832,6 +834,9 @@ pub fn report(query: &Query, prices: &PriceTable) -> Outcome {
     report_while(query, prices, |_| true)
 }
 
+/// How many logs are read at once at the most. The disk has no more to give after that.
+const MOST_READERS: usize = 8;
+
 /// [`report`], which says before each session how many are done and stops once `goes_on`
 /// answers no. What it has by then is of no use, since it is only a part.
 pub fn report_while(
@@ -856,25 +861,55 @@ pub fn report_while(
     let mut sums = Sums::default();
     let mut sessions = 0;
     let mut unreadable = Vec::new();
-    for (index, source) in sources.iter().enumerate() {
-        if !goes_on(index) {
-            break;
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        // Room for as many as there are readers, so what is read is soon added up.
+        let readers = std::thread::available_parallelism().map_or(1, usize::from);
+        let readers = readers.min(MOST_READERS).min(sources.len());
+        let (send, read) = mpsc::sync_channel(readers);
+        for _ in 0..readers {
+            let (send, next) = (send.clone(), &next);
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(source) = sources.get(index) else {
+                        break;
+                    };
+                    // Nobody takes it once the report was given up.
+                    if send.send((index, ledger::read(&source.log))).is_err() {
+                        break;
+                    }
+                }
+            });
         }
-        let ledger = match ledger::read(&source.log) {
-            Ok(ledger) => ledger,
-            Err(error) => {
-                unreadable.push(Unreadable {
-                    id: source.id.clone(),
-                    reason: error.to_string(),
-                });
-                continue;
+        drop(send);
+        for done in 0..sources.len() {
+            if !goes_on(done) {
+                break;
             }
-        };
-        sessions += 1;
-        for record in ledger.requests {
-            sums.add(query, prices, index, record);
+            // A reader that panicked sends nothing more, and the scope passes that on.
+            let Ok((index, ledger)) = read.recv() else {
+                break;
+            };
+            match ledger {
+                Ok(ledger) => {
+                    sessions += 1;
+                    for record in ledger.requests {
+                        sums.add(query, prices, index, record);
+                    }
+                }
+                Err(error) => unreadable.push((index, error.to_string())),
+            }
         }
-    }
+    });
+    unreadable.sort_unstable();
+    let unreadable: Vec<_> = unreadable
+        .into_iter()
+        .map(|(index, reason)| Unreadable {
+            id: sources[index].id.clone(),
+            reason,
+        })
+        .collect();
     for (index, usage) in query.deleted.iter().enumerate() {
         for record in ledger::kept(usage) {
             sums.add(query, prices, sources.len() + index, record);

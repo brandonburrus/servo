@@ -70,6 +70,7 @@ impl Team {
             parent_id: parent,
             depth,
             automation: None,
+            source: None,
             hooks: self.hooks.lock().unwrap().clone(),
             ..settings(&self.cwd)
         };
@@ -232,6 +233,7 @@ impl Tree {
             listing: Arc::default(),
             owner,
             session: started.session,
+            tree: servo_agent_core::Tree::new(),
         };
         Self {
             host,

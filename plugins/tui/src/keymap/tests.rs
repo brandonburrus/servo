@@ -618,10 +618,12 @@ fn the_list_of_agents_is_a_context_that_stands_alone() {
 }
 
 #[test]
-fn a_key_in_symbols_is_one_cap_in_the_order_apple_has_them() {
+fn a_key_in_symbols_is_one_cap_and_one_with_shift_is_in_words() {
     name_keys(KeyNames::Symbols);
-    assert_eq!(key("shift+ctrl+up").caps(), ["⌃⇧Up"]);
-    assert_eq!(key("shift+alt+ctrl+up").spelled(), "⌃⌥⇧Up");
+    assert_eq!(key("alt+ctrl+up").caps(), ["⌃⌥Up"]);
+    assert_eq!(key("shift+enter").caps(), ["Shift", "Enter"]);
+    assert_eq!(key("shift+ctrl+up").spelled(), "Ctrl+Shift+Up");
+    assert_eq!(key("shift+ctrl+up").in_symbols(), "⌃⇧Up");
     assert_eq!(key("alt+enter").spelled(), "⌥Enter");
     assert_eq!(key("ctrl+pageup").spelled(), "⌃PageUp");
     assert_eq!(key("j").spelled(), "j");

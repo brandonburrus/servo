@@ -56,30 +56,12 @@ fn the_manifest_names_the_plugin_and_leaves_the_hook_timeout_to_the_host() {
 }
 
 #[test]
-fn with_no_limit_configured_it_registers_only_the_reply_recorder() {
+fn it_registers_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
     for settings in [
+        // A limit can still come while the session runs.
         serde_json::json!({}),
-        serde_json::json!({"limits": {}}),
         serde_json::json!({"predictive_stopping": false}),
         serde_json::json!({"limits": {"turns": null}}),
-    ] {
-        let contributions = registered(settings.clone()).expect("registers");
-        let hooks: Vec<(HookPoint, servo_agent_sdk::HookPhase)> = contributions
-            .hooks()
-            .iter()
-            .map(|registered| (registered.point(), registered.phase()))
-            .collect();
-        assert_eq!(
-            hooks,
-            [(HookPoint::ModelResponse, servo_agent_sdk::HookPhase::Normal)],
-            "{settings}"
-        );
-    }
-}
-
-#[test]
-fn any_limits_add_exactly_the_turn_request_and_reply_hooks_with_the_request_gate_late() {
-    for settings in [
         serde_json::json!({"limits": {"requests": 5}}),
         serde_json::json!({
             "limits": {"turns": 10, "requests": 200, "tokens": 2_000_000, "cost": 5.0},
@@ -308,9 +290,8 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
 
     let without = registered_in(serde_json::json!({}), host()).expect("registers");
     assert_eq!(
-        without.hooks().len(),
-        1,
-        "no limit still records replies, without the gates"
+        run_turn_start(&without, &ctx).await,
+        TurnStartAnswer::Continue
     );
     write_log(home.path(), 2, 10);
 
@@ -318,7 +299,7 @@ async fn limits_that_come_back_after_a_reload_without_them_are_judged_from_the_l
     assert_eq!(
         run_turn_start(&after, &ctx).await,
         reached_turn("budget reached: 2 of 2 requests"),
-        "the two requests sent while the plugin had no hooks count"
+        "the two requests sent while the plugin had no limits count"
     );
 }
 
@@ -385,25 +366,6 @@ async fn a_reload_rebuilds_the_totals_so_a_request_that_was_refused_after_the_ho
         ModelRequestAnswer::unchanged(),
         "the log holds no request, so none is used"
     );
-}
-
-/// A limit above a session can come with a reload while it runs, so every session
-/// below another has the gates, and has them once.
-#[test]
-fn a_session_below_another_has_the_gates_whatever_its_config_sets() {
-    let points = |hooks: &[servo_agent_sdk::RegisteredHook]| -> Vec<HookPoint> {
-        hooks.iter().map(|hook| hook.point()).collect()
-    };
-    let gates = [HookPoint::TurnStart, HookPoint::ModelRequest];
-    for settings in [
-        serde_json::json!({}),
-        serde_json::json!({"predictive_stopping": false}),
-    ] {
-        let contributions = registered(settings).expect("registers");
-        assert_eq!(points(contributions.child_hooks()), gates);
-    }
-    let limited = registered(serde_json::json!({"limits": {"turns": 5}})).expect("registers");
-    assert!(limited.child_hooks().is_empty(), "it runs them already");
 }
 
 #[test]
