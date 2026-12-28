@@ -277,6 +277,9 @@ settings of that pull request, and it can change them, stop, continue, and merge
   `ACCENT`, and `auto` is `WARN`, since it goes on without the owner. The chosen one is bold and underlined.
 - **A pull request's number, and the `⇡` before it, has the color of its state on GitHub**: open is GitHub's green (`#3fb950` in `dark`, `#1a7f37` in `light`), a draft is `DIM`, and a merged one
   is GitHub's purple (`#a371f7`, `#8250df`). Green and purple are new roles of the palette, and `ansi` has `Green` and `Magenta` for them. A draft is also called one in words.
+- **The number is a link**, wherever Servo draws it for auto-merge: underlined, and written as an OSC 8 link as [those in a reply](../DESIGN.md) are, so a terminal that takes
+  one opens the pull request. Servo makes the address from the repository and the number it follows, never from text. No address follows the number, so the progress page shows it in
+  full for the other terminals.
 - **Settings beside the list.** Where the owner chooses between pull requests, the settings stand to the right of them, and `→` goes into them. A change there holds for the pull
   requests chosen this time, all of them alike, and leaves the defaults. In a narrow terminal the settings take the place of the list, which then sums them up in one line.
 - **A turn that Servo starts begins like a [wake](wakes.md)**, since the owner didn't send it: the [activation note](../DESIGN.md) with `↵`, as in
