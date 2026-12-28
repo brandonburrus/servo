@@ -1963,7 +1963,15 @@ What the person has to act on comes first. It stands under a screen too, without
   the reply put it. Definitions that follow one another have no blank row between
   them. A reference with no definition stays as written.
 - **Diagrams:** a closed `mermaid` fence is drawn as a diagram in box characters,
-  in the reply's own tone, at the block's indent and with no outline around it.
+  at the block's indent and with no outline around it. A node's name and border
+  take the tone of its kind: a step (a plain box, a state, a participant, a class)
+  `Steer`, a decision `Warn`, a start or an end `Heading`, a database `Accent`, and
+  any other shape `Agent`. Lines and their heads are `Dim`, frames `Faint` with a
+  bold `Dim` title, and text beside a line `Prose`. A Gantt bar is `Faint` when
+  done, `Accent` under way, and `Alert` when critical. Plain boxes have square
+  corners. Every other shape, every line that turns, and every frame has round
+  ones, and no border has a slant or a bracket, which do not meet the lines beside
+  them.
   It stays the source, outlined as any fenced code is, while the fence is still
   open and whenever the drawing would say less than the source: it does not
   parse, is of a kind not drawn, does not fit the width, or would drop or cut a

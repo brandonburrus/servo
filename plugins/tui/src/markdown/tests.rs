@@ -1368,3 +1368,24 @@ fn a_diagram_takes_the_same_rows_with_and_without_its_colours() {
         text(&render(DIAGRAM, 60))
     );
 }
+
+#[test]
+fn a_diagram_has_the_tone_of_each_part_and_none_without_colour() {
+    let source = "```mermaid\nflowchart LR\n  A[Push] --> B{Pass?}\n```";
+    let tone = |lines: &[Line<'static>], words: &str| {
+        lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content.contains(words))
+            .expect("the words")
+            .style
+    };
+
+    let lines = render(source, 60);
+    assert_eq!(tone(&lines, "Push"), chrome().steer);
+    assert_eq!(tone(&lines, "Pass?"), chrome().warn);
+    assert_eq!(tone(&lines, "▶"), chrome().dim);
+
+    let plain = super::render(source, 60, chrome().monochrome());
+    assert_eq!(tone(&plain, "Pass?"), Style::new());
+}

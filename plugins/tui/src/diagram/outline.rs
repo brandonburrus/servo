@@ -1,0 +1,319 @@
+//! What each cell of a drawing is part of, and the outlines Servo draws in place of
+//! the renderer's.
+//!
+//! The renderer says of a cell only that it is a node's border, a line, or text. The
+//! kind of a node is read back from the border around it, which is also where the
+//! slanted corners are: `╱` and `╲` run from corner to corner of their cell, so they
+//! never meet the lines beside them.
+
+use ratatui::style::Modifier;
+use unicode_width::UnicodeWidthChar;
+use vt_mermaid::{Canvas, Emphasis, GlyphSet, Paint, Role};
+
+/// What a piece of a diagram is, which decides its tone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Part {
+    /// Text outside a node's name, and the space between things.
+    Text,
+    /// A line between nodes, and its arrow heads.
+    Line,
+    /// The frame around a group of nodes, or around a note.
+    Group,
+    /// The name of a group, a section, or a branch.
+    GroupTitle,
+    /// A plain node: a box, a state, a participant, a class.
+    Step,
+    /// A node that asks something.
+    Decision,
+    /// Where a flow starts or ends.
+    Terminal,
+    /// A database.
+    Store,
+    /// A node of any other shape.
+    Other,
+    /// Text a label marks as code.
+    Code,
+    /// The bar of a task that is done.
+    Done,
+    /// The bar of a task under way.
+    Active,
+    /// The bar of a critical task.
+    Critical,
+}
+
+/// Neighbouring cells of one row that are drawn alike.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Piece {
+    pub text: String,
+    pub part: Part,
+    pub emphasis: Modifier,
+}
+
+/// One column of one row.
+#[derive(Clone)]
+struct Cell {
+    /// The character and what combines with it. Empty in the second column of a wide
+    /// one.
+    text: String,
+    role: Role,
+    part: Part,
+    emphasis: Modifier,
+    /// Whether it belongs to a node with an outline.
+    framed: bool,
+}
+
+impl Cell {
+    fn glyph(&self) -> char {
+        self.text.chars().next().unwrap_or(' ')
+    }
+
+    fn is_border(&self) -> bool {
+        self.role == Role::Node && self.glyph() != ' '
+    }
+
+    fn set(&mut self, glyph: char) {
+        self.text.clear();
+        self.text.push(glyph);
+    }
+}
+
+/// A node's border, by its first and last columns and rows.
+#[derive(Clone, Copy)]
+struct Outline {
+    left: usize,
+    right: usize,
+    top: usize,
+    bottom: usize,
+}
+
+/// The rows of `canvas`, with every node's kind known and every slant rounded.
+pub(super) fn pieces(canvas: &Canvas<Paint>) -> Vec<Vec<Piece>> {
+    let mut grid = cells(canvas);
+    let mut found: Vec<Outline> = Vec::new();
+    for top in 0..grid.len() {
+        for left in 0..grid[top].len() {
+            let inside = |node: &Outline| {
+                (node.left..=node.right).contains(&left) && (node.top..=node.bottom).contains(&top)
+            };
+            if found.iter().any(inside) {
+                continue;
+            }
+            if let Some(node) = outline_at(&grid, left, top) {
+                draw_node(&mut grid, node);
+                found.push(node);
+            }
+        }
+    }
+    for cell in grid.iter_mut().flatten() {
+        if matches!(cell.role, Role::Edge | Role::Group) || !cell.framed {
+            cell.set_rounded();
+        }
+    }
+    grid.into_iter().map(joined).collect()
+}
+
+impl Cell {
+    /// Put `glyph` in place of a bracket or a slant. A line that joins the side stays.
+    fn close(&mut self, glyph: char) {
+        if matches!(self.glyph(), '(' | ')' | '<' | '>' | '╱' | '╲') {
+            self.set(glyph);
+        }
+    }
+
+    /// Round a corner of a line or a frame, and give a mark its full size.
+    fn set_rounded(&mut self) {
+        let glyph = match self.glyph() {
+            '┌' => '╭',
+            '┐' => '╮',
+            '└' => '╰',
+            '┘' => '╯',
+            '▴' => '▲',
+            '▸' => '▶',
+            '▾' => '▼',
+            '◂' => '◀',
+            '▵' => '△',
+            '▹' => '▷',
+            '▿' => '▽',
+            '◃' => '◁',
+            '⬦' => '◇',
+            '⬥' => '◆',
+            '⬤' => '●',
+            _ => return,
+        };
+        self.set(glyph);
+    }
+}
+
+fn cells(canvas: &Canvas<Paint>) -> Vec<Vec<Cell>> {
+    canvas
+        .rows(GlyphSet::Unicode)
+        .map(|runs| {
+            let mut row: Vec<Cell> = Vec::new();
+            for run in runs {
+                let role = run.role.role;
+                let emphasis = emphasis_of(run.emphasis);
+                for glyph in run.text.chars() {
+                    let width = glyph.width().unwrap_or(0);
+                    if width == 0 {
+                        if let Some(before) = row.iter_mut().rfind(|cell| !cell.text.is_empty()) {
+                            before.text.push(glyph);
+                        }
+                        continue;
+                    }
+                    let cell = Cell {
+                        text: glyph.to_string(),
+                        role,
+                        part: part_of(role, glyph),
+                        emphasis,
+                        framed: role != Role::Node,
+                    };
+                    let rest = Cell {
+                        text: String::new(),
+                        ..cell.clone()
+                    };
+                    row.push(cell);
+                    row.extend(std::iter::repeat_n(rest, width - 1));
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+/// What a cell is before it is known which node it belongs to.
+fn part_of(role: Role, glyph: char) -> Part {
+    match role {
+        Role::Edge => Part::Line,
+        Role::Group if glyph.is_alphanumeric() => Part::GroupTitle,
+        Role::Group => Part::Group,
+        Role::Code => Part::Code,
+        Role::Done => Part::Done,
+        Role::Active => Part::Active,
+        Role::Critical => Part::Critical,
+        // A dot where a state diagram starts or ends.
+        Role::Node if matches!(glyph, '⬤' | '◉') => Part::Terminal,
+        Role::Node if glyph == '⬥' => Part::Decision,
+        Role::Node => Part::Step,
+        _ => Part::Text,
+    }
+}
+
+fn emphasis_of(emphasis: Emphasis) -> Modifier {
+    [
+        (emphasis.is_bold(), Modifier::BOLD),
+        (emphasis.is_italic(), Modifier::ITALIC),
+        (emphasis.is_strikethrough(), Modifier::CROSSED_OUT),
+        (emphasis.is_underline(), Modifier::UNDERLINED),
+    ]
+    .into_iter()
+    .filter(|(set, _)| *set)
+    .fold(Modifier::empty(), |all, (_, one)| all | one)
+}
+
+/// The border whose top left corner is at this cell, if one is.
+fn outline_at(grid: &[Vec<Cell>], left: usize, top: usize) -> Option<Outline> {
+    let border = |x: usize, y: usize| {
+        grid.get(y)
+            .and_then(|row| row.get(x))
+            .filter(|cell| cell.is_border())
+            .map(Cell::glyph)
+    };
+    if !matches!(border(left, top)?, '┌' | '┏' | '╭' | '╱' | '╲') {
+        return None;
+    }
+    let mut right = left + 1;
+    while !matches!(border(right, top)?, '┐' | '┓' | '╮' | '╱' | '╲') {
+        right += 1;
+    }
+    let mut bottom = top + 1;
+    // A slanted side has the same characters as a corner, but a space beside them.
+    while !(matches!(border(left, bottom)?, '└' | '┗' | '╰' | '╱' | '╲')
+        && border(left + 1, bottom).is_some())
+    {
+        bottom += 1;
+    }
+    Some(Outline {
+        left,
+        right,
+        top,
+        bottom,
+    })
+}
+
+/// Give a node's cells its kind, and redraw its slants.
+fn draw_node(grid: &mut [Vec<Cell>], node: Outline) {
+    let Outline {
+        left,
+        right,
+        top,
+        bottom,
+    } = node;
+    let glyph = |x: usize, y: usize| grid[y].get(x).map_or(' ', Cell::glyph);
+    let rule = (top + 1..bottom).find(|y| glyph(left, *y) == '├' && glyph(left + 1, *y) == '─');
+    let side = glyph(left, top.midpoint(bottom));
+    let slanted = |glyph: char| matches!(glyph, '╱' | '╲');
+    let part = match (glyph(left, top), glyph(right, top)) {
+        ('╱', '╲') if side == '│' || side == '┤' => Part::Decision,
+        (one, other) if slanted(one) || slanted(other) => Part::Other,
+        ('╭', _) if side == '(' => Part::Terminal,
+        ('╭', _) if rule == Some(top + 1) => Part::Store,
+        ('┌', _) if glyph(left + 1, top) == '┬' && glyph(left + 1, top + 1) == '│' => {
+            Part::Other
+        }
+        _ => Part::Step,
+    };
+    // Every outline that is not a plain box is one closed line with round corners.
+    // The kind of the node is in its tone.
+    if part == Part::Decision || part == Part::Terminal || slanted(glyph(left, top)) {
+        for row in &mut grid[top + 1..bottom] {
+            for (x, cell) in row.iter_mut().enumerate().take(right + 1).skip(left) {
+                if cell.role == Role::Node {
+                    // The second bracket of a double circle has no line to join.
+                    let inner = x != left && x != right;
+                    cell.close(if inner { ' ' } else { '│' });
+                }
+            }
+        }
+        for (x, y, corner) in [
+            (left, top, '╭'),
+            (right, top, '╮'),
+            (left, bottom, '╰'),
+            (right, bottom, '╯'),
+        ] {
+            grid[y][x].set(corner);
+        }
+    }
+    // Below the rule of a class or an entity are its members, not its name.
+    let name_ends = rule.filter(|_| part == Part::Step).unwrap_or(bottom);
+    for (y, row) in grid.iter_mut().enumerate().take(bottom + 1).skip(top) {
+        for cell in row.iter_mut().take(right + 1).skip(left) {
+            cell.framed = true;
+            let named = cell.role == Role::Label && y < name_ends;
+            if cell.role == Role::Node || named {
+                cell.part = part;
+            }
+        }
+    }
+}
+
+/// A row's cells with neighbours that are drawn alike put together, and without the
+/// spaces at its end.
+fn joined(mut row: Vec<Cell>) -> Vec<Piece> {
+    while row.last().is_some_and(|cell| cell.text == " ") {
+        row.pop();
+    }
+    let mut pieces: Vec<Piece> = Vec::new();
+    for cell in row {
+        match pieces.last_mut() {
+            Some(last) if last.part == cell.part && last.emphasis == cell.emphasis => {
+                last.text.push_str(&cell.text);
+            }
+            _ => pieces.push(Piece {
+                text: cell.text,
+                part: cell.part,
+                emphasis: cell.emphasis,
+            }),
+        }
+    }
+    pieces
+}

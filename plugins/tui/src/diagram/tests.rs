@@ -20,8 +20,24 @@ const ARCHITECTURE: &str = r"flowchart LR
   CORE --> FS[(~/.servo/sessions)]
 ";
 
+fn text(rows: &[Vec<Piece>]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row.iter().map(|piece| piece.text.as_str()).collect())
+        .collect()
+}
+
 fn drawn(source: &str, width: usize) -> String {
-    draw(source, width).expect("a diagram").join("\n")
+    text(&draw(source, width).expect("a diagram")).join("\n")
+}
+
+/// The part of the piece that holds `words`.
+fn part_of(source: &str, words: &str) -> Part {
+    let rows = draw(source, 80).expect("a diagram");
+    rows.iter()
+        .flatten()
+        .find(|piece| piece.text.contains(words))
+        .unwrap_or_else(|| panic!("{words} is missing: {rows:#?}"))
+        .part
 }
 
 #[test]
@@ -90,7 +106,7 @@ fn a_drawing_asked_for_again_is_the_same_one_and_fits_its_width() {
 
     assert_eq!(draw(source, 40), Some(first.clone()));
     assert!(
-        first
+        text(&first)
             .iter()
             .all(|row| unicode_width::UnicodeWidthStr::width(row.as_str()) <= 40),
         "{first:?}"
@@ -111,4 +127,132 @@ fn a_class_diagrams_end_texts_are_drawn_or_the_source_is() {
     assert_eq!(draw(dropped, 80), None);
     let plain = "classDiagram\n  direction LR\n  Customer --> Order\n";
     assert!(draw(plain, 80).is_some());
+}
+
+#[test]
+fn a_decision_is_one_closed_line_with_round_corners() {
+    assert_eq!(
+        drawn("flowchart TD\n  A{Cache hit?}\n", 80),
+        "╭────────────╮\n│ Cache hit? │\n╰────────────╯"
+    );
+}
+
+#[test]
+fn a_line_that_leaves_the_side_of_a_decision_joins_it() {
+    let rows = drawn("flowchart LR\n  A[Push] --> B{Pass?} --> C[Ship]\n", 80);
+
+    assert!(rows.contains("▶│ Pass? ├─"), "{rows}");
+}
+
+#[test]
+fn no_shape_or_line_has_a_slant_or_a_square_turn() {
+    let source = "flowchart TD\n  A{{Hex}} --> B[/Input/]\n  A --> C[\\Output\\]\n  \
+                  B --> D[/Trap\\]\n  C --> E[\\Inverted/]\n  D --> F>Flag]\n  \
+                  E --> G{Two<br/>lines}\n  A --> G\n";
+    let rows = drawn(source, 100);
+
+    for glyph in ['╱', '╲', '┌', '┐', '└', '┘'] {
+        assert!(!rows.contains(glyph), "{glyph} is drawn:\n{rows}");
+    }
+    for name in [
+        "│ Hex │",
+        "│ Input │",
+        "│ Output │",
+        "│ Trap │",
+        "│ Inverted │",
+        "│ Flag │",
+        "│  Two  │",
+        "│ lines │",
+    ] {
+        assert!(rows.contains(name), "{name} is missing:\n{rows}");
+    }
+}
+
+#[test]
+fn a_box_keeps_its_square_corners() {
+    let rows = drawn("flowchart LR\n  A[Owner] --> B(Round)\n", 80);
+
+    assert!(
+        rows.starts_with("┌───────┐") && rows.contains("╭───────╮"),
+        "{rows}"
+    );
+}
+
+#[test]
+fn a_name_has_the_tone_of_its_kind_of_node() {
+    let source = "flowchart TD\n  A([Begin]) --> B{Known?}\n  B -->|maybe| C[(Rows)]\n  \
+                  B --> D[Work]\n  B --> E[[Routine]]\n  D --> F((Halt))\n";
+
+    for (words, part) in [
+        ("Begin", Part::Terminal),
+        ("Known?", Part::Decision),
+        ("maybe", Part::Text),
+        ("Rows", Part::Store),
+        ("Work", Part::Step),
+        ("Routine", Part::Other),
+        ("Halt", Part::Terminal),
+        ("▼", Part::Line),
+    ] {
+        assert_eq!(part_of(source, words), part, "{words}");
+    }
+}
+
+#[test]
+fn the_members_of_a_class_are_not_drawn_as_its_name() {
+    let source = "classDiagram\n  class Animal {\n    +String name\n  }\n";
+
+    assert_eq!(part_of(source, "Animal"), Part::Step);
+    assert_eq!(part_of(source, "name"), Part::Text);
+}
+
+#[test]
+fn a_bar_says_how_its_task_stands() {
+    let source = "gantt\n  dateFormat YYYY-MM-DD\n  section Ship\n  One :done, a, 2026-01-01, 9d\n  \
+                  Two :active, b, after a, 9d\n  Three :crit, after b, 9d\n";
+    let rows = draw(source, 80).expect("a diagram");
+
+    let bars: Vec<Part> = rows
+        .iter()
+        .flatten()
+        .filter(|piece| piece.text.contains('█'))
+        .map(|piece| piece.part)
+        .collect();
+    assert_eq!(bars, [Part::Done, Part::Active, Part::Critical]);
+    assert_eq!(part_of(source, "Ship"), Part::GroupTitle);
+}
+
+#[test]
+fn the_emphasis_of_a_label_and_its_wide_characters_are_kept() {
+    let source = "flowchart LR\n  A[\"<b>strong</b> 日本\"] --> B{日本?}\n";
+    let rows = draw(source, 80).expect("a diagram");
+
+    let strong = rows
+        .iter()
+        .flatten()
+        .find(|piece| piece.text.contains("strong"))
+        .expect("the bold word");
+    assert!(strong.emphasis.contains(ratatui::style::Modifier::BOLD));
+    let widths: Vec<usize> = text(&rows).iter().map(|row| row.width()).collect();
+    assert!(widths.iter().all(|width| *width == widths[0]), "{rows:#?}");
+    assert!(text(&rows)[1].contains("│ 日本? │"), "{rows:#?}");
+}
+
+#[test]
+fn every_kind_of_round_node_is_closed_too() {
+    assert_eq!(
+        drawn("flowchart TD\n  A(((Halt)))\n", 80),
+        "╭────────╮\n│  Halt  │\n╰────────╯"
+    );
+    assert_eq!(
+        drawn("flowchart TD\n  A([Begin])\n", 80),
+        "╭───────╮\n│ Begin │\n╰───────╯"
+    );
+}
+
+#[test]
+fn the_dots_of_a_state_diagram_say_where_it_starts_and_ends() {
+    let source = "stateDiagram-v2\n  [*] --> Draft\n  Draft --> [*]\n";
+
+    assert_eq!(part_of(source, "●"), Part::Terminal);
+    assert_eq!(part_of(source, "◉"), Part::Terminal);
 }
