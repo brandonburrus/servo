@@ -111,7 +111,7 @@ pub use config::{
     ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel, ResponseFormat, ReviewerModel,
     RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig, SandboxSetup, SessionConfig,
     Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice, TrustConfig, TrustDenyBehavior,
-    TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, default_sandbox_mode,
+    TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry, change_package, default_sandbox_mode,
     diagnose as diagnose_config, edit_plugin_setting, edit_project_key, forget_package,
     grant_to_package, in_repository, list_themes, load, load_packages_config,
     load_permissions_config, load_prompt_config_report, load_sandbox_config, load_session_config,

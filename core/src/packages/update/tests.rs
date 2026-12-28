@@ -61,7 +61,7 @@ impl World {
     fn install(&self, source: &Source, name: Option<&str>) -> Installed {
         match super::super::find(&self.home(), source, name).unwrap() {
             super::super::Found::Package(candidate) => candidate.install().unwrap(),
-            super::super::Found::List(names) => panic!("a list of {names:?}"),
+            super::super::Found::List(shelf) => panic!("a list of {:?}", shelf.names()),
         }
     }
 

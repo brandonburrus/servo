@@ -95,6 +95,8 @@ pub struct Status {
     pub state: State,
     /// The variables that its servers need and that it was not given.
     pub missing: BTreeSet<String>,
+    /// What of it was approved, or `None` when its files are not those that were.
+    pub contents: Option<Contents>,
 }
 
 /// Every installed package with its state.
@@ -106,21 +108,23 @@ pub fn states(home: &Path, config: &PackagesConfig) -> Result<Vec<Status>, super
     let places = Places::new(home);
     let installed = record::read(&places)?;
     let states = installed.into_iter().map(|installed| {
-        let (state, missing) = match checked(&places, &installed) {
-            Err(_) => (State::Changed, BTreeSet::new()),
+        let (state, missing, contents) = match checked(&places, &installed) {
+            Err(_) => (State::Changed, BTreeSet::new(), None),
             Ok((contents, unapproved)) => {
                 let state = match unapproved {
                     _ if config.is_disabled(&installed.name) => State::Off,
                     0 => State::On,
                     _ => State::PartlyApproved(unapproved),
                 };
-                (state, missing_variables(&contents, config))
+                let missing = missing_variables(&contents, config);
+                (state, missing, Some(contents))
             }
         };
         Status {
             installed,
             state,
             missing,
+            contents,
         }
     });
     Ok(states.collect())

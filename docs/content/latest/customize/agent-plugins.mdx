@@ -52,6 +52,10 @@ Read what its MCP servers and hooks run. They start with your rights and outside
 the sandbox, so install only what you would run yourself. After you agree, new
 sessions have the plugin, and a running one has it after `/reload`.
 
+Inside a session, `/plugin` does the same on a page: `a` adds a plugin, `u` updates
+the selected one, and `x` removes it. The session has the change at once, or when
+the running turn ends. See [`/plugin`](/reference/slash-commands/plugin/).
+
 You can also install from a folder on your machine, such as
 `servo plugin add ./team-tools`, or from any git repository by its `https`
 address.
@@ -71,7 +75,8 @@ at that version until you remove it and add it again.
 ## Pick one from a list
 
 Some repositories hold a list of plugins, often called a marketplace. Without a
-name, Servo prints the names in it. Add the one you want:
+name, Servo prints the names in it, and `/plugin add` opens them as a list with what
+is in each. Add the one you want:
 
 ```sh
 servo plugin add acme/plugins team-tools
@@ -116,7 +121,8 @@ may hold keys that are none of its business. When a server names a variable that
 set, Servo asks whether the plugin may have it.
 
 To give it a value later, or one from your
-[stored secrets](/docs/customize/secrets/), write it in your config:
+[stored secrets](/docs/customize/secrets/), press `s` on the plugin in `/plugin`, or
+write it in your config:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -237,3 +243,4 @@ cannot install, change, or remove any of them, and neither can a project you ope
 - [MCP](/docs/customize/mcp/)
 - [Hooks](/docs/customize/hooks/)
 - [`servo plugin`](/reference/commands/plugin/)
+- [`/plugin`](/reference/slash-commands/plugin/)

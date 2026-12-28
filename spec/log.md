@@ -32,6 +32,8 @@
 - [Automations](tech/automations.md) (`F100`, planned): Python and Node run in the closed sandbox, and the spec says
   [what they need](tech/automations.md#what-an-interpreter-needs). By owner decision an upgrade within one Homebrew package
   turns nothing off, `automation propose` also changes one that exists, and `show` prints the task and the script.
+- [`/plugin`](tech/surfaces.md#agent-plugins-on-the-page) installs, updates, and removes Agent Plugins in a session (`S846`), which completes `F183`. The
+  owner approved the mock. The setting stays under `experimental` until the release that has it.
 - [Agent Plugins](tech/agent-plugins.md) run their hooks, which can refuse and never approve (`S844`), and update with `servo plugin update` or, when
   the owner turns it on, by themselves (`S847`). A version counts by its files and not by its commit. Hooks do not see the prompt that an
   agent is given. Only `/plugin` (`S846`) is left.
@@ -75,6 +77,7 @@
   sample of each. Swift reads a page of 200 blocks in 5 ms, which settles that the protocol stays JSON.
 - A start of the terminal walks the project [once](tech/config.md) again, also for what it asks of the config before and just after the first
   session opens. The [shadow repository](tech/plugin-system.md) of checkpoints is configured in one write, so the first message waits less.
+  agent is given.
 - [Agent Plugins](tech/agent-plugins.md) install from the command line and bring their skills, commands, agents, MCP servers, and `bin/` programs (`S842`,
   `S843`, `S845`). By owner decision, npm and Bun packages are fetched only after a yes of their own, `bin/` is on the `PATH`, and a folder without a manifest is taken. The
   record keeps which parts were approved, so that a newer Servo does not run one that was never shown.

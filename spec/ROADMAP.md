@@ -96,7 +96,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165` |
 | M18 | Linux app | open | `F160` |
-| M19 | Agent Plugins and editors | open | `F73`, `F80`, `F183` |
+| M19 | Agent Plugins and editors | open | `F73`, `F80` |
 | M20 | Workflows and web search | open | `F56`, `F58` |
 | M21 | Platforms | open | `F39`, `F40`, `F130` |
 <!-- /generated:milestones -->
@@ -140,7 +140,6 @@ Every open feature, by priority, with deferred ones last:
 | [F160](roadmap/open/e07-desktop.md) | Linux app | P3 | M18 | `F71`, `F163`, `F165`, `F76` |
 | [F73](roadmap/open/e09-editor.md) | Editor support through the Agent Client Protocol | P3 | M19 | `F157` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
-| [F183](roadmap/open/e05-plugins.md) | Agent Plugins | P3 | M19 | `F49`, `F50`, `F54`, `F184` |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
 | [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
@@ -172,7 +171,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [4](roadmap/open/e02-cli.md) | [23](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [5](roadmap/open/e03-tui.md) | [26](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [13](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [14](roadmap/open/e05-plugins.md) | [22](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [13](roadmap/open/e05-plugins.md) | [23](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
