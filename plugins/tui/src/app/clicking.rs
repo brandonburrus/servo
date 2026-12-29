@@ -4,15 +4,19 @@
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use unicode_width::UnicodeWidthChar;
 
+use super::hovering::Under;
 use super::modal::Shown;
-use super::{Action, App, Front};
+use super::{Action, App, Block, Copying, Front};
 use crate::clicks::{Clicked, Press};
+use crate::flash::Lit;
 use crate::keymap::KeyAction;
+use crate::view::Hit;
 
 impl App {
     /// Take what the mouse did: a click, or a turn of the wheel. `None` when it changed
     /// nothing.
     pub(crate) fn mouse(&mut self, event: &MouseEvent) -> Option<Action> {
+        self.points(event);
         self.click(event)
             .or_else(|| self.wheel(event).then_some(Action::None))
     }
@@ -41,10 +45,31 @@ impl App {
             let outcome = screen.click(event);
             return Some(self.agents_said(outcome));
         }
+        if is_click(event)
+            && let Some(Hit::Code { block, tag }) = self.hit_clicked(event)
+            && let Some(Block::Reply { text, .. }) = self.blocks.get(block)
+            && let Some(text) = crate::markdown::code_tagged(text, tag)
+        {
+            self.flashes(Lit::Code { block, tag });
+            return Some(Action::Copy(Copying {
+                text,
+                what: "the code",
+            }));
+        }
         match self.clicked(event) {
             Clicked::Missed => None,
             Clicked::Moved => Some(Action::None),
             Clicked::Key(key) => Some(self.key(key)),
+        }
+    }
+
+    /// What of the conversation is under a click, when nothing lies over it.
+    fn hit_clicked(&self, event: &MouseEvent) -> Option<Hit> {
+        let (x, y) = (event.column, event.row);
+        let hover = self.hover_at(x, y)?;
+        match hover.under {
+            Under::Hit(hit) => Some(hit),
+            Under::Place(_) => None,
         }
     }
 

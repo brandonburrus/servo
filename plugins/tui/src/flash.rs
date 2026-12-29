@@ -23,6 +23,8 @@ pub(crate) enum Lit {
     Item(Spot),
     /// The words that were looked for, where the view went.
     Match,
+    /// The code in a reply that was copied.
+    Code { block: usize, tag: Rgb },
 }
 
 /// A light that is on, for a draw.

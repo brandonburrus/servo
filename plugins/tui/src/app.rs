@@ -1600,6 +1600,10 @@ pub(crate) struct App {
     pub(crate) passing: crate::passing::Passing,
     /// What lights up, and since when.
     pub(crate) flash: Option<(crate::flash::Lit, Instant)>,
+    /// The cell the mouse is on, once it moved.
+    pub(crate) pointer: Option<(u16, u16)>,
+    /// What it is over that takes a click.
+    pub(crate) hover: Option<hovering::Hover>,
     /// Where the person was when they last went to another window.
     pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt.
@@ -1857,6 +1861,8 @@ impl App {
             steps: Default::default(),
             passing: Default::default(),
             flash: None,
+            pointer: None,
+            hover: None,
             since: None,
             lights: Default::default(),
             furthest: 0,
@@ -2362,6 +2368,7 @@ impl App {
         changed |= self.news_passes();
         changed |= self.lights_go();
         changed |= self.flash_goes();
+        changed |= self.hovers();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -5065,6 +5072,7 @@ pub(crate) mod clicking;
 mod conversation;
 pub(crate) mod editing;
 pub(crate) mod grant;
+pub(crate) mod hovering;
 pub(crate) mod modal;
 mod older;
 mod open;

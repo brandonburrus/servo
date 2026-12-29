@@ -463,6 +463,8 @@ impl App {
                 self.reveals(Spot::Block(at), Reveal::Start);
                 true
             }
+            // It is copied before a click comes here.
+            Hit::Code { .. } => false,
             Hit::Newest if self.browse.is_some() => {
                 self.goes_to_end(false);
                 true

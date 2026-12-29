@@ -183,6 +183,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
         fades: None,
         passing: Box::leak(Box::default()),
         flash: None,
+        hover: None,
         since: None,
         lights: (Default::default(), servo_agent_sdk::PromptLights::None),
         holds: false,

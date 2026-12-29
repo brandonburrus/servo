@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -35,6 +36,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use crate::ansi;
 use crate::app::editing::Open;
 use crate::app::grant::Grant;
+use crate::app::hovering::Hover;
 use crate::app::modal::Shown;
 use crate::app::recall::Recall;
 use crate::app::{
@@ -120,6 +122,7 @@ pub(crate) struct View<'a> {
     /// What the attention line says that fades out in time.
     pub(crate) passing: &'a crate::passing::Passing,
     pub(crate) flash: Option<Flash>,
+    pub(crate) hover: Option<Hover>,
     pub(crate) since: Option<crate::since::Since>,
     /// The lights around the prompt, and which.
     pub(crate) lights: (crate::lights::Lights, PromptLights),
@@ -508,6 +511,7 @@ impl<'a> From<&'a App> for View<'a> {
             fades: app.palette.ground().filter(|_| app.look.motion),
             passing: &app.passing,
             flash: app.flash(),
+            hover: app.hover,
             since: app.since,
             lights: (app.lights, app.look.lights),
             holds: app.look.motion,
@@ -713,6 +717,11 @@ pub(crate) enum Hit {
     Message(usize),
     /// The row that counts what has arrived under the view.
     Newest,
+    /// The language over a snippet in the reply `block`, which copies it.
+    Code {
+        block: usize,
+        tag: Rgb,
+    },
 }
 
 /// Where the transcript was drawn, and what each of its rows holds.
@@ -720,12 +729,33 @@ pub(crate) enum Hit {
 pub(crate) struct Hits {
     area: Rect,
     rows: Vec<Option<Hit>>,
+    codes: Vec<(Rect, Hit)>,
 }
 
 impl Hits {
+    /// Where `hit` is on the screen.
+    pub(crate) fn areas(&self, hit: Hit) -> Vec<Rect> {
+        if let Hit::Code { .. } = hit {
+            let codes = self.codes.iter().filter(|(_, code)| *code == hit);
+            return codes.map(|(area, _)| *area).collect();
+        }
+        let rows = self.rows.iter().enumerate();
+        rows.filter(|(_, at)| **at == Some(hit))
+            .map(|(row, _)| Rect {
+                y: self.area.y + row as u16,
+                height: 1,
+                ..self.area
+            })
+            .collect()
+    }
+
     /// What is at a cell of the screen.
     pub(crate) fn at(&self, x: u16, y: u16) -> Option<Hit> {
         let row = y.checked_sub(self.area.y)?;
+        let on = |(area, _): &&(Rect, Hit)| area.contains(ratatui::layout::Position { x, y });
+        if let Some((_, code)) = self.codes.iter().find(on) {
+            return Some(*code);
+        }
         let inside = self.area.contains(ratatui::layout::Position { x, y });
         inside.then(|| self.rows.get(row as usize).copied())??
     }
@@ -810,6 +840,14 @@ fn inset(area: Rect) -> Rect {
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
+    let settled = draw_all(frame, view);
+    if let Some(hover) = view.hover {
+        hover.paint(frame, &settled.hits, view.palette);
+    }
+    settled
+}
+
+fn draw_all(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     view.begins();
     let whole = frame.area();
     // A screen has the whole width, and so have the lines around it.
@@ -1473,26 +1511,33 @@ enum Give {
 
 /// The keys that work now, each a piece.
 fn hint_pieces(view: &View<'_>) -> Vec<RightPiece> {
+    let clicks = view.hover.and_then(|hover| hover.does).map(|does| {
+        let hint = Hint {
+            keys: vec!["Click".to_owned()],
+            verb: does.into(),
+        };
+        // It goes before any key does.
+        RightPiece::sheds_first(hint_piece(view.palette, &hint))
+    });
     let browses = browsed(view).is_some();
     let guarded = view.guarded();
     // A question on the page has its own keys.
     let page = view.page.filter(|page| page.question().is_none());
     let page = page.and_then(Pager::browser);
-    control_hints(view)
-        .iter()
-        .map(|hint| {
-            let piece = hint_piece(view.palette, hint);
-            let key = Key::drawn_as(&hint.keys);
-            let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
-            let named = hint.keys.join("+");
-            let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
-            RightPiece {
-                durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
-                press: key.map(Key::event),
-                ..RightPiece::durable(piece)
-            }
-        })
-        .collect()
+    let keys = control_hints(view);
+    let keys = keys.iter().map(|hint| {
+        let piece = hint_piece(view.palette, hint);
+        let key = Key::drawn_as(&hint.keys);
+        let key = key.filter(|key| !guarded || !key.is_plain(KeyCode::Enter));
+        let named = hint.keys.join("+");
+        let key = key.filter(|_| !page.is_some_and(|page| page.takes_key(&named, &hint.verb)));
+        RightPiece {
+            durable: !browses || hint.keys.iter().any(|key| Browser::keeps(key)),
+            press: key.map(Key::event),
+            ..RightPiece::durable(piece)
+        }
+    });
+    clicks.into_iter().chain(keys).collect()
 }
 
 /// Draw three groups of pieces on one row, the center one in the middle of it.
@@ -2746,6 +2791,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let mut rendered = cache.borrow_mut();
     let mut ink = Ink::new(view.palette);
+    ink.chrome.tags_code = true;
     ink.pictures = view
         .pictures
         .and_then(|cell| pictures::Room::new(cell, frame.area().height));
@@ -2849,7 +2895,8 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         rows.resize(height, None);
         rows[row] = Some(Hit::Newest);
     }
-    let hits = Hits { area, rows };
+    let codes = codes_in(&mut visible, area, &rows);
+    let hits = Hits { area, rows, codes };
     let now = Instant::now();
     let written = view
         .fades
@@ -2902,11 +2949,20 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     }
     if let (Some(flash), Some(page), Some(Color::Rgb(r, g, b))) =
         (view.flash, view.fades, view.palette.style(Role::Accent).fg)
-        && let Lit::Item(item) = flash.lit
     {
-        flash.paint(frame.buffer_mut(), area, page, (r, g, b), |row| {
-            hits.rows.get(row).copied().flatten() == Some(Hit::Item(item))
-        });
+        let buffer = frame.buffer_mut();
+        match flash.lit {
+            Lit::Item(item) => flash.paint(buffer, area, page, (r, g, b), |row| {
+                hits.rows.get(row).copied().flatten() == Some(Hit::Item(item))
+            }),
+            Lit::Code { block, tag } => {
+                for label in hits.areas(Hit::Code { block, tag }) {
+                    let rows = code_rows(buffer, label, area);
+                    flash.paint(buffer, area, page, (r, g, b), |row| rows.contains(&row));
+                }
+            }
+            Lit::Match => {}
+        }
     }
     if let Some(tip) = view.tip
         && view.blocks.start() == view.blocks.end()
@@ -2969,6 +3025,40 @@ fn stood(
         .flatten();
     let below = height.saturating_sub(seen + above);
     Some((Stood { item, above, below }, heading))
+}
+
+/// Take the marks off the labels of the snippets in `visible`, and say where each is.
+fn codes_in(visible: &mut [Line<'static>], area: Rect, rows: &[Option<Hit>]) -> Vec<(Rect, Hit)> {
+    let mut codes = Vec::new();
+    for (row, line) in visible.iter_mut().enumerate() {
+        let mut x = 0;
+        for span in &mut line.spans {
+            let width = span.width();
+            if let Some(tag) = crate::markdown::take_tag(span)
+                && let Some(Some(Hit::Item(Spot::Block(block)))) = rows.get(row)
+            {
+                // With the space on each side of it, which is little to aim at without.
+                let label = Rect {
+                    x: area.x + (x as u16).saturating_sub(1),
+                    y: area.y + row as u16,
+                    width: width as u16 + 2,
+                    height: 1,
+                };
+                let hit = Hit::Code { block: *block, tag };
+                codes.push((label.intersection(area), hit));
+            }
+            x += width;
+        }
+    }
+    codes
+}
+
+/// The rows of the snippet whose label is at `label`, down to the end of its frame.
+fn code_rows(buffer: &Buffer, label: Rect, area: Rect) -> std::ops::RangeInclusive<usize> {
+    let top = (label.y - area.y) as usize;
+    let ends = |y: &u16| (area.x..area.right()).any(|x| buffer[(x, *y)].symbol() == "╰");
+    let last = (label.y..area.bottom()).find(ends);
+    top..=(last.unwrap_or(area.bottom() - 1) - area.y) as usize
 }
 
 /// The line that marks what the cursor is on, `▎` (LEFT ONE QUARTER BLOCK, U+258E).

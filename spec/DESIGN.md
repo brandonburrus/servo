@@ -198,6 +198,8 @@ The owner chose each of these from a mock. `tui.motion` turns all of them off, a
 - **A quick command stays for 0.9 s** in the condensed transcript before it folds. Of what ran meanwhile, only the newest is shown next, and the others are
   counted. A reply, a question, or the end of the turn does not wait.
 - **News on the attention line** [fades out](#the-attention-line) over 600 ms.
+- **What takes a click has the turn band** while the mouse is over it, at once and with no fade. `Click Open` stands before the keys
+  at the bottom right, and gives way before any of them does.
 - **What was copied or jumped to lights up once**, with 34% of `ACCENT` that is gone after 450 ms. A copy lights all of the item, and
   a jump only the words that were looked for, in the place the view went to. Typing a search lights nothing.
 

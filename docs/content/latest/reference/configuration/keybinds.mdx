@@ -218,6 +218,7 @@ In a terminal that reports the mouse, a click does what the keys do:
 | Click on | What happens |
 |---|---|
 | An item in the conversation | It opens or closes. |
+| The language above a code block, such as `rust` | The code is copied. |
 | The prompt | The cursor goes there. |
 | A row of a list, table, picker, or completion list | The row is selected. Another click takes it, as `Enter` does. |
 | A view, a scope, or a part of the path | It opens. |
@@ -225,6 +226,9 @@ In a terminal that reports the mouse, a click does what the keys do:
 | An answer to a question from the model | It is selected. Another click sends it. Where you can choose several, each click checks or clears one. |
 | An answer about permission, approval, trust, a proposed automation, a push by `/auto-merge`, a goal at its limit, leaving, or deleting a session | It is selected and nothing else. Press `Enter` to choose it. |
 | A key that installs or updates an Agent Plugin, or approves a memory | Nothing. Press the key. |
+
+In a conversation, what takes a click lights up when the mouse is over it, and the
+status line says what the click does, such as `Click Open`.
 
 While Servo holds the mouse, most terminals still let you select text with `Shift` held
 (`Option` on some macOS terminals). `/copy` copies the last reply without selecting.

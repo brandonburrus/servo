@@ -47,6 +47,7 @@ impl App {
     /// The person went to another window.
     pub(crate) fn looks_away(&mut self) {
         self.passing.looks(false);
+        self.pointer = None;
         let now = jiff::ZonedDateTime::now();
         self.since = Some(Since {
             block: self.blocks.end(),

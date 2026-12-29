@@ -758,6 +758,7 @@ impl Shared {
             self.ask_for_frame();
         }
         screen.point(app.caret());
+        screen.hand(app.hover.is_some());
         if let Some(began) = began {
             self.frames().drawn(began.elapsed());
         }

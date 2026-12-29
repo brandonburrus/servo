@@ -59,6 +59,9 @@ static RESTORED: AtomicU64 = AtomicU64::new(0);
 /// terminal back knows to undo it.
 static SHAPED: AtomicBool = AtomicBool::new(false);
 
+/// Whether this process gave the mouse a shape of its own.
+static HANDED: AtomicBool = AtomicBool::new(false);
+
 /// How the caret is drawn, which says the mode of vim editing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Caret {
@@ -91,6 +94,8 @@ pub(crate) struct Screen {
     reports_keys: bool,
     /// The caret as it was last asked for, since the terminal was taken.
     caret: Caret,
+    /// Whether the mouse is a hand.
+    hand: bool,
 }
 
 impl Screen {
@@ -111,6 +116,7 @@ impl Screen {
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
             caret: Caret::Own,
+            hand: false,
         };
         match screen.take() {
             Ok(()) => {
@@ -133,11 +139,13 @@ impl Screen {
             epoch: RESTORED.load(Ordering::SeqCst),
             reports_keys: false,
             caret: Caret::Own,
+            hand: false,
         }
     }
 
     fn take(&mut self) -> io::Result<()> {
         self.caret = Caret::Own;
+        self.hand = false;
         // Read before anything is taken: a restore that lands while this runs has
         // to leave the count ahead of the epoch, so the surface takes the terminal
         // back again rather than recording a restore that undid its own take.
@@ -164,13 +172,11 @@ impl Screen {
         // still changed the terminal, and `?` here would leave the guard thinking
         // nothing past raw mode needs giving back.
         self.taken = Taken::Screen;
-        // The wheel is the one pointer report the surface wants: the terminal's own
-        // scrollback is hidden behind the alternate screen, so without capturing
-        // mouse reports a transcript longer than the screen could not be moved at
-        // all. Only normal tracking (`?1000h`) with SGR coordinates (`?1006h`) is
-        // asked for, not `?1003h` any-motion: every pointer move over the screen
-        // would otherwise be an event the loop has to wake for and drop. Clicks are
-        // still reported and dropped on arrival.
+        // The terminal's own scrollback is hidden behind the alternate screen, so without
+        // mouse reports a transcript longer than the screen could not be moved at all.
+        // Presses and the wheel (`?1000h`) come with SGR coordinates (`?1006h`). Any-motion
+        // (`?1003h`) says what the mouse is over: such a report only notes a cell, and a
+        // frame is drawn when that is over something else that takes a click.
         execute!(
             stdout(),
             EnterAlternateScreen,
@@ -179,7 +185,7 @@ impl Screen {
             // Who is in another window is told what they would miss. A key held to record
             // may also be let go there, which nobody reports.
             EnableFocusChange,
-            Print("\x1b[?1000h\x1b[?1006h"),
+            Print("\x1b[?1000h\x1b[?1003h\x1b[?1006h"),
             Hide,
             // The screen that was just cleared had them.
             Print(crate::pictures::cleared())
@@ -204,6 +210,19 @@ impl Screen {
         SHAPED.store(true, Ordering::Relaxed);
         if execute!(stdout(), style).is_ok() {
             self.caret = caret;
+        }
+    }
+
+    /// Show the mouse as a hand, over what takes a click, or as the arrow it is.
+    pub(crate) fn hand(&mut self, hand: bool) {
+        if self.taken != Taken::Screen || self.hand == hand {
+            return;
+        }
+        // Marked first, as the caret is.
+        HANDED.store(true, Ordering::Relaxed);
+        let shape = if hand { "pointer" } else { "default" };
+        if execute!(stdout(), Print(format!("\x1b]22;{shape}\x1b\\"))).is_ok() {
+            self.hand = hand;
         }
     }
 
@@ -306,7 +325,7 @@ impl Screen {
         if taken == Taken::Screen {
             let _ = execute!(
                 stdout(),
-                Print("\x1b[?1000l\x1b[?1006l"),
+                Print("\x1b[?1003l\x1b[?1000l\x1b[?1006l"),
                 DisableFocusChange,
                 DisableBracketedPaste,
                 LeaveAlternateScreen,
@@ -416,7 +435,7 @@ fn install_hook() {
         let _ = disable_raw_mode();
         let _ = execute!(
             stdout(),
-            Print("\x1b[?1000l\x1b[?1006l"),
+            Print("\x1b[?1003l\x1b[?1000l\x1b[?1006l"),
             DisableFocusChange,
             DisableBracketedPaste,
             LeaveAlternateScreen,
@@ -435,6 +454,11 @@ fn install_hook() {
 fn give_caret_back() {
     if SHAPED.swap(false, Ordering::Relaxed) {
         let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
+    }
+    // Nothing named is what kitty takes for its own shape. Ghostty goes back to its own
+    // when the mouse reports end.
+    if HANDED.swap(false, Ordering::Relaxed) {
+        let _ = execute!(stdout(), Print("\x1b]22;\x1b\\"));
     }
 }
 
