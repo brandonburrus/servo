@@ -7,6 +7,8 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
+mod files;
+
 /// The host whose repositories need no check that it is one of GitHub's.
 pub(crate) const GITHUB: &str = "github.com";
 
@@ -103,8 +105,16 @@ impl Finder {
         self.found.get().is_some_and(Option::is_none)
     }
 
-    /// What the remote that the branch follows names, or else `origin`.
+    /// What the remote that the branch follows names, or else `origin`. A session waits for
+    /// this before it opens, so git is asked only for what its files do not say plainly.
     async fn of_remotes(&self) -> Option<Repository> {
+        match files::remote(&self.folder) {
+            Ok(url) => Repository::of_remote(&url?),
+            Err(files::Unclear) => self.of_git().await,
+        }
+    }
+
+    async fn of_git(&self) -> Option<Repository> {
         let branch = self
             .git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
             .await;
