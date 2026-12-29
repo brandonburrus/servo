@@ -12,8 +12,8 @@ const ORDER: i32 = 121;
 /// The most of a description that it carries.
 const DESCRIPTION_WORDS: usize = 60;
 
-const INTRODUCTION: &str =
-    "`workflow start <name> [input=value]...` runs one of these, one at a time:";
+const INTRODUCTION: &str = "`workflow start <name> [input=value]...` runs one of these, one at a time, and \
+     `workflow read <name>` prints its file:";
 
 /// The block, or nothing where there is no workflow.
 pub(crate) struct Index {

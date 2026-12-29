@@ -382,21 +382,7 @@ fn prompt_marks(
         .map(|range| (range, Role::Paste))
         .collect();
     if draft.typed_at(0) && draft.text.starts_with('/') {
-        let end = draft
-            .text
-            .find(char::is_whitespace)
-            .unwrap_or(draft.text.len());
-        let name = &draft.text[1..end];
-        let workflow = candidates.iter().find(|candidate| {
-            candidate.kind == crate::menu::Kind::Workflow && candidate.name == name
-        });
-        match workflow {
-            Some(workflow) => {
-                marks.push((0..end, Role::Workflow));
-                marks.extend(input_marks(&draft.text, end, &workflow.inputs));
-            }
-            None => marks.push((0..end, Role::Accent)),
-        }
+        marks.extend(command_marks(&draft.text, candidates));
     } else if draft.typed_at(0) && draft.text.starts_with('!') {
         marks.push((0..1, Role::Shell));
     } else if !draft.text.starts_with(['/', '!']) {
@@ -421,9 +407,45 @@ fn prompt_marks(
     marks
 }
 
-/// The `name=value` words of `text` from `from` on that give one of `inputs` a value, up to
+/// The name of the command that `line` begins with, and the inputs after that of a workflow.
+pub(crate) fn command_marks(line: &str, candidates: &[Candidate]) -> Vec<(Range<usize>, Role)> {
+    let end = line.find(char::is_whitespace).unwrap_or(line.len());
+    let name = &line[1..end];
+    let workflow = candidates
+        .iter()
+        .find(|candidate| candidate.kind == crate::menu::Kind::Workflow && candidate.name == name);
+    let Some(workflow) = workflow else {
+        return vec![(0..end, Role::Accent)];
+    };
+    let mut marks = vec![(0..end, Role::Workflow)];
+    let is_input = |name: &str| workflow.inputs.iter().any(|input| input == name);
+    marks.extend(input_marks(line, end, is_input));
+    marks
+}
+
+/// [`command_marks`] of the `line` that once asked for `workflow`, which may be gone or have
+/// other inputs since.
+pub(crate) fn asked_marks(line: &str, workflow: &str) -> Vec<(Range<usize>, Role)> {
+    let end = line.find(char::is_whitespace).unwrap_or(line.len());
+    if line[..end].strip_prefix('/') != Some(workflow) {
+        return vec![(0..end, Role::Accent)];
+    }
+    let mut marks = vec![(0..end, Role::Workflow)];
+    let is_input = |name: &str| {
+        let is_word = |char: char| char.is_alphanumeric() || matches!(char, '-' | '_');
+        !name.is_empty() && name.chars().all(is_word)
+    };
+    marks.extend(input_marks(line, end, is_input));
+    marks
+}
+
+/// The `name=value` words of `text` from `from` on that give an input a value, up to
 /// the first word that does not: from there on all of it is text.
-fn input_marks(text: &str, from: usize, inputs: &[String]) -> Vec<(Range<usize>, Role)> {
+fn input_marks(
+    text: &str,
+    from: usize,
+    is_input: impl Fn(&str) -> bool,
+) -> Vec<(Range<usize>, Role)> {
     let mut marks = Vec::new();
     let mut at = from;
     loop {
@@ -432,7 +454,7 @@ fn input_marks(text: &str, from: usize, inputs: &[String]) -> Vec<(Range<usize>,
         let Some((name, value)) = text[start..].split_once('=') else {
             return marks;
         };
-        if !inputs.iter().any(|input| input == name) {
+        if !is_input(name) {
             return marks;
         }
         let equals = start + name.len();
@@ -3437,6 +3459,16 @@ impl Ink {
         }
     }
 
+    /// The style of a stretch of a command line that has `role`.
+    fn typed(&self, role: Role) -> Style {
+        match role {
+            Role::Workflow => self.workflow,
+            Role::Steer => self.steer,
+            Role::Dim => self.dim,
+            _ => self.accent,
+        }
+    }
+
     /// The style of the number of an issue that stands as `state`.
     fn github(&self, state: GithubState) -> Style {
         let [open, merged, closed] = self.github;
@@ -5862,11 +5894,13 @@ fn block_lines_stream(
             agents,
         } => {
             // A line has one or the other: a command names no agent.
-            let (named, tone) = match agents.is_empty() {
-                true => (marks, ink.accent),
-                false => (agents, ink.agent),
+            let mut marks: Vec<_> = match agents.is_empty() {
+                true => marks
+                    .iter()
+                    .map(|(at, role)| (at.clone(), ink.typed(*role)))
+                    .collect(),
+                false => agents.iter().map(|at| (at.clone(), ink.agent)).collect(),
             };
-            let mut marks: Vec<_> = named.iter().map(|at| (at.clone(), tone)).collect();
             marks.extend(numbers_of(text, files, ink));
             let marks = sent_marks(text, marks, ink);
             user_lines(out, (text, *ran, &marks), files, attachments, width, ink);

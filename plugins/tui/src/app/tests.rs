@@ -9296,7 +9296,7 @@ fn newest_marks(app: &App) -> Vec<std::ops::Range<usize>> {
         .iter()
         .rev()
         .find_map(|block| match block {
-            Block::User { marks, .. } => Some(marks.clone()),
+            Block::User { marks, .. } => Some(marks.iter().map(|(at, _)| at.clone()).collect()),
             _ => None,
         })
         .expect("a turn")
@@ -10628,7 +10628,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
         };
         assert_eq!(text, "/goal be good");
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0], 0..5, "the name of the command");
+        assert_eq!(marks[0].0, 0..5, "the name of the command");
     }
 }
 
@@ -10883,6 +10883,59 @@ fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
         })
         .collect();
     assert_eq!(replies, [("Fixed the blocked step.", false)]);
+}
+
+/// The line that asked for a run stands above its start, live and in a session that is opened
+/// again. A command that has shown its line by then does not show it twice.
+#[test]
+fn the_line_that_asked_for_a_workflow_is_shown_once() {
+    use servo_agent_sdk::protocol::WorkflowNews;
+    let line = "/improve file=src/a.rs";
+    let asked = || {
+        let (kind, data) = WorkflowNews::asked("improve", line).event();
+        event(CommittedPayload::PluginEvent {
+            plugin: "workflows".into(),
+            kind,
+            data,
+        })
+    };
+    let lines = |app: &App| {
+        let blocks = app.blocks.iter();
+        blocks
+            .filter(|block| matches!(block, Block::User { .. }))
+            .count()
+    };
+    // From the log.
+    let mut app = app();
+    app.apply(asked());
+    let shown = drawn(&mut app, 80, 24);
+    assert!(shown.contains(&format!("◆ {line}")), "{shown}");
+    let Some(Block::User { marks, .. }) = app.blocks.get(app.blocks.end() - 1) else {
+        panic!("the line is a message of the person's");
+    };
+    let marks: Vec<_> = marks
+        .iter()
+        .map(|(at, role)| (&line[at.clone()], *role))
+        .collect();
+    let expected = [
+        ("/improve", Role::Workflow),
+        ("file", Role::Workflow),
+        ("=", Role::Dim),
+    ];
+    assert_eq!(marks, expected);
+
+    // While the command runs, which has said nothing itself.
+    app.begin_command(Some(line.to_owned()));
+    app.apply(asked());
+    assert_eq!(lines(&app), 2);
+    app.said("done");
+    assert_eq!(lines(&app), 2);
+
+    // The command has said something, so its line is there.
+    app.begin_command(Some(line.to_owned()));
+    app.said("hello");
+    app.apply(asked());
+    assert_eq!(lines(&app), 3);
 }
 
 /// The line of the run says what happened, so neither the report the model reads nor the

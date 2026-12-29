@@ -205,6 +205,7 @@ fn a_person_starts_one_and_watches_it() {
     shown(&terminal, "the cart");
     press(&mut terminal, "\r");
     shown(&terminal, "Started Fix workflow");
+    assert!(terminal.text().contains("◆ /fix what=\"the cart\""));
     shown(&terminal, "Workflow: Fix");
     terminal.enter("/workflows");
     shown(&terminal, "Work: two");
@@ -246,6 +247,9 @@ fn a_person_runs_one_anyway_that_the_check_found_something_in() {
     terminal.wait_for("before the start");
     terminal.wait_for("Started Fix workflow: Look, Check");
     terminal.wait_for("npm test");
+    let text = terminal.text();
+    let (line, check) = (text.find("◆ /fix"), text.find("before the start"));
+    assert!(line.is_some() && line < check, "{text}");
     terminal.wait_for("Workflow: Fix (Look)");
     if std::env::var_os("SHOW_SCREENS").is_some() {
         println!("{}", terminal.text());

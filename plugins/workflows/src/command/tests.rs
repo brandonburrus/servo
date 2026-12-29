@@ -381,6 +381,33 @@ fn a_line_is_read_or_refused() {
     }
 }
 
+/// A model that wants to see a workflow need not look for its file.
+#[tokio::test]
+async fn read_prints_the_file_of_a_workflow_and_where_it_is() {
+    let stage = Stage::new("one", ONE, |_, _| Reply::Works);
+    let (code, list) = stage.workflow(&["list"]).await;
+    assert_eq!(code, 0, "{list}");
+    assert!(list.contains("`workflow read <name>`"), "{list}");
+    let (code, said) = stage.workflow(&["read", "one"]).await;
+    assert_eq!(code, 0, "{said}");
+    let (path, text) = said.split_once("\n\n").expect("a path and a text");
+    let (text, wanted) = (text.trim_end(), ONE.trim_end());
+    assert!(path.ends_with("/one/WORKFLOW.md"), "{path}");
+    assert_eq!(text, wanted);
+
+    let folder = std::path::Path::new(path).parent().expect("a folder");
+    write(&folder.join("scripts/check.py"), "print(1)");
+    let (_, said) = stage.workflow(&["read", "one"]).await;
+    let files = "\n\nOther files:\n- scripts/check.py";
+    assert!(said.trim_end().ends_with(files), "{said}");
+
+    let (code, said) = stage.workflow(&["read", "none"]).await;
+    assert_eq!(code, 2, "{said}");
+    let found = stage.workflows.find("one", None).expect("a workflow");
+    let denied = definition(&found, &[found.at.path()]).unwrap_err();
+    assert!(denied.message().contains("may not read"), "{denied:?}");
+}
+
 #[test]
 fn the_guide_has_an_example_that_works() {
     let workflow = guides_example();

@@ -45,6 +45,17 @@ pub(crate) enum Answer {
     Nobody,
 }
 
+impl Answer {
+    /// The words of an answer that something comes of.
+    pub(crate) fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Run => Some(RUN),
+            Self::Fix => Some(FIX),
+            Self::Cancel | Self::Nobody => None,
+        }
+    }
+}
+
 /// `Judge`, `Judge and Verify`, or `Judge, Verify, and Test`.
 fn listed(names: &[String]) -> String {
     match names {
@@ -128,24 +139,23 @@ impl Findings {
         by_person: bool,
         cancel: Option<&CancellationToken>,
     ) -> Answer {
-        let answer = match put(session, self.question(workflow, by_person), cancel).await {
+        match put(session, self.question(workflow, by_person), cancel).await {
             Some(chosen) => match chosen.as_str() {
                 RUN => Answer::Run,
                 FIX => Answer::Fix,
                 _ => Answer::Cancel,
             },
-            None => return Answer::Nobody,
-        };
-        let label = match answer {
-            Answer::Run => RUN,
-            Answer::Fix => FIX,
-            _ => return answer,
-        };
+            None => Answer::Nobody,
+        }
+    }
+
+    /// Have the conversation show what was found before `workflow` started, and the owner's
+    /// choice.
+    pub(crate) fn log(&self, session: &dyn SessionOps, workflow: &str, label: &str) {
         let (kind, data) =
             WorkflowNews::checked(workflow, self.said().replace('\n', "; "), label).event();
         // The start does not depend on the line that says it.
         let _ = session.log_event(ID, &kind, data);
-        answer
     }
 
     /// Whether the owner wants the sandbox on.

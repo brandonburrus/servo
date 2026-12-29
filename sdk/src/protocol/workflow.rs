@@ -120,6 +120,14 @@ impl RunningWorkflow {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum WorkflowNews {
+    /// The owner asked for a run with a slash command. It comes before everything else about
+    /// that start, once something comes of it.
+    #[non_exhaustive]
+    Asked {
+        workflow: String,
+        /// What they typed, with the values that a form added.
+        line: String,
+    },
     /// The check before a start found something, and the owner said what to do about it.
     #[non_exhaustive]
     Checked {
@@ -208,6 +216,14 @@ pub const WORKFLOW_STARTED: [&str; 2] = [
 ];
 
 impl WorkflowNews {
+    #[must_use]
+    pub fn asked(workflow: impl Into<String>, line: impl Into<String>) -> Self {
+        Self::Asked {
+            workflow: workflow.into(),
+            line: line.into(),
+        }
+    }
+
     #[must_use]
     pub fn checked(
         workflow: impl Into<String>,
@@ -324,6 +340,7 @@ impl WorkflowNews {
             }
         };
         match self {
+            Self::Asked { line, .. } => vec![plain(line)],
             Self::Checked {
                 workflow, wrong, ..
             } => vec![

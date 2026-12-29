@@ -92,6 +92,11 @@ async fn a_form_asks_for_what_is_missing_until_it_fits() {
         assert!(forms[1].inputs[0].wrong.is_some());
     }
     stage.stands(WorkflowState::Running).await;
+    // The conversation has the line with what the form added.
+    let log = stage.heard.log.lock().unwrap();
+    assert_eq!(log[0].0, "workflow.asked");
+    assert_eq!(log[0].1["line"], "/fix file=cart.rs goal=sums");
+    assert_eq!(log[1].0, "workflow.started");
 }
 
 #[tokio::test]

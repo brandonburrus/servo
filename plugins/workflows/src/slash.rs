@@ -91,6 +91,7 @@ async fn start(
     let found = workflows.find(name, Some(session.as_ref()))?;
     // One that cannot be read is refused by the start, with all that is wrong with it.
     let mut given = Given::new();
+    let mut line = format!("/{} {args}", command.trim());
     if let Ok(workflow) = &found.read {
         given = typed::read(workflow, args).map_err(Error::Invalid)?;
         let mut filled = false;
@@ -129,13 +130,21 @@ async fn start(
             }
             filled = true;
         }
+        if filled {
+            line = typed::line(command, workflow, &given);
+        }
     }
-    let line = format!("/{} {args}", command.trim());
-    let begin = |session| workflows.start(session, Who::Person(&line), name, &given);
-    let mut begun = begin(Arc::clone(&session)).await?;
+    let begin = |session, is_news| {
+        let who = Who::Person {
+            line: &line,
+            is_news,
+        };
+        workflows.start(session, who, name, &given)
+    };
+    let mut begun = begin(Arc::clone(&session), true).await?;
     if let Begun::SandboxOn = begun {
         begun = match driver.apply_config().await? {
-            ConfigApplied::Now(_) => match begin(Arc::clone(&session)).await? {
+            ConfigApplied::Now(_) => match begin(Arc::clone(&session), false).await? {
                 Begun::SandboxOn => {
                     return Err(Error::Invalid(
                         "the sandbox is still off, so the workflow did not start".to_owned(),

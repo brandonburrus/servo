@@ -33,7 +33,10 @@ fn stage() -> Arc<Stage> {
 
 async fn start(stage: &Arc<Stage>, name: &str, pairs: &[(&str, &str)]) -> Result<Arc<Live>> {
     let session: Arc<dyn SessionOps> = Arc::clone(stage) as _;
-    let who = Who::Person("/count");
+    let who = Who::Person {
+        line: "/count",
+        is_news: true,
+    };
     match stage
         .workflows
         .start(session, who, name, &given(pairs))

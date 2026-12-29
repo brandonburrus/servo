@@ -97,7 +97,8 @@ async fn run_anyway_is_for_this_run_and_changes_no_setting() {
     assert_eq!(asked[0].choices, [RUN, FIX, CANCEL]);
     assert_eq!(asked[0].look.first, 1);
     assert!(!is_on(&stage.sandbox.is_set));
-    assert!(stage.logged().iter().any(|kind| kind.ends_with("checked")));
+    let kinds = ["workflow.asked", "workflow.checked", "workflow.started"];
+    assert_eq!(stage.logged(), kinds);
     assert!(is_only_told(&stage).await);
 }
 

@@ -8,18 +8,19 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::folder::Found;
+use crate::folder::{FILE, Found, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
 use crate::start::{Begun, Who, Workflows, told};
 use crate::{ID, given, graph, show, store};
 
-/// Neutral on purpose: it says what the command does and never when to use a workflow.
-const SUMMARY: &str = "Run a workflow of agents and commands, watch it, and repair it while it \
-     runs. Use `workflow start`; the end is reported here by itself.";
+const SUMMARY: &str = "Use when the user wants to orchestrate multi-agent workflows. Run a workflow \
+     of agents and commands, watch it, and repair it while it runs. Use `workflow start`; \
+     the end is reported here by itself.";
 
 const USAGE: &str = "usage: workflow list
        workflow guide
+       workflow read   <name | folder>
        workflow check  <name | folder>
        workflow start  <name | folder> [input=value]...
        workflow show   [<step>] [--run <n>] [--json]
@@ -39,8 +40,8 @@ fn help() -> String {
 Run `workflow <subcommand> --help` for one of them.
 
 A workflow is a folder with a plan in Markdown: which agents and commands run, in what order,
-and what each hands to the next. `workflow list` shows the ones that are here, and
-`workflow guide` prints how to write one.
+and what each hands to the next. `workflow list` shows the ones that are here,
+`workflow read` prints the file of one, and `workflow guide` prints how to write one.
 
 `workflow start` checks the workflow and its inputs, asks the user, and returns. The run goes
 on behind it as a job, and this session is told by itself when a step needs a repair and when
@@ -68,6 +69,11 @@ fn pages(spec: CommandSpec) -> CommandSpec {
             "guide",
             "guide",
             "Print how to write a workflow, with every setting.",
+        ),
+        page(
+            "read",
+            "read <name | folder>",
+            "Print where a workflow is, its WORKFLOW.md, and the names of its other files.",
         ),
         page(
             "check",
@@ -129,6 +135,7 @@ pub(crate) struct WorkflowCommand {
 enum Request {
     List,
     Guide,
+    Read(String),
     Check(String),
     Start(String, Vec<String>),
     Show {
@@ -155,7 +162,17 @@ impl WorkflowCommand {
     ) -> Result<(String, i32)> {
         let said = match request {
             Request::Guide => GUIDE.to_owned(),
-            Request::List => list(&self.workflows, session.as_ref()),
+            Request::List => {
+                let said = list(&self.workflows, session.as_ref());
+                match self.workflows.list().found.is_empty() {
+                    true => said,
+                    false => format!("{said}\n\n`workflow read <name>` prints the file of one."),
+                }
+            }
+            Request::Read(name) => {
+                let found = self.workflows.find(&name, Some(session.as_ref()))?;
+                definition(&found, &session.read_denied().unwrap_or_default())?
+            }
             Request::Check(name) => {
                 let found = self.workflows.find(&name, Some(session.as_ref()))?;
                 return Ok(checked(&self.workflows, &found).await);
@@ -165,7 +182,10 @@ impl WorkflowCommand {
                     .map_err(|wrong| Error::Invalid(wrong.join("\n")))?;
                 let line = format!("workflow start {name} {}", words.join(" "));
                 let who = match invocation.by_person() {
-                    true => Who::Person(&line),
+                    true => Who::Person {
+                        line: &line,
+                        is_news: false,
+                    },
                     false => Who::Model {
                         call: invocation.call_id.as_ref(),
                         cancel: &invocation.cancel,
@@ -365,6 +385,41 @@ pub(crate) fn list(workflows: &Workflows, session: &dyn SessionOps) -> String {
     parts.join("\n\n")
 }
 
+/// Where the workflow `found` is, its text, and what else is in its folder.
+///
+/// # Errors
+///
+/// Says why it cannot be read, also when it is one of `denied`.
+fn definition(found: &Found, denied: &[std::path::PathBuf]) -> Result<String> {
+    let folder = found.at.path();
+    let file = folder.join(FILE);
+    if denied.iter().any(|denied| file.starts_with(denied)) {
+        return Err(Error::Invalid(format!(
+            "this session's commands may not read {}",
+            file.display()
+        )));
+    }
+    let (files, left_out) = shown(&found.at)
+        .map_err(|error| Error::Other(format!("{} cannot be read: {error}", folder.display())))?;
+    let mut files = files.into_iter();
+    // It is the first, because a folder without one is no workflow.
+    let text = files
+        .next()
+        .map(|file| file.text)
+        .unwrap_or(Ok(String::new()));
+    let text =
+        text.map_err(|why| Error::Other(format!("{} cannot be read: {why}", file.display())))?;
+    let mut said = format!("{}\n\n{}", file.display(), text.trim_end());
+    let others: Vec<String> = files.map(|file| format!("- {}", file.name)).collect();
+    if !others.is_empty() {
+        said.push_str(&format!("\n\nOther files:\n{}", others.join("\n")));
+        if left_out > 0 {
+            said.push_str(&format!("\n- and {left_out} more"));
+        }
+    }
+    Ok(said)
+}
+
 /// What `workflow check` prints for `found`, and its exit code.
 pub(crate) async fn checked(workflows: &Workflows, found: &Found) -> (String, i32) {
     let problems = match &found.read {
@@ -506,6 +561,7 @@ fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
         "list" | "ls" => none(Request::List),
         "guide" => none(Request::Guide),
         "stop" => none(Request::Stop),
+        "read" => one("one workflow, by its name or folder").map(Request::Read),
         "check" => one("one workflow, by its name or folder").map(Request::Check),
         "redo" => one("one step").map(Request::Redo),
         "skip" => one("one step").map(Request::Skip),

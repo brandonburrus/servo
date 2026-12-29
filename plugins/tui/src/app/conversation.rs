@@ -961,6 +961,9 @@ impl Conversation {
             } => self.agent_report(&content, &agents),
             EventPayload::PluginEvent { plugin, kind, data } => {
                 match WorkflowNews::read(&plugin, &kind, &data) {
+                    Some(WorkflowNews::Asked { workflow, line, .. }) if line.starts_with('/') => {
+                        self.asked_for_workflow(&workflow, line)
+                    }
                     Some(news) => {
                         // It comes whenever it happens, so a reply that is still being
                         // written goes on where it began.
@@ -1412,6 +1415,32 @@ impl Conversation {
         true
     }
 
+    /// Show the line that asked for `workflow`, unless the command that did so is still here
+    /// and has shown it.
+    fn asked_for_workflow(&mut self, workflow: &str, line: String) -> bool {
+        let is_same =
+            |other: &str| other.split_whitespace().next() == line.split_whitespace().next();
+        if self.own.held.as_deref().is_some_and(is_same) {
+            self.own.held = None;
+        } else if let Some(at) = self.own.line
+            && let Some(Block::User { text, .. }) = self.blocks.get(at)
+            && is_same(text)
+        {
+            return false;
+        }
+        let marks = crate::view::asked_marks(&line, workflow);
+        self.own.line = Some(self.blocks.end());
+        self.push_block(Block::User {
+            text: line,
+            ran: true,
+            files: Vec::new(),
+            attachments: Vec::new(),
+            marks,
+            agents: Vec::new(),
+        });
+        true
+    }
+
     /// Mark the agents in the message before `note`, which names them to the model: each has
     /// a line there that starts with `- @` and its name.
     fn names_agents(&mut self, note: &str) -> bool {
@@ -1554,7 +1583,7 @@ impl Conversation {
                 ran: true,
                 files,
                 attachments,
-                marks: name.map(|end| 0..end).into_iter().collect(),
+                marks: name.map(|end| (0..end, Role::Accent)).into_iter().collect(),
                 agents: Vec::new(),
             });
         }

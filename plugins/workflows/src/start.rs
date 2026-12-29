@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::{
     CallId, CancellationToken, Error, HostedJob, Result, SessionOps, StartRequest, StepAgent,
     WorkflowSupport, format_count, format_usd,
@@ -40,13 +41,32 @@ pub(crate) struct Workflows {
 
 /// Whose wish a start is.
 pub(crate) enum Who<'a> {
-    /// Somebody typed this line. That is their yes, also for a workflow that is new.
-    Person(&'a str),
+    /// Somebody typed `line`. That is their yes, also for a workflow that is new.
+    Person {
+        line: &'a str,
+        /// Whether the log has yet to say it. A line for the shell is in there already.
+        is_news: bool,
+    },
     /// The model. Its owner says yes first.
     Model {
         call: Option<&'a CallId>,
         cancel: &'a CancellationToken,
     },
+}
+
+impl Who<'_> {
+    /// Have the conversation show the line that asked for `workflow`.
+    fn log(&self, session: &dyn SessionOps, workflow: &str) {
+        if let Self::Person {
+            line,
+            is_news: true,
+        } = self
+        {
+            let (kind, data) = WorkflowNews::asked(workflow, line.trim_end()).event();
+            // The start does not depend on it.
+            let _ = session.log_event(ID, &kind, data);
+        }
+    }
 }
 
 impl Workflows {
@@ -300,7 +320,8 @@ impl Workflows {
             session.allow_start(request, call, cancel).await?;
         }
         let only_told = !findings.loose.is_empty();
-        if only_told || !findings.wrong.is_empty() {
+        let was_asked = only_told || !findings.wrong.is_empty();
+        if was_asked {
             let settled = self.settle(session, &who, &new, &findings, Some(given));
             match settled.await? {
                 Begun::Anyway => {}
@@ -323,6 +344,9 @@ impl Workflows {
         });
         let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))));
         let post = session.host_job(job.with_limits(limits)).await?;
+        if !was_asked {
+            who.log(session.as_ref(), &found.name);
+        }
         live.go(post);
         Ok(Begun::Runs(live))
     }
@@ -338,12 +362,17 @@ impl Workflows {
     ) -> Result<Begun> {
         let name = &new.found.name;
         let (line, cancel) = match who {
-            Who::Person(line) => (Some(*line), None),
+            Who::Person { line, .. } => (Some(*line), None),
             Who::Model { .. } if findings.is_broken => return Err(refused(name, &findings.wrong)),
             Who::Model { cancel, .. } => (None, Some(*cancel)),
         };
         let session = session.as_ref();
-        match findings.ask(name, session, line.is_some(), cancel).await {
+        let answer = findings.ask(name, session, line.is_some(), cancel).await;
+        if let Some(label) = answer.label() {
+            who.log(session, name);
+            findings.log(session, name, label);
+        }
+        match answer {
             Answer::Run => return Ok(Begun::Anyway),
             Answer::Cancel => return Ok(Begun::Cancelled),
             Answer::Nobody => {

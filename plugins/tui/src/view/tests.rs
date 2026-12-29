@@ -9465,7 +9465,7 @@ fn a_marked_name_keeps_its_accent_in_the_transcript() {
         ran: true,
         files: Vec::new(),
         attachments: Vec::new(),
-        marks: vec![std::ops::Range { start: 37, end: 41 }],
+        marks: vec![(37..41, Role::Accent)],
         agents: Vec::new(),
     }];
     let view = view(&blocks, &Status::Idle);

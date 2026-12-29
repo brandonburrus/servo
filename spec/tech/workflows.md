@@ -59,7 +59,7 @@ These rules came with building it:
 - A session runs one workflow at a time ([one run at a time](#one-run-at-a-time)).
 - The model starts a workflow only with the owner's yes, unless the owner turned that off ([when the model starts one](#when-the-model-starts-one)).
 - Everything is removable: without the plugin there is no command, no prompt text, and no `servo workflow`.
-- The prompt says what `workflow` does. It does not say when to use it.
+- The prompt says when to use `workflow`, by owner decision: when the user wants to orchestrate multi-agent workflows.
 
 ## The folder
 
@@ -519,6 +519,7 @@ One command, with a part for the coordinator and a part for steps. `--help` prin
 ```
 workflow list                         the workflows here, the current run, and past ones
 workflow guide                        how to write one, with an example of every part
+workflow read   <name | folder>       its file, where that is, and the names of its other files
 workflow check  <name | folder>       check one; runs nothing
 workflow start  <name | folder> [input=value]...
 workflow show   [<step>] [--run <n>] [--json]
@@ -741,11 +742,11 @@ A step without `outputs` keeps the usual ending, and its last message is its `an
 
 ### In the prompt
 
-The command index has one line, `workflow`, "Run a workflow of agents and commands, watch it, and change it while it runs." After it comes a
+The command index has one line, `workflow`, "Use when the user wants to orchestrate multi-agent workflows. Run a workflow of agents and commands, watch it, and change it while it runs." After it comes a
 block like the one for [agent definitions](subagents.md#definition-files), left out when there are no workflows:
 
 ```
-`workflow start <name> [input=value]...` runs one of these, one at a time:
+`workflow start <name> [input=value]...` runs one of these, one at a time, and `workflow read <name>` prints its file:
 
 - autoresearch (start): Improve a model by running experiments and keeping what works
 - build-feature (request, [mockup]): Plan a feature with me, build it, review it, and document it
@@ -854,6 +855,7 @@ box says `workflow`.
 
 - **The plan stands above the line of a start**, drawn from the file as [the diagram](#the-diagram) is. Where it is too wide from left to right it goes from top to bottom, and
   one that fits neither way, or takes more than 60 rows, is left out. `workflow.started` has it as Mermaid, so it stays as it was when the file changes.
+- **The line that a person typed for a start stands above all that comes of it**, with the values that the form added. `workflow.asked` has it, so it is there when the session is opened again.
 - **Rows that belong together are joined** by a line that ends in an arrow. They come with every start, whoever started it.
 - **An answer stands below its question.** When something else was said in between, the question is repeated above the answer.
 - **The row over the prompt names the run first, and the step it is at**: `Workflow: Convert (Test #2) / Agents: 4 / Background Jobs: 1`. While the run waits for the owner, `Needs your input` stands in place of the step.

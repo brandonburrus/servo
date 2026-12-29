@@ -327,10 +327,11 @@ pub(crate) enum Block {
         /// The files the message carried, in the order it was sent. A line the
         /// surface typed itself carries none.
         attachments: Vec<Attachment>,
-        /// The stretches of `text` that name a real command or skill, drawn in
-        /// the tone the field gave them. Only a line the surface echoed knows
-        /// which of its bytes were typed, so a line read back from a log has none.
-        marks: Vec<Range<usize>>,
+        /// The stretches of `text` that name a real command or skill, or an input of a
+        /// workflow, in the tone the field gave them. Only a line the surface echoed
+        /// knows which of its bytes were typed, so a line read back from a log has none,
+        /// but for one that asked for a workflow.
+        marks: Vec<(Range<usize>, Role)>,
         /// The stretches that name an agent, as the log says.
         agents: Vec<Range<usize>>,
     },
@@ -3596,16 +3597,18 @@ impl App {
     /// A line that names skills, shown as it is sent. The files it names come under it once
     /// the session has read them.
     pub(crate) fn echoed(&mut self, input: &servo_agent_sdk::Input) {
-        self.shows(&input.text, skill_names(&input.text, &input.expand));
+        let names = skill_names(&input.text, &input.expand).into_iter();
+        let marks = names.map(|name| (name, Role::Accent)).collect();
+        self.shows(&input.text, marks);
     }
 
     /// Keep `line` for recall and show it, marked where `marks` are.
-    fn shows(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn shows(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.recall(line);
         self.push_line(line, marks);
     }
 
-    fn push_line(&mut self, line: &str, marks: Vec<Range<usize>>) {
+    fn push_line(&mut self, line: &str, marks: Vec<(Range<usize>, Role)>) {
         self.push_block(Block::User {
             text: line.to_owned(),
             ran: true,
@@ -3616,9 +3619,9 @@ impl App {
         });
     }
 
-    /// The stretch of `line` that names a command or a skill this build has, or
-    /// nothing for a name it does not.
-    fn command_name(&self, line: &str) -> Vec<Range<usize>> {
+    /// The stretches of `line` that name a command or a skill this build has and the inputs
+    /// of a workflow, or nothing for a name it does not have.
+    fn command_name(&self, line: &str) -> Vec<(Range<usize>, Role)> {
         let end = line.find(char::is_whitespace).unwrap_or(line.len());
         let name = &line[1..end];
         let named = self.candidates.iter().any(|candidate| {
@@ -3629,7 +3632,7 @@ impl App {
                     .any(|alias| alias.eq_ignore_ascii_case(name))
         });
         match named && !name.is_empty() {
-            true => vec![Range { start: 0, end }],
+            true => crate::view::command_marks(line, &self.candidates),
             false => Vec::new(),
         }
     }

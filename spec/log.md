@@ -9,6 +9,7 @@
   with its diagram, `/<name>` with a form, and `servo workflow`.
 - After the owner tried it, a workflow is [checked before it starts](tech/workflows.md#the-check-before-a-start), with Run anyway, Fix it for me, and Cancel; its plan is drawn
   [above its start](tech/workflows.md#in-the-conversation); `d` on `/workflows` shows its [files](tech/workflows.md#the-definition); and a valid one in a reply has colors. Its color is a blue indigo.
+- `workflow read` prints a [workflow's file](tech/workflows.md#for-the-coordinator), the prompt says when to use `workflow`, and the line that asked for a start stays in the conversation, after the owner missed all three.
 - Servo will not [commit what a workflow's step leaves](tech/workflows.md#worktrees) in a shared worktree, by owner decision: the step is told and does it itself.
 - Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
   is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
