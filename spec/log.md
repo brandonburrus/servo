@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-29
+
+- A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
+  the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
+
 ## 2026-12-28
 
 - [Automations](tech/automations.md) (`F100`) are finished but for workflows: they start for what happens on [GitHub](tech/automations.md#github), go on in a session or let
