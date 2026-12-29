@@ -302,7 +302,7 @@ fn a_project_without_pull_requests_says_why() {
             for root in [&project, &other_project] {
                 let typed = json!({"root": root, "typed": ""});
                 let said = other.call("workspaces.references", typed).await;
-                let none = json!({"rows": [], "absent": true});
+                let none = json!({"absent": true});
                 assert_eq!(said["result"], none, "{said}");
             }
             let said = other.call("workspaces.pulls", json!({"root": root})).await;
