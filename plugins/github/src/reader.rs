@@ -1,7 +1,7 @@
 //! Answers other plugins' questions about the project's repository.
 //!
 //! What they may ask is fixed to that repository and to reading: a path under it, a GraphQL
-//! query, or the log of a job.
+//! query, or the log of a job. What changes it is in [`crate::writer`].
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,10 +9,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository};
+use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter};
 
-use crate::gh::Gh;
-use crate::repository::{Finder, GITHUB, Repository};
+use crate::asker::Asker;
+use crate::repository::{Finder, Repository};
+use crate::writer::Reach;
 
 /// How long one question may take.
 const ASKING: Duration = Duration::from_secs(20);
@@ -23,19 +24,21 @@ const READING_A_LOG: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 pub(crate) struct Reader {
     finder: Arc<Finder>,
-    gh: Gh,
+    github: Asker,
     folder: PathBuf,
     /// Whether the host is one of GitHub's, once it was asked.
     known: tokio::sync::OnceCell<bool>,
+    reach: Reach,
 }
 
 impl Reader {
-    pub(crate) fn new(finder: Arc<Finder>, gh: Gh, folder: &Path) -> Self {
+    pub(crate) fn new(finder: Arc<Finder>, github: Asker, folder: &Path) -> Self {
         Self {
             finder,
-            gh,
+            github,
             folder: folder.to_owned(),
             known: tokio::sync::OnceCell::new(),
+            reach: Reach::default(),
         }
     }
 
@@ -43,7 +46,8 @@ impl Reader {
         let found = self.finder.repository().await?;
         // Only then is the owner's login used there.
         let known = self.known.get_or_init(|| async {
-            found.host == GITHUB || self.gh.knows(&self.folder, &found.host, ASKING).await
+            let github = &self.github;
+            github.knows(&self.folder, &found.host, ASKING).await
         });
         known.await.then_some(found)
     }
@@ -60,12 +64,12 @@ impl GitHubReader for Reader {
         GitHubRepository::new(host, owner, name)
     }
 
-    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem> {
+    async fn get(&self, path: &str) -> Result<Value, GitHubProblem> {
         let repository = self.wanted().await?;
         if !stays_inside(path) {
             return Err(GitHubProblem::NoSuch);
         }
-        let said = self.gh.get(&self.folder, repository, path, keep, ASKING);
+        let said = self.github.get(&self.folder, repository, path, ASKING);
         read(&said.await?)
     }
 
@@ -75,7 +79,7 @@ impl GitHubReader for Reader {
             return Err(GitHubProblem::NoSuch);
         }
         let said = self
-            .gh
+            .github
             .query(&self.folder, repository, query, number, ASKING);
         read(&said.await?)
     }
@@ -83,9 +87,18 @@ impl GitHubReader for Reader {
     async fn job_log(&self, job: u64, most: usize) -> Result<String, GitHubProblem> {
         let repository = self.wanted().await?;
         let said = self
-            .gh
+            .github
             .job_log(&self.folder, repository, job, most, READING_A_LOG);
         Ok(String::from_utf8_lossy(&said.await?).into_owned())
+    }
+
+    async fn writer(&self) -> Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
+        let repository = self.wanted().await?;
+        let Some(account) = self.github.account_for(repository) else {
+            return Ok(None);
+        };
+        let writer = self.reach.writer(account, repository).await?;
+        Ok(writer.map(|writer| Arc::new(writer) as Arc<dyn GitHubWriter>))
     }
 }
 
@@ -94,7 +107,7 @@ fn read(said: &[u8]) -> Result<Value, GitHubProblem> {
 }
 
 /// Whether `path` is one under the repository, and stays there however it is read.
-fn stays_inside(path: &str) -> bool {
+pub(crate) fn stays_inside(path: &str) -> bool {
     let (place, _) = path.split_once('?').unwrap_or((path, ""));
     let plain = |byte: u8| byte.is_ascii_graphic() && !matches!(byte, b'\\' | b'#' | b'{' | b'}');
     let segment = |part: &str| !matches!(part.to_ascii_lowercase().as_str(), "" | "." | "..");

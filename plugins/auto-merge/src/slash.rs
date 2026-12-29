@@ -211,7 +211,7 @@ impl Run<'_> {
             "The settings can't be chosen here. Set the auto_merge keys in the config instead"
                 .to_owned()
         })?;
-        Ok(form::settings(&*page, start, what, self.hub.gh.is_some()).await)
+        Ok(form::settings(&*page, start, what, self.track.can_write().await).await)
     }
 
     /// Keep `settings` as the defaults, in the owner's config.
@@ -349,7 +349,7 @@ impl Run<'_> {
                 listed(&numbers)
             )
         })?;
-        Ok(form::choose(&*page, &items, settings, self.hub.gh.is_some()).await)
+        Ok(form::choose(&*page, &items, settings, self.track.can_write().await).await)
     }
 
     async fn prepare(&self, way: &Way, settings: Settings) -> Said<()> {
@@ -407,7 +407,7 @@ pub(crate) async fn follow(
                 );
                 return Ok(());
             }
-            let writer = track.writer(&way.repository)?;
+            let writer = track.writer(&way.repository).await?;
             let off = writer.leave_merging_to_us(&pull.id).await;
             off.map_err(|refusal| format!("GitHub didn't turn its own off: {}", refusal.says))?;
         }

@@ -689,6 +689,29 @@ export type BlockState =
   | "live"
   | NewerWord;
 
+/** A branch's pull request. */
+export interface BranchPull {
+  branch: string;
+  number: number;
+  state: PullState;
+  /** On one line. Whoever opened the pull request wrote it. */
+  title: string;
+  /** The page of it at the host of the repository. */
+  url: string;
+}
+
+/** The pull requests of a project's branches, as they were at most 5 minutes ago. */
+export interface BranchPulls {
+  /** The newest one of each branch, by the name of the branch. */
+  pulls: BranchPull[];
+  /** What went wrong, when `why` is `failed`. */
+  reason?: string | null;
+  /** `owner/name`, once the project is known to have a repository on GitHub. */
+  repository?: string | null;
+  /** Why there are none to show, when that is not because there are none. */
+  why?: NoPulls | null;
+}
+
 /**
  * What a `PageContent::Browser` lists.
  *
@@ -845,6 +868,10 @@ export type CacheTtl =
 
 /** Identifies a tool call, and names its saved output file. */
 export type CallId = string;
+
+/** Wait for the code no longer, if one was given. */
+export interface CancelGitHubSignIn {
+}
 
 /**
  * Cancel the slash command this client is running. One that does not allow it is
@@ -3585,6 +3612,52 @@ export interface FunctionDefinition {
   parameters: JsonValue;
 }
 
+/** What the owner enters on GitHub, and where. */
+export interface GitHubCode {
+  code: string;
+  /** For how many seconds it is good. */
+  expires_in: number;
+  /** The page of GitHub that takes it, for the app to open. */
+  url: string;
+}
+
+/** Why nobody is signed in after a `SignInToGitHub`. */
+export type GitHubSignInProblem =
+  | "unreachable"
+  /** The code was not entered in time. */
+  | "expired"
+  /** The owner said no on GitHub. */
+  | "denied"
+  /** The sign-in could not be put in the keychain. The `reason` has more. */
+  | "not_kept"
+  | NewerWord;
+
+/** A sign-in is over: `login` is signed in, or it `failed`. */
+export interface GitHubSignedIn {
+  failed?: GitHubSignInProblem | null;
+  login?: string | null;
+  /** What went wrong, in words. */
+  reason?: string | null;
+}
+
+/** How Servo stands with GitHub. */
+export interface GitHubStanding {
+  /** Where the owner picks the private repositories that Servo's sign-in may reach. */
+  choose_url: string;
+  /** The name of the account, when it is known. */
+  login?: string | null;
+  via: GitHubVia;
+}
+
+/** Whose login is used for `github.com`. */
+export type GitHubVia =
+  | "none"
+  /** The sign-in that Servo keeps. */
+  | "servo"
+  /** The one of the `gh` program. */
+  | "gh"
+  | NewerWord;
+
 /** How an issue or a pull request stands on GitHub. */
 export type GithubState =
   | "open"
@@ -4012,6 +4085,12 @@ export interface ListProviders {
   cwd?: string | null;
 }
 
+/** Find the pull request of each branch of a project. */
+export interface ListPulls {
+  /** As `Workspace::root` has it, or a worktree of one. */
+  root: string;
+}
+
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
 export interface ListSessions {
   /** Those that come after this one, which is the last of the page before. */
@@ -4346,6 +4425,22 @@ export interface NewSession {
   /** Whether it gets a worktree of its own. */
   worktree?: WorktreeChoice;
 }
+
+/** Why a project's pull requests are not shown. */
+export type NoPulls =
+  /** The `github` plugin is off there. */
+  | "off"
+  /** The owner has not trusted the project, whose files say which repository is asked. */
+  | "untrusted"
+  /** It has no repository on GitHub. */
+  | "no_repository"
+  /** Nobody is signed in to GitHub. */
+  | "signed_out"
+  /** GitHub does not show the repository to this sign-in, or it is gone. */
+  | "not_visible"
+  /** Something else, or a reason that this build does not know. */
+  | "failed"
+  | NewerWord;
 
 export type NoteAbout =
   | "model"
@@ -5751,6 +5846,15 @@ export interface ProviderTested {
   markdown: string;
 }
 
+export type PullState =
+  | "draft"
+  | "open"
+  | "merged"
+  | "closed"
+  /** One that this build does not know. */
+  | "other"
+  | NewerWord;
+
 /** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
 export interface QuestionBlock {
   allow_blank?: boolean;
@@ -6054,6 +6158,10 @@ export interface ReadForkFile {
   path: string;
   /** What the changes were `seen` as. When they are others now, it is refused. */
   seen: string;
+}
+
+/** Ask whose login Servo reads GitHub with. */
+export interface ReadGitHub {
 }
 
 /**
@@ -7057,6 +7165,14 @@ export interface ShownRow {
   cells: string[];
   /** Whether `ReadDetail` has something for it. */
   has_detail?: boolean;
+}
+
+/** Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it. */
+export interface SignInToGitHub {
+}
+
+/** Forget Servo's sign-in on this computer. The owner withdraws it on GitHub. */
+export interface SignOutOfGitHub {
 }
 
 export interface SkillBlock {
@@ -8243,6 +8359,10 @@ export interface AppCalls {
   "files.watch": { params: WatchFiles; reply: EmptyResult };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "github.cancel": { params: CancelGitHubSignIn; reply: EmptyResult };
+  "github.sign_in": { params: SignInToGitHub; reply: GitHubCode };
+  "github.sign_out": { params: SignOutOfGitHub; reply: EmptyResult };
+  "github.status": { params: ReadGitHub; reply: GitHubStanding };
   "hello": { params: Hello; reply: Welcome };
   "inspect.close": { params: CloseRecords; reply: EmptyResult };
   "inspect.find": { params: FindRecords; reply: FoundRows };
@@ -8292,6 +8412,7 @@ export interface AppCalls {
   "voice.stop": { params: StopVoice; reply: EmptyResult };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
+  "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
 }
 
@@ -8304,6 +8425,7 @@ export interface AppNotifications {
 /** What `servo rpc` tells an app. */
 export interface ServoNotifications {
   "files.changed": FilesChanged;
+  "github.signed_in": GitHubSignedIn;
   "piece": Piece;
   "sessions.changed": SessionsChanged;
   "sessions.ended": SessionEnded;

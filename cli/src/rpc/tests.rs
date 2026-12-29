@@ -17,6 +17,7 @@ mod passing;
 mod projecting;
 mod providing;
 mod settings;
+mod signing;
 #[cfg(feature = "voice")]
 mod voicing;
 mod workspaces;
