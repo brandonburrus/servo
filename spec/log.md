@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- An app can [read a project's pull requests](tech/github.md#one-pull-request) (`S977`), [steer auto-merge](tech/auto-merge.md#for-an-app) (`S915`), and set up
+  [Agent Plugins and MCP servers](tech/rpc.md#about-agent-plugins-and-mcp-servers) (`S981`) over `servo rpc`. What was hidden in a server's definition stays when an app sends it back,
+  and a value that it gives goes to the keychain.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
   `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner

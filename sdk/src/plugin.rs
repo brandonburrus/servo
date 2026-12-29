@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::auto_merge::AutoMerge;
 use crate::changes::ChangeSource;
 use crate::command::{Command, CommandSpec};
 use crate::context::ContextPolicy;
@@ -989,6 +990,16 @@ impl Registry {
         ));
     }
 
+    /// Look after the session's pull requests for a surface that is not a terminal. The first
+    /// one that a plugin registered is asked.
+    pub fn auto_merge(&mut self, looks_after: Arc<dyn AutoMerge>) {
+        self.contributions.auto_merges.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            looks_after,
+        ));
+    }
+
     /// Answer other plugins' questions about the project's repository on GitHub.
     ///
     /// They reach it through [`HostContext::github`]. The first one that a plugin
@@ -1072,6 +1083,7 @@ pub struct Contributions {
     context_policies: Vec<RegisteredContextPolicy>,
     statuses: Vec<RegisteredStatus>,
     dictations: Vec<RegisteredDictation>,
+    auto_merges: Vec<Registered<dyn AutoMerge>>,
     github_readers: Vec<Registered<dyn GitHubReader>>,
     change_sources: Vec<RegisteredChangeSource>,
     spending_sources: Vec<RegisteredSpendingSource>,
@@ -1104,6 +1116,7 @@ impl Contributions {
             context_policies,
             statuses,
             dictations,
+            auto_merges,
             github_readers,
             change_sources,
             spending_sources,
@@ -1131,6 +1144,7 @@ impl Contributions {
         self.context_policies.extend(context_policies);
         self.statuses.extend(statuses);
         self.dictations.extend(dictations);
+        self.auto_merges.extend(auto_merges);
         self.github_readers.extend(github_readers);
         self.change_sources.extend(change_sources);
         self.spending_sources.extend(spending_sources);
@@ -1232,6 +1246,12 @@ impl Contributions {
     #[must_use]
     pub fn dictations(&self) -> &[RegisteredDictation] {
         &self.dictations
+    }
+
+    /// What looks after the session's pull requests: the first that a plugin registered.
+    #[must_use]
+    pub fn auto_merge(&self) -> Option<Arc<dyn AutoMerge>> {
+        self.auto_merges.first().map(Registered::item_arc)
     }
 
     /// What answers for the project's repository on GitHub: the first that a plugin

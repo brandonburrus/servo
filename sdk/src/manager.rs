@@ -20,6 +20,7 @@ use crate::admin::{
 };
 use crate::attachment::Attachment;
 use crate::attention::Notifications;
+use crate::auto_merge::AutoMerge;
 use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
@@ -1224,6 +1225,11 @@ pub trait SessionSurfaces: Send + Sync + 'static {
         &self,
         session: &Arc<dyn SessionHandle>,
     ) -> Option<Vec<Arc<dyn StatusContribution>>> {
+        let _ = session;
+        None
+    }
+    /// What looks after the pull requests of an open session, when one of its plugins does.
+    fn auto_merge(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>> {
         let _ = session;
         None
     }

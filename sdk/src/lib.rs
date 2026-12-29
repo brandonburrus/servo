@@ -45,6 +45,8 @@ mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
 #[cfg(feature = "plugin")]
+mod auto_merge;
+#[cfg(feature = "plugin")]
 mod automation;
 #[cfg(feature = "plugin")]
 mod background;
@@ -202,6 +204,12 @@ pub use attachment::{
 pub use attention::{
     AttentionKind, Notifications, NotifyMethod, OwnerNeed, OwnerNews, OwnerNotice, OwnerNotices,
     Standing,
+};
+#[cfg(feature = "plugin")]
+pub use auto_merge::{
+    AutoMerge, AutoMergeOn, AutoMergePull, AutoMergeSettings, AutoMergeStarted, AutoMergeStatus,
+    ContinueAutoMerge, MergePull, ReadAutoMerge, SetAutoMerge, StartAutoMerge, StopAutoMerge,
+    WhoMerges,
 };
 #[cfg(feature = "plugin")]
 pub use automation::{

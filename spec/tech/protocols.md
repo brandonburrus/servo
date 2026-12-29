@@ -360,6 +360,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
 | `context.use` | none | `used?`, the last request's input tokens unless the context was edited since, and `window?`. What the context holds stays with the host, since that grows with the session. Answered while a turn runs |
 | `present` | `as`, `in_view`, `on_lost?`, `env?` | `{}`. How much the client counts [from here on](rpc.md#what-the-session-connection-gains) |
+| `auto_merge.*` | | [Reading and steering auto-merge](auto-merge.md#for-an-app) for a client that is not a terminal. `auto_merge.changed` is told to one that has read it |
 | `leave`, `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |

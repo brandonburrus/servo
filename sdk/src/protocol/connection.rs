@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{AgentInfo, AgentLoad, AgentSent};
 use crate::attention::Standing;
+use crate::auto_merge::{
+    AutoMergeStarted, AutoMergeStatus, ContinueAutoMerge, MergePull, ReadAutoMerge, SetAutoMerge,
+    StartAutoMerge, StopAutoMerge,
+};
 use crate::browser::{Browser, Sheet};
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::{
@@ -201,6 +205,12 @@ methods! {
         ReadSpending => "spending" -> Spent,
         ReadSpendingTotals => "spending.totals" -> SpentTotals,
         ReadModels => "session.models" -> ModelOffers,
+        ReadAutoMerge => "auto_merge.status" -> AutoMergeStatus,
+        StartAutoMerge => "auto_merge.start" -> AutoMergeStarted,
+        SetAutoMerge => "auto_merge.set" -> EmptyResult,
+        StopAutoMerge => "auto_merge.stop" -> EmptyResult,
+        ContinueAutoMerge => "auto_merge.continue" -> EmptyResult,
+        MergePull => "auto_merge.merge" -> EmptyResult,
         ReadOutput => "output.read" -> OutputPart,
         ReadBlob => "blob.read" -> BlobPart,
         Present => "present" -> EmptyResult,
@@ -231,6 +241,7 @@ methods! {
         ChangePage => "ui.page.show",
         SayOnPage => "ui.page.say",
         AgentClosed => "agent.closed",
+        AutoMergeStatus => "auto_merge.changed",
         Piece => "piece",
     }
     agents {

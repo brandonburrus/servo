@@ -91,7 +91,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M11 | Providers | open | `F185` |
 | M12 | Session management | open | none |
 | M13 | Hardening and release | open | `F62`, `F129` |
-| M14 | Mac app | open | `F59`, `F66`, `F67`, `F86`, `F95`, `F157`, `F158` |
+| M14 | Mac app | open | `F66`, `F67`, `F86`, `F158` |
 | M15 | Automations | open | `F100` |
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165` |
@@ -112,12 +112,9 @@ Every open feature, by priority, with deferred ones last:
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
-| [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
-| [F95](roadmap/open/e05-plugins.md) | GitHub issue and PR mentions | P3 | M14 | `F45`, `F23`, `F124` |
-| [F157](roadmap/open/e02-cli.md) | `servo rpc` | P3 | M14 | `F136`, `F139` |
 | [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66`, `F67` |
 | [F100](roadmap/open/e02-cli.md) | Local automations | P3 | M15 | `F136`, `F91`, `F38` |
 | [F137](roadmap/open/e01-core.md) | Attach over SSH (proposed) | P3 | M15 | `F136` |
@@ -159,10 +156,10 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [35](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [3](roadmap/open/e02-cli.md) | [24](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [2](roadmap/open/e02-cli.md) | [25](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [27](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [7](roadmap/open/e05-plugins.md) | [29](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

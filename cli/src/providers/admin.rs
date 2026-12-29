@@ -219,7 +219,7 @@ fn adding(setup: &ProviderSetup) -> std::result::Result<Adding, Fail> {
 }
 
 /// A name for a provider that would be called `name`, which nothing in `taken` is.
-pub(super) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
+pub(crate) fn free_name(name: &str, taken: &BTreeSet<String>) -> String {
     std::iter::once(name.to_owned())
         .chain((2..).map(|count| format!("{name}-{count}")))
         .find(|name| !taken.contains(name))
