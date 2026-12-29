@@ -4,6 +4,8 @@
 
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
   `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
+- A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
+  the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 
 ## 2026-12-28
 

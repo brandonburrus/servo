@@ -6,7 +6,10 @@ affected. ``.github/workflows/ci.yml`` runs the unit tests of the affected crate
 split into the jobs of ``GROUPS``, and drives the ``servo`` binary when a crate it
 is built from is affected, which is any of them.
 
-The selection errs towards running too much: a path that nothing here knows runs
+The macOS parts run only for a pull request that touches what they are there to try
+(``NATIVE_PATHS``), because GitHub runs five Mac jobs at a time for all of them.
+
+For the rest, the selection errs towards running too much: a path that nothing here knows runs
 everything, and so does every run that is not for a pull request (``main``, above
 all), and one for a release branch.
 
@@ -37,6 +40,19 @@ E2E_CRATE = "servo-agent-e2e"
 CLI_CRATE = "servo-agent"
 # The macOS unit part runs the tests of the first, and the permission tests of the second.
 NATIVE_CRATES = {"servo-agent-plugin-sandbox", "servo-agent-core"}
+# A pull request that changes none of these leaves the macOS parts to `main` and to the
+# release's own pull request. They are the sandbox, which only a Mac enforces, the
+# permissions, which read a command line as the older `bash` of macOS does, and what
+# defines the parts.
+NATIVE_PATHS = (
+    "plugins/sandbox/",
+    "core/src/permissions/",
+    "core/src/permissions.rs",
+    "cli/src/sandbox/",
+    "cli/src/sandbox.rs",
+    ".github/workflows/ci.yml",
+    "Taskfile.yml",
+)
 
 # Files outside a crate that it reads, and whose tests hold it to them. A change to one
 # runs the tests of that crate, and not those of its dependents: the pages of the docs
@@ -146,16 +162,18 @@ class Selection:
     affected: set[str]
     tested: set[str]
     lint: bool
+    native: bool
 
 
-def full(crates: Workspace, why: str) -> Selection:
+def full(crates: Workspace, why: str, native: bool = True) -> Selection:
     names = set(crates.dirs)
-    return Selection(why, names, names, names, True)
+    return Selection(why, names, names, names, True, native)
 
 
 def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
     changed: set[str] = set()
     read: set[str] = set()
+    native = any(path.startswith(NATIVE_PATHS) for path in paths)
     for path in paths:
         owner = crates.owner(root / path)
         known = readers(path)
@@ -168,10 +186,10 @@ def select(root: Path, paths: list[str], crates: Workspace) -> Selection:
             or path in UNTESTED_FILES
             or ("/" not in path and path.endswith(".md"))
         ):
-            return full(crates, f"{path} can change any test")
+            return full(crates, f"{path} can change any test", native)
     affected = with_dependents(changed, crates.dependents)
     lint = any(not path.startswith(PROSE_PATHS) for path in paths)
-    return Selection(None, changed, affected, affected | read, lint)
+    return Selection(None, changed, affected, affected | read, lint, native)
 
 
 def flags(chosen: set[str], crates: Workspace) -> str:
@@ -208,7 +226,7 @@ def outputs(selection: Selection, crates: Workspace) -> dict[str, str]:
             "cli": CLI_CRATE in selection.affected,
             "e2e": e2e,
         }.items()
-        if wanted
+        if wanted and selection.native
     ]
     # All that covers a crate runs when the crate changed, so its number is whole. That
     # of another crate leaves out the tests that did not run.
@@ -227,7 +245,8 @@ def summary(selection: Selection, planned: dict[str, str]) -> str:
         return ", ".join(f"`{name}`" for name in sorted(crates)) or "none"
 
     if selection.everything is not None:
-        return f"### Plan\n\nEverything runs: {selection.everything}.\n"
+        left_out = "" if selection.native else " The macOS parts are left to `main`."
+        return f"### Plan\n\nEverything runs: {selection.everything}.{left_out}\n"
     jobs = ", ".join(group["name"] for group in json.loads(planned["unit"])) or "none"
     return (
         "### Plan\n\n"
