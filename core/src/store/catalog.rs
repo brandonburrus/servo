@@ -743,8 +743,10 @@ impl SessionStore {
         }
         // The session directory and the folders inside it are entries whose
         // survival a later blob or log depends on.
-        sync_dir(dir)?;
-        sync_dir(&self.root)
+        for made in [dir, self.root.as_path()] {
+            durable::sync_dir_before_log(made).map_err(|error| StoreError::io(made, error))?;
+        }
+        Ok(())
     }
 
     /// Take the exclusive lock, or say who has it.

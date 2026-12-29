@@ -250,7 +250,7 @@ model -- bash -- session's host -- session connection -- Mac app -- Chromium
 ```
 
 - **The app has all the logic**: names for elements, reading, waiting, and what is refused. It speaks Chromium's own
-  developer protocol (CDP). This part is a Swift package of its own, so it can be tested against an ordinary Chromium
+  developer protocol (CDP). This part is a package of its own, so it can be tested against an ordinary Chromium
   without the app's window.
 - **The session's host passes the command on** and gives its answer back, through the [`canvas` plugin](canvases.md). It
   checks that [the model's own line](permissions.md#how-a-command-is-decided) made the call, and redacts the answer.

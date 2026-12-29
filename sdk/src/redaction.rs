@@ -286,17 +286,17 @@ fn compiled_rules() -> &'static [Rule] {
     })
 }
 
-/// The redaction engine.
+/// The redaction engine. Its patterns are compiled once for a process, when it first reads
+/// something.
 #[derive(Clone)]
 pub struct PatternRedactor {
-    rules: &'static [Rule],
     redact_urls: bool,
 }
 
 impl std::fmt::Debug for PatternRedactor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PatternRedactor")
-            .field("rules", &self.rules.len())
+            .field("redact_urls", &self.redact_urls)
             .finish()
     }
 }
@@ -308,27 +308,21 @@ impl Default for PatternRedactor {
 }
 
 impl PatternRedactor {
-    #[must_use]
-    /// Whether two redactors compile against the same process-wide rule table.
+    /// Compile the patterns now, which takes milliseconds, so that nothing waits for it later.
     #[doc(hidden)]
-    pub fn shares_rules(&self, other: &Self) -> bool {
-        std::ptr::eq(self.rules.as_ptr(), other.rules.as_ptr())
+    pub fn prepare() {
+        compiled_rules();
     }
 
+    #[must_use]
     pub fn new() -> Self {
-        Self {
-            rules: compiled_rules(),
-            redact_urls: false,
-        }
+        Self { redact_urls: false }
     }
 
     /// A redactor that also replaces whole HTTP(S) URLs for surfaces where an
     /// endpoint URL is itself sensitive (diagnostic logs and traces).
     pub fn with_redacted_urls() -> Self {
-        Self {
-            rules: compiled_rules(),
-            redact_urls: true,
-        }
+        Self { redact_urls: true }
     }
 
     fn exact_values<'a>(&self, known: &'a [String]) -> Vec<&'a str> {
@@ -347,7 +341,7 @@ impl PatternRedactor {
 
     fn ranges(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
         let mut ranges = Vec::new();
-        for rule in self.rules {
+        for rule in compiled_rules() {
             rule.matches(text, &mut ranges);
         }
         if self.redact_urls {
@@ -364,7 +358,7 @@ impl PatternRedactor {
 
     fn spans(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for rule in self.rules {
+        for rule in compiled_rules() {
             rule.spans(text, &mut spans);
         }
         if self.redact_urls {
@@ -458,7 +452,6 @@ impl PatternRedactor {
 impl PatternRedactor {
     fn stream_instance(&self) -> Self {
         Self {
-            rules: self.rules,
             redact_urls: self.redact_urls,
         }
     }

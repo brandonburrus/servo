@@ -164,7 +164,7 @@ impl Flow<'_> {
             };
             let says = match setting {
                 // Only what a program may read matters to a session that runs.
-                PackageSetting::Variable(..) => self.set(&name, setting, "Saved").await,
+                PackageSetting::Variable { .. } => self.set(&name, setting, "Saved").await,
                 setting => match self.admin.change_package(&name, setting).await {
                     Ok(()) => "Saved".to_owned(),
                     Err(error) => why(&error),
@@ -247,7 +247,10 @@ async fn ask(up: &dyn OpenPage, row: &Row) -> Option<PackageSetting> {
                 }
                 _ => return None,
             };
-            Some(PackageSetting::Variable(name.clone(), given))
+            Some(PackageSetting::Variable {
+                name: name.clone(),
+                from: given,
+            })
         }
     }
 }

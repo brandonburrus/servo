@@ -64,6 +64,7 @@ mod replay;
 mod response;
 mod retry;
 mod review;
+mod sealed;
 pub mod search;
 mod session;
 mod shell;
@@ -101,26 +102,26 @@ pub use child::{
 };
 pub use clock::rfc3339_millis;
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BackupSwitch, Backups, BashConfig, BudgetsConfig,
-    CHOSEN_BY_SERVO, CacheMode, CatalogProvider, CommandRule, Config, ConfigDiagnosis,
-    ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis, ConfigLayerState,
-    Cutoff, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, FactSource, GuardedFile, KeySource,
-    KnownFacts, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE, MODELS_DEV_MAX_AGE,
-    MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog, ModelFacts,
-    ModelListing, ModelListings, ModelProfile, ModelRoles, NotifyDetached, OnAskDetached,
-    OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT, PRESETS, Part,
-    PermissionsConfig, Preset, ProjectConfigPolicy, ProjectTrustGate, PromptSetup,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AppConfig, BackupSwitch, Backups, BashConfig,
+    BudgetsConfig, CHOSEN_BY_SERVO, CacheMode, CatalogProvider, CommandRule, Config,
+    ConfigDiagnosis, ConfigDiagnosisSettings, ConfigEdit, ConfigError, ConfigLayerDiagnosis,
+    ConfigLayerState, Cutoff, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, FactSource, GuardedFile,
+    KeySource, KnownFacts, LoadedConfig, LogLevel, LoggingConfig, MACOS_SANDBOX_MODE,
+    MODELS_DEV_MAX_AGE, MODELS_DEV_URL, MODELS_DEV_URL_VARIABLE, ModelCapabilities, ModelCatalog,
+    ModelFacts, ModelListing, ModelListings, ModelProfile, ModelRoles, NotifyDetached,
+    OnAskDetached, OnDisconnect, OtlpConfig, OtlpProtocol, OverLimit, PARTS_CAPABILITIES_HINT,
+    PRESETS, Part, PermissionsConfig, Preset, ProjectConfigPolicy, ProjectTrustGate, PromptSetup,
     ProviderCapabilities, ProviderConfig, ProviderDiagnosis, REASONING_CAPABILITIES_HINT,
     ReasoningCapabilities, ReasoningProfile, RequestKnobs, RequestParam, ResolvedModel,
     ResponseFormat, ReviewerModel, RoleDiagnosis, RuntimeSelection, SYSTEMONE_API, SandboxConfig,
     SandboxSetup, SessionConfig, Sources, StorageConfig, StoredKey, TelemetryConfig, ToolChoice,
     TrustConfig, TrustDenyBehavior, TuiConfig, TuiStart, UpdateConfig, approve_plugin_entry,
-    change_package, default_sandbox_mode, diagnose as diagnose_config, edit_plugin_setting,
-    edit_project_key, forget_package, grant_to_package, in_repository, list_themes, load,
-    load_packages_config, load_permissions_config, load_prompt_config_report, load_sandbox_config,
-    load_session_config, load_theme, load_tui_config, load_with, load_with_report, packages_key,
-    project_config_files, refresh_models_dev, replace_file, set_package_disabled,
-    set_plugin_disabled,
+    are_default_dirs, change_package, default_sandbox_mode, diagnose as diagnose_config,
+    edit_plugin_setting, edit_project_key, forget_package, grant_to_package, in_repository,
+    list_themes, load, load_app_config, load_packages_config, load_permissions_config,
+    load_prompt_config_report, load_sandbox_config, load_session_config, load_theme,
+    load_tui_config, load_with, load_with_report, packages_key, project_config_files,
+    refresh_models_dev, replace_file, set_package_disabled, set_plugin_disabled,
 };
 pub use config::{
     KeyOwner as ConfigKeyOwner, LayerRule as ConfigLayerRule, NewProvider,
@@ -134,7 +135,7 @@ pub use config::{
     unset_user_key_if as unset_user_config_key_if, user_file_setting,
     written_key as written_config_key,
 };
-pub use dispatch::{DispatchError, Dispatcher};
+pub use dispatch::{DispatchError, Dispatcher, read_path_ahead};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
 pub use external_command::ExternalCommand;

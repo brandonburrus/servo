@@ -8,35 +8,48 @@ use std::fmt;
 use std::path::Path;
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::changes::{ChangedFile, FileDiff};
 
 /// What is known of one version of a package.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageAbout {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// Whom it names, or the owner of the repository that it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The repository or the folder that it is from.
     pub from: String,
     /// The branch or the tag, and the commit, in words.
     pub at: String,
     /// What it runs or connects to outside the sandbox.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<PackageRun>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<PackagePart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<PackagePart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<PackagePart>,
     /// The programs that commands in the sandbox find by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<PackageVariable>,
     /// The npm packages that it needs and does not have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub npm: Vec<String>,
-    /// What of it is not loaded, each with the reason.
-    pub skipped: Vec<(String, String)>,
+    /// What of it is not loaded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<PackageSkipped>,
 }
 
 impl PackageAbout {
@@ -61,7 +74,7 @@ impl PackageAbout {
         with_programs => programs: Vec<String>,
         with_variables => variables: Vec<PackageVariable>,
         with_npm => npm: Vec<String>,
-        with_skipped => skipped: Vec<(String, String)>,
+        with_skipped => skipped: Vec<PackageSkipped>,
     );
 
     /// Whether there is nothing in it that Servo loads.
@@ -75,15 +88,37 @@ impl PackageAbout {
     }
 }
 
+/// A part of a package that is not loaded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct PackageSkipped {
+    pub what: String,
+    pub why: String,
+}
+
+impl PackageSkipped {
+    #[must_use]
+    pub fn new(what: impl Into<String>, why: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            why: why.into(),
+        }
+    }
+}
+
 /// Something that a package runs, or connects to, outside the sandbox.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageRun {
     /// The command line, or the address.
     pub line: String,
     /// When it runs and what it gets, a sentence each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// The command that the model reaches it by, when it is a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
 }
 
@@ -99,11 +134,13 @@ impl PackageRun {
 }
 
 /// A command, a skill, or an agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackagePart {
     /// Its whole name, `<package>:<part>`.
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
 
@@ -118,15 +155,19 @@ impl PackagePart {
 }
 
 /// A variable that the servers of a package name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageVariable {
     pub name: String,
     /// What the owner gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given: Option<PackageGrant>,
     /// Whether the environment of Servo has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_environment: bool,
     /// Whether the servers do without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_default: bool,
 }
 
@@ -148,7 +189,9 @@ impl PackageVariable {
 }
 
 /// Where the value of a [`PackageVariable`] comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PackageGrant {
     /// This variable of Servo's own environment.
@@ -160,19 +203,24 @@ pub enum PackageGrant {
 }
 
 /// An installed package.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageListing {
     pub about: PackageAbout,
     pub state: PackageState,
     /// The version that it could have, when a look has found one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<PackageNews>,
     /// The variables that its servers need and were not given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<String>,
     /// How many bytes its programs have saved.
     pub saved: u64,
     /// Whether it follows a branch, so that it can update by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follows: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub updates_by_itself: bool,
     /// For how many days a version has to have been known.
     pub wait_days: u16,
@@ -204,7 +252,9 @@ impl PackageListing {
 }
 
 /// Whether an installed package loads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PackageState {
     On,
@@ -217,13 +267,16 @@ pub enum PackageState {
 }
 
 /// A version that Servo knows of and that is not installed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageNews {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     /// The day Servo first saw it, such as `2026-12-20`.
     pub since: String,
     /// Whether it waits for the owner, because of what it changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
 }
 
@@ -298,7 +351,8 @@ impl fmt::Debug for dyn PackageShelf {
 }
 
 /// One package of a list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ListedPackage {
     pub about: PackageAbout,
@@ -313,7 +367,9 @@ impl ListedPackage {
 }
 
 /// How much of a [`ListedPackage`] is known.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PackageInside {
     /// Everything in it is in its [`PackageAbout`].
@@ -338,15 +394,19 @@ pub enum PackageUpdate {
 }
 
 /// What differs between the installed version and another one.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageDifference {
     /// Whether it is the approved version again, whose files were changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restores: bool,
     /// The installed version. Its parts are missing when its files were changed.
     pub before: PackageAbout,
     /// Where the package was, when it is somewhere else now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PackageFile>,
 }
 
@@ -367,11 +427,13 @@ impl PackageDifference {
 }
 
 /// One file that another version has otherwise.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct PackageFile {
     pub file: ChangedFile,
     /// Absent when there are too many files to compare the lines of each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<FileDiff>,
 }
 
@@ -383,14 +445,21 @@ impl PackageFile {
 }
 
 /// A setting of one package.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum PackageSetting {
     Enabled(bool),
     UpdatesByItself(bool),
     WaitDays(u16),
-    /// Where the value of this variable comes from, or `None` to keep it from the package.
-    Variable(String, Option<PackageGrant>),
+    /// Where the value of the variable `name` comes from, or nothing to keep it from the
+    /// package.
+    Variable {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<PackageGrant>,
+    },
 }
 
 /// The owner's packages. Only a person uses it, so a host refuses a command that the model

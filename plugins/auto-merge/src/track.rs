@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 use crate::git::Store;
 use crate::pull::{Place, Pull, Talk};
 use crate::settings::{Config, Settings};
+use crate::write::Programs;
 
 /// The file in the plugin's folder of the session.
 const FILE: &str = "state.json";
@@ -438,6 +439,8 @@ pub(crate) struct State {
     /// When GitHub last answered, and since when it does not, with why.
     pub(crate) looked: Option<Instant>,
     pub(crate) problem: Option<(Instant, String)>,
+    /// Why the plugin can't work in this project, as of the last time an app asked.
+    pub(crate) unable: Option<String>,
     /// Whether to look without waiting.
     pub(crate) due: bool,
     pub(crate) store: Option<Store>,
@@ -454,8 +457,7 @@ pub(crate) struct Hub {
     config: Mutex<Config>,
     github: Mutex<GitHubHandle>,
     track: Mutex<Option<Arc<Track>>>,
-    pub(crate) gh: Option<PathBuf>,
-    pub(crate) git: Option<PathBuf>,
+    pub(crate) programs: Programs,
 }
 
 /// Where a registration runs.
@@ -467,13 +469,12 @@ pub(crate) struct Around {
 }
 
 impl Hub {
-    pub(crate) fn new(gh: Option<PathBuf>, git: Option<PathBuf>) -> Self {
+    pub(crate) fn new(programs: Programs) -> Self {
         Self {
             config: Mutex::default(),
             github: Mutex::default(),
             track: Mutex::default(),
-            gh,
-            git,
+            programs,
         }
     }
 
