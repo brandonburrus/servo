@@ -2227,7 +2227,7 @@ fn the_started_call_takes_over_the_row_it_was_written_on() {
 /// to draw as nothing at all, so the status says which of the two silences it
 /// is in and the clock keeps time on whichever one.
 #[test]
-fn the_status_says_whether_the_model_is_thinking_or_working() {
+fn the_status_has_a_word_for_each_thing_the_model_does() {
     let mut app = app();
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: servo_agent_sdk::TurnId::new("t1"),
@@ -2237,8 +2237,10 @@ fn the_status_says_whether_the_model_is_thinking_or_working() {
     app.apply(thought("Let me look."));
     assert_eq!(app.status.activity().as_deref(), Some("Thinking"));
     app.apply(delta("Looking."));
-    assert_eq!(app.status.activity().as_deref(), Some("Working"));
+    assert_eq!(app.status.activity().as_deref(), Some("Writing"));
     app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+    assert_eq!(app.status.activity().as_deref(), Some("Preparing"));
+    app.apply(started("c1"));
     assert_eq!(app.status.activity().as_deref(), Some("Executing"));
 }
 
@@ -2413,7 +2415,7 @@ fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
     app.sent_by_command("/review the diff", &"/review the diff".into());
     assert_eq!(app.queue.queued(), ["/review the diff"]);
     assert!(
-        matches!(app.status, Status::Thinking),
+        matches!(app.status, Status::Working),
         "the session owes a turn from the moment it is sent"
     );
     assert_eq!(
@@ -5240,7 +5242,7 @@ fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
     app.apply(shell_started("shell_1", "sleep 1"));
     app.sent(&"then fix it".into());
     app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
-    assert_eq!(app.status, Status::Thinking);
+    assert_eq!(app.status, Status::Working);
 
     let mut failed = super::tests::app();
     failed.apply(shell_started("shell_2", "false"));
@@ -7553,7 +7555,7 @@ fn an_idle_spinner_turns_while_the_keychain_waits_only() {
     app.spin();
     assert_eq!(app.ticks, before, "an idle surface is still");
 
-    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+    app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
     app.spin();
     assert_eq!(
         app.ticks,
@@ -10274,6 +10276,27 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     let mut next = App::new("m".to_owned(), History::at(None));
     next.take_over(&mut app);
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
+}
+
+/// What needs nothing from the person fades out of the attention line, and what waits for them
+/// stays there.
+#[test]
+fn what_is_only_news_leaves_the_attention_line() {
+    let mut app = asking();
+    key(&mut app, KeyCode::Esc);
+    app.landed(Ok("because".to_owned()));
+    app.notice = Some("Simple start: hooks are off".to_owned());
+    app.say("Copied the answer".to_owned());
+    app.news_passes();
+    app.passing.pass();
+    app.aside_note = None;
+    let screen = drawn(&mut app, 100, 24);
+    assert!(screen.contains("/btw has your answer"), "{screen}");
+    assert!(!screen.contains("Simple start"), "{screen}");
+    app.aside_note = Some("Copied the answer".to_owned());
+    assert!(!drawn(&mut app, 100, 24).contains("Copied"));
+    app.say("Copied the answer".to_owned());
+    assert!(drawn(&mut app, 100, 24).contains("Copied the answer"));
 }
 
 fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedPayload {

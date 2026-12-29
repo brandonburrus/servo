@@ -231,6 +231,12 @@ impl Terminal {
         locked(&self.screen).text()
     }
 
+    /// Whether the marked row starts with `words`.
+    #[must_use]
+    pub fn selects(&self, words: &str) -> bool {
+        locked(&self.screen).selects(words)
+    }
+
     /// Wait until the screen shows `wanted`.
     ///
     /// # Panics

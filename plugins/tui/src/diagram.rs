@@ -1,5 +1,5 @@
 //! A `mermaid` fence drawn as a diagram, or nothing when the drawing would say
-//! less than its source does (ADR-0070, ADR-0137).
+//! less than its source does (ADR-0070, ADR-0137, ADR-0148).
 
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,9 +8,11 @@ use std::sync::{Mutex, PoisonError};
 use unicode_width::UnicodeWidthStr;
 use vt_mermaid::{Canvas, Error, GlyphSet, Paint};
 
+mod guard;
 pub(crate) mod kinds;
 mod labels;
 mod members;
+mod numbered;
 mod outline;
 mod page;
 mod read;
@@ -18,6 +20,7 @@ mod words;
 
 use labels::Labels;
 use members::Members;
+use numbered::Notes;
 pub(crate) use outline::{Part, Piece};
 
 /// What the renderer draws in place of the rest of a label it cut.
@@ -56,6 +59,11 @@ pub(crate) fn draw(source: &str, width: usize) -> Option<Vec<Vec<Piece>>> {
     }
     recent.push_back((source.to_owned(), width, rows.clone()));
     rows
+}
+
+/// `width` as the renderer takes it.
+fn columns(width: usize) -> u16 {
+    u16::try_from(width).unwrap_or(u16::MAX)
 }
 
 /// The text of each row of a drawing, as the renderer gives it.
@@ -120,27 +128,47 @@ fn whole(source: &str, width: u16) -> Option<Vec<Vec<Piece>>> {
     if let Some(drawn) = kinds::draw(source, usize::from(width)) {
         return drawn;
     }
-    laid_out(source, usize::from(width), None)
+    let width = usize::from(width);
+    let Some(guarded) = guard::guarded(source) else {
+        return laid_out(source, width, None);
+    };
+    let mut rows = laid_out(&guarded, width, None)?;
+    guard::restore(&mut rows);
+    Some(rows)
 }
 
 /// The drawing that `vt-mermaid` makes of `source`, when it says all that the source
-/// does.
+/// does. The texts that find no room beside their lines are listed under it.
 fn laid_out(source: &str, width: usize, labels: Option<&Labels>) -> Option<Vec<Vec<Piece>>> {
-    let width = u16::try_from(width).unwrap_or(u16::MAX);
-    let canvas = vt_mermaid::render(source, width).ok()?;
-    let cut = text_of(&canvas).iter().any(|row| row.contains(CUT));
-    if cut || !keeps_its_ends(source, width) {
+    drawn(source, width, labels, None).or_else(|| numbered::draw(source, width, labels))
+}
+
+fn drawn(
+    source: &str,
+    width: usize,
+    labels: Option<&Labels>,
+    notes: Option<&Notes>,
+) -> Option<Vec<Vec<Piece>>> {
+    let columns = columns(width);
+    let canvas = vt_mermaid::render(source, columns).ok()?;
+    let text = text_of(&canvas);
+    if text.iter().any(|row| row.contains(CUT)) || !keeps_its_ends(source, columns) {
         return None;
     }
     // The renderer drops a label it finds no room for without a mark, and only
     // this report says so. It does not cover sequence diagrams, gantt charts, git
     // graphs, or timelines, which cut a label with `CUT` instead.
-    match vt_mermaid::measure(source, width) {
-        Ok(measures) if !measures.violations.is_empty() => return None,
-        Ok(_) | Err(Error::Unsupported { .. }) => {}
+    let lost = match vt_mermaid::measure(source, columns) {
+        Ok(measures) => measures.violations,
+        Err(Error::Unsupported { .. }) => Vec::new(),
         Err(_) => return None,
-    }
-    let mut rows = outline::pieces(&canvas, labels, Members::of(source))?;
+    };
+    let under = match notes {
+        Some(notes) => notes.rows(&text, &lost, width)?,
+        None if lost.is_empty() => Vec::new(),
+        None => return None,
+    };
+    let mut rows = outline::pieces(&canvas, labels, Members::of(source), &under)?;
     while rows.last().is_some_and(Vec::is_empty) {
         rows.pop();
     }

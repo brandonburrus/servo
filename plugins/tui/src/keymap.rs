@@ -255,6 +255,7 @@ actions! {
     Dictate, Prompt, "dictate", "Dictate", ["ctrl+t"], false;
     Sessions, Prompt, "sessions", "Sessions", ["ctrl+g"], false;
     SearchPrompts, Prompt, "search_prompts", "Earlier prompts", ["ctrl+r"], false;
+    Spelling, Prompt, "spelling", "Spelling", ["ctrl+s"], false;
     AnswerAgent, Prompt, "answer_agent", "Answer an agent", ["ctrl+y"], false;
     Interrupt, Prompt, "interrupt", "Interrupt", ["ctrl+c"], true;
     Cancel, Prompt, "cancel", "Cancel", ["esc"], true;

@@ -10,10 +10,10 @@ use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
 use servo_agent_sdk::protocol::SessionId;
 use servo_agent_sdk::{
-    CommandDoc, Diagram, DiagramBox, DiagramEnd, DiagramLink, FilledInputs, FormInput, HelpEntry,
-    HelpSection, HelpTopic, InputForm, InputTakes, OpenPage, PageAct, PageAnswer, PageChoice,
-    PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _, SlashCommandOptions,
-    StoredSession,
+    CommandActivity, CommandDoc, Diagram, DiagramBox, DiagramEnd, DiagramLink, FilledInputs,
+    FormInput, HelpEntry, HelpSection, HelpTopic, InputForm, InputTakes, OpenPage, PageAct,
+    PageAnswer, PageChoice, PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _,
+    SlashCommandOptions, StoredSession,
 };
 use tokio::sync::Notify;
 
@@ -338,6 +338,10 @@ impl SlashCommand for Rich {
 
     fn summary(&self) -> &str {
         "Has it all"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn usage(&self) -> &str {

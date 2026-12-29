@@ -229,6 +229,7 @@ subtle = { version = "2", default-features = false }
 # `unsafe_code` both refuse. `default-syntaxes` and `default-themes` bring the
 # compiled-in dumps; the yaml and plist loaders are for reading grammar files at
 # runtime, which this never does, and they are the crate's unmaintained corners.
+spellbook = { version = "0.4.2", default-features = false, features = ["default-hasher"] }
 syntect = { version = "5", default-features = false, features = [
   "default-syntaxes",
   "default-themes",

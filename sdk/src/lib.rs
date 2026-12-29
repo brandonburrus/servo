@@ -271,12 +271,12 @@ pub use executor::{
 };
 #[cfg(feature = "plugin")]
 pub use frontend::{
-    CommandDoc, CommandLevel, Completion, CompletionKind, Completions, EditingMode, Frontend,
-    FrontendHost, FrontendServices, FrontendStart, HelpEntry, HelpSection, HelpTopic, KeyNames,
-    Logo, NewSession, Page, PageContent, PageDetail, PagePart, PageRow, PromptAdornment,
-    PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, SlashCommand, SlashCommandEntry,
-    SlashCommandOptions, SlashCommandSource, StoredSession, SubmitWhileRunning, SwitchTo, Switched,
-    ThinkingVerbosity, TranscriptVerbosity,
+    CommandActivity, CommandDoc, CommandLevel, Completion, CompletionKind, Completions,
+    EditingMode, FormActivity, Frontend, FrontendHost, FrontendServices, FrontendStart, HelpEntry,
+    HelpSection, HelpTopic, KeyNames, Logo, NewSession, Page, PageContent, PageDetail, PagePart,
+    PageRow, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan,
+    PromptLights, SlashCommand, SlashCommandEntry, SlashCommandOptions, SlashCommandSource,
+    StoredSession, SubmitWhileRunning, SwitchTo, Switched, ThinkingVerbosity, TranscriptVerbosity,
 };
 #[cfg(feature = "plugin")]
 pub use given::GivenServers;

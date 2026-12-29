@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    Browser, BrowserSheets, FrontendServices, Inspection, ModelNames, NoticeKind, Page, PriceTable,
-    Result, SessionHandle, SlashCommand,
+    Browser, BrowserSheets, CommandActivity, FrontendServices, Inspection, ModelNames, NoticeKind,
+    Page, PriceTable, Result, SessionHandle, SlashCommand,
 };
 
 mod beside;
@@ -47,6 +47,10 @@ impl SlashCommand for Inspect {
 
     fn summary(&self) -> &str {
         "Look through everything this session did, what it cost, and what the model was sent"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening Session Inspector")
     }
 
     fn opens(&self) -> bool {

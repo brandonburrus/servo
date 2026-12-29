@@ -38,6 +38,7 @@ use tokio::time::Instant;
 use crate::app::{Action, App};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
+use crate::daylight;
 use crate::editor::Edited;
 use crate::elsewhere::Elsewhere;
 use crate::files::Asking;
@@ -191,6 +192,9 @@ impl Interactive {
             host,
         ));
         shared.is_in(Known::here());
+        if daylight::tells(|name| std::env::var(name).unwrap_or_default()) {
+            shared.follow_page();
+        }
         pictures::is_in(Known::here(), |name| std::env::var(name).ok());
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
@@ -538,12 +542,13 @@ impl Attended<'_> {
                     None => break,
                     // Nobody reports a key that is let go in another window.
                     Some(Input::FocusLost) => {
-                        self.shared.app().dictation_focus_lost();
+                        let mut app = self.shared.app();
+                        app.dictation_focus_lost();
+                        app.looks_away();
+                        drop(app);
                         self.dirty = true;
                     }
-                    // Focus changes and other terminal-only reports are
-                    // dropped by the surface; they draw nothing.
-                    Some(_) => {}
+                    Some(Input::FocusGained) => self.shared.app().looks_back(),
                 },
                 // The answer to a box a command floated. The turn behind it is
                 // still being read and drawn by the arms around this one.
@@ -870,6 +875,7 @@ impl Attended<'_> {
         self.numbers.again();
         self.elsewhere.follow(self.caps.control.as_ref());
         self.follow_notices();
+        self.follow_tab();
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
@@ -1073,7 +1079,7 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
-            Came::Copied(said) => self.shared.app().aside_note = Some(said),
+            Came::Copied(said) => self.shared.app().say(said),
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();

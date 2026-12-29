@@ -10,9 +10,9 @@ expression: boxed(&screen)
 │ - writing /work/migrations/1.sql · asked by the entry "migrations/**" in   │
 │   /work/.servo.json                                                        │
 │                                                                            │
-│ › No                                                                       │
-│   Once                                                                     │
-│   This session                                                             │
+│ No                                                                         │
+│ Once                                                                       │
+│ This session                                                               │
 │                                                                            │
 │ Tab to give the model a reason.                                            │
 ╰────────────────────────────────────────────────────────────────────────────╯

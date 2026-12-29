@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundKind, CommandDoc, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+    BackgroundKind, CommandActivity, CommandDoc, FrontendServices, NoticeKind, Result,
+    SessionHandle, SlashCommand,
 };
 
 use crate::agents;
@@ -39,6 +40,12 @@ impl SlashCommand for JobsSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening background jobs")
+            .with_form("logs", "Reading the log")
+            .with_form("kill", "Stopping {}")
     }
 
     fn opens(&self) -> bool {

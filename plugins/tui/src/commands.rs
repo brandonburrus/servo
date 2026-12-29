@@ -4,7 +4,7 @@
 //! The ones that act on the session are the `commands` plugin's, which a process with
 //! no terminal links too. Registration is the plugin's job; this is only the list.
 
-use servo_agent_sdk::{NewSession, StoredSession, SwitchTo};
+use servo_agent_sdk::{CommandActivity, NewSession, StoredSession, SwitchTo};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,6 +70,10 @@ impl SlashCommand for Help {
 
     fn summary(&self) -> &str {
         "Find a command, agent, or skill, or read about one command"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening help")
     }
 
     fn opens(&self) -> bool {
@@ -553,6 +557,10 @@ impl SlashCommand for New {
         "Start a fresh session in this directory and switch to it"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Starting a new session")
+    }
+
     fn opens(&self) -> bool {
         true
     }
@@ -590,6 +598,10 @@ impl SlashCommand for Copy {
 
     fn summary(&self) -> &str {
         "Copy the last reply to the clipboard"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Copying the reply")
     }
 
     fn opens(&self) -> bool {
@@ -710,6 +722,17 @@ impl SlashCommand for GoTo {
 
     fn summary(&self) -> &str {
         "See what your sessions are doing, and go to one"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Finding your sessions")
+            .with_argument("Opening {}")
+            .with_form("search", "Searching your sessions")
+            .with_form("export", "Exporting this session")
+            .with_form("archive", "Archiving {}")
+            .with_form("unarchive", "Bringing back {}")
+            .with_form("keep", "Saving the setting")
+            .with_form("rm", "Deleting {}")
     }
 
     fn opens(&self) -> bool {
@@ -1150,6 +1173,10 @@ impl SlashCommand for Diff {
         "Show the files that changed, and how"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Comparing files")
+    }
+
     fn opens(&self) -> bool {
         true
     }
@@ -1221,6 +1248,10 @@ impl SlashCommand for Cost {
         "Show what this session and its agents have spent"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Adding up cost")
+    }
+
     fn opens(&self) -> bool {
         true
     }
@@ -1265,6 +1296,10 @@ impl SlashCommand for Used {
         "Show what you have used, in this session, this project, or all sessions"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Adding up usage")
+    }
+
     fn opens(&self) -> bool {
         true
     }
@@ -1307,6 +1342,10 @@ impl SlashCommand for Keybinds {
 
     fn summary(&self) -> &str {
         "Show, search, and change the keys of this surface"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening keybinds")
     }
 
     fn opens(&self) -> bool {
@@ -1359,6 +1398,10 @@ impl SlashCommand for Changelog {
 
     fn summary(&self) -> &str {
         "See what changed in this version and every earlier one"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening what's new")
     }
 
     fn opens(&self) -> bool {
@@ -1424,6 +1467,10 @@ impl SlashCommand for Themes {
 
     fn summary(&self) -> &str {
         "Show or change the theme the surface is drawn in"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening themes").with_argument("Switching to {}")
     }
 
     fn opens(&self) -> bool {
@@ -1630,6 +1677,10 @@ impl SlashCommand for Detach {
         "Leave the session running"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Leaving the session running")
+    }
+
     fn opens(&self) -> bool {
         true
     }
@@ -1674,6 +1725,10 @@ impl SlashCommand for Quit {
 
     fn summary(&self) -> &str {
         "Leave the surface"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Ending the session")
     }
 
     fn opens(&self) -> bool {

@@ -141,7 +141,7 @@ fn the_list_says_who_needs_the_owner_and_keeps_up_with_them() {
     let mut asking = Terminal::open(home.path(), &mock, &args);
     wait_for_rows(&mut list, &["Needs you", "? change it", "touch once"][..2]);
     list.wait_for("touch once");
-    asking.press_until(DOWN, "\u{203a} Once");
+    asking.mark(DOWN, "Once");
     asking.press_until_gone("\r", "Run this command?");
     asking.wait_for("An answer.");
     wait_for_rows(&mut list, &["Running", "change it"]);
@@ -208,7 +208,7 @@ fn a_project_is_asked_about_before_its_session_is_opened_from_the_list() {
 
     terminal.type_at("\r");
     terminal.wait_for("Trust this project?");
-    terminal.press_until(DOWN, "\u{203a} Trust");
+    terminal.mark(DOWN, "Trust");
     terminal.type_at("\r");
     terminal.wait_until_ready();
     terminal.wait_for("An answer.");

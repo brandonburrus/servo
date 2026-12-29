@@ -12,7 +12,7 @@ use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way, pad};
 use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::changed::draw::{Window, drawn_lines};
-use crate::list::{GAP, cells, fit, naming, seam};
+use crate::list::{GAP, cells, fit, fit_spans, naming, seam};
 use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
 use crate::view::spinner;
@@ -28,6 +28,9 @@ const NAMED: usize = 22;
 
 /// The widest a cell is under a heading.
 const FIGURE: usize = 5;
+
+/// The most cells there are before the name of a row: its indent, its mark, and a space.
+const LEAD: usize = 4;
 
 /// Draw the page over `area`, which has room for it.
 pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette: &Palette) {
@@ -395,7 +398,7 @@ impl Pen<'_> {
             true => self.widths(rows, &columns),
             false => Vec::new(),
         };
-        if view.table.is_some() {
+        if heads {
             self.make_room(&mut columns, &mut widths, width);
         }
         let mut drawn = Vec::new();
@@ -546,8 +549,9 @@ impl Pen<'_> {
                         after.push(self.span(format!("{}{text}", " ".repeat(GAP)), tone));
                         continue;
                     }
-                    let gap = GAP + wide.saturating_sub(cells(&cell.text));
-                    after.push(self.span(format!("{}{}", " ".repeat(gap), cell.text), tone));
+                    let text = fit(&cell.text, *wide);
+                    let gap = GAP + wide.saturating_sub(cells(&text));
+                    after.push(self.span(format!("{}{text}", " ".repeat(gap)), tone));
                 }
                 None if cell.text.is_empty() => {}
                 None => {
@@ -560,8 +564,16 @@ impl Pen<'_> {
                 }
             }
         }
+        // What the row says of itself keeps to its end, and leaves its name room to be read.
+        let label = row.kind == BrowserRowKind::Label;
+        let (named, ahead) = match label {
+            true => (&*row.text, 0),
+            false => (self.says(row, view.other), LEAD),
+        };
+        let room = width.saturating_sub(ahead + cells(named).min(NAMED));
+        let after = fit_spans(after, room);
         let taken: usize = after.iter().map(Span::width).sum();
-        if row.kind == BrowserRowKind::Label {
+        if label {
             let room = width.saturating_sub(taken);
             let text = fit(&row.text, room);
             let gap = room.saturating_sub(cells(&text));

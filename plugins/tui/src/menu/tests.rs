@@ -3,6 +3,7 @@ use super::*;
 /// A list with no rows.
 fn empty(source: Source, scanning: bool) -> Menu {
     Menu {
+        word: None,
         rows: Vec::new(),
         typed: String::new(),
         picked: 0,

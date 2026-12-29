@@ -27,6 +27,9 @@ use servo_agent_sdk::{GithubState, NameSign};
 /// What the list of issues says while GitHub is asked, with a wedge that turns after it.
 const FETCHING: &str = "Fetching from GitHub...";
 
+/// The row that has the person's own words take the misspelled one.
+const LEARN: &str = "Add to my words";
+
 /// What a row is, which decides how it is spelled in the line and in the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -49,6 +52,10 @@ pub(crate) enum Kind {
     Input,
     /// A file that is the value of one.
     InputFile,
+    /// What a misspelled word may have been meant to be.
+    Word,
+    /// Never to mark that word again.
+    Learn,
 }
 
 /// Where a list's rows come from, which its top edge says.
@@ -60,6 +67,7 @@ pub(crate) enum Source {
     Files,
     Numbers,
     Arguments,
+    Spelling,
 }
 
 impl Source {
@@ -71,6 +79,7 @@ impl Source {
             Self::Files => "Files",
             Self::Numbers => "Issues and PRs",
             Self::Arguments => "Arguments",
+            Self::Spelling => "Spelling",
         }
     }
 
@@ -81,7 +90,7 @@ impl Source {
             Self::Skills => "no skill matches",
             Self::Files => "no file matches",
             Self::Numbers => "no issue or PR matches",
-            Self::Arguments => "nothing matches",
+            Self::Arguments | Self::Spelling => "nothing matches",
         }
     }
 
@@ -167,6 +176,8 @@ pub(crate) struct Menu {
     pub(crate) problem: Option<String>,
     /// What the row of an empty list says while GitHub is asked, with its wedge.
     fetching: Option<String>,
+    /// The misspelled word that the rows are for, which is what the box is called then.
+    word: Option<String>,
     /// The part of the line a row replaces when it is taken: the whole line for a
     /// command, the mention for a file. Where it starts is also what says which
     /// thing in the line this list is for.
@@ -425,8 +436,27 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            word: None,
             range: 0..text.len(),
         })
+    }
+
+    /// What `word`, which is misspelled at `range`, may have been meant to be.
+    pub(crate) fn spelling(word: &str, range: Range<usize>, offered: &[String]) -> Self {
+        let row = |name: &str, kind| Candidate {
+            name: name.to_owned(),
+            kind,
+            ..Candidate::default()
+        };
+        let offered = offered.iter().map(|word| row(word, Kind::Word));
+        Self {
+            rows: offered.chain([row(LEARN, Kind::Learn)]).collect(),
+            marked: true,
+            source: Source::Spelling,
+            word: Some(word.to_owned()),
+            range,
+            ..Self::default()
+        }
     }
 
     fn commands(candidates: &[Candidate], text: &str) -> Option<Self> {
@@ -464,6 +494,7 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            word: None,
             range: 0..text.len(),
         })
     }
@@ -495,6 +526,7 @@ impl Menu {
             scanning: false,
             problem: None,
             fetching: None,
+            word: None,
             range: slash.range,
         })
     }
@@ -513,6 +545,7 @@ impl Menu {
             scanning: files.reading(),
             problem: None,
             fetching: None,
+            word: None,
             range: mention.range,
         })
     }
@@ -551,6 +584,7 @@ impl Menu {
             scanning,
             problem: numbers.problem().map(str::to_owned),
             fetching: None,
+            word: None,
             range: named.range,
         })
     }
@@ -582,7 +616,10 @@ impl Menu {
     }
 
     /// What the box calls the rows it holds.
-    fn label(&self) -> &'static str {
+    fn label(&self) -> &str {
+        if let Some(word) = &self.word {
+            return word;
+        }
         if self.source != Source::Files {
             return self.source.label();
         }
@@ -633,7 +670,7 @@ impl Menu {
         self.picked().is_some_and(|row| match self.source {
             Source::Commands => row.kind == Kind::Command && !row.needs_more,
             Source::Arguments => true,
-            Source::Skills | Source::Files | Source::Numbers => false,
+            Source::Skills | Source::Files | Source::Numbers | Source::Spelling => false,
         })
     }
 
@@ -658,6 +695,13 @@ impl Menu {
                     text: format!("/{name} {}", row.name),
                 }
             }
+            Source::Spelling => Completion {
+                range: self.range.clone(),
+                text: match row.kind {
+                    Kind::Learn => return None,
+                    _ => row.name.clone(),
+                },
+            },
             Source::Skills => {
                 let spaced = text
                     .get(self.range.end..)
@@ -696,6 +740,11 @@ impl Menu {
             }
         };
         Some(done)
+    }
+
+    /// The word that the rows are for, when it is misspelled.
+    pub(crate) fn word(&self) -> Option<&str> {
+        self.word.as_deref()
     }
 
     /// The same rows, with the pick the field remembers put on them.
@@ -830,7 +879,9 @@ fn line(
             .saturating_sub(2 + list::GAP + list::cells(&row.summary))
             .max(2),
         // A title can fill the row, and what it says about itself still shows.
-        Kind::Argument | Kind::Input | Kind::InputFile => (inner * 2 / 3).max(2),
+        Kind::Argument | Kind::Input | Kind::InputFile | Kind::Word | Kind::Learn => {
+            (inner * 2 / 3).max(2)
+        }
     };
     let name = match row.kind {
         Kind::Command | Kind::Skill | Kind::Workflow => list::fit(&format!("/{}", row.name), room),
@@ -839,6 +890,7 @@ fn line(
             list::fit(row.label.as_deref().unwrap_or(&row.name), room)
         }
         Kind::InputFile => list::mid(row.label.as_deref().unwrap_or(&row.name), room),
+        Kind::Word | Kind::Learn => list::fit(&row.name, room),
     };
     // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
@@ -867,6 +919,7 @@ fn line(
                 None => (1, 1),
             }
         }
+        Kind::Word | Kind::Learn => (0, 0),
         Kind::Argument | Kind::Input | Kind::InputFile => name
             .to_ascii_lowercase()
             .find(typed)
@@ -878,6 +931,8 @@ fn line(
         Kind::File | Kind::Dir | Kind::InputFile => Role::Steer,
         Kind::Number => number_role(row.state),
         Kind::Agent => Role::Agent,
+        Kind::Word => Role::Prose,
+        Kind::Learn => Role::Dim,
     };
     let role = palette.style(tone);
     let head = &name[..from];

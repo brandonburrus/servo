@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, ConfigAdmin, FrontendServices, GitHubNeed, GitHubReader,
-    GitHubRepository, NoticeKind, Page, PageAnswer, PickItem, Result, SessionHandle, SlashCommand,
+    CommandActivity, CommandDoc, Completion, ConfigAdmin, FrontendServices, GitHubNeed,
+    GitHubReader, GitHubRepository, NoticeKind, Page, PageAnswer, PickItem, Result, SessionHandle,
+    SlashCommand,
 };
 
 use crate::form::{self, For};
@@ -44,6 +45,12 @@ impl SlashCommand for AutoMergeSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Checking pull requests")
+            .with_form("stop", "Turning off auto-merge")
+            .with_form("configure", "Opening auto-merge settings")
     }
 
     fn opens(&self) -> bool {

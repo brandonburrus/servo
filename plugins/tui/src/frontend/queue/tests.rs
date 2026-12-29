@@ -4,8 +4,8 @@ use std::sync::atomic::Ordering;
 use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyModifiers};
 use servo_agent_sdk::{
-    Attachment, CommittedPayload, Error, FrontendServices, Input, Result, SessionHandle,
-    SlashCommand, SlashCommandEntry, SlashCommandOptions, StoppedBy, TurnReason,
+    Attachment, CommandActivity, CommittedPayload, Error, FrontendServices, Input, Result,
+    SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions, StoppedBy, TurnReason,
 };
 
 use crate::agents::fake::FakeTree;
@@ -28,6 +28,10 @@ impl SlashCommand for Reviews {
 
     fn summary(&self) -> &str {
         "reads every line"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::workflow_title;
 use servo_agent_sdk::{
-    CommandDoc, Completion, CompletionKind, ConfigApplied, Error, FrontendServices, HelpEntry,
-    HelpSection, InputForm, Result, SessionHandle, SessionOps, SlashCommand,
+    CommandActivity, CommandDoc, Completion, CompletionKind, ConfigApplied, Error,
+    FrontendServices, HelpEntry, HelpSection, InputForm, Result, SessionHandle, SessionOps,
+    SlashCommand,
 };
 
 use crate::command::{current, list};
@@ -204,6 +205,10 @@ impl SlashCommand for Start {
         &self.summary
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new(format!("Starting {}", workflow_title(&self.name)))
+    }
+
     fn usage(&self) -> &str {
         &self.usage
     }
@@ -298,6 +303,14 @@ impl SlashCommand for Manage {
 
     fn summary(&self) -> &str {
         "Watch the running workflow, repair it, or start one."
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening workflows")
+            .with_form("list", "Listing workflows")
+            .with_form("start", "Starting {}")
+            .with_form("stop", "Stopping the workflow")
+            .with_form("visualize", "Drawing the workflow")
     }
 
     fn usage(&self) -> &str {

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, HelpSection, NoticeKind, Result, SessionHandle,
-    SlashCommand,
+    CommandActivity, CommandDoc, Error, FrontendServices, HelpSection, NoticeKind, Result,
+    SessionHandle, SlashCommand,
 };
 
 use crate::command::{listed, parse_ids, send, stop};
@@ -99,6 +99,13 @@ impl SlashCommand for AgentsSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening agents")
+            .with_form("start", "Starting an agent")
+            .with_form("send", "Telling the agent")
+            .with_form("stop", "Stopping {}")
     }
 
     fn opens(&self) -> bool {

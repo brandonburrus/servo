@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
+  ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
   `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
@@ -29,6 +31,25 @@
   [above its start](tech/workflows.md#in-the-conversation); `d` on `/workflows` shows its [files](tech/workflows.md#the-definition); and a valid one in a reply has colors. Its color is a blue indigo.
 - `workflow read` prints a [workflow's file](tech/workflows.md#for-the-coordinator), the prompt says when to use `workflow`, and the line that asked for a start stays in the conversation, after the owner missed all three.
 - Servo will not [commit what a workflow's step leaves](tech/workflows.md#worktrees) in a shared worktree, by owner decision: the step is told and does it itself.
+- Writing and sending a message [does not scroll the transcript](DESIGN.md#transcript-viewport), as the owner asked: steering used to bring a view back down to its
+  newest row. A frame reaches the terminal in one write, as synchronized output, which costs nothing that can be measured.
+- A reply [fades in evenly](DESIGN.md#motion), a thought's line and a quick command stay long enough to be read, and news on the
+  [attention line](DESIGN.md#the-attention-line) fades out, as the owner chose from a mock. `tui.motion` turns it off, under `experimental` until release.
+- The prompt has the Mac app's [two lights](DESIGN.md#prompt-lights) on its border and `❯` as its send control, in cyan where a turn starts. The owner chose the look
+  from a mock, with `tui.prompt_lights` as `none`, `monotone` or `rainbow`, under `experimental` until release.
+- Every question and list has [one look](DESIGN.md#questions-and-lists): the current row has the fill and the bright left edge that lists had,
+  in place of a cyan `›`, the question is in the top edge, and the status line names the keys in one order, with `Esc Decline` on every question.
+- The [terminal's tab](DESIGN.md#the-tab) shows the session's title and whether Servo works, waits or is done, and the theme
+  [follows the terminal](DESIGN.md#themes) between light and dark by default, as the owner chose from a mock, who asked for no word about it on the attention line.
+  `tui.tab_status` turns the tab off, under `experimental` until release.
+- What takes a click [lights up under the mouse](tech/surfaces.md#mouse) and says what the click does, a click on the language over a snippet copies it,
+  what was copied or jumped to lights up once, what came while the person was away begins under `New since 14:02`, and a changed line has a
+  stronger fill where its words differ. The owner chose each from a mock.
+- The prompt [marks names it cannot find and misspelled words](tech/surfaces.md#doubtful-words), as the owner approved with the crate `spellbook`.
+  `tui.spelling` turns the words off, under `experimental` until release.
+- What Servo is doing is said [in words for a person](DESIGN.md#the-readout), as the owner approved: `Opening Session Inspector` in place of `Running /inspect`.
+  `SlashCommand::activity` is required, which breaks plugins without it, and each kind of the model's work has one word of its own.
+- What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.
 - Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
   is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
   The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.

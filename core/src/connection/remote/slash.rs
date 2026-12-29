@@ -22,10 +22,10 @@ use servo_agent_sdk::protocol::connection::{
     SlashEnded, SlashOutcome, SlashState,
 };
 use servo_agent_sdk::{
-    AskResult, BrowserSource, CancellationToken, CommandDoc, CommandSpec, Completion, EmptyResult,
-    Error, FrontendServices, HelpSection, OpenPage, Page, PageAnswer, PagePart, PagePreview,
-    PageQuestion, PageRow, PickResult, Result, SessionHandle, Sheet, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions, Warning,
+    AskResult, BrowserSource, CancellationToken, CommandActivity, CommandDoc, CommandSpec,
+    Completion, EmptyResult, Error, FrontendServices, HelpSection, OpenPage, Page, PageAnswer,
+    PagePart, PagePreview, PageQuestion, PageRow, PickResult, Result, SessionHandle, Sheet,
+    SlashCommand, SlashCommandEntry, SlashCommandOptions, Warning,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
@@ -215,6 +215,14 @@ impl SlashCommand for StandIn {
 
     fn summary(&self) -> &str {
         &self.slash.doc.summary
+    }
+
+    fn activity(&self) -> CommandActivity {
+        let said = &self.slash.activity;
+        match said.is_proper() {
+            true => said.clone(),
+            false => CommandActivity::new("Waiting for the command"),
+        }
     }
 
     fn usage(&self) -> &str {

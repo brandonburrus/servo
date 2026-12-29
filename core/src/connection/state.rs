@@ -211,7 +211,8 @@ impl Surfaces {
                 commands
                     .iter()
                     .map(|command| {
-                        SlashState::new(command.doc(), command.cancellable(), command.echoed())
+                        let (stops, echoed) = (command.cancellable(), command.echoed());
+                        SlashState::new(command.doc(), command.activity(), stops, echoed)
                             .with_opens(command.opens())
                     })
                     .collect()

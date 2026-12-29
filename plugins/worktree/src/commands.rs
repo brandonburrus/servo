@@ -7,8 +7,8 @@
 
 use servo_agent_sdk::shown_path;
 use servo_agent_sdk::{
-    EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField, PagePart,
-    PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
+    CommandActivity, EndReason, NewSession, OpenPage, Page, PageAnswer, PageChoice, PageField,
+    PagePart, PageQuestion, StoredSession, SwitchTo, TurnReason, Warning, WorktreeAdmin,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -247,6 +247,13 @@ impl SlashCommand for WorktreeCommand {
 
     fn summary(&self) -> &str {
         "Look through the worktrees, and create or remove them"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Finding worktrees")
+            .with_form("new", "Creating a worktree")
+            .with_form("rm", "Removing {}")
+            .with_form("auto", "Saving the setting")
     }
 
     fn opens(&self) -> bool {
@@ -1031,6 +1038,10 @@ impl SlashCommand for BranchCommand {
 
     fn summary(&self) -> &str {
         "Show this session's branch, or switch it in place"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Finding branches").with_argument("Switching to {}")
     }
 
     fn opens(&self) -> bool {

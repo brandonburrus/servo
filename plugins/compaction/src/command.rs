@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result, SessionHandle,
-    SettingChange, SettingEdit, SlashCommand, Warning,
+    CommandActivity, CommandDoc, ConfigScope, Error, FrontendServices, NoticeKind, Result,
+    SessionHandle, SettingChange, SettingEdit, SlashCommand, Warning,
 };
 
 use crate::ID;
@@ -165,6 +165,10 @@ impl SlashCommand for Compact {
 
     fn summary(&self) -> &str {
         "Summarize older work to free the model's context window"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Summarizing older work").with_form("auto", "Saving the setting")
     }
 
     fn usage(&self) -> &str {

@@ -4,6 +4,8 @@
 //! knowing anything about a terminal. [`crate::palette::Palette`] resolves one
 //! for the terminal it is drawn on.
 
+use std::sync::Arc;
+
 mod themes;
 
 /// An exact sRGB colour.
@@ -314,11 +316,14 @@ pub struct Theme {
     page: Option<Rgb>,
     roles: [Rgb; 20],
     code: [Rgb; 14],
+    /// The themes for a dark page and for a light one, when this one follows the terminal's.
+    pair: Option<Arc<[Theme; 2]>>,
 }
 
 impl Theme {
     /// The names of the built-in themes, in the order a listing shows them.
-    pub const BUILTIN: [&'static str; 5] = [
+    pub const BUILTIN: [&'static str; 6] = [
+        "auto",
         "dark",
         "light",
         "dark-high-contrast",
@@ -334,6 +339,45 @@ impl Theme {
             page: table.page,
             roles: table.roles,
             code: table.code,
+            pair: None,
+        }
+    }
+
+    /// `auto`: `dark` on a terminal with a dark page and `light` on one with a light page.
+    ///
+    /// Until [`on`](Self::on) says which it is, it has the tones of `dark`.
+    #[must_use]
+    pub fn following(dark: Self, light: Self) -> Self {
+        let pair = Arc::new([dark.clone(), light]);
+        Self {
+            name: "auto".to_owned(),
+            pair: Some(pair),
+            ..dark
+        }
+    }
+
+    /// Whether the theme depends on the terminal's page.
+    #[must_use]
+    pub fn follows_page(&self) -> bool {
+        self.pair.is_some()
+    }
+
+    /// The theme as it is on a page of `ground`, or with the terminal's own colors while
+    /// that is not known. One that does not follow the page stays as it is.
+    #[must_use]
+    pub fn on(&self, ground: Option<Ground>) -> Self {
+        let Some(pair) = &self.pair else {
+            return self.clone();
+        };
+        let shown = match ground {
+            Some(Ground::Dark) => pair[0].clone(),
+            Some(Ground::Paper) => pair[1].clone(),
+            None => Self::from_table(&themes::ANSI),
+        };
+        Self {
+            name: self.name.clone(),
+            pair: self.pair.clone(),
+            ..shown
         }
     }
 
@@ -341,6 +385,10 @@ impl Theme {
     #[must_use]
     pub fn builtin(name: &str) -> Option<Self> {
         let table = match name {
+            "auto" => {
+                let light = Self::from_table(&themes::LIGHT);
+                return Some(Self::following(Self::dark(), light));
+            }
             "dark" => &themes::DARK,
             "light" => &themes::LIGHT,
             "dark-high-contrast" => &themes::DARK_HIGH_CONTRAST,
