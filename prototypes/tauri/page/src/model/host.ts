@@ -1,0 +1,20 @@
+/**
+ * What the page needs from whatever it runs in. The Tauri shell is one, and a page in a browser that
+ * reaches `servo rpc` over a socket could be another.
+ */
+export interface Host {
+  /** Start a `servo rpc`. `heard` gets its lines, and `over` what it wrote to its standard error. */
+  start(heard: (lines: string[]) => void, over: (said: string) => void): Promise<void>;
+  send(line: string): void;
+  /** Close what it reads, so that it ends by itself. */
+  close(): Promise<void>;
+  /** End the process, as when it does not answer. */
+  kill(): void;
+  read(file: StoreFile): Promise<string | null>;
+  write(file: StoreFile, text: string): Promise<void>;
+  chooseFolder(): Promise<string | null>;
+  openLink(url: string): void;
+  reveal(path: string): void;
+}
+
+export type StoreFile = "drafts" | "workspaces";

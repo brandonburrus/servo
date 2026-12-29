@@ -1,0 +1,142 @@
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Conversation } from "../src/model/conversation";
+import { Desk } from "../src/model/desk";
+import type { Host } from "../src/model/host";
+
+export const SERVO = process.env.SERVO_BIN;
+
+export interface Reply {
+  text?: string;
+  thought?: string;
+  run?: string[];
+  pause?: number;
+  /** The status of an answer that refuses, such as 401. */
+  refuse?: number;
+}
+
+/** A host that runs `servo rpc` as a child, as the Tauri shell does. */
+export class NodeHost implements Host {
+  child: ChildProcess | null = null;
+  constructor(private readonly program: string, private readonly env: NodeJS.ProcessEnv, readonly folder: string) {
+    mkdirSync(folder, { recursive: true });
+  }
+  async start(heard: (lines: string[]) => void, over: (said: string) => void) {
+    const child = spawn(this.program, ["rpc"], { env: this.env, cwd: this.folder });
+    this.child = child;
+    let said = "";
+    child.stderr.on("data", (it) => (said = (said + it).slice(-4096)));
+    child.stdin.on("error", () => {});
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (it) => heard([it]));
+    child.on("close", () => over(said.trim()));
+  }
+  send(line: string) {
+    this.child?.stdin?.write(`${line}\n`);
+  }
+  async close() {
+    this.child?.stdin?.end();
+  }
+  kill() {
+    this.child?.kill();
+  }
+  async read(file: string) {
+    try {
+      return readFileSync(join(this.folder, `${file}.json`), "utf8");
+    } catch {
+      return null;
+    }
+  }
+  async write(file: string, text: string) {
+    writeFileSync(join(this.folder, `${file}.json`), text);
+  }
+  async chooseFolder() {
+    return null;
+  }
+  openLink() {}
+  reveal() {}
+}
+
+/** A home of its own with a scripted model, and the real `servo` that `SERVO_BIN` names. */
+export class World {
+  // Short, because a socket's path is.
+  readonly home = realpathSync(mkdtempSync("/tmp/servo-app-"));
+  readonly project = join(this.home, "work");
+  readonly desks: { desk: Desk; host: NodeHost }[] = [];
+  env: Record<string, string> = {};
+  private model!: ChildProcess;
+
+  static async with(replies: Reply[], mode: string, test: (world: World) => Promise<void>) {
+    const world = new World();
+    try {
+      await world.begin(replies, mode);
+      await test(world);
+    } finally {
+      await world.end();
+    }
+  }
+
+  async begin(replies: Reply[], mode: string) {
+    mkdirSync(this.project);
+    mkdirSync(join(this.home, ".servo"));
+    writeFileSync(
+      join(this.home, ".servo/config.json"),
+      JSON.stringify({ sandbox: { mode: "none" }, permissions: { mode } }),
+    );
+    const script = join(this.home, "script.json");
+    writeFileSync(script, JSON.stringify(replies));
+    const program = new URL("../../../../app/Kit/Tests/model.py", import.meta.url).pathname;
+    this.model = spawn("python3", [program, script], { stdio: ["pipe", "pipe", "ignore"] });
+    const port = await new Promise<string>((done) =>
+      this.model.stdout!.once("data", (it) => done(String(it).trim())),
+    );
+    this.env = {
+      PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: this.home, SERVO_MODEL: "mock/scenario",
+      SERVO_BASE_URL: `http://127.0.0.1:${port}/v1`, SERVO_API_KEY_ENV: "MOCK_API_KEY",
+      MOCK_API_KEY: "scenario-key", SERVO_MODELS_DEV_URL: "",
+    };
+  }
+
+  async desk(name = "app") {
+    const host = new NodeHost(SERVO!, this.env, join(this.home, name));
+    const desk = new Desk(host);
+    this.desks.push({ desk, host });
+    await desk.start();
+    await until("the sessions are listed", () => desk.isListed);
+    return desk;
+  }
+
+  async end() {
+    for (const { desk } of this.desks) {
+      await desk.stop(desk.working.map((it) => it.id));
+      await desk.leave();
+    }
+    if (this.env.HOME)
+      execFileSync(SERVO!, ["session", "stop", "--all"], { env: this.env, stdio: "ignore" });
+    this.model?.kill();
+    rmSync(this.home, { recursive: true, force: true });
+  }
+}
+
+export async function until(what: string, it: () => boolean, limit = 10_000) {
+  const giveUp = Date.now() + limit;
+  while (!it()) {
+    if (Date.now() > giveUp) throw new Error(`never: ${what}`);
+    await new Promise((done) => setTimeout(done, 5));
+  }
+}
+
+/** Each row as a line, for a test to compare. */
+export const linesOf = (it: Conversation) =>
+  it.transcript.rows.map((row) => {
+    if (row.kind === "fold") return `fold: ${row.fold.line.replace(/[\d.]+m?s/, "…")}`;
+    const { block } = row;
+    switch (block.kind) {
+      case "user": return `user: ${block.message}`;
+      case "reply": return `reply: ${block.markdown}`;
+      case "command": return `command: ${block.command} (${block.ran})`;
+      case "turn_end": return `end: ${block.reason}`;
+      default: return block.text;
+    }
+  });

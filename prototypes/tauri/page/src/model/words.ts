@@ -1,0 +1,152 @@
+import type * as Servo from "servo-protocol";
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A time that something took: `320ms`, `4.2s`, or `3m 05s`. */
+export function took(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${Math.floor(ms / 1000)}.${Math.floor((ms % 1000) / 100)}s`;
+  return `${Math.floor(ms / 60_000)}m ${two(Math.floor((ms % 60_000) / 1000))}s`;
+}
+
+/** A time in whole seconds, for what still counts. */
+export function clock(seconds: number): string {
+  const s = Math.max(Math.floor(seconds), 0);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${two(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${two(Math.floor((s % 3600) / 60))}m`;
+}
+
+/** How long ago, for a row of the sidebar. */
+export function ago(at: number, now = Date.now()): string {
+  const s = Math.floor((now - at) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  if (s < 86_400 * 7) return `${Math.floor(s / 86_400)}d`;
+  if (s < 86_400 * 365) return `${Math.floor(s / 86_400 / 7)}w`;
+  return `${Math.floor(s / 86_400 / 365)}y`;
+}
+
+/** A cost in trillionths of a dollar, as Servo counts it. */
+export function cost(units: number): string {
+  const cent = 10_000_000_000;
+  if (units > 0 && units < cent) return "<$0.01";
+  const cents = Math.round(units / cent);
+  return `$${Math.floor(cents / 100).toLocaleString("en-US")}.${two(cents % 100)}`;
+}
+
+const LANGUAGES: Record<string, string> = {
+  bash: "Shell", sh: "Shell", shell: "Shell", zsh: "Shell", console: "Shell", js: "JavaScript",
+  javascript: "JavaScript", jsx: "JSX", ts: "TypeScript", typescript: "TypeScript", tsx: "TSX",
+  py: "Python", rs: "Rust", rb: "Ruby", cpp: "C++", "c++": "C++", cs: "C#", csharp: "C#",
+  objc: "Objective-C", objectivec: "Objective-C", html: "HTML", css: "CSS", scss: "SCSS",
+  json: "JSON", jsonc: "JSON", xml: "XML", yaml: "YAML", yml: "YAML", toml: "TOML", sql: "SQL",
+  md: "Markdown", graphql: "GraphQL", php: "PHP", txt: "Text", ini: "INI", llvm: "LLVM",
+  wasm: "WebAssembly",
+};
+
+/** What a person calls the language that a fence names. */
+export const language = (name: string) =>
+  Object.hasOwn(LANGUAGES, name.toLowerCase()) ? LANGUAGES[name.toLowerCase()]! : capital(name);
+
+export const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+export type Kind =
+  | "thought" | "command" | "job" | "question" | "skill" | "memory" | "mcp" | "agent" | "hook";
+
+/** One part of the line that stands for folded blocks, such as `Ran 3 commands`. */
+export interface Part {
+  kind: Kind;
+  text: string;
+}
+
+export function parts(counts: Servo.Counts): Part[] {
+  const out: Part[] = [];
+  const add = (
+    kind: Kind, n: number | undefined, one: string, many: string, say: (what: string) => string,
+  ) => {
+    if (n) out.push({ kind, text: capital(say(n === 1 ? `1 ${one}` : `${n} ${many}`)) });
+  };
+  if (counts.thought_ms) out.push({ kind: "thought", text: `Thought for ${took(counts.thought_ms)}` });
+  add("command", counts.commands, "command", "commands", (x) => `ran ${x}`);
+  add("job", counts.jobs, "background job", "background jobs", (x) => `started ${x}`);
+  add("question", counts.questions, "question", "questions", (x) => `asked ${x}`);
+  add("skill", counts.skills, "skill", "skills", (x) => `loaded ${x}`);
+  const kept = counts.memories ?? {};
+  for (const [n, did] of [
+    [kept.loaded, "loaded"], [kept.saved, "saved"], [kept.changed, "changed"],
+    [kept.removed, "removed"], [kept.asked_to_save, "asked to save"],
+    [kept.asked_to_change, "asked to change"], [kept.asked_to_remove, "asked to remove"],
+  ] as const) {
+    add("memory", n, "memory", "memories", (x) => `${did} ${x}`);
+  }
+  add("mcp", counts.mcp_calls, "MCP tool", "MCP tools", (x) => `called ${x}`);
+  add("agent", counts.agents_started, "agent", "agents", (x) => `started ${x}`);
+  add("agent", counts.agents_finished, "agent", "agents", (x) => `${x} completed`);
+  return out;
+}
+
+/** The line that stands for folded blocks: `Thought for 4.2s and ran 3 commands`. */
+export function folded(counts: Servo.Counts): string {
+  const said = parts(counts).map((it, at) =>
+    at === 0 ? it.text : it.text.slice(0, 1).toLowerCase() + it.text.slice(1),
+  );
+  return said.join(said.length === 2 ? " and " : ", ");
+}
+
+/** How a turn ended: `Completed in 21.0s`. */
+export function ended(turn: Servo.TurnEndBlock): string {
+  const did =
+    turn.reason === "completed" ? "Completed in"
+    : turn.reason === "interrupted" || turn.reason === "stopped" ? "Stopped after"
+    : "Failed after";
+  const time = turn.took_ms;
+  if (time == null) return did.split(" ")[0]!;
+  return `${did} ${time < 60_000 ? took(time) : clock(time / 1000)}`;
+}
+
+const NIGHT = [
+  "Ready to start a midnight project?", "Up late. What are we building?",
+  "Can't sleep? Let's fix something.", "One more commit before bed?",
+];
+const MORNING = [
+  "Good morning. What are we building?", "What should today's first commit be?",
+  "Fresh start. What's first?", "Coffee's ready. What's the plan?",
+];
+const AFTERNOON = [
+  "Good afternoon. What are we working on?", "What do you want to finish today?",
+  "Time for one more feature?",
+];
+const EVENING = [
+  "Good evening. What are we working on?", "Got an evening project in mind?",
+  "One more thing before you call it a day?",
+];
+const WEEKEND = [
+  "Got a weekend project in mind?", "What are we building this weekend?",
+  "No meetings today. What do you want to make?",
+];
+const ANY = [
+  "What do you want to build today?", "What are we working on?",
+  "Ready to start your next project?", "What should we make?", "What's on your list?",
+  "Where do we start?",
+];
+const BETWEEN = [
+  "What's next?", "Anything to change?", "Where to from here?", "What should we look at next?",
+];
+const MEANWHILE = ["Anything to add?", "Thought of something else?"];
+const pickOf = (words: string[], pick: number) => words[Math.abs(pick) % words.length]!;
+
+/** What a new conversation asks at `hour` of the day. */
+export function opener(hour: number, isWeekend: boolean, pick: number): string {
+  const time =
+    hour >= 5 && hour < 12 ? MORNING
+    : hour >= 12 && hour < 17 ? AFTERNOON
+    : hour >= 17 && hour < 22 ? EVENING
+    : NIGHT;
+  // Late at night is itself on a weekend too.
+  return pickOf([...(isWeekend && time !== NIGHT ? WEEKEND : time), ...ANY], pick);
+}
+
+export const nudge = (isWorking: boolean, pick: number) =>
+  pickOf(isWorking ? MEANWHILE : BETWEEN, pick);
