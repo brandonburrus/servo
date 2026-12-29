@@ -3,7 +3,7 @@
 //! What such a run was started with is in the log, so a session whose process died is held
 //! to it again, and so is its end, so that whoever waits for it needs nothing else.
 
-use servo_agent_sdk::{ApprovalPolicy, Event, OnAsk, RunTerms, SpendCap};
+use servo_agent_sdk::{ApprovalPolicy, CommandSpec, Event, OnAsk, RunTerms, SpendCap};
 use tokio::time::Instant;
 
 use super::owner::Waited;
@@ -198,9 +198,55 @@ pub(super) struct Run {
     /// Its last turn, and how that went once it is over.
     turn: Option<TurnId>,
     went: Option<Went>,
+    /// The jobs that ran before it, for one that began in a session that goes on. What it
+    /// started itself ends with it.
+    others: Option<BTreeSet<String>>,
+}
+
+/// What tells the model of `lent`, the commands that its prompt doesn't name.
+fn lent_note(lent: &[CommandSpec]) -> Option<String> {
+    if lent.is_empty() {
+        return None;
+    }
+    let mut note = "While the run of an automation is at work in this session, you also have \
+                    these commands:"
+        .to_owned();
+    for spec in lent {
+        note.push_str(&format!("\n- {}: {}", spec.name, spec.one_line_summary()));
+    }
+    Some(note)
 }
 
 impl Session {
+    /// Hold this session, which goes on for something else, to a run that begins with the
+    /// next message.
+    ///
+    /// [`Error::Busy`] says that something is at work here, which would be held to the terms
+    /// too, or that a run is.
+    pub(crate) fn begin_run(&mut self, terms: RunTerms) -> Result<()> {
+        let at_work = match self.shell.background() {
+            Some(background) => background.has_more_to_say(),
+            None => self.place.agents.live() > 0 || self.place.agents.has_unread(),
+        };
+        if self.run.is_some() || at_work {
+            return Err(Error::Busy(
+                "the session is at work, so no run can begin in it".to_owned(),
+            ));
+        }
+        self.permissions.check_run(terms.permissions)?;
+        self.place
+            .tree
+            .limit_next_run(&self.settings.session_id, terms.limits.into());
+        self.run_limits = false;
+        let jobs = self.shell.background();
+        let jobs = jobs.map(|background| background.active_ids());
+        self.hold_to(HeldRun::new(terms))?;
+        if let Some(run) = &mut self.run {
+            run.others = Some(jobs.unwrap_or_default().into_iter().collect());
+        }
+        Ok(())
+    }
+
     /// Hold this session to `run` until it ends.
     ///
     /// One that begins now is recorded first. Its spend limits are not set here, see
@@ -235,6 +281,10 @@ impl Session {
             waited,
         };
         self.approvals.hold_to(&run.terms);
+        self.permissions.hold_run(&run.terms);
+        self.place.set_automation(run.terms.automation.clone());
+        let lent = self.lend_for_run();
+        self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
             self.permissions.end_run_on_ask();
         }
@@ -244,8 +294,18 @@ impl Session {
             time,
             turn: None,
             went: None,
+            others: None,
         });
         Ok(())
+    }
+
+    /// Have the commands that only the run of an automation has, when it is one's, and give
+    /// back those that the session is without otherwise.
+    fn lend_for_run(&self) -> Vec<CommandSpec> {
+        match (&self.settings.dispatcher, self.place.automation()) {
+            (Some(dispatcher), Some(_)) => dispatcher.lend(),
+            _ => Vec::new(),
+        }
     }
 
     /// Says whether a run is at work, for whoever has no way into the session.
@@ -321,23 +381,38 @@ impl Session {
             stopped_by: Some(out_of_time(most)),
         });
         self.place.agents.ask_all_to_stop(StopAgents::Owner);
-        self.stop_jobs();
+        let others = run.others.take();
+        self.stop_jobs(others.as_ref(), "the time of the run is up");
         self.end_run();
     }
 
-    /// Stop the jobs of a session that goes on, without a turn to tell the model of it.
-    fn stop_jobs(&self) {
+    /// Stop the jobs of a session that goes on, without a turn to tell the model of it. Those
+    /// among `others` go on too. `why` starts what is said of one that cannot be stopped.
+    fn stop_jobs(&self, others: Option<&BTreeSet<String>>, why: &'static str) {
         let Some(background) = self.shell.background() else {
             return;
         };
+        let jobs = others.map(|others| {
+            let mut jobs = background.active_ids();
+            jobs.retain(|job| !others.contains(job));
+            jobs
+        });
         background.call_off_wakes();
         let emitter = self.emitter.clone();
         // A job is given time to end by itself, which nobody has to wait for.
         tokio::spawn(async move {
-            if let Err(error) = background.stop_all().await {
+            let stopped = match jobs {
+                None => background.stop_all().await,
+                Some(jobs) => {
+                    let each = jobs.iter().map(|job| background.kill(job));
+                    let each = futures::future::join_all(each).await;
+                    each.into_iter().try_for_each(|one| one.map(drop))
+                }
+            };
+            if let Err(error) = stopped {
                 emitter.commit(CommittedPayload::Warning {
                     code: "background_jobs".to_owned(),
-                    message: format!("the time of the run is up, but {error}"),
+                    message: format!("{why}, but {error}"),
                     hint: Some("stop the jobs that /jobs still lists yourself".to_owned()),
                 });
             }
@@ -379,6 +454,10 @@ impl Session {
         let Some(went) = run.went else {
             return;
         };
+        if let Some(others) = &run.others {
+            self.place.agents.ask_all_to_stop(StopAgents::Owner);
+            self.stop_jobs(Some(others), "the run is over");
+        }
         let HeldRun {
             terms,
             check,
@@ -389,6 +468,10 @@ impl Session {
             .filter(|_| went.reason == TurnReason::Completed)
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
         self.permissions.release_run();
+        self.place.set_automation(None);
+        if let Some(dispatcher) = &self.settings.dispatcher {
+            dispatcher.end_loan();
+        }
         self.approvals.hold_to(&RunTerms::default());
         if let Some(released) = released {
             self.approvals.set_report(released());

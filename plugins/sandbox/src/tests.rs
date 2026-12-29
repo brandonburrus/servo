@@ -1417,6 +1417,36 @@ fn the_config_that_tools_share_is_protected_before_it_exists() {
     );
 }
 
+/// The model may see an automation with `automation show`, so its file is no secret. What
+/// changes one is the owner's answer, also where they keep the folder behind a link.
+#[cfg(unix)]
+#[test]
+fn the_files_of_automations_can_be_read_and_not_written() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = std::fs::canonicalize(temp.path()).expect("canonical");
+    let kept = root.join("work/dotfiles/automations");
+    std::fs::create_dir_all(&kept).expect("a folder");
+    std::fs::create_dir_all(root.join("state")).expect("a home");
+    std::os::unix::fs::symlink(&kept, root.join("state/automations")).expect("a link");
+    let layout = Layout::from_context(&ExecutorContext::new(
+        root.join("work"),
+        Some(root.join("home")),
+        Some(root.join("state")),
+        None,
+        root.join("tmp"),
+    ));
+
+    let hidden = |path: &Path| layout.protected.iter().any(|it| path.starts_with(it));
+    assert!(!hidden(&kept.join("news.md")), "{:?}", layout.protected);
+    for own in ["state.json", "log/news.jsonl", "checks/news/tmp/notes"] {
+        assert!(hidden(&kept.join(own)), "{own}");
+    }
+    assert!(layout.write_denied.contains(&kept));
+    for entry in [&kept, &root.join("state/automations")] {
+        assert!(layout.write_denied_entries.contains(entry), "{entry:?}");
+    }
+}
+
 /// The folder a plugin names for one of its own processes is open to that process, after
 /// everything that closes the state of plugins, and cannot be swapped for a link.
 #[test]
@@ -2608,6 +2638,10 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
     std::fs::write(session.join("note.txt"), "session note").expect("session file");
     std::fs::write(other_session.join("secret.txt"), "other secret").expect("other file");
     std::fs::write(ssh.join("id_rsa"), "private key").expect("ssh file");
+    let automations = home.join(".servo/automations");
+    std::fs::create_dir_all(&automations).expect("dir");
+    std::fs::write(automations.join("news.md"), "a task").expect("an automation");
+    std::fs::write(automations.join("state.json"), "{}").expect("its state");
 
     let executor = MacosExecutorFactory
         .create(
@@ -2702,6 +2736,24 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
     )
     .await;
     assert!(status.success(), "another session can be read");
+
+    let of_automations = format!(
+        "cd {} && cat news.md && ! cat state.json && ! echo no > news.md && ! rm news.md \
+         && ! mv ../automations ../moved && ! echo no > new.md",
+        shell_quote(&automations)
+    );
+    let (status, output) = run(
+        &executor,
+        &workspace,
+        "/bin/sh",
+        &["-c", &of_automations],
+        Vec::new(),
+    )
+    .await;
+    assert!(status.success(), "{output}");
+    let kept = std::fs::read_to_string(automations.join("news.md")).expect("still there");
+    assert_eq!(kept, "a task");
+    assert!(!automations.join("new.md").exists());
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
     let port = listener.local_addr().expect("addr").port();

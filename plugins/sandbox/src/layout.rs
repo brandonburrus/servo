@@ -3,7 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    AUTOMATIONS_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
+    AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
     HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
     Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SERVO_HOME_READABLE, SESSION_STATE_DIRS,
     SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, SSH_DIR, SSH_READABLE, TURN_LOCK_FILE,
@@ -570,7 +570,7 @@ impl Layout {
             // protected directory.
             let closed = context.reads != ReadScope::Open;
             let checks = servo_home.as_ref().filter(|_| closed);
-            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_DIR)));
+            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_CHECKS)));
             let may_hold = [sessions_root, checks];
             let protected_conflict = protected
                 .iter()

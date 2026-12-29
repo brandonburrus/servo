@@ -1,5 +1,8 @@
 use serde_json::json;
-use servo_agent_sdk::{CommittedPayload, PermissionItem, PermissionVerdict, ToolCall};
+use servo_agent_sdk::{
+    CommittedPayload, PermissionItem, PermissionMode, PermissionVerdict, RunTerms, ToolCall,
+    TurnReason,
+};
 
 use super::*;
 
@@ -317,4 +320,54 @@ fn a_log_brings_the_flags_since_the_owners_last_message_back() {
     assert_eq!(history.flags(), 1);
     assert_eq!(history.said(&id(TOP)).len(), 1);
     assert!(flags_next(&mut history, TOP, "git push"));
+}
+
+/// A run of an automation begins in the session, or the one at work ends.
+fn run(history: &mut History, begins: bool) {
+    let payload = if begins {
+        EventPayload::RunStarted {
+            terms: RunTerms::default().with_permissions(Some(PermissionMode::Auto)),
+        }
+    } else {
+        EventPayload::RunEnded {
+            turn_id: None,
+            reason: TurnReason::Completed,
+            stopped_by: None,
+            result: None,
+        }
+    };
+    assert!(History::reads(&payload));
+    history.follow(&id(TOP), &payload);
+}
+
+fn heard(history: &History) -> Vec<String> {
+    let said = history.said(&id(TOP));
+    said.into_iter().map(|said| said.text).collect()
+}
+
+#[test]
+fn a_run_hears_its_task_and_what_the_owner_says_in_it() {
+    let mut history = history();
+    says(&mut history, TOP, "yes, push it", None);
+    history.refused.push(OwnerRefusal::new("npm publish", None));
+    run(&mut history, true);
+    assert!(heard(&history).is_empty());
+    says(&mut history, TOP, "fix the check", None);
+    assert_eq!(heard(&history), ["fix the check"]);
+    assert_eq!(history.refused().len(), 1, "a task takes no refusal back");
+    says(&mut history, TOP, "leave the tests", None);
+    assert_eq!(heard(&history), ["fix the check", "leave the tests"]);
+    assert!(history.refused().is_empty(), "the owner spoke");
+
+    run(&mut history, false);
+    assert_eq!(heard(&history), ["yes, push it", "leave the tests"]);
+}
+
+#[test]
+fn a_run_that_was_stopped_before_its_task_loses_nothing() {
+    let mut history = history();
+    says(&mut history, TOP, "one", None);
+    run(&mut history, true);
+    run(&mut history, false);
+    assert_eq!(heard(&history), ["one"]);
 }

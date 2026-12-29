@@ -5,6 +5,8 @@
 - Commands in the macOS sandbox [read most of what Servo keeps](tech/executors.md#macos-containment) and have the network by default (`F213`,
   [ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)), by owner decision, because nearly every question was about a harmless read. They still write only in the project
   and read no key, login, or socket. **Breaking**: `sandbox.network.mode` is `open` and not `off` where nobody set it, and host rules without a mode mean `allowlist`.
+- A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
+  for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
   ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
@@ -25,6 +27,10 @@
 
 ## 2026-12-28
 
+- [Automations](tech/automations.md) (`F100`) are finished but for workflows: they start for what happens on [GitHub](tech/automations.md#github), go on in a session or let
+  a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
+  ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
+  reads the commits of a run from its checkout. The owner approved the screens.
 - Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
   is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
   The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.

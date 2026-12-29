@@ -82,6 +82,9 @@ These can be read and never written, whatever a rerun grants:
 A hard link to one of them is refused too. An entry of `sandbox.read_deny` that names one,
 or `~/.ssh`, closes it for reading. The session's own directory stays readable.
 
+In `automations`, `state.json`, `log`, and `checks` are protected. Commands can read the automations and their
+scripts beside them, but can't write them.
+
 `sandbox.read_deny` adds read-denied credential and history paths, defaulting to
 `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
 `~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,

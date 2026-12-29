@@ -52,7 +52,7 @@ struct Account {
     prices: PriceTable,
     /// What its log held when this process met it.
     stored: Share,
-    /// What it used in this process.
+    /// What it used in this process, since the run that began last here.
     live: Share,
     /// Whether some of either has no known price.
     unpriced: bool,
@@ -179,6 +179,25 @@ impl Accounts {
         let account = self.account(session);
         account.run = cap;
         account.run_since = since;
+    }
+
+    /// Limit what is spent from here on, by a run that begins in a session which has spent
+    /// something in this process already. That is what was used before the run, so it goes
+    /// with what the logs had.
+    pub(super) fn limit_next_run(&mut self, session: &SessionId, cap: SpendCap) {
+        let all: Vec<SessionId> = self
+            .0
+            .keys()
+            .filter(|id| self.is_below(id, session))
+            .cloned()
+            .collect();
+        for id in all {
+            let account = self.account(&id);
+            let live = std::mem::take(&mut account.live);
+            account.stored.spent += live.spent;
+            account.stored.bills.extend(live.bills);
+        }
+        self.limit_run(session, cap, None);
     }
 
     /// When the run began that `session` is part of, if another process began it.

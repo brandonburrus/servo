@@ -61,6 +61,8 @@ pub const CACHE_DIR: &str = "cache";
 pub const RUN_DIR: &str = "run";
 /// Automations under the servo home: their files, and what the owner approved of them.
 pub const AUTOMATIONS_DIR: &str = "automations";
+/// Where the checks of automations have what is their own, under the servo home.
+pub const AUTOMATIONS_CHECKS: &str = "automations/checks";
 /// Installed Agent Plugins under the servo home, with the record of them.
 pub const PACKAGES_DIR: &str = "packages";
 /// What the programs of Agent Plugins write, under the servo home.
@@ -125,6 +127,9 @@ pub const SERVO_HOME_PROTECTED: &[&str] = &[
     DELETED_DIR,
     RUN_DIR,
     LOCKS_DIR,
+    "automations/state.json",
+    "automations/log",
+    AUTOMATIONS_CHECKS,
     PACKAGES_DATA_DIR,
 ];
 

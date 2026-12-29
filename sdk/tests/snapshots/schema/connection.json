@@ -974,6 +974,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "trigger": {
+          "description": "What kind of thing started it, in words that go on from \"it was started by\", such as\n`a failed check on GitHub`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5963,6 +5970,17 @@
                 "null"
               ]
             },
+            "automation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AutomationRun"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The automation whose run it is, when one started it."
+            },
             "from": {
               "description": "What started the run, in the words of whoever did.",
               "type": [
@@ -6010,6 +6028,28 @@
                 "object",
                 "null"
               ]
+            },
+            "permissions": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PermissionMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The mode of the run, in a session that has one of its own: the stricter of the two\nholds. What the owner allowed in the session before the run does not count in it, and\nneither does what they said there."
+            },
+            "tells": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RunTells"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which ends the owner is told of. Absent for what their config says."
             },
             "type": {
               "const": "run.started",
@@ -6569,6 +6609,13 @@
           },
           "type": "array"
         },
+        "beside": {
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
         "excerpts": {
           "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
           "items": {
@@ -6604,6 +6651,17 @@
             }
           ],
           "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
         },
         "text": {
           "type": "string"
@@ -8871,6 +8929,23 @@
       "required": [
         "from",
         "message"
+      ],
+      "type": "object"
+    },
+    "OutsideText": {
+      "description": "Text that goes along with a message and is not its sender's: an issue, say, or what a\ncheck found.",
+      "properties": {
+        "from": {
+          "description": "Where it came from, as in [`Input::from`](crate::Input::from).",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "text"
       ],
       "type": "object"
     },
@@ -12276,6 +12351,134 @@
       ],
       "type": "object"
     },
+    "RunTells": {
+      "description": "Which ends of a run the owner is told of.",
+      "oneOf": [
+        {
+          "enum": [
+            "never"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "always",
+          "description": "Each of them.",
+          "type": "string"
+        },
+        {
+          "const": "problems",
+          "description": "The ones that did not go well.",
+          "type": "string"
+        }
+      ]
+    },
+    "RunTerms": {
+      "description": "What a run holds its session to until it ends. After that the session has what its\nconfig says again.",
+      "properties": {
+        "approve": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How requests to go past the sandbox are answered, when whoever started the run\nsaid so."
+        },
+        "ask_timeout_ms": {
+          "description": "How long a question waits before it is refused, also while somebody is there.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "automation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The automation whose run it is, when one started it."
+        },
+        "from": {
+          "description": "What started the run, in the words of whoever did.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limits": {
+          "$ref": "#/$defs/SpendLimits",
+          "description": "What the session and everything below it may spend."
+        },
+        "max_active_ms": {
+          "description": "How long the run may work, without the time in which a question of it\nwaits for the owner. After a crash it starts over with the session.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_time_ms": {
+          "description": "How long the run may take, counted from when it began.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "on_ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OnAsk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What becomes of a question. Absent when whoever started the run did not say."
+        },
+        "output_schema": {
+          "additionalProperties": true,
+          "description": "The JSON Schema the answer has to fit.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mode of the run, in a session that has one of its own: the stricter of the two\nholds. What the owner allowed in the session before the run does not count in it, and\nneither does what they said there."
+        },
+        "tells": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTells"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which ends the owner is told of. Absent for what their config says."
+        }
+      },
+      "type": "object"
+    },
     "Running": {
       "description": "The work a host has under way.",
       "properties": {
@@ -12461,6 +12664,13 @@
           },
           "type": "array"
         },
+        "beside": {
+          "description": "What is read right after it, as words that are not its sender's: see\n[`Input::beside`](crate::Input::beside).",
+          "items": {
+            "$ref": "#/$defs/OutsideText"
+          },
+          "type": "array"
+        },
         "excerpts": {
           "description": "Lines of files that the person selected: see\n[`Input::excerpts`](crate::Input::excerpts). An agent takes none.",
           "items": {
@@ -12496,6 +12706,17 @@
             }
           ],
           "description": "A name of the client's own for this message: see\n[`Input::send_id`](crate::Input::send_id). A client that heard no answer sends the\nsame message again with the same name, and it is sent once."
+        },
+        "terms": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTerms"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the session is held to for a run that begins with this message: see\n[`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work."
         },
         "text": {
           "type": "string"

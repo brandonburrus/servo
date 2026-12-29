@@ -1,0 +1,5 @@
+---
+source: plugins/automations/src/listing/tests.rs
+expression: "said[\"automations\"][0][\"gave_up\"].to_string()"
+---
+[{"branch":"fix","pull":7,"checks":["Lint"]}]
