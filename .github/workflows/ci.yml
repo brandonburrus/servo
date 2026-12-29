@@ -9,12 +9,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request makes the previous run pointless. Every other
-# run gets a group of its own, so each commit on `main` is tested even when the
-# next merge follows right behind it.
+# A newer push to a pull request makes the previous run pointless. `main` has one run at
+# a time, and the commits that arrive meanwhile wait as one: GitHub keeps only the newest
+# waiting run of a group, which tests what they all brought. A run started by hand has a
+# group of its own.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

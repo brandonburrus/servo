@@ -98,7 +98,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0088 | [The Linux app is Electron, and starts servo rpc instead of a server](0088-the-linux-app-is-electron-and-needs-no-server.md) | Accepted, amends 0081, amended by 0112 | 2026-12-24 |
 | 0089 | [Provider APIs are built into core](0089-provider-apis-are-built-into-core.md) | Accepted, supersedes 0004, amends 0063, 0064, amended by 0106 | 2026-12-23 |
 | 0090 | [A hook may answer without reading its input](0090-a-hook-may-answer-without-reading-its-input.md) | Accepted, amends 0040 | 2026-12-24 |
-| 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050 | 2026-12-24 |
+| 0091 | [The macOS, Docs, Spec, and CodeQL checks are required on main](0091-more-checks-are-required-on-main.md) | Accepted, amends 0050, amended by 0145 | 2026-12-24 |
 | 0092 | [A session is found from anywhere in its checkout](0092-a-session-is-found-from-its-checkout.md) | Accepted, amends 0027, amended by 0062, 0130 | 2026-12-24 |
 | 0093 | [A headless run can be trusted without saving it](0093-a-run-can-be-trusted-without-saving-it.md) | Accepted, amends 0017 | 2026-12-24 |
 | 0094 | [A closed session can be given another folder](0094-a-closed-session-can-be-moved.md) | Accepted, amends 0028, 0073 | 2026-12-24 |
@@ -149,3 +149,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0140 | [Servo refuses a few commands by itself, in every mode](0140-servo-refuses-a-few-commands-by-itself.md) | Accepted, amends 0054 | 2026-12-28 |
 | 0142 | [A session keeps its system prompt and tells the model what changed](0142-a-session-keeps-its-prompt-and-is-told-what-changed.md) | Accepted, amends 0101 | 2026-12-28 |
 | 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |
+| 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
