@@ -29,7 +29,7 @@ export class SceneHost implements Host {
 
   send(line: string) {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
-    if (id === undefined || this.scene.isSilent) return;
+    if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
       const result = this.answer(method, params);
       // What has to wait, such as a page that is open, is not answered.

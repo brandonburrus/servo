@@ -213,6 +213,26 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       },
     ));
 
+  test("sends picked lines while they are named", () =>
+    inRepository([{ text: "Seen." }], async (world) => {
+      const desk = await world.desk();
+      const it = desk.newConversation(await desk.add(world.project));
+      desk.shows(it);
+      const lines = (path: string, first: number, last: number) => ({ path, first, last, text: "two" });
+      it.write("Look at");
+      it.attachLines({ excerpt: lines("src/kept.txt", 2, 2) });
+      it.attachLines({ excerpt: lines("src/kept.txt", 2, 2) });
+      it.attachLines({ excerpt: lines("kept.txt", 2, 2), note: "Why two?" });
+      it.attachLines({ excerpt: lines("kept.txt", 1, 12) });
+      expect(it.draft).toBe("Look at @kept.txt:2 \n@./kept.txt:2 Why two?\n@kept.txt:1-12 ");
+      expect(it.attachedCount).toBe(3);
+      it.write("Look at @kept.txt:2, and @kept.txt:1-1");
+      expect(it.attachedCount).toBe(1);
+      await work(it, it.draft);
+      const [block] = it.transcript.rows.flatMap((row) => (row.kind === "block" && row.block.kind === "user" ? [row.block] : []));
+      expect(JSON.stringify(block)).toContain("src/kept.txt");
+    }));
+
   test("leaves the files as they are, also while it looks", () =>
     inRepository([{ run: ["echo new > made.txt"] }, { text: "Done." }], async (world) => {
       const desk = await world.desk();

@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { viewName } from "../model/changes";
 import type { Conversation } from "../model/conversation";
 import type { Host } from "../model/host";
@@ -24,6 +24,8 @@ const IN_IT: Mark = { letter: "•", title: "Changes in it", color: "var(--need)
 
 /** From this width on, both sides of a change have room beside each other. */
 const TWO = 860;
+/** Below this width of the panel, the files stand over their lines. */
+const ABOVE = 460;
 
 const Counts = ({ of }: { of: Servo.LineCounts | null | undefined }) => (
   <>
@@ -40,6 +42,15 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   useEffect(() => (canRead ? it.watch() : undefined), [it, canRead]);
   const [hasTree, setTree] = useState(() => localStorage.getItem("tree") !== "off");
   const [menu, setMenu] = useState(false);
+  const own = useRef<HTMLDivElement>(null);
+  const [isAbove, setAbove] = useState(false);
+  useLayoutEffect(() => {
+    const see = () => setAbove(own.current!.clientWidth < ABOVE);
+    const eye = new ResizeObserver(see);
+    eye.observe(own.current!);
+    see();
+    return () => eye.disconnect();
+  }, []);
 
   const { set, problem } = it;
   const files = set?.files ?? [];
@@ -47,7 +58,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
   const nodes = useMemo(() => treeOf(byPath.keys(), it.shut), [byPath, it.shut]);
   const sum = files.reduce((all, one) => ({ added: all.added + (one.counts?.added ?? 0), removed: all.removed + (one.counts?.removed ?? 0) }), { added: 0, removed: 0 });
   const markOf = (node: Node) =>
-    node.kind === "folder" ? (node.isShut ? IN_IT : null) : (MARKS[byPath.get(node.path)!.status] ?? OTHER);
+    node.kind === "folder" ? (node.isShut ? IN_IT : null) : { ...(MARKS[byPath.get(node.path)!.status] ?? OTHER), counts: byPath.get(node.path)!.counts };
 
   const agents = at.agents.filter((one) => one.branch);
   const options = [...it.views, ...agents.map((one): Servo.ChangeView => ({ kind: "agent", id: one.id }))];
@@ -60,7 +71,7 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
     : "No file is different.";
   return (
     <>
-      <div className="lh" style={{ position: "relative" }}>
+      <div ref={own} className="lh" style={{ position: "relative" }}>
         {files.length > 0 && (
           <>
             <button
@@ -103,8 +114,8 @@ export function Changes({ at, host, isWide, isOpen }: { at: Conversation; host: 
         })}
       </div>
       {files.length > 0 && !problem ? (
-        <div style={{ flex: 1, minHeight: 0, display: "flex", gap: 6, padding: "0 8px 8px" }}>
-          {hasTree && <Tree nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf} />}
+        <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: isAbove ? "column" : "row", gap: 6, padding: "0 8px 8px" }}>
+          {hasTree && <Tree isAbove={isAbove} nodes={nodes} chosen={it.path} choose={(path) => it.choose(path)} fold={(folder) => it.fold(folder)} markOf={markOf} />}
           <File at={at} host={host} isWide={isWide} hasTree={hasTree} />
         </div>
       ) : words ? <p className="none">{words}</p> : at.isNew ? <p className="none">What this session changes stands here.</p> : null}
@@ -133,7 +144,7 @@ function File({ at, host, isWide, hasTree }: { at: Conversation; host: Host; isW
   const cause = file.causes?.at(-1);
   const name = hasTree ? file.path.split("/").at(-1)! : file.path;
   return (
-    <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+    <div ref={own} className="codec" style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, height: 28, padding: "0 4px 0 8px", flex: "none" }}>
         <span className="cut" title={file.renamed_from ? `${file.path}, before ${file.renamed_from}` : file.path} style={{ direction: "rtl", textAlign: "left", fontWeight: 500 }}>
           <bdi>{spelled(name)}</bdi>
@@ -178,18 +189,18 @@ function Bar({ at, path, name, diff }: { at: Conversation; path: string | null; 
     clear();
   };
   return (
-    <div className="glass selbar in" style={{ top: 5 }}>
+    <div className="glass selbar in" style={{ top: 5, maxWidth: "calc(100% - 16px)", boxSizing: "border-box" }}>
       <span className="stx">{name}</span>
       {path && note === null && (
         <>
           <button type="button" className="ch go" onClick={() => attach()} style={{ display: "flex", alignItems: "center", gap: 6 }}><Icon of="CLIP" />Attach as context</button>
-          <button type="button" className="tx tink" onClick={() => setNote("")}><Icon of="NOTE" /><span className="stl">Comment</span></button>
+          <button type="button" className="tx tink" aria-label="Comment" title="Comment" onClick={() => setNote("")}><Icon of="NOTE" /><span className="stl">Comment</span></button>
         </>
       )}
       {note !== null && (
         <>
           <input
-            type="text" aria-label="Comment" placeholder="What should change here?" value={note} autoFocus style={{ width: 210, fontSize: 13 }}
+            type="text" aria-label="Comment" placeholder="What should change here?" value={note} autoFocus style={{ flex: "0 1 210px", minWidth: 0, paddingLeft: 10, fontSize: 13 }}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && note.trim() && !event.nativeEvent.isComposing) attach(note.trim());

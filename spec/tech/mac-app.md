@@ -36,14 +36,16 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 |---|---|
 | 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
-| 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
-| 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
+| 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
+| 2, everyday work | Slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
+| 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
 Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
 Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
+Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
 
 ## The window
@@ -443,7 +445,8 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 ### Undo
 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
-and time, and shows for the chosen one which files change and how, each open to its lines, before anything does.
+and time, and shows for the chosen one which files change and how, each open to its lines, before anything does. From a message, the one
+before everything that the message did is chosen. It is [`/undo`](plugin-system.md#checkpoints-plugin) that runs behind it, so both do the same.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
 
 ### Forks
@@ -555,7 +558,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. The changed files stand in a tree, each with a mark for
-  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
@@ -567,7 +570,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is left of the code. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
+  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back.
