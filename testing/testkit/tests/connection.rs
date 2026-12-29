@@ -65,7 +65,7 @@ use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, AutoMerge,
     AutoMergeStarted, AutoMergeStatus, BackgroundProcesses, BackgroundStatus, BackgroundUnverified,
     BackgroundWake, BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow,
-    BrowserSource, BrowserView, ChildSpec, ConfigAdmin, ContextEntry, ContextInfo,
+    BrowserSource, BrowserView, ChildSpec, CommandActivity, ConfigAdmin, ContextEntry, ContextInfo,
     ContinueAutoMerge, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
     FrontendHost, FrontendServices, ListFilter, Listing, MergePull, ModelDelta, ModelOffers,
     ModelPick, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow,
@@ -2131,6 +2131,10 @@ impl SlashCommand for Doing {
 
     fn summary(&self) -> &str {
         "Does it"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {

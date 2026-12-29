@@ -69,7 +69,7 @@ fn a_search_finds_what_is_only_there_when_it_is_searched_for() {
 
     typed(&mut form, "/nobody");
     assert_eq!(form.key(&press(KeyCode::Enter)), None);
-    assert!(drawn(&form, 60, 9).0.contains("Nothing matches that"));
+    assert!(drawn(&form, 60, 9).0.contains("Nothing matches"));
 }
 
 /// The list has the keyboard until a search is started, and a letter is text only in one.

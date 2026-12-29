@@ -168,13 +168,10 @@ struct Check {
 
 impl Check {
     fn state(&self) -> CheckState {
-        let state = self
-            .state
-            .as_deref()
-            .or_else(|| match self.status.as_deref() {
-                Some("COMPLETED") => self.conclusion.as_deref(),
-                _ => Some("PENDING"),
-            });
+        let state = self.state.as_deref().or(match self.status.as_deref() {
+            Some("COMPLETED") => self.conclusion.as_deref(),
+            _ => Some("PENDING"),
+        });
         check_state(state)
     }
 }

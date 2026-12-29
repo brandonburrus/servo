@@ -91,7 +91,7 @@ impl Behind {
             assert_eq!(servo.ended(), None, "{}", self.read("err"));
             self.read("err")
                 .lines()
-                .any(|line| line == "servo: Waiting for OS Keychain...")
+                .any(|line| line == "servo: Waiting for you to unlock the keychain")
         });
         assert_eq!(self.mock.received(), 0, "there is no key to ask with yet");
         servo

@@ -476,7 +476,7 @@ async fn wait(shared: &Shared, signals: &Signals, work: &mut Work) -> Result<Ove
                         .into();
                     }
                     News::Settled => {
-                        doing = "Opening the session";
+                        doing = work.opens;
                         work.settled = true;
                     }
                 }
@@ -691,6 +691,8 @@ struct Work {
     done: JoinHandle<Result<Option<Box<Ready>>>>,
     /// Whether it has said that the project is settled, after which it opens the session.
     settled: bool,
+    /// What opening the session is, for a person.
+    opens: &'static str,
 }
 
 impl Work {
@@ -702,7 +704,12 @@ impl Work {
     ) -> Self {
         let (tell, news) = mpsc::unbounded_channel();
         let (awaited, left) = oneshot::channel();
+        let opens = match start.resume {
+            Some(_) => "Opening the session",
+            None => "Starting a new session",
+        };
         Self {
+            opens,
             news,
             awaited,
             done: tokio::spawn(prepare(caps, start, project, warnings, tell, left)),

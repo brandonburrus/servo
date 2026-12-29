@@ -25,7 +25,7 @@ use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, EditingMode, KeyNames, Logo, PromptAdornment, SlashCommandEntry,
+    CommandLevel, EditingMode, KeyNames, Logo, PromptAdornment, PromptLights, SlashCommandEntry,
     SubmitWhileRunning, ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::library::Skipped;
@@ -535,6 +535,18 @@ pub struct Presentation {
     /// Whether an empty conversation shows a tip.
     #[serde(default = "with_tips")]
     pub tips: bool,
+    /// Whether new text fades in, and what is only news fades out.
+    #[serde(default = "with_motion")]
+    pub motion: bool,
+    /// Whether the terminal's tab says how the session stands.
+    #[serde(default = "with_tab_status")]
+    pub tab_status: bool,
+    /// Whether misspelled words of a message are marked.
+    #[serde(default = "with_spelling")]
+    pub spelling: bool,
+    /// The lights around the prompt.
+    #[serde(default)]
+    pub prompt_lights: PromptLights,
     /// What an empty conversation has behind it.
     #[serde(default)]
     pub logo: Logo,
@@ -565,6 +577,21 @@ fn with_tips() -> bool {
     true
 }
 
+/// What a peer that does not know the setting moves.
+fn with_motion() -> bool {
+    true
+}
+
+/// What a peer that does not know the setting tells the terminal.
+fn with_tab_status() -> bool {
+    true
+}
+
+/// What a peer that does not know the setting marks.
+fn with_spelling() -> bool {
+    true
+}
+
 /// What a peer that does not know the setting draws.
 fn tinted() -> bool {
     true
@@ -582,6 +609,10 @@ impl Default for Presentation {
             thinking: ThinkingVerbosity::default(),
             max_width: widest(),
             tips: true,
+            motion: true,
+            tab_status: true,
+            spelling: true,
+            prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
             logo: Logo::default(),
@@ -601,6 +632,10 @@ impl Presentation {
         with_thinking => thinking: ThinkingVerbosity,
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
+        with_motion => motion: bool,
+        with_tab_status => tab_status: bool,
+        with_spelling => spelling: bool,
+        with_prompt_lights => prompt_lights: PromptLights,
         with_max_completions => max_completions: u8,
         with_key_names => key_names: KeyNames,
         with_logo => logo: Logo,

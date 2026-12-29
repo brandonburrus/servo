@@ -129,11 +129,12 @@ struct Outline {
 }
 
 /// The rows of `canvas`, with every node's kind known, every slant rounded, and its
-/// `labels` put back. `None` when one of them is not whole.
+/// `labels` put back, and the texts of `under` below. `None` when a label is not whole.
 pub(super) fn pieces(
     canvas: &Canvas<Paint>,
     labels: Option<&Labels>,
     members: Option<Members>,
+    under: &[String],
 ) -> Option<Vec<Vec<Piece>>> {
     let mut grid = cells(canvas);
     let mut found: Vec<Outline> = Vec::new();
@@ -156,6 +157,7 @@ pub(super) fn pieces(
             cell.set_rounded();
         }
     }
+    grid.extend(super::numbered::cells(under));
     if let Some(labels) = labels {
         labels.restore(&mut grid)?;
     }

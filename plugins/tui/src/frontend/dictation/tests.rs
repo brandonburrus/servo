@@ -5,7 +5,9 @@ use async_trait::async_trait;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use futures::StreamExt;
 use futures::channel::mpsc;
-use servo_agent_sdk::{Dictation, FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    CommandActivity, Dictation, FrontendServices, Result, SessionHandle, SlashCommand,
+};
 
 use super::*;
 use crate::agents::fake::FakeTree;
@@ -84,6 +86,10 @@ impl SlashCommand for Listen {
 
     fn summary(&self) -> &str {
         "listen"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

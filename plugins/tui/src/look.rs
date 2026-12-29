@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{Logo, Presentation, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{Logo, Presentation, PromptLights, Rows, ThinkingVerbosity};
 
 use crate::app::App;
 
@@ -18,6 +18,14 @@ pub(crate) struct Look {
     pub(crate) max_width: Option<u16>,
     pub(crate) thinking: ThinkingVerbosity,
     pub(crate) tips: bool,
+    /// Whether new text fades in, and what is only news fades out.
+    pub(crate) motion: bool,
+    /// Whether the terminal's tab says how the session stands.
+    pub(crate) tab: bool,
+    /// Whether misspelled words of a message are marked.
+    pub(crate) spelling: bool,
+    /// The lights around the prompt.
+    pub(crate) lights: PromptLights,
     pub(crate) logo: Logo,
     /// The most options a completion list shows at once. With none there is no list.
     pub(crate) max_completions: usize,
@@ -25,7 +33,13 @@ pub(crate) struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self::of(&Presentation::default())
+        // Off until the settings are read, so nothing that only draws once waits for a frame
+        // that never comes.
+        let plain = Presentation::default()
+            .with_motion(false)
+            .with_tab_status(false)
+            .with_spelling(false);
+        Self::of(&plain.with_prompt_lights(PromptLights::None))
     }
 }
 
@@ -38,6 +52,10 @@ impl Look {
             max_width: presentation.max_width,
             thinking: presentation.thinking,
             tips: presentation.tips,
+            motion: presentation.motion,
+            tab: presentation.tab_status,
+            spelling: presentation.spelling,
+            lights: presentation.prompt_lights,
             logo: presentation.logo,
             max_completions: presentation.max_completions.into(),
         }

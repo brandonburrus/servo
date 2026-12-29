@@ -8,6 +8,10 @@
 //! Sharing the row is what keeps a choice looking like the same kind of object in
 //! both places, and it is the reason a change to one is a change to the other.
 
+use std::ops::Range;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
@@ -68,6 +72,19 @@ pub(crate) fn row(
     let prose = palette.style(Role::Prose);
     let dim = palette.style(Role::Dim);
     let inner = width.saturating_sub(2);
+    // Neither side runs over the edge: the end of the row gives way first, as far as the start
+    // needs it, and then the start.
+    let wide = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
+    let room = inner.saturating_sub(2);
+    let apart = |right: &[Span<'_>]| usize::from(!right.is_empty()) * GAP;
+    let right = match wide(&left) + wide(&right) > room {
+        true => fit_spans(right, room.saturating_sub(wide(&left).min(room / 2) + GAP)),
+        false => right,
+    };
+    let left = match wide(&left) + wide(&right) > room {
+        true => fit_spans(left, room.saturating_sub(wide(&right) + apart(&right))),
+        false => left,
+    };
     let between = |left: &[Span<'_>], right: &[Span<'_>]| -> usize {
         let left: usize = left.iter().map(Span::width).sum();
         let right: usize = right.iter().map(Span::width).sum();
@@ -75,14 +92,7 @@ pub(crate) fn row(
     };
     let gap = between(&left, &right);
     let mut spans = vec![
-        Span::styled(
-            "│",
-            if selected {
-                prose.patch(palette.style(Role::Selected))
-            } else {
-                dim
-            },
-        ),
+        Span::styled("│", if selected { prose } else { dim }),
         Span::raw(" "),
     ];
     spans.extend(left);
@@ -94,8 +104,8 @@ pub(crate) fn row(
     spans.push(Span::raw(" "));
     spans.push(Span::styled("│", dim));
     if selected {
-        // Everything inside the edges takes the fill; the right edge does not, so
-        // the mark is the left bar and the fill together.
+        // Everything inside the edges takes the fill and the edges do not: a line is drawn in
+        // the middle of its cell, so a filled edge would stand out of the box by half a cell.
         let fill = palette.style(Role::Selected);
         let last = spans.len() - 1;
         for span in spans.get_mut(1..last).unwrap_or_default() {
@@ -103,6 +113,25 @@ pub(crate) fn row(
         }
     }
     Line::from(spans)
+}
+
+/// Mark `rows` of the box at `area`, counted from the one under its top edge, as the ones the
+/// person is on: the same marks as in [`row`], for a box that is already drawn.
+pub(crate) fn select(buffer: &mut Buffer, area: Rect, rows: Range<usize>, palette: &Palette) {
+    let fill = palette.style(Role::Selected);
+    let inside = area.height.saturating_sub(2);
+    for row in rows.start as u16..(rows.end as u16).min(inside) {
+        let line = Rect::new(area.x, area.y + 1 + row, area.width, 1).intersection(buffer.area);
+        let edge = Rect::new(line.x, line.y, line.width.min(1), line.height);
+        buffer.set_style(edge, palette.style(Role::Prose));
+        let filled = Rect::new(
+            line.x + edge.width,
+            line.y,
+            line.width.saturating_sub(2),
+            line.height,
+        );
+        buffer.set_style(filled, fill);
+    }
 }
 
 /// One edge of a box, exactly `width` cells wide.
@@ -191,6 +220,29 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
     }
     let kept = head(text, room - 1);
     format!("{kept}…")
+}
+
+/// Pieces of a row cut to fit in `room` cells together, as [`fit`] cuts one.
+pub(crate) fn fit_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
+    if spans.iter().map(Span::width).sum::<usize>() <= room {
+        return spans;
+    }
+    let mut kept = Vec::new();
+    let mut left = room;
+    for span in spans {
+        // The piece that ends the row says that it was cut, also where only it still fits.
+        if span.width() < left {
+            left -= span.width();
+            kept.push(span);
+            continue;
+        }
+        kept.push(Span::styled(
+            fit(&format!("{} ", span.content), left),
+            span.style,
+        ));
+        break;
+    }
+    kept
 }
 
 /// A row's content cut to at most `max` characters at the last word that fits,

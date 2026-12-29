@@ -126,6 +126,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S616** — Draw `mermaid` fences as diagrams where every label survives, and as their source otherwise.
   - [x] **S982** — Color the nodes of a diagram by their kind and known words by what they say, the members of a class as code is, and draw round corners in place of slants.
   - [x] **S983** — Draw pie, mindmap, journey, requirement, quadrant, Sankey, XY, packet, kanban, radar, treemap, and C4 diagrams.
+  - [x] **S1007** — List the labels that find no room beside their lines under the diagram, and draw a sequence diagram whose participants are named like words of its language.
 - [x] **F147 — Command completion** (P1) ([commands](../../../plugins/tui/src/commands.rs), [session commands](../../../plugins/commands/src/lib.rs), [menu](../../../plugins/tui/src/menu.rs))
   - [x] **S620** — Let a slash command offer completions for its arguments, listed under the prompt as command names are.
   - [x] **S621** — Open a session from words of its title with `/resume`, searching every worktree of the repository, and offer the picker when the match is unclear.

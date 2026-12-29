@@ -5,9 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::ForkedFiles;
 use servo_agent_sdk::{
-    Completion, ContentPart, Error, EventPayload, ForkFiles, ForkOpts, Forked, FrontendServices,
-    NoticeKind, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo, TurnReason,
-    display_safe, outside_words,
+    CommandActivity, Completion, ContentPart, Error, EventPayload, ForkFiles, ForkOpts, Forked,
+    FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand, StoredSession, SwitchTo,
+    TurnReason, display_safe, outside_words,
 };
 
 use crate::turn::running;
@@ -33,6 +33,10 @@ impl SlashCommand for Fork {
 
     fn summary(&self) -> &str {
         "Try another direction in a copy of this session, in a worktree of its own"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Copying this session").with_form("take", "Bringing changes back")
     }
 
     fn opens(&self) -> bool {

@@ -4,7 +4,9 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Error, FrontendServices, Result, SessionHandle, SlashCommand, neutralised};
+use servo_agent_sdk::{
+    CommandActivity, Error, FrontendServices, Result, SessionHandle, SlashCommand, neutralised,
+};
 
 use crate::arguments::filled_in;
 use crate::catalog::Skill;
@@ -128,6 +130,10 @@ impl SlashCommand for SkillSlash {
 
     fn summary(&self) -> &str {
         &self.summary
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new(format!("Starting {}", self.skill.name))
     }
 
     fn usage(&self) -> &str {

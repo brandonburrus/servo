@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand, SlashCommandEntry,
+    CommandActivity, CommandDoc, FrontendServices, Result, SessionHandle, SlashCommand,
+    SlashCommandEntry,
 };
 
 use super::builtins;
@@ -34,6 +35,10 @@ impl SlashCommand for StandIn {
 
     fn summary(&self) -> &str {
         "Acts on the session"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {

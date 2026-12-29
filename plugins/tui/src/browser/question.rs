@@ -559,7 +559,7 @@ impl Question {
         let mut hints = Vec::new();
         if self.reading.is_some() {
             hints.extend(ReadFirst::KEYS.map(|(key, verb)| hint(key, verb)));
-            hints.extend([hint("Enter", "Answer"), hint("Esc", "No")]);
+            hints.extend([hint("Enter", "Answer"), hint("Esc", "Decline")]);
             return hints;
         }
         if self.choices.len() + usize::from(self.field.is_some()) > 1 {
@@ -838,8 +838,9 @@ pub(crate) fn draw(
     }];
     let from = area.y + 1 + head.len() as u16;
     let body = drawn.lines.into_iter().skip(first).take(room);
-    for line in head.into_iter().chain(body) {
-        lines.push(list::row(width, line, Vec::new(), false, palette));
+    let on = (question.on).map(|_| head.len() + drawn.focus.saturating_sub(first));
+    for (at, line) in head.into_iter().chain(body).enumerate() {
+        lines.push(list::row(width, line, Vec::new(), on == Some(at), palette));
     }
     while lines.len() + 1 < height {
         lines.push(list::row(width, Vec::new(), Vec::new(), false, palette));
