@@ -2449,12 +2449,12 @@ fn lines_queued_when_the_process_is_killed_are_kept_and_not_sent() {
         &["session", "resume"],
         &mock,
     );
-    resumed.wait_for("Not sent \u{b7} then update the docs");
-    resumed.wait_for("Not sent \u{b7} then sign in with ");
+    resumed.wait_for("Not sent: then update the docs");
+    resumed.wait_for("Not sent: then sign in with ");
     resumed.type_at("go on\r");
     resumed.wait_for("picked up");
     resumed.wait_until_idle();
-    resumed.wait_for("Not sent \u{b7} then update the docs");
+    resumed.wait_for("Not sent: then update the docs");
     resumed.type_at("\u{3}");
     assert_eq!(resumed.wait_for_exit(), 0);
 
@@ -2567,7 +2567,7 @@ fn a_message_that_waited_at_the_quit_can_be_sent_after_a_resume() {
         Surface::start_in(scratch.path(), scratch.path(), &args, &mock)
     };
     let mut resumed = resume();
-    resumed.wait_for("Not sent \u{b7} write the docs");
+    resumed.wait_for("Not sent: write the docs");
     resumed.wait_until_idle();
     assert_eq!(mock.received(), 1, "nothing sends it but a person");
     resumed.type_at(OPEN_FIRST);

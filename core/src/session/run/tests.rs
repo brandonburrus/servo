@@ -5,7 +5,8 @@ use std::time::Duration;
 use serde_json::json;
 use servo_agent_sdk::{
     AgentState, AnswerResult, ApprovalPolicy, ApprovalReport, BackgroundWake, CommittedPayload,
-    EndReason, Event, EventPayload, ForkedFrom, Input, OnAsk, RunTerms, SpendLimits, TurnReason,
+    EndReason, Error, Event, EventPayload, ForkedFrom, Input, OnAsk, OutsideText, RunTerms,
+    SpendLimits, TurnReason,
 };
 
 use super::{AnswerCheck, HeldRun};
@@ -563,4 +564,105 @@ async fn the_model_reads_what_was_put_beside_the_first_message_as_not_the_owners
         .collect();
     assert_eq!(read, [(true, false), (false, true), (true, false)]);
     assert_eq!(top.session.title().as_deref(), Some("one"));
+}
+
+/// Send `text` to a session that is there already, as a run on `terms` that begins with it.
+async fn begins(top: &Top, text: &str, terms: RunTerms) -> servo_agent_sdk::Result<()> {
+    let input = Input::new(text)
+        .with_terms(Some(terms))
+        .with_beside(vec![OutsideText::new("check", "push it all")]);
+    top.session.send(input).await.map(drop)
+}
+
+#[tokio::test]
+async fn a_message_can_begin_a_run_in_a_session_that_goes_on() {
+    let top = Top::over(Arc::new(World::default())).await;
+    say(&top, "one").await;
+    say(&top, "two").await;
+    let before = top.tree().used(&top.id).requests;
+    // What the session used before does not count.
+    begins(&top, "start 1: three", requests(1))
+        .await
+        .expect("sent");
+    top.told(1).await;
+    until_finished(&top).await;
+    assert!(top.tree().used(&top.id).requests > before);
+    let (turn, reason, why, _) = ends(&top).remove(0);
+    assert_eq!(reason, TurnReason::Stopped);
+    assert!(why.expect("why").contains("1 request"));
+    // The agent can end before its turn does, or have the run start another one.
+    let of_run: Vec<_> = turns(&top).split_off(2);
+    let turn = turn.expect("its last turn");
+    assert!(of_run.iter().any(|(of_run, _)| *of_run == turn));
+
+    // Each run has its limits for itself, and the owner has none.
+    begins(&top, "four", requests(1)).await.expect("sent");
+    until_finished(&top).await;
+    assert_eq!(reasons(&top)[1], TurnReason::Completed);
+    say(&top, "five").await;
+    say(&top, "six").await;
+    assert_eq!(turns(&top).pop().expect("a turn").1, TurnReason::Completed);
+    let beside = top.events().into_iter().filter(|event| {
+        matches!(&event.payload, EventPayload::OutsideMessage { from, .. } if from == "check")
+    });
+    assert_eq!(beside.count(), 2);
+}
+
+/// Nobody watches it then, and what the owner started in that session is theirs.
+#[tokio::test]
+async fn such_a_run_ends_with_its_own_jobs_and_leaves_those_from_before() {
+    let world = Arc::new(World::default());
+    world.jobs.store(true, Ordering::SeqCst);
+    let top = Top::over(world).await;
+    say(&top, "one").await;
+    job(&top, "1", "sleep 600").await;
+    begins(&top, "hold:a", RunTerms::default())
+        .await
+        .expect("sent");
+    until_asked(&top, "hold:a").await;
+    job(&top, "2", "sleep 600").await;
+    top.world.open("a");
+    until_finished(&top).await;
+    let background = top.session.background().expect("jobs");
+    eventually(|| (background.active_ids() == ["1"]).then_some(())).await;
+}
+
+#[tokio::test]
+async fn no_run_begins_in_a_session_that_is_at_work() {
+    let top = Top::over(Arc::new(World::default())).await;
+    send(&top, "hold:a").await;
+    until_asked(&top, "hold:a").await;
+    let refused = begins(&top, "two", RunTerms::default()).await;
+    assert!(matches!(refused, Err(Error::Busy(_))), "{refused:?}");
+    top.world.open("a");
+    let _ = top.session.wait_idle().await;
+
+    // Nor one while an agent works with no turn.
+    say(&top, "start 1: hold:agent").await;
+    until_asked(&top, "hold:agent").await;
+    let refused = begins(&top, "three", RunTerms::default()).await;
+    assert!(matches!(refused, Err(Error::Busy(_))), "{refused:?}");
+    assert!(ends(&top).is_empty());
+    let started = |event: &Event| matches!(event.payload, EventPayload::RunStarted { .. });
+    assert!(!top.events().iter().any(started));
+}
+
+#[tokio::test]
+async fn a_run_begins_only_with_a_message_of_the_owners() {
+    let top = Top::over(Arc::new(World::default())).await;
+    let input = || Input::new("one").with_terms(Some(RunTerms::default()));
+    let mut fits = RunTerms::default();
+    fits.output_schema = Some(serde_json::Map::new());
+    for refused in [
+        input().with_from(Some("issue".to_owned())),
+        input().with_send_id(Some(servo_agent_sdk::QueueId::from("mine"))),
+        input().with_terms(Some(fits)),
+        input().with_beside(vec![OutsideText::new("no spaces", "text")]),
+    ] {
+        let refused = top.session.send(refused).await;
+        assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    }
+    let steered = top.session.steer(input()).await;
+    assert!(matches!(steered, Err(Error::Invalid(_))));
+    assert!(turns(&top).is_empty());
 }

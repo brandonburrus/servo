@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use servo_agent_sdk::{
-    CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId, LocalPortGrants,
-    PathGlob, PermissionMode, PermissionModeSource, PermissionPattern, PermissionReport,
-    PermissionVerdict, ProjectMode, Result, ReviewedLine, ReviewerReport, SessionId,
+    AutomationRun, CommittedPayload, Event, EventPayload, FileRule, GrantDecision, GrantId,
+    LocalPortGrants, PathGlob, PermissionMode, PermissionModeSource, PermissionPattern,
+    PermissionReport, PermissionVerdict, ProjectMode, Result, ReviewedLine, ReviewerReport,
+    RunTerms, SessionId,
 };
 use tokio::sync::watch;
 
@@ -27,15 +28,69 @@ use crate::plugins::RedactionBoundary;
 use crate::review::{InheritedReview, ReviewSource, Reviewing};
 use crate::session::{Desk, Identity, Refusal, checkout_of};
 
+/// What a review is told of a run that `automation` started.
+fn started_by(automation: &AutomationRun) -> String {
+    let trigger = automation.trigger.as_deref().unwrap_or("a set time");
+    format!(
+        "Nobody typed the task just now. An automation of the owner's started this run because \
+         of {trigger}, and the owner approved the task when they turned the automation on."
+    )
+}
+
 /// What a log says the owner chose for the session it belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Remembered {
     mode: Option<PermissionMode>,
     pub(super) answers: Vec<Allowed>,
     pub(super) listen: Vec<u16>,
+    /// The run that is at work and has terms for these.
+    run: Option<RunHold>,
+}
+
+/// What a run holds its session's permissions to, in a session that has its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RunHold {
+    /// The mode it asked for, until the owner chooses one while it works.
+    mode: Option<PermissionMode>,
+    /// What the owner allowed before it, which counts again once it is over.
+    answers: Vec<Allowed>,
+    listen: Vec<u16>,
+}
+
+impl RunHold {
+    /// Set aside what the owner had allowed.
+    fn over(mode: PermissionMode, answers: &mut Vec<Allowed>, listen: &mut Vec<u16>) -> Self {
+        Self {
+            mode: Some(mode),
+            answers: std::mem::take(answers),
+            listen: std::mem::take(listen),
+        }
+    }
+
+    /// Give it back, before what they allowed since.
+    fn give_back(self, answers: &mut Vec<Allowed>, listen: &mut Vec<u16>) {
+        let since = std::mem::replace(answers, self.answers);
+        for answer in since {
+            if !answers.contains(&answer) {
+                answers.push(answer);
+            }
+        }
+        let since = std::mem::replace(listen, self.listen);
+        for port in since {
+            if !listen.contains(&port) {
+                listen.push(port);
+            }
+        }
+    }
 }
 
 impl Remembered {
+    fn end_run(&mut self) {
+        if let Some(run) = self.run.take() {
+            run.give_back(&mut self.answers, &mut self.listen);
+        }
+    }
+
     /// Fold a log.
     ///
     /// Answers copied into a fork belong to the session they were given in, so
@@ -49,11 +104,27 @@ impl Remembered {
         for event in events {
             let own = event.seq().is_some_and(|seq| seq > copied_through);
             match &event.payload {
-                EventPayload::PermissionModeChanged { mode } => remembered.mode = Some(*mode),
+                EventPayload::PermissionModeChanged { mode } => {
+                    remembered.mode = Some(*mode);
+                    if let Some(run) = &mut remembered.run {
+                        run.mode = None;
+                    }
+                }
+                EventPayload::RunStarted { terms } if own => {
+                    remembered.end_run();
+                    remembered.run = terms.permissions.map(|mode| {
+                        RunHold::over(mode, &mut remembered.answers, &mut remembered.listen)
+                    });
+                }
+                EventPayload::RunEnded { .. } if own => remembered.end_run(),
                 // They were given for other files. The mode stays.
                 EventPayload::SessionMoved { .. } => {
                     remembered.answers.clear();
                     remembered.listen.clear();
+                    if let Some(run) = &mut remembered.run {
+                        run.answers.clear();
+                        run.listen.clear();
+                    }
                 }
                 EventPayload::GrantRequested {
                     grant_id, request, ..
@@ -71,10 +142,15 @@ impl Remembered {
                         }
                     }
                 }
-                EventPayload::GrantForgotten { port } if own => match port {
-                    Some(port) => remembered.listen.retain(|each| each != port),
-                    None => remembered.listen.clear(),
-                },
+                EventPayload::GrantForgotten { port } if own => {
+                    let before = remembered.run.as_mut().map(|run| &mut run.listen);
+                    for listen in [Some(&mut remembered.listen), before].into_iter().flatten() {
+                        match port {
+                            Some(port) => listen.retain(|each| each != port),
+                            None => listen.clear(),
+                        }
+                    }
+                }
                 EventPayload::PermissionRemembered {
                     kind,
                     pattern,
@@ -90,12 +166,20 @@ impl Remembered {
                         remembered.answers.push(allowed);
                     }
                 }
-                EventPayload::PermissionForgotten { pattern, .. } if own => match pattern {
-                    None => remembered.answers.clear(),
-                    Some(pattern) => remembered
-                        .answers
-                        .retain(|answer| answer.pattern().pattern != *pattern),
-                },
+                EventPayload::PermissionForgotten { pattern, .. } if own => {
+                    let before = remembered.run.as_mut().map(|run| &mut run.answers);
+                    for answers in [Some(&mut remembered.answers), before]
+                        .into_iter()
+                        .flatten()
+                    {
+                        match pattern {
+                            None => answers.clear(),
+                            Some(pattern) => {
+                                answers.retain(|answer| answer.pattern().pattern != *pattern);
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -134,6 +218,10 @@ pub(super) struct State {
     pub(super) answers: Vec<Allowed>,
     /// Ports the owner allowed for this session.
     pub(super) listen: Vec<u16>,
+    /// The run at work that has terms for the three above.
+    run: Option<RunHold>,
+    /// What a review is told of the run at work.
+    started_by: Option<String>,
     /// Where project grants are read and written, and which project they belong to.
     pub(super) grants: Option<GrantsStore>,
     pub(super) project: Option<PathBuf>,
@@ -223,6 +311,8 @@ impl Permissions {
                 unrecorded: false,
                 answers: Vec::new(),
                 listen: Vec::new(),
+                run: None,
+                started_by: None,
                 grants: None,
                 project: None,
                 journal: None,
@@ -245,8 +335,49 @@ impl Permissions {
         self.ends_run.store(true, Ordering::Relaxed);
     }
 
-    /// Refuse such a question from here on, because the run is over.
+    /// Whether a run that asks for `mode` could have it here. What `auto` needs is got ready,
+    /// which can wait for the keychain.
+    pub(crate) fn check_run(&self, mode: Option<PermissionMode>) -> Result<()> {
+        let now = self.policy().mode;
+        if mode.is_some_and(|mode| mode.max(now) == PermissionMode::Auto) {
+            self.reviewing()
+                .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
+        }
+        Ok(())
+    }
+
+    /// Hold the session to what `terms` say until [`release_run`](Self::release_run). Terms
+    /// without a mode leave what the owner chose and allowed as it is.
+    ///
+    /// A run that the log has already, with what was allowed before it, stays as it was.
+    pub(crate) fn hold_run(&self, terms: &RunTerms) {
+        let mut state = self.state();
+        state.started_by = terms.automation.as_ref().map(started_by);
+        match terms.permissions {
+            Some(_) if state.run.is_some() => return,
+            Some(mode) => {
+                let held = &mut *state;
+                held.run = Some(RunHold::over(mode, &mut held.answers, &mut held.listen));
+            }
+            None => state.end_run(),
+        }
+        state.rebuild();
+    }
+
+    /// What a review is told of the run at work, when an automation started it.
+    pub(crate) fn started_by(&self) -> Option<String> {
+        self.state().started_by.clone()
+    }
+
+    /// Refuse such a question from here on, because the run is over. What the owner chose
+    /// and allowed before it counts again.
     pub(crate) fn release_run(&self) {
+        {
+            let mut state = self.state();
+            state.started_by = None;
+            state.end_run();
+            state.rebuild();
+        }
         self.ends_run.store(false, Ordering::Relaxed);
         *self
             .unanswered
@@ -348,6 +479,7 @@ impl Permissions {
             state.chosen = remembered.mode;
             state.answers = remembered.answers;
             state.listen = remembered.listen;
+            state.run = remembered.run;
         }
         state.rebuild();
     }
@@ -633,7 +765,8 @@ impl Permissions {
                 .map_err(|error| servo_agent_sdk::Error::Invalid(plain_error(&error)))?;
         }
         let mut state = self.state();
-        if state.chosen == Some(mode) {
+        let of_run = state.run.as_mut().and_then(|run| run.mode.take()).is_some();
+        if state.chosen == Some(mode) && !of_run {
             return Ok(());
         }
         if state.parent.is_some() {
@@ -711,6 +844,18 @@ impl Permissions {
     /// Take back a permission answer or a local port grant.
     fn forget_with_ports(&self, pattern: Option<&str>) -> Result<usize> {
         let mut state = self.state();
+        // Also what was allowed before the run at work, so that it does not come back.
+        let run = state.run.clone();
+        state.end_run();
+        let forgotten = Self::forget_in(&mut state, pattern);
+        if let Some(run) = run {
+            state.set_aside(run);
+        }
+        state.rebuild();
+        forgotten
+    }
+
+    fn forget_in(state: &mut State, pattern: Option<&str>) -> Result<usize> {
         let port = pattern.and_then(|pattern| pattern.trim().parse::<u16>().ok());
         if let Some(port) = port {
             let mut changed = false;
@@ -916,6 +1061,21 @@ impl State {
         }
     }
 
+    fn end_run(&mut self) {
+        if let Some(run) = self.run.take() {
+            run.give_back(&mut self.answers, &mut self.listen);
+        }
+    }
+
+    /// Set aside again what `run` had, less what is no longer there.
+    fn set_aside(&mut self, mut run: RunHold) {
+        run.answers.retain(|answer| self.answers.contains(answer));
+        run.listen.retain(|port| self.listen.contains(port));
+        self.answers.retain(|answer| !run.answers.contains(answer));
+        self.listen.retain(|port| !run.listen.contains(port));
+        self.run = Some(run);
+    }
+
     /// Whether the config leaves the session in `auto` without saying so.
     fn is_in_auto_by_default(&self) -> bool {
         self.chosen.is_none()
@@ -930,6 +1090,12 @@ impl State {
             policy.mode_source = PermissionModeSource::Session;
         } else if self.asks_instead && self.is_in_auto_by_default() {
             policy.mode = PermissionMode::Manual;
+        }
+        if let Some(mode) = self.run.as_ref().and_then(|run| run.mode)
+            && mode > policy.mode
+        {
+            policy.mode = mode;
+            policy.mode_source = PermissionModeSource::Session;
         }
         policy.commands.extend(self.added.iter().cloned());
         policy.answers.extend(self.answers.iter().cloned());

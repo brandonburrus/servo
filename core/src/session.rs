@@ -430,6 +430,8 @@ pub struct SessionRefresh {
     pub executor: String,
     /// The commands for an existing dispatcher to install.
     pub commands: Vec<RegisteredCommand>,
+    /// Those that the session has only while an automation's run is at work in it.
+    pub run_commands: Vec<RegisteredCommand>,
     /// A dispatcher to adopt when the session had none and now hosts commands.
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
@@ -1051,6 +1053,8 @@ pub struct Session {
     run_limits: bool,
     /// What the model is to read with the first message, and the name of where that is from.
     beside_first: Vec<(String, String)>,
+    /// What the model is told of the run that begins with the next message.
+    run_note: Option<String>,
     /// What `session_start` handlers gave the model, until the next message is recorded.
     start_texts: Vec<HookText>,
     openings: opening::Openings,
@@ -1258,6 +1262,7 @@ impl Session {
             run_at_work: RunAtWork::default(),
             run_limits: false,
             beside_first: Vec::new(),
+            run_note: None,
             place,
             context_policy: Arc::new(IdentityContextPolicy),
             context_share: None,
@@ -3041,6 +3046,7 @@ impl Session {
         // against the old redaction boundary or hand a child the old wiring.
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
+            dispatcher.keep_for_runs(&refresh.run_commands);
         } else if let Some(dispatcher) = &fresh {
             self.open_dispatcher(dispatcher);
         }
@@ -4133,6 +4139,13 @@ impl Session {
         self.beside_first.push((from.into(), text.into()));
     }
 
+    /// Have no message read `texts` that the one they came with did not, because it was
+    /// never read itself.
+    pub(crate) fn forget_beside(&mut self) {
+        self.beside_first.clear();
+        self.run_note = None;
+    }
+
     /// Commit `text` as a message from the person and add it to the transcript, or as one
     /// `from` somewhere else, which the model is told is not theirs.
     ///
@@ -4842,6 +4855,11 @@ impl Session {
                 );
                 for (from, text) in std::mem::take(&mut self.beside_first) {
                     self.record_user_message(text, Vec::new(), None, true, None, None, Some(from));
+                }
+                if let Some(note) = self.run_note.take()
+                    && !self.has_told(&note)
+                {
+                    self.record_quietly(note, false);
                 }
                 if first {
                     self.title_from(&text);

@@ -104,7 +104,7 @@ pub use question::{
     QuestionReply, QuestionRequest, QuestionSection, SecretAnswer,
 };
 pub use queue::{QueueId, QueuedFile, QueuedInput, UnsentInput, Withdrawal};
-pub use run::{AutomationRun, OnAsk, RunTerms};
+pub use run::{AutomationRun, OnAsk, OutsideText, RunTells, RunTerms};
 pub use session::{
     CommandFilter, DEFAULT_MAX_DEPTH, ForkTake, ForkWorkspace, ForkedFiles, ForkedFrom, ModelRole,
     SessionMeta, SessionSource, SessionStatus,

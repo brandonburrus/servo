@@ -8,18 +8,21 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use servo_agent_sdk::{
-    AutomationRun, OnAsk, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunTells,
-    RunTerms, SessionId, StartRun,
+    AutomationRun, Error, Input, OnAsk, OutsideText, RunGlance, RunHost, RunItem, RunOutlook,
+    RunRequest, RunState, RunStatus, RunTells, RunTerms, SessionId, StartRun,
 };
 
 use crate::check::script::Scripts;
-use crate::check::{self, Around};
-use crate::file::{Asking, Automation, Missed, Tell};
+use crate::check::{self, Around, Check};
+use crate::file::{Asking, Automation, GoesTo, Missed, Tell};
 use crate::limits::dollars;
 use crate::log::{By, Line, Outcome};
 use crate::state::{
-    Approved, Entry, Full, LINE_MAX, Run, Spent, State, StateError, Store, Waiting,
+    Approved, Entry, Fix, Full, Going, LINE_MAX, Place, Recent, Run, Spent, State, StateError,
+    Store, TRIES, Tries, Waiting,
 };
+
+mod dispatch;
 
 /// How late a time may be looked at and still be on time.
 const LATE: SignedDuration = SignedDuration::from_secs(60);
@@ -32,6 +35,12 @@ const ANSWER_MAX: usize = 4 * 1024;
 
 /// How much of the first line of an answer the log keeps.
 const LINE_CHARS: usize = 200;
+
+/// How much of an answer the model reads that picks a session.
+const RECENT_CHARS: usize = 500;
+
+/// What the model of a run is told that what a check found is from, as in a new session.
+const FOUND: &str = "check";
 
 /// How often what a run spent is taken in while it works.
 const RECOUNT: SignedDuration = SignedDuration::from_secs(5 * 60);
@@ -179,7 +188,7 @@ impl Desk {
                     .into_iter()
                     .any(|on| on.due(entry.since, &seen, now).is_some())
                 || are_due(&automation, entry, now.timestamp());
-            let starts = !entry.line.is_empty() && !entry.works() && !entry.is_full_of_waiting();
+            let starts = self.can_start(&automation, entry, &state, now.timestamp());
             let ended = entry.line.is_empty()
                 && entry.runs.is_empty()
                 && automation.checks.is_empty()
@@ -233,7 +242,7 @@ impl Desk {
             entry.line.push_back(Waiting {
                 due,
                 late,
-                item: None,
+                ..Waiting::default()
             });
             shorten(entry)
         })?;
@@ -259,6 +268,7 @@ impl Desk {
             cwd: &automation.cwd,
             host: self.host.as_ref(),
             scripts: approved.map_or(&none, |approved| &approved.scripts),
+            gh: approved.and_then(|approved| approved.gh.as_deref()),
             worked: &worked,
             now: at,
         };
@@ -274,22 +284,39 @@ impl Desk {
             let entry = state.automations.get_mut(name);
             let entry = entry.filter(|kept| kept.on && kept.since == since)?;
             entry.check_at = look.next;
-            for item in look.items {
+            let mut dropped = Vec::new();
+            for branches in &look.branches {
+                entry.stand(branches, at);
+                let passes = |waiting: &Waiting| {
+                    let fix = waiting.fix.as_ref();
+                    fix.is_some_and(|fix| branches.passing.contains(&fix.key))
+                };
+                dropped.extend(drop_from(entry, passes, "its checks have passed since"));
+            }
+            for check::Thing { item, trigger, fix } in look.items {
                 // Servo can have been stopped after the item was put in line, and before it
                 // was known as seen.
                 let has = |old: &Option<RunItem>| old.as_ref().is_some_and(|old| old.id == item.id);
                 let waits = entry.line.iter().any(|waiting| has(&waiting.item));
                 if !waits && !entry.runs.iter().any(|run| has(&run.item)) {
+                    let same = |waiting: &Waiting| {
+                        let (old, new) = (waiting.fix.as_ref(), fix.as_ref());
+                        new.is_some_and(|new| old.is_some_and(|old| old.key == new.key))
+                    };
+                    dropped.extend(drop_from(entry, same, "its branch has a newer commit"));
                     entry.line.push_back(Waiting {
                         due: at,
-                        late: false,
                         item: Some(item),
+                        trigger: Some(trigger.to_owned()),
+                        fix,
+                        ..Waiting::default()
                     });
                 }
             }
             let before = std::mem::replace(&mut entry.check_problem, look.problem.clone());
             let news = look.problem.filter(|why| before.as_ref() != Some(why));
-            Some((shorten(entry), news))
+            dropped.extend(shorten(entry));
+            Some((dropped, news))
         })?;
         let Some((dropped, problem)) = put else {
             return Ok(None);
@@ -312,33 +339,259 @@ impl Desk {
         lines.iter().try_for_each(|line| self.store.log(name, line))
     }
 
-    /// Start the run that is first in line, unless one works or too many wait for the owner.
+    /// Start the run that is first in line and can go where it is to go, unless one works or
+    /// too many wait for the owner.
     async fn start_next(
         &self,
         automation: &Automation,
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
-        let name = &automation.name;
-        let first = self.store.change(|state| {
-            let entry = state.automations.get_mut(name)?;
-            if !entry.on || entry.works() || entry.is_full_of_waiting() {
-                return None;
-            }
-            entry.line.pop_front()
-        })?;
-        let Some(first) = first else {
-            return Ok(());
-        };
-        let (due, item) = (first.due, first.item.clone());
-        match self.start(automation, Start::Due(first), now).await? {
-            Ok(_) => Ok(()),
-            Err(kept) => {
-                let line = Line::skipped(due, by(item.as_ref()), kept.outcome(), kept.to_string());
-                let line = line.about(item.as_ref());
-                self.store.log(name, &line)?;
-                self.tell_of(automation, &kept, now).await
+        loop {
+            let (first, place) = match self.next(automation, now)? {
+                Next::Nothing => return Ok(()),
+                Next::Pick(waiting) => {
+                    self.pick(automation, &waiting, now).await?;
+                    continue;
+                }
+                Next::GivesUp(waiting, news) => {
+                    self.give_up(automation, &waiting, news).await?;
+                    continue;
+                }
+                Next::Start(first, place) => (first, place),
+            };
+            let start = Start::Due(Box::new(first.clone()), place);
+            match self.start(automation, start, now).await? {
+                Ok(_) => return Ok(()),
+                // Somebody was faster. It is looked at again.
+                Err(Kept::Held) => {
+                    return self.store.change(|state| {
+                        let entry = state.automations.get_mut(&automation.name);
+                        if let Some(entry) = entry.filter(|entry| entry.on) {
+                            entry.line.push_front(first);
+                        }
+                    });
+                }
+                Err(kept) => {
+                    let (due, item) = (first.due, first.item.as_ref());
+                    let mut line = Line::skipped(due, by(item), kept.outcome(), kept.to_string());
+                    line.what = first.fix.as_ref().map(Fix::what);
+                    self.store.log(&automation.name, &line.about(item))?;
+                    return self.tell_of(automation, &kept, now).await;
+                }
             }
         }
+    }
+
+    /// What is to be done about the line of `automation`.
+    fn next(&self, automation: &Automation, now: &ZonedDateTime) -> Result<Next, StateError> {
+        let at = now.timestamp();
+        self.store.change(|state| {
+            let State {
+                automations, made, ..
+            } = state;
+            let entry = automations.get_mut(&automation.name);
+            let Some(entry) = entry.filter(|entry| entry.on) else {
+                return Next::Nothing;
+            };
+            if entry.works() || entry.is_full_of_waiting() {
+                return Next::Nothing;
+            }
+            for index in 0..entry.line.len() {
+                let mut waiting = entry.line[index].clone();
+                let id = waiting.item.as_ref().map(|item| &item.id);
+                let ours = id.is_some_and(|id| made.iter().any(|made| made.id == *id));
+                if let Some(fix) = &waiting.fix {
+                    // What the owner pushed themselves is a new beginning.
+                    if fix.own && !ours {
+                        entry.tries.remove(&fix.key);
+                    }
+                    let tries = entry.tries.get_mut(&fix.key);
+                    if let Some(tries) = tries.filter(|tries| tries.runs >= TRIES) {
+                        let news = !std::mem::replace(&mut tries.gave_up, true);
+                        tries.fix = fix.clone();
+                        entry.line.remove(index);
+                        return Next::GivesUp(waiting, news);
+                    }
+                }
+                let Some(place) = place_of(automation, entry, &waiting, ours) else {
+                    return Next::Pick(waiting);
+                };
+                let Place::Session(session) = &place else {
+                    entry.line.remove(index);
+                    return Next::Start(waiting, place);
+                };
+                let elsewhere = match self.host.glance(session) {
+                    RunGlance::Working => continue,
+                    RunGlance::NeedsYou => {
+                        let since = *waiting.held.get_or_insert(at);
+                        entry.line[index].held = waiting.held;
+                        if is_patient(automation.on_ask, since, at) {
+                            continue;
+                        }
+                        "in a new session, because the one it goes on in still waited for you"
+                    }
+                    RunGlance::Gone => "in a new session, because the one it goes on in is gone",
+                    _ => {
+                        entry.line.remove(index);
+                        return Next::Start(waiting, place);
+                    }
+                };
+                waiting.note = Some(elsewhere.to_owned());
+                entry.line.remove(index);
+                return Next::Start(waiting, Place::New);
+            }
+            Next::Nothing
+        })
+    }
+
+    /// Whether something in line can start, as far as its session goes.
+    fn can_start(
+        &self,
+        automation: &Automation,
+        entry: &Entry,
+        state: &State,
+        now: Timestamp,
+    ) -> bool {
+        if entry.works() || entry.is_full_of_waiting() {
+            return false;
+        }
+        entry.line.iter().any(|waiting| {
+            let id = waiting.item.as_ref().map(|item| &item.id);
+            let ours = id.is_some_and(|id| state.is_made(id));
+            let Some(Place::Session(session)) = place_of(automation, entry, waiting, ours) else {
+                return true;
+            };
+            match (self.host.glance(&session), waiting.held) {
+                (RunGlance::Working, _) => false,
+                (RunGlance::NeedsYou, Some(since)) => !is_patient(automation.on_ask, since, now),
+                _ => true,
+            }
+        })
+    }
+
+    /// Have a model pick where `waiting` goes, which is written down with it.
+    async fn pick(
+        &self,
+        automation: &Automation,
+        waiting: &Waiting,
+        now: &ZonedDateTime,
+    ) -> Result<(), StateError> {
+        let name = &automation.name;
+        let Some(item) = &waiting.item else {
+            return self.place(name, waiting, Place::New, None);
+        };
+        let state = self.store.read()?;
+        let Some(entry) = state.automations.get(name) else {
+            return Ok(());
+        };
+        let there = |one: &&Recent| self.host.glance(&one.session) != RunGlance::Gone;
+        let recent: Vec<_> = entry.recent.iter().filter(there).cloned().collect();
+        if entry.day.on(now.date()).asked >= dispatch::MOST {
+            let why = format!(
+                "in a new session, because the model has picked {} times today",
+                dispatch::MOST
+            );
+            return self.place(name, waiting, Place::New, Some(why));
+        }
+        let question = dispatch::question(automation, item, &recent, now.timestamp());
+        let answer = self.host.ask_model(question).await;
+        let spent = answer.as_ref().map_or_else(
+            |_| Spent::default(),
+            |answer| Spent {
+                cost_micros: answer.cost_micros,
+                tokens: answer.tokens,
+            },
+        );
+        self.store.change(|state| {
+            state.turn_to(now.date());
+            state.pay(name, spent);
+            if let Some(entry) = state.automations.get_mut(name) {
+                entry.day.asked += 1;
+            }
+        })?;
+        let decision = match answer {
+            Ok(answer) => answer.decision,
+            Err(error) => {
+                let why = format!("in a new session, because no model could pick one: {error}");
+                return self.place(name, waiting, Place::New, Some(why));
+            }
+        };
+        if let Some(place) = dispatch::picked(&decision, &recent) {
+            return self.place(
+                name,
+                waiting,
+                place,
+                decision.reason.map(|why| format!("picked: {why}")),
+            );
+        }
+        let was_there = self.store.change(|state| {
+            let entry = state.automations.get_mut(name);
+            let at = entry.and_then(|entry| {
+                let at = entry.line.iter().position(|kept| kept == waiting)?;
+                entry.line.remove(at)
+            });
+            at.is_some()
+        })?;
+        if !was_there {
+            return Ok(());
+        }
+        let (outcome, why) = dispatch::passed_over(decision.reason.as_deref());
+        let line = Line::skipped(waiting.due, By::Check, outcome, why).about(Some(item));
+        let line = Line {
+            cost_micros: spent.cost_micros,
+            tokens: spent.tokens,
+            what: waiting.fix.as_ref().map(Fix::what),
+            ..line
+        };
+        self.store.log(name, &line)
+    }
+
+    /// Write down that `waiting` goes to `place`, because of `note`.
+    fn place(
+        &self,
+        name: &str,
+        waiting: &Waiting,
+        place: Place,
+        note: Option<String>,
+    ) -> Result<(), StateError> {
+        self.store.change(|state| {
+            let entry = state.automations.get_mut(name);
+            let line = entry.map(|entry| &mut entry.line);
+            let kept = line.and_then(|line| line.iter_mut().find(|kept| *kept == waiting));
+            if let Some(kept) = kept {
+                kept.place = Some(place);
+                kept.note = note;
+            }
+        })
+    }
+
+    /// Leave the branch alone that `waiting` was to fix. The owner hears of it when that is
+    /// `news`, whatever they are told of otherwise.
+    async fn give_up(
+        &self,
+        automation: &Automation,
+        waiting: &Waiting,
+        news: bool,
+    ) -> Result<(), StateError> {
+        let name = &automation.name;
+        let why = format!("gave up after {TRIES} tries");
+        let mut line = Line::skipped(waiting.due, By::Check, Outcome::GaveUp, why);
+        line.what = waiting.fix.as_ref().map(Fix::what);
+        self.store.log(name, &line.about(waiting.item.as_ref()))?;
+        if let Some(fix) = waiting.fix.as_ref().filter(|_| news) {
+            let what = match fix.pull {
+                Some(number) => format!("#{number}"),
+                None => "It".to_owned(),
+            };
+            let checks = match fix.checks.is_empty() {
+                true => String::new(),
+                false => format!(": {}", fix.checks.join(", ")),
+            };
+            let title = format!("{name} gave up on {}", fix.branch);
+            let line = format!("{what} still fails after {TRIES} tries{checks}");
+            self.host.tell(&title, &line).await;
+        }
+        Ok(())
     }
 
     /// Start a run of `automation`. The inner error says why there is none.
@@ -349,9 +602,44 @@ impl Desk {
         now: &ZonedDateTime,
     ) -> Result<Result<SessionId, Kept>, StateError> {
         let name = &automation.name;
-        let outlook = match self.outlook(automation).await {
+        let past_limits = start == Start::PastLimits;
+        let (due, waiting, place) = match start {
+            Start::Due(first, place) => (Some(first.due), *first, place),
+            Start::ByOwner | Start::PastLimits => {
+                let state = self.store.read()?;
+                let entry = state.automations.get(name).cloned().unwrap_or_default();
+                let mut waiting = Waiting::default();
+                let place = place_of(automation, &entry, &waiting, false);
+                let place = match place.unwrap_or(Place::New) {
+                    Place::Session(session) => match self.host.glance(&session) {
+                        RunGlance::Working | RunGlance::NeedsYou => return Ok(Err(Kept::Held)),
+                        RunGlance::Gone => {
+                            let why = "in a new session, because the one it goes on in is gone";
+                            waiting.note = Some(why.to_owned());
+                            Place::New
+                        }
+                        _ => Place::Session(session),
+                    },
+                    Place::New => Place::New,
+                };
+                (None, waiting, place)
+            }
+        };
+        let into = match &place {
+            Place::Session(session) => Some(session),
+            Place::New => None,
+        };
+        let outlook = match self.outlook_in(automation, into).await {
             Ok(outlook) => outlook,
             Err(why) => return Ok(Err(Kept::Refused(why))),
+        };
+        // What the session has cost before is not this run's.
+        let base = match into {
+            Some(session) => match self.host.status(session, None).await {
+                Ok(status) => spent_of(&status),
+                Err(error) => return Ok(Err(Kept::Refused(error.to_string()))),
+            },
+            None => Spent::default(),
         };
         let limits = automation.limits.of_a_run(outlook.priced);
         let most = Spent {
@@ -359,16 +647,20 @@ impl Desk {
             tokens: limits.tokens.unwrap_or_default(),
         };
         let started = now.timestamp();
-        let past_limits = start == Start::PastLimits;
-        let (due, item) = match start {
-            Start::Due(first) => (Some(first.due), first.item),
-            Start::ByOwner | Start::PastLimits => (None, None),
-        };
+        let Waiting {
+            item,
+            trigger,
+            fix,
+            note,
+            ..
+        } = waiting;
         let begun = self.store.change(|state| {
             state.turn_to(now.date());
             let entry = state.automations.get(name);
             let approved = entry.and_then(|entry| entry.approved.as_ref());
-            if approved.is_some_and(|approved| approved.agent_sha256 != outlook.agent_sha256) {
+            // A session that is there has the definition that it began with.
+            let agent = approved.map(|approved| &approved.agent_sha256);
+            if into.is_none() && agent.is_some_and(|agent| *agent != outlook.agent_sha256) {
                 return Err(Kept::Changed);
             }
             if entry.is_some_and(Entry::works) {
@@ -385,6 +677,10 @@ impl Desk {
                     figures: self.figures(full, automation, state, most),
                 })?;
             }
+            let entry = state.automations.get(name);
+            let tries = |fix: &Fix| entry?.tries.get(&fix.key).map(|tries| tries.runs + 1);
+            let nth = fix.as_ref().and_then(tries);
+            let last_answer = entry.and_then(|entry| entry.answer.clone());
             state.begin(
                 name,
                 Run {
@@ -392,6 +688,11 @@ impl Desk {
                     item: item.clone(),
                     started,
                     session: None,
+                    turn: None,
+                    base,
+                    fix: fix.clone(),
+                    nth,
+                    note: note.clone(),
                     most,
                     counted: Spent::default(),
                     needs_you: false,
@@ -400,10 +701,7 @@ impl Desk {
                 &automation.cwd,
                 automation.worktree,
             );
-            Ok(state
-                .automations
-                .get(name)
-                .and_then(|entry| entry.answer.clone()))
+            Ok(last_answer)
         })?;
         let last_answer = match begun {
             Ok(last_answer) => last_answer,
@@ -413,44 +711,109 @@ impl Desk {
             }
             Err(kept) => return Ok(Err(kept)),
         };
-        let run = StartRun::new(
-            request(automation),
-            AutomationRun::new(name.as_str()).with_item(item.as_ref().map(|item| item.id.clone())),
-            automation.task.as_str(),
-        )
-        .with_title(format!("{name}: {}", automation.description))
-        .with_terms(terms(automation).with_limits(limits))
-        .with_last_answer(last_answer)
-        .with_item(item)
-        .with_tells(match automation.tell {
-            Tell::Always => RunTells::Always,
-            Tell::Problems => RunTells::Problems,
-            Tell::Never => RunTells::Never,
-        });
-        let session = self.host.start(run).await;
+        let of = AutomationRun::new(name.as_str())
+            .with_item(item.as_ref().map(|item| item.id.clone()))
+            .with_trigger(trigger);
+        let terms = terms(automation)
+            .with_limits(limits)
+            .with_automation(Some(of.clone()));
+        let title = match &item {
+            Some(item) => item.title.clone(),
+            None => automation.description.clone(),
+        };
+        let session = match into {
+            Some(session) => {
+                let terms = terms
+                    .with_permissions(Some(outlook.permissions))
+                    .with_tells(Some(tells(automation)));
+                let beside = item
+                    .iter()
+                    .map(|item| OutsideText::new(FOUND, item.whole()));
+                let input = Input::new(automation.task.as_str())
+                    .with_terms(Some(terms))
+                    .with_beside(beside.collect());
+                let sent = self.host.send(session, input).await;
+                sent.map(|turn| (session.clone(), Some(turn)))
+            }
+            None => {
+                let run = StartRun::new(request(automation), of, automation.task.as_str())
+                    .with_title(format!("{name}: {}", automation.description))
+                    .with_terms(terms)
+                    .with_last_answer(last_answer)
+                    .with_item(item)
+                    .with_tells(tells(automation));
+                self.host.start(run).await.map(|session| (session, None))
+            }
+        };
+        let is_new = into.is_none();
         self.store.change(|state| {
+            if is_held(&session) {
+                return state.undo(name, started);
+            }
             let Some(entry) = state.automations.get_mut(name) else {
                 return;
             };
             let at = |run: &Run| run.session.is_none() && run.started == started;
-            match &session {
-                Ok(session) => {
-                    entry.problem = None;
-                    if let Some(run) = entry.runs.iter_mut().find(|run| at(run)) {
-                        run.session = Some(session.clone());
-                    }
-                }
-                Err(_) => {
-                    entry.runs.retain(|run| !at(run));
-                    state.works(name, started, false, started);
-                }
+            let Ok((session, turn)) = &session else {
+                entry.runs.retain(|run| !at(run));
+                state.works(name, started, false, started);
+                return;
+            };
+            entry.problem = None;
+            if let Some(run) = entry.runs.iter_mut().find(|run| at(run)) {
+                run.session = Some(session.clone());
+                run.turn.clone_from(turn);
+            }
+            if is_new && automation.goes_to == GoesTo::Continue {
+                entry.going = Some(Going {
+                    session: session.clone(),
+                    settings: settings(automation, entry),
+                });
+            }
+            entry.had(Recent {
+                session: session.clone(),
+                title,
+                at: started,
+                outcome: None,
+                answer: None,
+            });
+            if let Some(fix) = fix {
+                let runs = entry.tries.get(&fix.key).map_or(0, |tries| tries.runs);
+                let tries = Tries {
+                    runs: runs + 1,
+                    session: Some(session.clone()),
+                    gave_up: false,
+                    at: started,
+                    fix,
+                };
+                entry.tries.insert(tries.fix.key.clone(), tries);
             }
         })?;
-        Ok(session.map_err(|error| Kept::Refused(error.to_string())))
+        Ok(match session {
+            Ok((session, _)) => Ok(session),
+            Err(Error::Busy(_)) => Err(Kept::Held),
+            Err(error) => Err(Kept::Refused(error.to_string())),
+        })
     }
 
     /// What a run of `automation` would be, or why there cannot be one.
     pub(crate) async fn outlook(&self, automation: &Automation) -> Result<RunOutlook, String> {
+        let into = match &automation.goes_to {
+            GoesTo::Session(session) => match self.host.glance(session) {
+                RunGlance::Gone => return Err(format!("there is no session {session}")),
+                _ => Some(session),
+            },
+            _ => None,
+        };
+        self.outlook_in(automation, into).await
+    }
+
+    /// What a run of `automation` would be in the session `into`, or in a new one.
+    async fn outlook_in(
+        &self,
+        automation: &Automation,
+        into: Option<&SessionId>,
+    ) -> Result<RunOutlook, String> {
         if let Err(error) = fs::read_dir(&automation.cwd) {
             let cwd = automation.cwd.display();
             return Err(match error.kind() {
@@ -460,13 +823,21 @@ impl Desk {
                 _ => format!("its folder {cwd} cannot be read: {error}"),
             });
         }
-        let outlook = self.host.outlook(&request(automation)).await;
+        let request = request(automation).with_session(into.cloned());
+        let outlook = self.host.outlook(&request).await;
         let outlook = outlook.map_err(|error| error.to_string())?;
         if !outlook.priced && automation.limits.tokens.is_none() {
             return Err(format!(
                 "the price of {} is not known, so limits needs tokens and day_tokens",
                 outlook.model
             ));
+        }
+        let mut watched = automation.checks.iter().filter_map(Check::github);
+        if !outlook.sandboxed && watched.any(|watch| watch.anyone) {
+            return Err(
+                "by: anyone lets strangers write to a run, and there is no sandbox here to hold it"
+                    .to_owned(),
+            );
         }
         Ok(outlook)
     }
@@ -499,7 +870,7 @@ impl Desk {
         now: &ZonedDateTime,
     ) -> Result<(), StateError> {
         let is = |kept: &Run| kept.session.as_ref() == Some(session);
-        let status = match self.host.status(session).await {
+        let status = match self.host.status(session, run.turn.as_ref()).await {
             Ok(status) => status,
             Err(error) => {
                 let why = Some(error.to_string());
@@ -508,10 +879,11 @@ impl Desk {
                 return self.over(name, run, is, End { spent, ..end }, now);
             }
         };
-        let spent = Spent {
-            cost_micros: status.cost_micros,
-            tokens: status.tokens,
-        };
+        let spent = spent_of(&status).less(run.base);
+        if !status.commits.is_empty() {
+            self.store
+                .change(|state| state.made(&status.commits, now.timestamp()))?;
+        }
         let end = match status.state {
             RunState::Working | RunState::NeedsYou => {
                 let needs_you = status.state == RunState::NeedsYou;
@@ -528,7 +900,7 @@ impl Desk {
                 });
             }
             RunState::Completed(answer) => {
-                let first = answer.as_deref().and_then(first_line);
+                let (first, whole) = (answer.as_deref().and_then(first_line), answer.clone());
                 self.store.change(|state| {
                     if let Some(entry) = state.automations.get_mut(name) {
                         entry.answer = answer.map(|answer| start_of(&answer, ANSWER_MAX));
@@ -536,6 +908,7 @@ impl Desk {
                 })?;
                 End {
                     answer: first,
+                    whole,
                     ..End::new(Outcome::Completed, None)
                 }
             }
@@ -569,6 +942,15 @@ impl Desk {
             let Some(entry) = state.automations.get_mut(name) else {
                 return false;
             };
+            if let Some(session) = &run.session {
+                let known = entry.recent.iter_mut().find(|one| one.session == *session);
+                if let Some(known) = known {
+                    known.at = now.timestamp();
+                    known.outcome = Some(end.outcome);
+                    let answer = end.whole.as_deref().map(str::trim);
+                    known.answer = answer.map(|answer| answer.chars().take(RECENT_CHARS).collect());
+                }
+            }
             let before = entry.runs.len();
             entry.runs.retain(|run| !is(run));
             let ended = entry.runs.len() < before;
@@ -595,6 +977,9 @@ impl Desk {
             answer: end.answer,
             cost_micros: end.spent.cost_micros,
             tokens: end.spent.tokens,
+            what: run.fix.as_ref().map(Fix::what),
+            nth: run.nth,
+            note: run.note.clone(),
         };
         self.store.log(name, &line.about(run.item.as_ref()))
     }
@@ -619,6 +1004,7 @@ impl Desk {
             entry.problem = None;
             entry.check_at = None;
             entry.check_problem = None;
+            entry.tries.clear();
         })
     }
 
@@ -749,8 +1135,8 @@ impl Desk {
 /// What a run is started for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Start {
-    /// What was first in line.
-    Due(Waiting),
+    /// What was first in line, and where it goes.
+    Due(Box<Waiting>, Place),
     /// The owner, inside the limits of the day.
     ByOwner,
     /// The owner, who was told that a limit of the day is reached. The limits of the run
@@ -763,13 +1149,117 @@ fn by(item: Option<&RunItem>) -> By {
     item.map_or(By::Time, |_| By::Check)
 }
 
+/// What is to be done about a line.
+enum Next {
+    /// Nobody waits in it, or nobody can start.
+    Nothing,
+    /// A model has to say where this one goes.
+    Pick(Waiting),
+    /// This one is for a branch that had all its tries, which the owner may have been told.
+    GivesUp(Waiting, bool),
+    Start(Waiting, Place),
+}
+
+/// Where `waiting` goes. `ours` says whether a run made the commit that it is about. `None` is
+/// for a model to say.
+fn place_of(
+    automation: &Automation,
+    entry: &Entry,
+    waiting: &Waiting,
+    ours: bool,
+) -> Option<Place> {
+    if waiting.place.is_some() {
+        return waiting.place.clone();
+    }
+    // The session that broke it knows what it tried.
+    let tries = waiting.fix.as_ref().filter(|_| ours);
+    let tries = tries.and_then(|fix| entry.tries.get(&fix.key));
+    if let Some(session) = tries.and_then(|tries| tries.session.clone()) {
+        return Some(Place::Session(session));
+    }
+    match &automation.goes_to {
+        GoesTo::New => Some(Place::New),
+        GoesTo::Session(session) => Some(Place::Session(session.clone())),
+        GoesTo::Continue => {
+            let going = entry.going.as_ref();
+            let going = going.filter(|going| going.settings == settings(automation, entry));
+            Some(going.map_or(Place::New, |going| Place::Session(going.session.clone())))
+        }
+        GoesTo::Dispatch => waiting.item.is_none().then_some(Place::New),
+    }
+}
+
+/// The settings that a session is made with. One with others is not gone on in.
+fn settings(automation: &Automation, entry: &Entry) -> String {
+    let approved = entry.approved.as_ref();
+    let settings = serde_json::json!({
+        "cwd": automation.cwd,
+        "worktree": automation.worktree,
+        "model": automation.model,
+        "effort": automation.effort,
+        "agent": automation.agent,
+        "agent_sha256": approved.map(|approved| &approved.agent_sha256),
+        "permissions": automation.permissions,
+    });
+    settings.to_string()
+}
+
+/// Whether something goes on waiting for a session that waits for the owner itself `since` then.
+fn is_patient(on_ask: Asking, since: Timestamp, now: Timestamp) -> bool {
+    match on_ask {
+        Asking::Wait => true,
+        Asking::Refuse => false,
+        Asking::After(time) => now.duration_since(since).unsigned_abs() < time,
+    }
+}
+
+fn is_held<T>(sent: &servo_agent_sdk::Result<T>) -> bool {
+    matches!(sent, Err(Error::Busy(_)))
+}
+
+/// What the session of `status` has cost by now.
+fn spent_of(status: &RunStatus) -> Spent {
+    Spent {
+        cost_micros: status.cost_micros,
+        tokens: status.tokens,
+    }
+}
+
+fn tells(automation: &Automation) -> RunTells {
+    match automation.tell {
+        Tell::Always => RunTells::Always,
+        Tell::Problems => RunTells::Problems,
+        Tell::Never => RunTells::Never,
+    }
+}
+
+/// Let go of those in the line of `entry` that `goes` says, because of `why`.
+fn drop_from(entry: &mut Entry, goes: impl Fn(&Waiting) -> bool, why: &str) -> Vec<Line> {
+    let line = std::mem::take(&mut entry.line);
+    let (gone, kept): (Vec<_>, Vec<_>) = line.into_iter().partition(goes);
+    entry.line = kept.into();
+    let gone = gone.iter();
+    gone.map(|old| {
+        let item = old.item.as_ref();
+        dropped(old.due, item, old.fix.as_ref(), why)
+    })
+    .collect()
+}
+
+/// The line of the log for something that left the line without a run.
+fn dropped(due: Timestamp, item: Option<&RunItem>, fix: Option<&Fix>, why: &str) -> Line {
+    let mut line = Line::skipped(due, by(item), Outcome::Skipped, why).about(item);
+    line.what = fix.map(Fix::what);
+    line
+}
+
 /// Let go of the oldest in a line that is too long, and say so in the log.
 fn shorten(entry: &mut Entry) -> Vec<Line> {
     let over = entry.line.len().saturating_sub(LINE_MAX);
     let over = entry.line.drain(..over);
     over.map(|old| {
         let (item, why) = (old.item.as_ref(), "10 others were already waiting");
-        Line::skipped(old.due, by(item), Outcome::Skipped, why).about(item)
+        dropped(old.due, item, old.fix.as_ref(), why)
     })
     .collect()
 }
@@ -788,6 +1278,8 @@ struct End {
     why: Option<String>,
     /// The first line of its answer.
     answer: Option<String>,
+    /// All of that.
+    whole: Option<String>,
     spent: Spent,
 }
 
@@ -797,6 +1289,7 @@ impl End {
             outcome,
             why,
             answer: None,
+            whole: None,
             spent: Spent::default(),
         }
     }
@@ -810,6 +1303,8 @@ pub(crate) enum Kept {
     /// A run of it works already.
     Busy,
     TooManyWait,
+    /// The session that it goes on in is at work, or waits for the owner.
+    Held,
     /// A limit of the day, in words, and in the numbers of today.
     Full {
         full: Full,
@@ -837,6 +1332,7 @@ impl std::fmt::Display for Kept {
             Self::Changed => f.write_str(Self::CHANGED),
             Self::Busy => f.write_str("a run of it is at work already"),
             Self::TooManyWait => f.write_str("5 runs of it already wait for you"),
+            Self::Held => f.write_str("the session it goes on in is at work, or waits for you"),
             Self::Full { why, .. } | Self::Refused(why) => f.write_str(why),
         }
     }

@@ -6,6 +6,10 @@
   service and its key. The keyless trial and its halt wait for Exa's answer (`S953`), so the first box has no trial yet. The settings are under `experimental` until release.
 - `CommandIo::ask_question` says how a question ended, in place of one error for every end but an answer, and a plugin's command can
   [ask for a secret](tech/plugin-system.md). **Breaking** for the SDK. The protocol of a session's socket is `4`.
+- The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
+  names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
+- A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
+  for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
   ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
@@ -26,6 +30,10 @@
 
 ## 2026-12-28
 
+- [Automations](tech/automations.md) (`F100`) are finished but for workflows: they start for what happens on [GitHub](tech/automations.md#github), go on in a session or let
+  a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
+  ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
+  reads the commits of a run from its checkout. The owner approved the screens.
 - Writing and sending a message [does not scroll the transcript](DESIGN.md#transcript-viewport), as the owner asked: steering used to bring a view back down to its
   newest row. A frame reaches the terminal in one write, as synchronized output, which costs nothing that can be measured.
 - A reply [fades in evenly](DESIGN.md#motion), a thought's line and a quick command stay long enough to be read, and news on the

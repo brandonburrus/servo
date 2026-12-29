@@ -3,6 +3,7 @@ use std::path::Path;
 use servo_agent_sdk::{RunState, RunStatus, SessionId};
 
 use super::*;
+use crate::check::github::tests::given_up;
 use crate::desk::tests::{Office, clock};
 use crate::log::By;
 use crate::words::uncolored;
@@ -163,4 +164,18 @@ async fn words_and_cells_have_the_color_of_what_they_say() {
         assert!(shown.contains(part), "{shown}");
     }
     assert!(shown.contains("[user]completed[/]"), "{shown}");
+}
+
+#[tokio::test]
+async fn what_it_gave_up_on_is_in_the_list_and_the_log() {
+    let office = given_up().await;
+    let (now, all) = (clock("28 09:06"), owner(&office));
+    let list = all.ls(&now, PLAIN).await.expect("a list");
+    let log = all.log("news", 9, &now, PLAIN).await.expect("a log");
+    let shown = all.show("news", &now, PLAIN).await.expect("shown");
+    let (_, shown) = shown.split_once("Last runs").expect("its runs");
+    insta::assert_snapshot!(format!("{list}\n{log}\n{shown}"));
+    let json = all.ls(&now, Form::Json).await.expect("a list");
+    let said: Value = serde_json::from_str(&json).expect("JSON");
+    insta::assert_snapshot!(said["automations"][0]["gave_up"].to_string());
 }

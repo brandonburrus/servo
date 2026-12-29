@@ -10637,6 +10637,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         commands: Vec::new(),
+        run_commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),

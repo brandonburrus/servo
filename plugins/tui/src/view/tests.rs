@@ -1371,7 +1371,7 @@ fn unsent_lines_dock_above_the_queue_and_each_says_so() {
         ..queued_view(&blocks, &Status::Idle, &[])
     };
     let drawn = drawn_at(&narrow, 30, 16);
-    assert!(drawn.contains("◆ Not sent · a line"), "{drawn}");
+    assert!(drawn.contains("◆ Not sent: a line"), "{drawn}");
     assert_eq!(dock_rows::<String>(&[], &["a".to_owned()], &[]), 1);
     assert_eq!(dock_rows(&["a"], &["b", "c", "d"], &["e"]), 7);
 }
@@ -1401,7 +1401,7 @@ fn a_message_that_is_open_is_named_on_the_field() {
         (
             open(false, 2, false),
             Status::Idle,
-            "╭─ Editing queued message · 2 files ─",
+            "╭─ Editing queued message with 2 files ─",
             Role::Queued,
             None,
             "Enter Send  Esc Cancel",
@@ -1409,7 +1409,7 @@ fn a_message_that_is_open_is_named_on_the_field() {
         (
             open(true, 1, false),
             Status::Idle,
-            "╭─ Editing unsent message · 1 file ─",
+            "╭─ Editing unsent message with 1 file ─",
             Role::Warn,
             None,
             "Enter Send  Esc Cancel",
