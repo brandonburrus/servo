@@ -1,0 +1,58 @@
+# Temporary: which programs can check a certificate inside the sandbox. Removed before review.
+name: Probe
+on:
+  push:
+    branches: [agents/project-thread-6t174g]
+permissions:
+  contents: read
+jobs:
+  https:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" && W=$(pwd -P)
+          base() { cat <<P
+          (version 1)
+          (deny default)
+          (allow process*)
+          (allow signal (target same-sandbox))
+          (allow sysctl-read)
+          (allow mach-lookup
+            (global-name "com.apple.system.logger")
+            (global-name "com.apple.system.notification_center")
+            (global-name "com.apple.cfprefsd.agent")
+            (global-name "com.apple.distributed_notifications@1v3")
+            (global-name "com.apple.bsd.dirhelper")
+            (global-name "com.apple.system.opendirectoryd.libinfo")
+            (global-name "com.apple.system.opendirectoryd.membership"))
+          (allow file-read*)
+          (allow file-write* (subpath "$W"))
+          (allow file-write* (literal "/dev/null"))
+          (deny file-read* (subpath "$HOME/Library/Keychains"))
+          (allow network-outbound (remote ip))
+          (allow network-inbound (local ip))
+          (allow network-outbound (literal "/private/var/run/mDNSResponder"))
+          P
+          }
+          base > a.sb
+          { base; echo '(allow mach-lookup (global-name "com.apple.trustd.agent"))'; } > b.sb
+          mkdir g c; printf 'package main\nimport ("fmt";"net/http")\nfunc main(){ r,e:=http.Get("https://proxy.golang.org/golang.org/x/text/@latest"); if e!=nil {panic(e)}; fmt.Println(r.Status) }\n' > g/m.go
+          (cd g && go mod init p && go build -o ../gohttp .) 2>&1 | tail -2
+          (cd c && cargo init -q --name p && echo 'itoa = "1"' >> Cargo.toml)
+          for p in a b; do
+            export TMPDIR="$W" CARGO_HOME="$W/ch-$p" GOPATH="$W/gp-$p" GOCACHE="$W/gc-$p" npm_config_cache="$W/npm-$p" PIP_NO_CACHE_DIR=1 CARGO_NET_RETRY=0
+            t() { n=$1; shift; if perl -e 'alarm 60; exec @ARGV' sandbox-exec -f $p.sb "$@" > out 2>&1; then echo "$p $n OK"; else echo "$p $n FAIL"; tail -4 out; fi; }
+            t curl /usr/bin/curl -sS -o /dev/null https://example.com
+            t git git ls-remote https://github.com/brandonburrus/servo HEAD
+            t go ./gohttp
+            t gomod go mod download golang.org/x/text@v0.20.0
+            t cargo cargo fetch --manifest-path c/Cargo.toml
+            t npm npm view left-pad version
+            t node node -e 'fetch("https://registry.npmjs.org/left-pad").then(r=>console.log(r.status),e=>{console.error(e);process.exit(1)})'
+            t pip python3 -m pip download --no-deps -d d-$p six
+            t python python3 -c 'import urllib.request as u; print(u.urlopen("https://pypi.org/simple/six/").status)'
+            t rustup rustup check
+            t gh gh api -H "Authorization:" zen
+          done
+          true
