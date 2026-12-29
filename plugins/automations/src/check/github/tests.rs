@@ -131,8 +131,7 @@ impl GitHubReader for Hub {
         None
     }
 
-    async fn get(&self, path: &str, keep: &str) -> Result<Value, GitHubProblem> {
-        assert_eq!(keep, "{permission}");
+    async fn get(&self, path: &str) -> Result<Value, GitHubProblem> {
         let world = self.0.lock().expect("the world");
         let login = between(path, "collaborators/", "/permission").expect("a login");
         let may = match world.writers.contains(login) {

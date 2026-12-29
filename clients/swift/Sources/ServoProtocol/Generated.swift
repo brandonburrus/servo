@@ -1707,6 +1707,70 @@ extension Servo {
         }
     }
 
+    /// A branch's pull request.
+    public struct BranchPull: Codable, Hashable, Sendable {
+        public var branch: Swift.String
+        public var number: Swift.UInt64
+        public var state: Servo.PullState
+        /// On one line. Whoever opened the pull request wrote it.
+        public var title: Swift.String
+        /// The page of it at the host of the repository.
+        public var url: Swift.String
+
+        public init(
+            branch: Swift.String,
+            number: Swift.UInt64,
+            state: Servo.PullState,
+            title: Swift.String,
+            url: Swift.String
+        ) {
+            self.branch = branch
+            self.number = number
+            self.state = state
+            self.title = title
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case branch
+            case number
+            case state
+            case title
+            case url
+        }
+    }
+
+    /// The pull requests of a project's branches, as they were at most 5 minutes ago.
+    public struct BranchPulls: Codable, Hashable, Sendable {
+        /// The newest one of each branch, by the name of the branch.
+        public var pulls: [Servo.BranchPull]
+        /// What went wrong, when `why` is `failed`.
+        public var reason: Swift.String?
+        /// `owner/name`, once the project is known to have a repository on GitHub.
+        public var repository: Swift.String?
+        /// Why there are none to show, when that is not because there are none.
+        public var why: Servo.NoPulls?
+
+        public init(
+            pulls: [Servo.BranchPull],
+            reason: Swift.String? = nil,
+            repository: Swift.String? = nil,
+            why: Servo.NoPulls? = nil
+        ) {
+            self.pulls = pulls
+            self.reason = reason
+            self.repository = repository
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case pulls
+            case reason
+            case repository
+            case why
+        }
+    }
+
     /// What a `PageContent::Browser` lists.
     ///
     /// Rows are named by their place in `rows` everywhere: in `BrowserRow::under`, in
@@ -2151,6 +2215,12 @@ extension Servo {
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
         }
+    }
+
+    /// Wait for the code no longer, if one was given.
+    public struct CancelGitHubSignIn: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// Cancel the slash command this client is running. One that does not allow it is
@@ -10011,6 +10081,142 @@ extension Servo {
         }
     }
 
+    /// What the owner enters on GitHub, and where.
+    public struct GitHubCode: Codable, Hashable, Sendable {
+        public var code: Swift.String
+        /// For how many seconds it is good.
+        public var expiresIn: Swift.UInt64
+        /// The page of GitHub that takes it, for the app to open.
+        public var url: Swift.String
+
+        public init(
+            code: Swift.String,
+            expiresIn: Swift.UInt64,
+            url: Swift.String
+        ) {
+            self.code = code
+            self.expiresIn = expiresIn
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case code
+            case expiresIn = "expires_in"
+            case url
+        }
+    }
+
+    /// Why nobody is signed in after a `SignInToGitHub`.
+    public enum GitHubSignInProblem: RawRepresentable, Codable, Hashable, Sendable {
+        case unreachable
+        /// The code was not entered in time.
+        case expired
+        /// The owner said no on GitHub.
+        case denied
+        /// The sign-in could not be put in the keychain. The `reason` has more.
+        case notKept
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "unreachable": self = .unreachable
+            case "expired": self = .expired
+            case "denied": self = .denied
+            case "not_kept": self = .notKept
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .unreachable: "unreachable"
+            case .expired: "expired"
+            case .denied: "denied"
+            case .notKept: "not_kept"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// A sign-in is over: `login` is signed in, or it `failed`.
+    public struct GitHubSignedIn: Codable, Hashable, Sendable {
+        public var failed: Servo.GitHubSignInProblem?
+        public var login: Swift.String?
+        /// What went wrong, in words.
+        public var reason: Swift.String?
+
+        public init(
+            failed: Servo.GitHubSignInProblem? = nil,
+            login: Swift.String? = nil,
+            reason: Swift.String? = nil
+        ) {
+            self.failed = failed
+            self.login = login
+            self.reason = reason
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case failed
+            case login
+            case reason
+        }
+    }
+
+    /// How Servo stands with GitHub.
+    public struct GitHubStanding: Codable, Hashable, Sendable {
+        /// Where the owner picks the private repositories that Servo's sign-in may reach.
+        public var chooseUrl: Swift.String
+        /// The name of the account, when it is known.
+        public var login: Swift.String?
+        public var via: Servo.GitHubVia
+
+        public init(
+            chooseUrl: Swift.String,
+            login: Swift.String? = nil,
+            via: Servo.GitHubVia
+        ) {
+            self.chooseUrl = chooseUrl
+            self.login = login
+            self.via = via
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case chooseUrl = "choose_url"
+            case login
+            case via
+        }
+    }
+
+    /// Whose login is used for `github.com`.
+    public enum GitHubVia: RawRepresentable, Codable, Hashable, Sendable {
+        case none
+        /// The sign-in that Servo keeps.
+        case servo
+        /// The one of the `gh` program.
+        case gh
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "none": self = .none
+            case "servo": self = .servo
+            case "gh": self = .gh
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .none: "none"
+            case .servo: "servo"
+            case .gh: "gh"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// How an issue or a pull request stands on GitHub.
     public enum GithubState: RawRepresentable, Codable, Hashable, Sendable {
         case open
@@ -11264,6 +11470,22 @@ extension Servo {
         }
     }
 
+    /// Find the pull request of each branch of a project.
+    public struct ListPulls: Codable, Hashable, Sendable {
+        /// As `Workspace::root` has it, or a worktree of one.
+        public var root: Swift.String
+
+        public init(
+            root: Swift.String
+        ) {
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case root
+        }
+    }
+
     /// The stored sessions, newest first. An agent's is found through the session that started it.
     public struct ListSessions: Codable, Hashable, Sendable {
         /// Those that come after this one, which is the last of the page before.
@@ -12299,6 +12521,48 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encodeIfPresent(cwd, forKey: .cwd)
             if worktree != Servo.WorktreeChoice.auto { try box.encode(worktree, forKey: .worktree) }
+        }
+    }
+
+    /// Why a project's pull requests are not shown.
+    public enum NoPulls: RawRepresentable, Codable, Hashable, Sendable {
+        /// The `github` plugin is off there.
+        case off
+        /// The owner has not trusted the project, whose files say which repository is asked.
+        case untrusted
+        /// It has no repository on GitHub.
+        case noRepository
+        /// Nobody is signed in to GitHub.
+        case signedOut
+        /// GitHub does not show the repository to this sign-in, or it is gone.
+        case notVisible
+        /// Something else, or a reason that this build does not know.
+        case failed
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "off": self = .off
+            case "untrusted": self = .untrusted
+            case "no_repository": self = .noRepository
+            case "signed_out": self = .signedOut
+            case "not_visible": self = .notVisible
+            case "failed": self = .failed
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .off: "off"
+            case .untrusted: "untrusted"
+            case .noRepository: "no_repository"
+            case .signedOut: "signed_out"
+            case .notVisible: "not_visible"
+            case .failed: "failed"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -16203,6 +16467,39 @@ extension Servo {
         }
     }
 
+    public enum PullState: RawRepresentable, Codable, Hashable, Sendable {
+        case draft
+        case open
+        case merged
+        case closed
+        /// One that this build does not know.
+        case other
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "draft": self = .draft
+            case "open": self = .open
+            case "merged": self = .merged
+            case "closed": self = .closed
+            case "other": self = .other
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .draft: "draft"
+            case .open: "open"
+            case .merged: "merged"
+            case .closed: "closed"
+            case .other: "other"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// What a `BlockKind::Question` asks the owner. What they answered is not in the log.
     public struct QuestionBlock: Codable, Hashable, Sendable {
         public var allowBlank: Swift.Bool
@@ -17095,6 +17392,12 @@ extension Servo {
             case path
             case seen
         }
+    }
+
+    /// Ask whose login Servo reads GitHub with.
+    public struct ReadGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// Read the models the session could ask, as
@@ -19894,6 +20197,18 @@ extension Servo {
             try box.encode(cells, forKey: .cells)
             if hasDetail != false { try box.encode(hasDetail, forKey: .hasDetail) }
         }
+    }
+
+    /// Begin to sign in. `GitHubSignedIn` says how it went. One that is under way ends without it.
+    public struct SignInToGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
+    /// Forget Servo's sign-in on this computer. The owner withdraws it on GitHub.
+    public struct SignOutOfGitHub: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     public struct SkillBlock: Codable, Hashable, Sendable {
@@ -23216,6 +23531,7 @@ extension Servo {
     /// What `servo rpc` tells an app.
     public enum Notification: Hashable, Sendable {
         case filesChanged(Servo.FilesChanged)
+        case githubSignedIn(Servo.GitHubSignedIn)
         case piece(Servo.Piece)
         case sessionsChanged(Servo.SessionsChanged)
         case sessionsEnded(Servo.SessionEnded)
@@ -23234,6 +23550,7 @@ extension Servo {
         init(method: Swift.String, from params: any Decoder) throws {
             switch method {
             case "files.changed": self = .filesChanged(try Servo.FilesChanged(from: params))
+            case "github.signed_in": self = .githubSignedIn(try Servo.GitHubSignedIn(from: params))
             case "piece": self = .piece(try Servo.Piece(from: params))
             case "sessions.changed": self = .sessionsChanged(try Servo.SessionsChanged(from: params))
             case "sessions.ended": self = .sessionsEnded(try Servo.SessionEnded(from: params))
@@ -23326,6 +23643,26 @@ extension Servo.ListFolders: ServoCall {
 extension Servo.OpenFolder: ServoCall {
     public static let method = "folders.open"
     public typealias Reply = Servo.FolderRoot
+}
+
+extension Servo.CancelGitHubSignIn: ServoCall {
+    public static let method = "github.cancel"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.SignInToGitHub: ServoCall {
+    public static let method = "github.sign_in"
+    public typealias Reply = Servo.GitHubCode
+}
+
+extension Servo.SignOutOfGitHub: ServoCall {
+    public static let method = "github.sign_out"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.ReadGitHub: ServoCall {
+    public static let method = "github.status"
+    public typealias Reply = Servo.GitHubStanding
 }
 
 extension Servo.Hello: ServoCall {
@@ -23571,6 +23908,11 @@ extension Servo.CreateWorkspace: ServoCall {
 extension Servo.ListWorkspaces: ServoCall {
     public static let method = "workspaces.list"
     public typealias Reply = Servo.Workspaces
+}
+
+extension Servo.ListPulls: ServoCall {
+    public static let method = "workspaces.pulls"
+    public typealias Reply = Servo.BranchPulls
 }
 
 extension Servo.SetWorkspace: ServoCall {

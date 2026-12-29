@@ -86,6 +86,8 @@ export default defineConfig({
   build: { format: 'directory' },
   devToolbar: { enabled: false },
   redirects: {
+    // GitHub sends people here once they have installed Servo's app, so the address has to stay.
+    '/github/': '/docs/customize/github/',
     '/reference/slash-commands/resume/': '/reference/slash-commands/sessions/',
     '/reference/slash-commands/system-prompt/': '/reference/slash-commands/inspect/',
     '/docs/interactive-sessions/': '/docs/use/steering-and-questions/',

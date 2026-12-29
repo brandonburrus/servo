@@ -350,7 +350,7 @@ impl Places {
     }
 
     /// Whether `root` is a project or a worktree of one.
-    fn is_of_a_project(&self, root: &Path) -> Result<bool> {
+    pub(super) fn is_of_a_project(&self, root: &Path) -> Result<bool> {
         let all = self.all()?;
         let listed = |path: &Path| all.iter().any(|(row, _)| row.root == path);
         if listed(root) {

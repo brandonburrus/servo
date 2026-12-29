@@ -308,14 +308,17 @@ fn typed(raw: &str) -> impl FnOnce(&str) -> Result<(String, ()), Fail> {
     move |_| Ok((raw, ()))
 }
 
-/// `mcp/` holds the MCP plugin's logins, and the store takes its own prefix as
+/// `mcp/` and `github/` hold logins of their plugins, and the store takes its own prefix as
 /// optional, so both spellings are refused before anyone is asked for a value.
 #[test]
 fn set_refuses_a_reserved_name_before_asking_for_a_value() {
-    for (name, shown) in [
-        ("mcp/github", "mcp/github"),
-        ("mcp/github/client", "mcp/github/client"),
-        ("servo-agent/mcp/github", "mcp/github"),
+    let mcp = "mcp/ prefix is reserved for MCP logins";
+    let github = "github/ prefix is reserved for the GitHub sign-in";
+    for (name, shown, why) in [
+        ("mcp/github", "mcp/github", mcp),
+        ("mcp/github/client", "mcp/github/client", mcp),
+        ("servo-agent/mcp/github", "mcp/github", mcp),
+        ("github/github.com", "github/github.com", github),
     ] {
         let store = MemoryStore::with(shown, "the login");
         let mut asked = false;
@@ -330,8 +333,7 @@ fn set_refuses_a_reserved_name_before_asking_for_a_value() {
         assert_eq!(
             fail.message(),
             format!(
-                "{shown} is a reserved secret name (the mcp/ prefix is reserved for MCP logins; \
-                 store the value under another name)"
+                "{shown} is a reserved secret name (the {why}; store the value under another name)"
             )
         );
         assert!(!asked, "{name} was asked for a value");
@@ -345,7 +347,7 @@ fn set_refuses_a_reserved_name_before_asking_for_a_value() {
 
 #[test]
 fn set_takes_a_name_that_only_resembles_the_reserved_prefix() {
-    for name in ["mcp", "mcp-token", "mcpx/token", "team/mcp/token"] {
+    for name in ["mcp", "mcp-token", "mcpx/token", "team/mcp/token", "github"] {
         let store = MemoryStore::default();
 
         assert_eq!(

@@ -18,7 +18,7 @@ fn api() -> Repository {
 
 async fn ask(folder: &Path, script: &str) -> Result<String, Problem> {
     let gh = scripted(folder, script);
-    let said = gh.get(folder, &api(), "issues/1", ".title", SOON).await;
+    let said = gh.get(folder, &api(), "issues/1", SOON).await;
     said.map(|said| String::from_utf8(said).expect("text"))
 }
 
@@ -39,9 +39,7 @@ async fn a_request_says_where_it_goes_and_only_reads() {
             "GET",
             "--hostname",
             "github.com",
-            "repos/acme/api/issues/1",
-            "--jq",
-            ".title"
+            "repos/acme/api/issues/1"
         ]
     );
 }
@@ -91,14 +89,14 @@ async fn a_failure_is_said_in_words_of_our_own() {
             unreachable,
         ),
         ("exit 1", unreachable),
-        // More than a megabyte, which is not read to its end.
-        ("head -c 1100000 /dev/zero", unreachable),
+        // More than is taken, which is not read to its end.
+        ("head -c 17000000 /dev/zero", unreachable),
     ] {
         let problem = ask(folder.path(), script).await.expect_err("it failed");
         assert_eq!(problem.to_string(), words, "{script}");
     }
     let gone = Gh::at(folder.path().join("no-such-program"));
-    let problem = gone.get(folder.path(), &api(), "issues/1", ".", SOON).await;
+    let problem = gone.get(folder.path(), &api(), "issues/1", SOON).await;
     assert_eq!(
         problem.expect_err("none").to_string(),
         "gh is not installed"
@@ -132,7 +130,7 @@ async fn a_request_ends_its_process_with_it() {
     );
     // Long enough for a slow computer to have started it.
     let limit = Duration::from_secs(2);
-    let late = gh.get(folder.path(), &api(), "issues/1", ".", limit).await;
+    let late = gh.get(folder.path(), &api(), "issues/1", limit).await;
     assert_eq!(late, Err(Problem::TimedOut));
     assert!(goes(&pid).await, "it ran on past its time");
 
@@ -144,7 +142,7 @@ async fn a_request_ends_its_process_with_it() {
     };
     let api = api();
     tokio::select! {
-        _ = gh.get(folder.path(), &api, "issues/1", ".", SOON) => panic!("it never answers"),
+        _ = gh.get(folder.path(), &api, "issues/1", SOON) => panic!("it never answers"),
         () = began => {}
     }
     assert!(goes(&pid).await, "it ran on with nobody waiting");

@@ -313,7 +313,7 @@ impl Track {
 
     /// Have the model prepare a pull request, which `settings` are for once it is there.
     pub(crate) async fn prepare(&self, way: &Way, settings: Settings) -> Result<(), String> {
-        self.writer(&way.repository)?;
+        self.writer(&way.repository).await?;
         if self.state().opening.is_some() {
             return Err("the model prepares one already".to_owned());
         }
@@ -404,7 +404,7 @@ impl Track {
     ) -> Result<u64, (String, bool)> {
         let again = |why: String| (why, true);
         let (reader, repository) = self.able().await.map_err(again)?;
-        let writer = self.writer(&repository).map_err(again)?;
+        let writer = self.writer(&repository).await.map_err(again)?;
         let home = self.home().map_err(|error| again(error.to_string()))?;
         let body = read_file(&self.ctx, &home, body).await.map_err(again)?;
         let branch = branch_of(cwd).ok_or_else(|| again("no branch is checked out".to_owned()))?;
@@ -579,21 +579,21 @@ impl Track {
             "Auto-Merge is on for #{number}: {}",
             settings.says()
         ));
-        self.say_limits(&repository, number, settings);
+        self.say_limits(&repository, number, settings).await;
         self.work();
         self.hurry();
         Ok(())
     }
 
     /// Say what is not as the owner may think, once per session.
-    fn say_limits(
+    async fn say_limits(
         &self,
         repository: &servo_agent_sdk::GitHubRepository,
         number: u64,
         settings: Settings,
     ) {
         let writes = settings.merge != Merge::None || settings.resolves() || settings.replies();
-        if writes && let Err(why) = self.writer(repository) {
+        if writes && let Err(why) = self.writer(repository).await {
             let url = repository.pull_url(number);
             self.ctx.warn(
                 &format!("Servo can't merge #{number} or answer comments on it: {why}"),

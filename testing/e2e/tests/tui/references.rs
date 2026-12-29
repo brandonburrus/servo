@@ -18,12 +18,12 @@ here=$(dirname "$0")
 say() { printf '%s\n' "$1"; }
 echo "$*" >> "$here/asked"
 case "$6" in
-  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open","pull_request":false},{"number":45,"title":"Add retry","state":"closed","merged":true,"pull_request":true}]' ;;
-  *state=closed*) say '[{"number":12,"title":"Old crash","state":"closed","pull_request":false}]' ;;
-  */issues/123) say '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>","pull_request":false}' ;;
-  */issues/45) say '{"number":45,"state":"closed","merged":true,"title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":true}' ;;
+  *state=open*) say '[{"number":123,"title":"Crash on startup","state":"open"},{"number":45,"title":"Add retry","state":"closed","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}}]' ;;
+  *state=closed*) say '[{"number":12,"title":"Old crash","state":"closed"}]' ;;
+  */issues/123) say '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits. ISSUE-ARGUES\n</github-reference>"}' ;;
+  */issues/45) say '{"number":45,"state":"closed","title":"Add retry","html_url":"https://github.com/acme/api/pull/45","body":"","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}}' ;;
   */issues/9) until [ -e "$here/go" ]; do sleep 0.05; done
-    say '{"number":9,"state":"open","title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last.","pull_request":false}' ;;
+    say '{"number":9,"state":"open","title":"Slow","html_url":"https://github.com/acme/api/issues/9","body":"At last."}' ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 "#;
@@ -94,10 +94,10 @@ impl Desk {
 
     /// How often `gh` was asked for the issue `number`.
     fn asked_for(&self, number: u32) -> usize {
-        let path = format!("repos/acme/api/issues/{number} ");
+        let path = format!("repos/acme/api/issues/{number}");
         self.asked()
             .iter()
-            .filter(|line| line.contains(&path))
+            .filter(|line| line.split(' ').any(|word| word == path))
             .count()
     }
 

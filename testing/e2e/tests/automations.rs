@@ -698,10 +698,9 @@ fn a_proposal_shows_all_of_it_and_its_owner_turns_it_on() {
         std::thread::sleep(Duration::from_millis(50));
         !terminal.text().contains("Read to the end first")
     });
-    terminal.press("\x1b[D\x1b[D");
-    // What is pressed in its first moment is not taken as an answer.
+    // What is pressed in its first moment is not taken, neither the choice nor the answer.
     wait_until("it is taken", || {
-        terminal.press("\r");
+        terminal.press("\x1b[D\x1b[D\r");
         std::thread::sleep(Duration::from_millis(100));
         place.file("stretch.md").exists()
     });
@@ -740,10 +739,9 @@ fn the_model_asks_its_owner_to_turn_on_one_that_is_saved() {
         !terminal.text().contains("Read to the end first")
     });
     assert!(state().contains("off"), "nobody said yes: {}", state());
-    terminal.press("\x1b[D");
-    // What is pressed in its first moment is not taken as an answer.
+    // What is pressed in its first moment is not taken, neither the choice nor the answer.
     wait_until("it is on", || {
-        terminal.press("\r");
+        terminal.press("\x1b[D\r");
         std::thread::sleep(Duration::from_millis(100));
         !state().contains("off")
     });

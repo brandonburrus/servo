@@ -1,0 +1,122 @@
+---
+title: /plugin
+description: "See what each plugin does, install Agent Plugins, and turn both on and off, without leaving the session."
+order: 37
+---
+
+`/plugin` opens a page with the [Agent Plugins](/docs/customize/agent-plugins/) you
+installed and every plugin built into Servo, so you can see what each one gives you,
+add more, and turn off what you don't want.
+
+```text
+/plugin
+/plugin ls
+/plugin add <source> [name]
+/plugin update [name]
+/plugin rm <name>
+/plugin enable <name>
+/plugin disable <name>
+```
+
+Agent Plugins come first, then the built-in ones. In both groups `✓` marks a plugin
+that is on and `–` one that is off. An Agent Plugin with `▲` needs you, such as one
+that lacks a variable, and its details say what to do. The details of the selected plugin are beside the list, or
+behind `Enter` when the terminal is narrower than 110 columns.
+
+| Detail | What it says |
+|---|---|
+| State | `on` or `off`. |
+| From | The repository or folder an Agent Plugin comes from, or that the plugin is built into Servo. |
+| For you | The slash commands it adds. |
+| For the model | The commands it gives the model. |
+| Settings | The keys it reads from your config. |
+
+An Agent Plugin also shows its author, its version, an update that waits, and what
+it runs outside the sandbox.
+
+`/` searches. It also finds a plugin by the commands it adds, so `/` and then
+`undo` finds `checkpoints`.
+
+## Add an Agent Plugin
+
+`a` asks where the plugin is: `owner/repository`, an `https` address, or a folder.
+`/plugin add acme/team-tools` does the same without the question. Servo fetches it
+and shows it before anything is installed:
+
+- **Runs outside the sandbox**: its MCP servers and hooks, with the exact commands.
+- **What you get**: its commands, skills, agents, and programs, with what each is for.
+- **Asks for**: the variables it reads and the npm packages it needs.
+- **Not loaded**: the parts Servo has no use for, and why.
+
+`i` installs it. If it asks for a variable that you have set, or for npm packages,
+a question follows for each, and the answer it opens on is no. `Esc` installs nothing.
+
+A repository that holds several plugins opens as a list, with what is in each one
+beside it. `Enter` opens the one you want.
+
+The new commands and skills are in this session at once, or when the running turn
+ends.
+
+## Update or remove one
+
+`u` looks for an update of the selected Agent Plugin and shows what differs, with
+what it runs outside the sandbox first. `d` opens the changed files, and `i`
+installs the update. A version that Servo has known for less than the
+[waiting time](/docs/customize/agent-plugins/#update) is installed only if you
+choose to look at it now. `/plugin update` without a name goes through all of them.
+
+`x` removes the selected one after asking. If its programs saved files, you choose
+whether those go too.
+
+When the files of an Agent Plugin are no longer the ones you agreed to, it is off,
+and `Enter` offers to put them back.
+
+## Turn a plugin on or off
+
+`Enter` turns the selected plugin on, or asks before it turns one off. The
+question says what you lose, such as the commands that go away. Your settings for
+the plugin are kept for when you turn it on again.
+
+The change is saved in your user config, as `<name>.disabled` for a built-in plugin
+and under `packages.overrides` for an Agent Plugin, and this session
+uses it at once. If a turn is running, it applies when that turn ends. A plugin
+that supplies the interface itself, such as `tui`, changes in your next session.
+
+Some plugins can't be turned off, and their details say why:
+
+- Servo does not start without it.
+- You are looking at it, as with `tui`.
+- It reaches the model this session uses.
+- This session runs its commands through it, as with `sandbox` on macOS.
+- It holds the key of the provider this session uses, as with `secrets`.
+
+If you turn off `commands`, you lose `/plugin` with it. Run
+`servo plugin enable commands` in a shell to get it back.
+
+## Change its settings
+
+`s` opens the settings of the selected plugin, on the same page
+[`/config`](/reference/slash-commands/config/) uses. `Esc` brings you back to the
+plugin.
+
+For an Agent Plugin they are whether it updates by itself, how many days a new
+version waits, and which variables its programs may read. A variable gets its value
+from your environment or from a [stored secret](/docs/customize/secrets/).
+
+## Without the page
+
+`/plugin enable <name>` and `/plugin disable <name>` make the same change
+directly, without asking first, and say what they did. `/plugin ls` prints the
+plugins as a table. For a table with every hook, prompt, and other contribution,
+run [`servo plugin ls`](/reference/commands/plugin/) in a shell.
+
+`/plugin add`, `/plugin update`, and `/plugin rm` open the same pages and questions
+as the keys.
+
+## See also
+
+- [Slash commands](/reference/slash-commands/)
+- [servo plugin](/reference/commands/plugin/)
+- [Agent Plugins](/docs/customize/agent-plugins/)
+- [Harness Built-ins](/docs/customize/plugins/)
+- [Keys on a page](/reference/configuration/keybinds/#page)

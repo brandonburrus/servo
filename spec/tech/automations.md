@@ -117,7 +117,8 @@ starts with `#!`, and Python or Node runs it. The model can write it. An automat
 
 ### GitHub
 
-It asks with the login of the owner's `gh`, and does not work without one. Servo's own code does it,
+It asks with the login of the owner's `gh`, and does not work without one, also where the owner has Servo's own
+[sign-in](github.md#signing-in): the service runs outside of a session, and the login that the owner approved is that of `gh`. Servo's own code does it,
 outside the sandbox, and only reads. The `gh` it uses is found when the automation is turned on, and
 has to be in a folder that commands cannot write. Only github.com is asked.
 
