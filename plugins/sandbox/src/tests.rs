@@ -6498,9 +6498,10 @@ async fn probe_real_cargo() {
     let executor = MacosExecutorFactory.create(&context).expect("executor");
     let run = async |name: &str, folder: &Path, line: &str, grant: Option<Grant>| {
         let line = format!(
-            "export PATH={0}/.cargo/bin:/usr/bin:/bin:$PATH HOME={0}; {line} > {1}/out-{name} 2>&1",
+            "export PATH={2} HOME={0}; {line} > {1}/out-{name} 2>&1",
             home.display(),
-            work.display()
+            work.display(),
+            std::env::var("PATH").expect("path")
         );
         let begun = std::time::Instant::now();
         let (status, denials) = run_granted(&executor, folder, &line, grant).await;
