@@ -25,7 +25,7 @@ use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
     ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
     HistoryPage, HostedWork, OwnTurn, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId,
-    TurnReason, WatchFrom, Watched, read_only_mark,
+    TurnReason, Viewed, WatchFrom, Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -1780,6 +1780,26 @@ impl ChildHandle for AgentHandle {
         let stored = self.events().await?;
         let nobody = || Arc::new(DiscardEvents);
         Ok(Fanout::new(nobody(), nobody(), 1, stored).history(before, limit))
+    }
+
+    async fn view(&self, limit: usize) -> Result<Viewed> {
+        let (open, session) = {
+            let cell = self.agent.cell();
+            (cell.open.clone(), cell.session.clone())
+        };
+        let host = Arc::clone(&self.host);
+        let id = self.id.clone();
+        let read = move || match (open, session) {
+            (Some(open), _) => Ok(open.fanout.view(limit)),
+            (None, Some(session)) => Ok(host.conversation(&session)?.viewed(limit)),
+            (None, None) => Err(Error::Invalid(format!(
+                "agent {id} has not started: its conversation can be read once it is listed as \
+                 running"
+            ))),
+        };
+        tokio::task::spawn_blocking(read)
+            .await
+            .map_err(|error| Error::Other(format!("the log could not be read: {error}")))?
     }
 }
 
