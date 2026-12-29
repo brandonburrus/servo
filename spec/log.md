@@ -4,7 +4,6 @@ This file is closed. A new entry goes in a file of its own under [log/](log/inde
 
 ## 2026-12-29
 
-- Core and the CLI [compile in about a third less time](tech/quality.md): a session's types no longer make the compiler work out again and again what is `Send`.
 - [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
   guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
   is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
