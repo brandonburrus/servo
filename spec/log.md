@@ -1,5 +1,7 @@
 # Log
 
+This file is closed. A new entry goes in a file of its own under [log/](log/index.md), and `task spec:log` prints them all.
+
 ## 2026-12-29
 
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
