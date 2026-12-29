@@ -424,3 +424,57 @@ fn the_program_that_ships_opens_its_sessions_in_a_process_of_their_own() {
     eventually("the host ended", || !runs(host.pid));
     eventually("nothing is left", || home.nothing_runs());
 }
+
+/// It starts while the terminal does, and the first session uses it.
+#[test]
+fn a_host_that_waits_for_its_session_is_the_one_that_opens_it() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let folder = project(&home);
+    let mut terminal = in_project(&home, &mock, &folder);
+    terminal.wait_for("Trust this project?");
+    eventually("a host waits", || terminal.hosts_it_started() == 1);
+    assert!(home.hosts().is_empty(), "it has no session yet");
+
+    terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+    terminal.type_at("\r");
+    terminal.wait_until_ready();
+    eventually("its session is open", || !home.hosts().is_empty());
+    assert_eq!(terminal.hosts_it_started(), 1);
+    let host = home.host();
+    terminal.type_at("/quit\r");
+    assert_eq!(terminal.wait_for_exit(), 0, "{}", terminal.last_words());
+    eventually("the host ended", || !runs(host.pid));
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+#[test]
+fn a_host_that_waits_ends_with_a_terminal_that_opens_nothing() {
+    let home = Home::new();
+    let mock = Mock::start(Vec::new());
+    let folder = project(&home);
+    let mut terminal = in_project(&home, &mock, &folder);
+    terminal.wait_for("Trust this project?");
+    eventually("a host waits", || terminal.hosts_it_started() == 1);
+    terminal.signal("KILL");
+    terminal.wait_for_exit();
+    eventually("nothing is left", || home.nothing_runs());
+}
+
+#[test]
+fn a_host_that_waits_ends_when_the_session_runs_in_one_already() {
+    let home = Home::new();
+    let mock = Mock::start(vec![says("The first answer.")]);
+    let id = saved(&home, &mock);
+    let open = || Terminal::open(home.path(), &mock, &["session", "resume", &id]);
+    let mut one = open();
+    one.wait_until_ready();
+    eventually("its session is open", || !home.hosts().is_empty());
+    let mut other = open();
+    other.wait_until_ready();
+    eventually("both show it", || home.host().surfaces == 2);
+    eventually("only one host is left", || other.hosts_it_started() == 0);
+    assert_eq!(one.hosts_it_started(), 1);
+    drop((one, other));
+    home.stop_all();
+}

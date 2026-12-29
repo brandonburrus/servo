@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- Sessions open sooner, by owner request: the [process of a terminal's first session](tech/detached-sessions.md#finding-and-starting-a-host) starts with
+  the terminal, the [GitHub remote](tech/github.md#which-repository) is read without starting `git`, and what goes before the log
+  [waits for the log's sync](tech/sessions.md#event-log) to reach the drive on macOS.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 

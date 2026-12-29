@@ -10,7 +10,7 @@ use servo_agent_sdk::{
     PermissionMode, ReasoningEffort, SessionId, SessionSource, Warning, WorktreeChoice,
 };
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 use super::run::Run;
 use crate::app::Given;
@@ -70,6 +70,11 @@ impl Start {
 }
 
 impl Start {
+    /// Whether its host says itself what it waits for.
+    pub(super) fn speaks(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| !run.from_screen)
+    }
+
     /// Where the session is started.
     pub(super) fn source(&self) -> Option<SessionSource> {
         match &self.run {
@@ -171,75 +176,103 @@ pub(super) const RUNNING: &str = "running";
 /// run before, one at a time and for seconds when it is busy, which the host cannot help.
 const TO_RUN: Duration = Duration::from_secs(60);
 
-/// Start `host`, tell it what `start` says, and wait for its answer: up to `limit` from when
-/// it runs.
+/// A host that was started and waits to be told what to open. Dropping it ends it.
+#[derive(Debug)]
+pub(super) struct Waiting {
+    starting: Starting,
+    stdin: Option<ChildStdin>,
+    stdout: Option<BufReader<ChildStdout>>,
+    stderr: Option<ChildStderr>,
+}
+
+impl Waiting {
+    /// Start `host`. One that `speaks` says itself what it waits for, such as the keychain.
+    pub(super) fn start(mut host: Command, speaks: bool) -> Result<Self, Fail> {
+        host.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(match speaks {
+                true => Stdio::inherit(),
+                false => Stdio::piped(),
+            });
+        let mut child = host.spawn().map_err(|error| {
+            let program = host.as_std().get_program().display();
+            cannot(format!(
+                "the session's process {program} could not be started: {error}"
+            ))
+        })?;
+        Ok(Self {
+            stdin: child.stdin.take(),
+            stdout: child.stdout.take().map(BufReader::new),
+            stderr: child.stderr.take(),
+            starting: Starting(Some(Box::new(child))),
+        })
+    }
+
+    /// Tell it what `start` says, and wait for its answer: up to `limit` from when it runs.
+    pub(super) async fn open(self, start: &Start, limit: Duration) -> Result<Launched, Fail> {
+        let Self {
+            starting,
+            stdin,
+            mut stdout,
+            stderr,
+        } = self;
+        let start = serde_json::to_vec(start)
+            .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
+        let mut line = within(TO_RUN, "start", said(&mut stdout)).await?;
+        if !line.is_empty() {
+            let answered = async {
+                if let Some(mut stdin) = stdin {
+                    // One that ended already has said why, or says nothing at all.
+                    let _ = stdin.write_all(&start).await;
+                }
+                said(&mut stdout).await
+            };
+            line = within(limit, "answer", answered).await?;
+        }
+        if line.is_empty() {
+            let mut last_words = String::new();
+            if let Some(mut stderr) = stderr {
+                let _ = within(limit, "answer", stderr.read_to_string(&mut last_words)).await?;
+            }
+            let said = match last_words.trim() {
+                "" => String::new(),
+                words => format!(": {words}"),
+            };
+            return Err(cannot(format!(
+                "the session's process ended before it was ready{said}"
+            )));
+        }
+        match serde_json::from_str(&line) {
+            Ok(Answer::Ready(ready)) => Ok(Launched::Ready(starting, ready)),
+            // Those were its last words, and it is ending.
+            Ok(Answer::Locked) => {
+                starting.let_go();
+                Ok(Launched::Locked)
+            }
+            Ok(Answer::Failed {
+                problem,
+                hint,
+                code,
+            }) => {
+                starting.let_go();
+                Err(Fail::new(problem, hint).exiting(code))
+            }
+            Err(error) => Err(cannot(format!(
+                "what the session's process answered could not be understood: {error}"
+            ))),
+        }
+    }
+}
+
+/// Start `host`, tell it what `start` says, and wait for its answer.
 pub(super) async fn launch(
-    mut host: Command,
+    host: Command,
     start: &Start,
     limit: Duration,
 ) -> Result<Launched, Fail> {
-    let speaks = start.run.as_ref().is_some_and(|run| !run.from_screen);
-    let start = serde_json::to_vec(start)
-        .map_err(|error| cannot(format!("the session's process cannot be told: {error}")))?;
-    host.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        // A run says itself what it waits for, such as the keychain.
-        .stderr(match speaks {
-            true => Stdio::inherit(),
-            false => Stdio::piped(),
-        });
-    let mut child = host.spawn().map_err(|error| {
-        let program = host.as_std().get_program().display();
-        cannot(format!(
-            "the session's process {program} could not be started: {error}"
-        ))
-    })?;
-    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-    let starting = Starting(Some(Box::new(child)));
-    let mut stdout = stdout.map(BufReader::new);
-    let mut line = within(TO_RUN, "start", said(&mut stdout)).await?;
-    if !line.is_empty() {
-        let answered = async {
-            if let Some(mut stdin) = stdin {
-                // One that ended already has said why, or says nothing at all.
-                let _ = stdin.write_all(&start).await;
-            }
-            said(&mut stdout).await
-        };
-        line = within(limit, "answer", answered).await?;
-    }
-    if line.is_empty() {
-        let mut last_words = String::new();
-        if let Some(mut stderr) = stderr {
-            let _ = within(limit, "answer", stderr.read_to_string(&mut last_words)).await?;
-        }
-        let said = match last_words.trim() {
-            "" => String::new(),
-            words => format!(": {words}"),
-        };
-        return Err(cannot(format!(
-            "the session's process ended before it was ready{said}"
-        )));
-    }
-    match serde_json::from_str(&line) {
-        Ok(Answer::Ready(ready)) => Ok(Launched::Ready(starting, ready)),
-        // Those were its last words, and it is ending.
-        Ok(Answer::Locked) => {
-            starting.let_go();
-            Ok(Launched::Locked)
-        }
-        Ok(Answer::Failed {
-            problem,
-            hint,
-            code,
-        }) => {
-            starting.let_go();
-            Err(Fail::new(problem, hint).exiting(code))
-        }
-        Err(error) => Err(cannot(format!(
-            "what the session's process answered could not be understood: {error}"
-        ))),
-    }
+    Waiting::start(host, start.speaks())?
+        .open(start, limit)
+        .await
 }
 
 /// The next line a host says, or nothing once it has ended. What cannot be read is no answer

@@ -19,7 +19,7 @@ use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 use super::start::{Asked, Launched, Start, launch};
-use super::{NAME, Runs, blocking};
+use super::{NAME, Runs, blocking, early};
 use crate::args::Fail;
 use crate::manager::failed;
 use crate::version::VERSION as SERVO_VERSION;
@@ -44,6 +44,22 @@ pub(crate) const CHECK_IT: &str =
 
 /// How long to wait before a session that another process has is looked at again.
 const NEXT_LOOK: Duration = Duration::from_millis(50);
+
+/// What starts a host from `program`.
+pub(super) fn command(program: &Path) -> std::result::Result<Command, Fail> {
+    let mut host = Command::new(program);
+    host.arg0(NAME);
+    // It moves to the folder of its session, and these must not move with it.
+    for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
+        let path = std::path::absolute(path)
+            .map_err(|error| Fail::new(error.to_string(), super::start::HINT))?;
+        host.env(name, path);
+    }
+    Ok(host)
+}
+
+/// What went wrong when there is no copy to start a host from.
+pub(super) const NO_COPY: &str = "the program of the session's process could not be prepared";
 
 /// The hosts of one Servo home.
 pub(crate) struct Hosts {
@@ -276,8 +292,7 @@ impl Hosts {
 
     /// The copy that hosts are started from, made when there is none yet.
     async fn kept(&self) -> std::result::Result<&Runs, Fail> {
-        let what = "the program of the session's process could not be prepared";
-        let runs = || Runs::from(&self.home, self.program.clone(), what);
+        let runs = || Runs::from(&self.home, self.program.clone(), NO_COPY);
         self.runs.get_or_try_init(runs).await
     }
 
@@ -289,15 +304,14 @@ impl Hosts {
 
     /// Start a host, and wait up to `limit` for what it answers.
     async fn start(&self, start: &Start, limit: Duration) -> std::result::Result<Launched, Fail> {
-        let mut host = Command::new(&self.kept().await?.program);
-        host.arg0(NAME);
-        // It moves to the folder of its session, and these must not move with it.
-        for (name, path) in servo_paths::relative(|name| std::env::var_os(name)) {
-            let path = std::path::absolute(path)
-                .map_err(|error| Fail::new(error.to_string(), super::start::HINT))?;
-            host.env(name, path);
+        if !start.speaks()
+            && let Some((early, runs)) = early::take(&self.home, &self.program).await
+        {
+            // Whatever is started from here later runs the same program.
+            let _ = self.runs.set(runs);
+            return early.open(start, limit).await;
         }
-        launch(host, start, limit).await
+        launch(command(&self.kept().await?.program)?, start, limit).await
     }
 
     /// Join the session of `host`, and tell it what `start` has for a session that runs.

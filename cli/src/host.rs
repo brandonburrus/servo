@@ -4,6 +4,7 @@
 //! its standard input, answers one more line on its standard output, and has nothing to do
 //! with either after that. It never asks anything: whoever starts one has settled that.
 
+mod early;
 mod hosted;
 mod keep;
 mod library;
@@ -46,6 +47,7 @@ use crate::assemble::{self, First, OpenError, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
+pub(crate) use early::begin as begin_early;
 use hosted::Hosted;
 pub(crate) use hosted::{Own, TOLD_FILE};
 use keep::{Beside, Kept};
