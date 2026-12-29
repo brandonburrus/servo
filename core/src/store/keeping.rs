@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use servo_agent_sdk::kept::{self, KeptRequest, KeptUsage};
+use servo_agent_sdk::usage_file::{self, SessionUsage};
 use servo_agent_sdk::{LOCKS_DIR, ReqId, TurnId, resume};
 
 use super::*;
@@ -17,6 +18,75 @@ const LOCK: &str = "usage.lock";
 
 /// How long to wait for another process to add its line.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+impl SessionStore {
+    /// Save what the session `id` used beside its log, for a report to read without
+    /// the log. The caller holds the session's lock, so the log cannot change under it.
+    ///
+    /// A session that sent nothing saves an empty list. A log that cannot be read
+    /// leaves no file, so the report reads it and says what is wrong with it.
+    pub fn save_usage(&self, id: &SessionId) -> Result<(), StoreError> {
+        save_usage(&self.dir(id)?)
+    }
+
+    /// Save what the session `id` used beside its log when no process holds it.
+    ///
+    /// Takes the lock without waiting. An open session, a log that cannot be read, or a
+    /// summary that cannot be written leaves the store as it was.
+    pub fn save_usage_if_closed(&self, id: &SessionId) -> Result<(), StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let lock = self.try_lock(id, &dir)?;
+        if crate::storage::going(self).contains(id) {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+        let saved = save_usage(&dir);
+        drop(lock);
+        saved
+    }
+}
+
+impl OpenSession {
+    /// Save what this session used beside its log, while this handle still holds its
+    /// lock, so a report can read the summary instead of the whole log.
+    pub fn save_usage(&self) -> Result<(), StoreError> {
+        save_usage(&self.dir)
+    }
+}
+
+/// Write what the session in `dir` used beside its log.
+pub(crate) fn save_usage(dir: &Path) -> Result<(), StoreError> {
+    let read = match read_log(dir) {
+        Ok(read) => read,
+        Err(error) => {
+            discard_usage(dir);
+            return Err(error);
+        }
+    };
+    // A report of the log leaves out the estimate for a request whose process was
+    // killed; that estimate appears only when a resume or deletion adds it. The
+    // summary has to say what the log says, so deletion still uses `requests_of`.
+    let requests = summary_requests(&read.events);
+    let path = usage_file::path(dir);
+    let log = dir.join(EVENTS_FILE);
+    let meta = fs::metadata(&log).ok();
+    let log_bytes = meta.as_ref().map_or(read.good, fs::Metadata::len);
+    let log_modified = meta.as_ref().and_then(usage_file::modified_ns);
+    let saved = SessionUsage::new(log_bytes, log_modified, requests);
+    let bytes = serde_json::to_vec(&saved).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    durable::atomic_write_unsynced(&path, &bytes).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Forget the saved usage beside the log of the session in `dir`, so a report reads
+/// the log again.
+pub(crate) fn discard_usage(dir: &Path) {
+    let _ = fs::remove_file(usage_file::path(dir));
+}
 
 impl SessionStore {
     /// Write down what the session `locked` holds used, unless that is nothing.
@@ -141,8 +211,20 @@ fn whole_lines(file: &mut File) -> io::Result<u64> {
 }
 
 /// Every request in the log `events` with what it used, each try that was cut off on its
-/// own. What a fork copied is not its own.
+/// own, and the estimate for one that was still out when its process was killed. What a
+/// fork copied is not its own.
 pub(crate) fn requests_of(events: &[Event]) -> Vec<KeptRequest> {
+    let killed = left_out(events).map(EventPayload::from);
+    requests_for(events, killed)
+}
+
+/// The requests a summary of the log `events` holds: what the log reported, without the
+/// estimate for a request a killed process left out.
+fn summary_requests(events: &[Event]) -> Vec<KeptRequest> {
+    requests_for(events, None)
+}
+
+fn requests_for(events: &[Event], killed: Option<EventPayload>) -> Vec<KeptRequest> {
     let mut requests: Vec<KeptRequest> = Vec::new();
     let mut turns: HashMap<&TurnId, u64> = HashMap::new();
     // Where the request is that a try belongs to.
@@ -152,8 +234,6 @@ pub(crate) fn requests_of(events: &[Event]) -> Vec<KeptRequest> {
     let mut cut = HashSet::new();
     let mut day = String::new();
     let mut copied_through = 0;
-    // Nothing was recorded for a request that was out when its process was killed.
-    let killed = left_out(events).map(EventPayload::from);
     for event in events {
         if let EventPayload::SessionCreated { forked_from, .. } = &event.payload {
             copied_through = forked_from.as_ref().map_or(0, |from| from.seq);
