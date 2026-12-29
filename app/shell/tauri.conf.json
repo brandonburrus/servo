@@ -13,7 +13,7 @@
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self'",
-        "img-src": "'self'",
+        "img-src": "'self' blob:",
         "connect-src": "ipc: http://ipc.localhost",
         "base-uri": "'none'",
         "form-action": "'none'"

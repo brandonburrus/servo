@@ -26,12 +26,15 @@ use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag, open, openat};
 use nix::libc::{dev_t, ino_t};
 use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat};
-use servo_agent_sdk::protocol::rpc::{ContentKind, EntryKind, FileContent, FileEntry};
-use servo_agent_sdk::{AttachmentKind, Error, ErrorCode, RpcError};
+use servo_agent_sdk::protocol::rpc::{
+    ContentKind, EntryKind, FileContent, FileEntry, FileToAttach,
+};
+use servo_agent_sdk::{AttachmentError, AttachmentKind, Error, ErrorCode, RpcError};
 
 use crate::hash::sha256_hex;
 use crate::names::{
     Folder,
+    files::FILE_LIMIT,
     index::{Index, scan},
 };
 
@@ -46,6 +49,9 @@ const TEXT_MOST: u64 = 4 * 1024 * 1024;
 
 /// The largest picture that is read.
 const PICTURE_MOST: u64 = 32 * 1024 * 1024;
+
+/// As much of a file as says what kind it is.
+const SNIFFED: u64 = 16;
 
 /// The largest ignore file that is read.
 const IGNORE_MOST: u64 = 1024 * 1024;
@@ -65,6 +71,8 @@ pub enum BrowseError {
     Denied(String),
     /// It is a folder where a file was asked for, or the other way around.
     Kind(String),
+    /// No message can carry it, for this reason and with what to do about it.
+    Unfit(String, &'static str),
     Io(String, io::Error),
 }
 
@@ -75,6 +83,7 @@ impl fmt::Display for BrowseError {
             Self::Missing(path) => write!(f, "there is no {path}, or it is a link"),
             Self::Denied(path) => write!(f, "{path} is kept from being read"),
             Self::Kind(path) => write!(f, "{path} is not what was asked for"),
+            Self::Unfit(said, _) => write!(f, "{said}"),
             Self::Io(path, error) => write!(f, "{path} could not be read: {error}"),
         }
     }
@@ -105,6 +114,7 @@ impl From<BrowseError> for RpcError {
                 said,
                 "it holds secrets, or sandbox.read_deny names it",
             ),
+            BrowseError::Unfit(_, hint) => Self::of(ErrorCode::Invalid, said, hint),
             BrowseError::Io(..) => Self::failed(&Error::Other(said)),
             BrowseError::Path(_) | BrowseError::Kind(_) => Self::failed(&Error::Invalid(said)),
         }
@@ -242,40 +252,75 @@ impl Browse {
         if kind_of(&opened.stat) != EntryKind::File {
             return Err(BrowseError::Kind(said()));
         }
-        let bytes = u64::try_from(opened.stat.st_size).unwrap_or_default();
-        let mut file = File::from(opened.fd);
-        let mut read = Vec::new();
-        let mut up_to = |most: u64, read: &mut Vec<u8>| -> Result<bool> {
-            let room = (most + 1).saturating_sub(read.len() as u64);
-            let more = (&mut file).take(room).read_to_end(read);
-            more.map_err(|error| BrowseError::Io(said(), error))?;
-            Ok(read.len() as u64 <= most)
+        content(opened, &full)
+    }
+
+    /// The file at `path` for a message, from wherever its owner has it: absolute, from `home`
+    /// on with `~/`, or from this folder on. Links are followed, and what they lead to is what
+    /// is compared with what is kept from being read.
+    pub fn attach(&self, path: &str, home: Option<&Path>) -> Result<FileToAttach> {
+        let missing = || BrowseError::Missing(path.to_owned());
+        let place = match path.strip_prefix("~/") {
+            Some(rest) => home.ok_or_else(missing)?.join(rest.trim_start_matches('/')),
+            None => self.root.join(path),
         };
-        let small = up_to(TEXT_MOST, &mut read)?;
-        let picture = AttachmentKind::sniff(&read);
-        let picture = picture.filter(|kind| kind.media_type().starts_with("image/"));
-        let whole = match picture {
-            Some(_) => up_to(PICTURE_MOST, &mut read)?,
-            None => small,
+        let name = place.file_name().unwrap_or_default().to_string_lossy();
+        let full = place.canonicalize().map_err(|_| missing())?;
+        let opened = self.open(&full)?;
+        let unfit = |why: &str, hint| BrowseError::Unfit(format!("{name} {why}"), hint);
+        match kind_of(&opened.stat) {
+            EntryKind::File => {}
+            EntryKind::Folder => return Err(unfit("is a folder", "attach the files in it")),
+            _ => return Err(unfit("is not a file", "attach a file")),
+        }
+        let inside = full.strip_prefix(&self.root).ok();
+        let shown = inside.unwrap_or(&full).to_str();
+        let shown = shown.ok_or_else(|| unfit("has a name that is not text", "rename the file"))?;
+        let mut bytes = Vec::new();
+        let size = u64::try_from(opened.stat.st_size).unwrap_or_default();
+        let read = File::from(opened.fd);
+        // A large one is only looked at.
+        let most = if size > PICTURE_MOST {
+            SNIFFED
+        } else {
+            PICTURE_MOST + 1
         };
-        if !whole {
-            return Ok(FileContent::new(ContentKind::Large, bytes));
-        }
-        if let Some(picture) = picture {
-            return Ok(picture_of(&read, picture));
-        }
-        let bytes = read.len() as u64;
-        let hash = sha256_hex(&read).as_str().to_owned();
-        Ok(match String::from_utf8(read) {
-            Ok(text) if !text.contains('\0') => {
-                let lines = text.lines().count() as u64;
-                FileContent::new(ContentKind::Text, bytes)
-                    .with_text(Some(text))
-                    .with_lines(Some(lines))
-                    .with_sha256(Some(hash))
+        let read = read.take(most).read_to_end(&mut bytes);
+        read.map_err(|error| BrowseError::Io(full.display().to_string(), error))?;
+        let content = if let Some(kind) = AttachmentKind::sniff(&bytes) {
+            if size.max(bytes.len() as u64) > PICTURE_MOST {
+                let error = AttachmentError::TooLarge {
+                    name: name.into_owned(),
+                    bytes: usize::try_from(size).unwrap_or(usize::MAX),
+                };
+                return Err(BrowseError::Unfit(error.to_string(), error.hint()));
             }
-            _ => FileContent::new(ContentKind::Other, bytes),
-        })
+            carried(&bytes, kind)
+        } else {
+            let text = String::from_utf8(bytes).ok();
+            let text = text.filter(|text| !text.contains('\0') && size <= PICTURE_MOST);
+            let Some(text) = text else {
+                return Err(unfit(
+                    "is neither text, a picture, a PDF, nor a recording",
+                    "name its path in the message instead",
+                ));
+            };
+            if inside.is_none() {
+                return Err(unfit(
+                    "is outside of the project",
+                    "copy it into the project, or name its path in the message",
+                ));
+            }
+            if text.len() as u64 > FILE_LIMIT {
+                let (is, most) = (text.len().div_ceil(1024), FILE_LIMIT / 1024);
+                return Err(unfit(
+                    &format!("is {is} KiB, and a message takes at most {most} KiB of a text"),
+                    "name its path without an @, and Servo reads the parts it needs",
+                ));
+            }
+            text_of(text)
+        };
+        Ok(FileToAttach::new(name, shown, content))
     }
 
     /// What tells whether the file or folder at `path` changed. Nothing for one that
@@ -368,10 +413,55 @@ impl Browse {
     }
 }
 
-fn picture_of(bytes: &[u8], kind: AttachmentKind) -> FileContent {
+/// What an app can show of the file at `full`, which was opened.
+fn content(opened: Opened, full: &Path) -> Result<FileContent> {
+    let bytes = u64::try_from(opened.stat.st_size).unwrap_or_default();
+    let mut file = File::from(opened.fd);
+    let mut read = Vec::new();
+    let mut up_to = |most: u64, read: &mut Vec<u8>| -> Result<bool> {
+        let room = (most + 1).saturating_sub(read.len() as u64);
+        let more = (&mut file).take(room).read_to_end(read);
+        more.map_err(|error| BrowseError::Io(full.display().to_string(), error))?;
+        Ok(read.len() as u64 <= most)
+    };
+    let small = up_to(TEXT_MOST, &mut read)?;
+    let picture = AttachmentKind::sniff(&read);
+    let picture = picture.filter(|kind| kind.media_type().starts_with("image/"));
+    let whole = match picture {
+        Some(_) => up_to(PICTURE_MOST, &mut read)?,
+        None => small,
+    };
+    if !whole {
+        return Ok(FileContent::new(ContentKind::Large, bytes));
+    }
+    if let Some(picture) = picture {
+        return Ok(carried(&read, picture));
+    }
+    let bytes = read.len() as u64;
+    Ok(match String::from_utf8(read) {
+        Ok(text) if !text.contains('\0') => text_of(text),
+        _ => FileContent::new(ContentKind::Other, bytes),
+    })
+}
+
+fn text_of(text: String) -> FileContent {
+    let lines = text.lines().count() as u64;
+    let hash = sha256_hex(text.as_bytes()).as_str().to_owned();
+    FileContent::new(ContentKind::Text, text.len() as u64)
+        .with_text(Some(text))
+        .with_lines(Some(lines))
+        .with_sha256(Some(hash))
+}
+
+/// A file that a message carries whole.
+fn carried(bytes: &[u8], kind: AttachmentKind) -> FileContent {
     use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    FileContent::new(ContentKind::Picture, bytes.len() as u64)
+    let is = match kind.media_type().starts_with("image/") {
+        true => ContentKind::Picture,
+        false => ContentKind::Other,
+    };
+    FileContent::new(is, bytes.len() as u64)
         .with_sha256(Some(sha256_hex(bytes).as_str().to_owned()))
         .with_media_type(Some(kind.media_type().to_owned()))
         .with_data(Some(data))

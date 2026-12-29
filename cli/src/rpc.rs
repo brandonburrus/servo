@@ -48,19 +48,20 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ApprovePackage, ArchiveSession, Bye, CancelGitHubSignIn,
+    AddPrompt, AddProvider, ApprovePackage, ArchiveSession, AttachFile, Bye, CancelGitHubSignIn,
     CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
     CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
-    FindPackageUpdate, FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession,
-    ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls,
-    ListPackages, ListPrompts, ListProviders, ListPulls, ListSessions, ListSettings,
-    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadStorage,
-    ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor,
-    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork, TellOwner,
-    TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    FindPackageUpdate, FindRecords, FindReferences, ForkSession, Hello, IN_SESSION, InSession,
+    KeepSession, ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
+    ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls, ListReviewers,
+    ListSessions, ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession,
+    PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog,
+    ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords,
+    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer,
+    RemovePackage, RemoveProvider, RenameSession, RunDoctor, SaveMcpServer, SearchSessions,
+    SeeSession, SetDefaultModel, SetProviderKey, SetSetting, SetWorkspace, SignInToGitHub,
+    SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork, TellOwner, TestProvider,
+    TrustFolder, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -88,9 +89,11 @@ use signing::Signing;
 use workspaces::Places;
 
 /// The calls that a key can be in.
-const HOLD_A_KEY: [&str; 4] = [
+const HOLD_A_KEY: [&str; 6] = [
     CheckProvider::METHOD,
     AddProvider::METHOD,
+    SetProviderKey::METHOD,
+    ListReviewers::METHOD,
     CheckMcpServer::METHOD,
     SaveMcpServer::METHOD,
 ];
@@ -327,6 +330,11 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadSessionBlob::METHOD => {
+                self.run(id, params, |app, asked: ReadSessionBlob| async move {
+                    app.reading.blob(asked).await.map_err(refusal)
+                })
+            }
             OpenSession::METHOD => match read::<OpenSession>(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),
                 Err(error) => self.refuse(id, &error),
@@ -369,6 +377,8 @@ impl App {
             ListChoices::METHOD => self.run(id, params, providing::choices),
             CheckProvider::METHOD => self.run(id, params, providing::check),
             AddProvider::METHOD => self.run(id, params, providing::add),
+            SetProviderKey::METHOD => self.run(id, params, providing::set_key),
+            ListReviewers::METHOD => self.run(id, params, providing::reviewers),
             RemoveProvider::METHOD => self.run(id, params, providing::remove),
             TestProvider::METHOD => self.run(id, params, providing::test),
             ListModels::METHOD => self.run(id, params, providing::models),
@@ -376,6 +386,7 @@ impl App {
             ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
             SetWorkspace::METHOD => self.run(id, params, workspaces::set),
             CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
+            FindReferences::METHOD => self.run(id, params, pulling::references),
             ListPulls::METHOD => self.run(id, params, pulling::list),
             ListOpenPulls::METHOD => self.run(id, params, pulling::list_open),
             ReadPull::METHOD => self.run(id, params, pulling::read),
@@ -385,9 +396,11 @@ impl App {
             SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
+            TrustFolder::METHOD => self.run(id, params, opening::trust),
             ListFiles::METHOD => self.run(id, params, files::list),
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
+            AttachFile::METHOD => self.run(id, params, files::attach),
             WatchFiles::METHOD => self.run(id, params, files::watch),
             ReadAppSettings::METHOD => self.run(id, params, settings::app),
             ListSettings::METHOD => self.run(id, params, settings::list),
