@@ -110,7 +110,7 @@ credentials named by `api_key_env` are always stripped.
   connection with `Connection: close`. Raw non-HTTP egress and DNS from a
   command are not proxied and fail closed.
 
-- `open` allows direct inbound and outbound IP network with no host filter. It
+- `open`, the default, allows direct inbound and outbound IP network with no host filter. It
   is user-level only and cannot carry deny rules; `network.mode = "open"` with a
   non-empty `network.deny` is a configuration error.
 
@@ -129,13 +129,13 @@ allowlist (with a `PREFIX*` prefix needing a covering user wildcard), and its
 list replaces the base with that narrower subset.
 
 Appending a network deny while
-the user mode is `open` is a configuration error because open mode cannot
+the user file sets the mode to `open` is a configuration error because open mode cannot
 enforce deny rules. A widening attempt is a configuration error naming the file
 and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
-session to see the resolved policy, writable and protected paths (including the
-configured user config file and history, with absent paths still protected), and
+session to see the resolved policy, writable and protected paths (absent
+paths are still protected), and
 whether hosted commands fall outside containment. An executor that does not
 override `posture()` reports `open` with empty rules, and `none` reports `open`
 with the workspace and no hosted boundary outside containment.

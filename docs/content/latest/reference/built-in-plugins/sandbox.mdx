@@ -62,12 +62,25 @@ The generated profile starts from `(deny default)` and then allows:
 Protected paths are denied for read and write. The user's home (`HOME`, falling
 back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
-`~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
-`credentials.json`, `trust.json`, `trust-files.json`, `grants.json`, `workspaces.json`, `run`, `sessions`, `deleted`,
-`history`, `logs`, `locks`, `plugins`, and every `*.lock` file directly in it; and
-the resolved user config file (`SERVO_CONFIG`, otherwise
-`<servo_home>/config.json`) is protected wherever it points, with the `.lock`
-file beside it. So is the shared user config, `~/.agents/servo.json`.
+`~/.servo`) contributes `secrets.json`, `credentials.json`, `deleted`, `run`,
+`locks`, `packages-data`, and every `*.lock` file directly in it.
+
+Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
+ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
+listed.
+
+These can be read and never written, whatever a rerun grants:
+
+- In the Servo home: `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`,
+  `grants.json`, `workspaces.json`, `sessions`, `usage`, `history`, `logs`,
+  `automations`, and `plugins`, which holds [memory](/reference/built-in-plugins/memory/).
+  Lock files in these folders cannot be read.
+- The resolved user config file, wherever `SERVO_CONFIG` points. The `.lock` file beside it
+  cannot be read.
+- The shared user config, `~/.agents/servo.json`.
+
+A hard link to one of them is refused too. An entry of `sandbox.read_deny` that names one,
+or `~/.ssh`, closes it for reading. The session's own directory stays readable.
 
 `sandbox.read_deny` adds read-denied credential and history paths, defaulting to
 `~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
@@ -357,16 +370,20 @@ variable, or an alias.
 
 | `network.mode` | Behavior |
 |---|---|
-| `off` (default; alias `deny`) | Deny all IP network except the dispatcher socket. |
+| `off` (alias `deny`) | Deny all IP network except the dispatcher socket. |
 | `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only, plus the dispatcher socket. |
-| `open` | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
+| `open` (default) | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
+
+When `mode` is not set, the policy is `open`, or `allowlist` if `allow` or `deny` has a
+rule. That holds for a rule in a project's file too.
 
 Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
 subdomains, and port `0` is rejected.
 
 `sandbox.network.listen` and `sandbox.network.connect` are user-only lists of local ports.
 A job that names a listen port with `job start --port` may bind and accept on it once
-allowed, and a server others could reach is ended with its reason; a command may connect
+allowed, and a server others could reach is ended with its reason. In `open` mode any
+command may listen; a command may connect
 to a connect-listed port in `off` and `allowlist` modes, through the broker where one runs.
 Deny rules still win, and Servo's own port is always refused.
 
@@ -443,8 +460,10 @@ session was granted. File entries do not hold for hosted commands.
 ## Limits
 
 - Reads are broadly allowed outside the protected and `read_deny` paths. The sandbox
-  restricts writes, credential and history paths, process signalling, and egress. It is
-  not a file confidentiality boundary for the rest of the home directory.
+  restricts writes, credential and history paths, process signalling, and egress where
+  `network.mode` limits it. It is
+  not a file confidentiality boundary for the rest of the home directory, and in the
+  default `open` mode a command can send what it reads to any address.
 - MCP servers run on the host, outside the sandbox. A stdio server runs with your user's
   rights and environment, and requests to a remote server leave from the host instead of
   through the proxy, so `sandbox.network` governs neither.

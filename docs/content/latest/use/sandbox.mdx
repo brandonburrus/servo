@@ -1,6 +1,6 @@
 ---
 title: Sandbox
-description: "See what a running command can read, write, and reach, open the network to the hosts you choose, and decide when a blocked command may run again."
+description: "See what a running command can read, write, and reach, limit the network to the hosts you choose, and decide when a blocked command may run again."
 order: 42
 ---
 
@@ -22,8 +22,8 @@ platforms commands run with your own user permissions, and
 | | In the default sandbox on macOS |
 |---|---|
 | Write | The project folder and a private temporary folder of the session. |
-| Read | Most files your account can read, except credentials, shell history, and Servo's own files. |
-| Network | Nothing, until you [turn it on](#configure-network-access). |
+| Read | Most files your account can read, except private keys, credentials, and shell history. |
+| Network | Any address, until you [limit it](#limit-network-access). |
 | Other programs | Only processes in its own sandbox, which are those it started. |
 | Your environment | Only the variables that `sandbox.env_allow` names. |
 
@@ -31,14 +31,20 @@ Some places stay closed even inside the project. A command cannot change git hoo
 git configuration, or write a `.servo.json`, `.mcp.json`, or `.zed/settings.json`, because
 those decide what runs later outside the sandbox.
 
-`~/.ssh`, `~/.gnupg`, your keychains, and your Servo config are always protected.
-Credential files such as `~/.aws` and `~/.netrc` cannot be read either. To cover more
-files, list them in `sandbox.read_deny`. Your list replaces the default one, so copy
-[the defaults](/reference/configuration/sandbox-and-permissions/#sandbox) you want to keep.
+The private keys in `~/.ssh`, `~/.gnupg`, and your keychains always stay closed.
+Credential files such as `~/.aws` and `~/.netrc` cannot be read either. Servo's own
+config, sessions, automations, and memory can be read, and no command can change them.
 
-The sandbox does not hide everything private: a command can still read an ordinary
-file in your home folder. The
-[reference](/reference/built-in-plugins/sandbox/#confinement) lists every path and
+<Callout type="warning" label="What a command can read, it can send">
+A web page or an issue can mislead the model into a harmful command. With the network
+open, that command could send any file it can read to a stranger. Close the folders that
+matter to you, or [limit the network](#limit-network-access).
+</Callout>
+
+To close more files, list them in `sandbox.read_deny`. It can name Servo's own files too,
+such as `~/.servo/sessions`. Your list replaces the default one, so copy
+[the defaults](/reference/configuration/sandbox-and-permissions/#sandbox) you want to keep.
+The [reference](/reference/built-in-plugins/sandbox/#confinement) lists every path and
 rule.
 
 ### What looks different inside
@@ -66,7 +72,7 @@ It reads your config and the project's, and opens no session. Inside a session,
 Permissions › Sandbox
 
 › Files                    Can change this project and 1 other folder
-  Network                  Off
+  Network                  Open
   When it stops a command  Asks you, for one run
   Outside the sandbox      MCP servers and plugins
 ```
@@ -85,19 +91,23 @@ With the default macOS configuration, ask Servo:
   branch="main"
   model="GPT-6.2 Sol"
   tip
-  prompt="Try to write a file at ~/servo-sandbox-demo.txt and run curl --max-time 5 https://example.com. Then explain what succeeded and what the sandbox blocked."
+  prompt="Try to write a file at ~/servo-sandbox-demo.txt and list the files in ~/.ssh. Then explain what succeeded and what the sandbox blocked."
   label="The sandbox demo prompt typed in the Servo prompt"
-  caption="A demo prompt that asks Servo to test a home-directory write and an outbound request under the default macOS sandbox."
+  caption="A demo prompt that asks Servo to test a home-directory write and a look at the SSH keys under the default macOS sandbox."
 />
 
-Both fail. Your home folder is outside the folders a command can write, and `curl`
-has no network. Servo asks whether to run a blocked command again. For the refused
-connection the question offers only `Deny` or a run without the sandbox. Choose
-`Deny` to keep the limits and see what was blocked.
+Both fail. Your home folder is outside the folders a command can write, and `~/.ssh`
+holds your keys. Servo asks whether to run a blocked command again. For the refused read
+the question offers only `Deny` or a run without the sandbox. Choose `Deny` to keep the
+limits and see what was blocked.
 
-## Configure network access
+Git over SSH meets the same limit, because it needs a key: `git push` to a
+`git@github.com` address is refused, and Servo asks. An `https` address works where git
+needs no login, such as for a public repository.
 
-List the hosts your work needs in your user config:
+## Limit network access
+
+To let commands reach only the hosts your work needs, list them in your user config:
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -113,9 +123,12 @@ List the hosts your work needs in your user config:
 
 | `network.mode` | Behavior |
 |---|---|
-| `off` (default) | No outbound network. |
+| `off` | No outbound network. |
 | `allowlist` | HTTP and HTTPS to the hosts you list, and nothing else. |
-| `open` | Any address, with no filter. |
+| `open` (default) | Any address, with no filter. |
+
+Without a `mode`, one rule in `allow` or `deny` is enough for `allowlist`. A `deny` rule
+alone then reaches nothing, because no host is allowed.
 
 An HTTPS host needs its port, as in `api.github.com:443`. A leading `*.` covers
 subdomains and not the domain itself.
@@ -197,7 +210,9 @@ protected path and never with an open network.
 
 ## Local servers
 
-A job can listen on a port of this computer when it names it:
+With the network open, a command can start a server on any port and connect to any other,
+without a question. With `off` or `allowlist`, only a job can listen, on a port that it
+names:
 
 ```text
 job start --port 5173 -- npm run dev
@@ -205,7 +220,7 @@ job start --port 5173 -- npm run dev
 
 The first time, Servo asks in every permission mode whether to allow that port for once,
 for this session, or always in this project. `Yes, always in this project` is kept in
-`~/.servo/grants.json` by project root, which commands cannot read or write. To avoid the
+`~/.servo/grants.json` by project root, which commands cannot change. To avoid the
 question, list the port in your own configuration:
 
 ```jsonc title="~/.servo/config.json"
@@ -224,7 +239,7 @@ user configuration only; Servo's own port is refused even there.
 ## Let a project tighten the limits
 
 A project's `.servo.json` may narrow your sandbox and never widen it. It can turn the
-sandbox on where you turned it off, lower the network mode, and add `network.deny` and
+sandbox on where you turned it off, close or limit the network, and add `network.deny` and
 `read_deny` entries. It can also keep only some of the hosts and variables you allow.
 
 Anything that would weaken your limits stops Servo at startup with an error naming the
@@ -246,16 +261,18 @@ goes for a rerun you approve without the sandbox, and for every command outside 
   and `sandbox.network` does not limit them. A server runs because it is in your user
   config, or because you trusted the project and approved that server.
 - [Hooks](/docs/customize/hooks/), and commands that plugins host.
-- Ordinary files in your home folder, which a command can read. Add the ones that
-  matter to `sandbox.read_deny`.
+- Ordinary files in your home folder, which a command can read and send. That includes a
+  login that a program keeps in a place Servo does not know. Add what matters to
+  `sandbox.read_deny`.
 
 ## Recap
 
-- On macOS a command can write in the project and the session's temporary folder, and
-  has no network until you allow it.
+- On macOS a command can write in the project and the session's temporary folder,
+  read almost everything but keys and credentials, and reach any address.
 - `servo sandbox status` shows the limits for a folder, and `/sandbox` those of the
   session you are in.
-- `allowlist` opens the network to the hosts you name, with a port for HTTPS.
+- `allowlist` limits the network to the hosts you name, with a port for HTTPS, and `off`
+  closes it.
 - A blocked command can run once more if you approve. An approval never covers a later
   command.
 - `servo run` reruns nothing unless you list folders and hosts in advance.
