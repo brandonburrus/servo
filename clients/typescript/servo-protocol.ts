@@ -416,6 +416,18 @@ export interface ApprovalReport {
 }
 
 /**
+ * Install exactly what the owner has just seen and said yes to. Its servers and hooks run
+ * outside the sandbox from the next session on.
+ */
+export interface ApprovePackage {
+  /** Whether npm or Bun may fetch the packages in `PackageAbout::npm`. */
+  install_packages?: boolean;
+  seen: string;
+  /** The variables of Servo's environment that it may read, of those it names. */
+  variables?: string[];
+}
+
+/**
  * Archive a session with its agents, or bring it back. One that runs cannot be archived, and
  * going on in one brings it back.
  */
@@ -523,6 +535,82 @@ export interface AttachedFile {
 
 /** Names a file a client uploaded and has not sent yet. */
 export type AttachmentId = string;
+
+/** What auto-merge does for a pull request, and has done. */
+export interface AutoMergeOn {
+  /** What its turns have cost since then, in millionths of a US dollar, and what they may. */
+  cost_micros: number;
+  cost_micros_most: number;
+  /** Whether GitHub has it to merge. */
+  merging?: boolean;
+  /** Why it waits for the owner to have it go on. */
+  paused?: string | null;
+  /** How many pushes came of it since the owner last looked, and how many may. */
+  pushes: number;
+  pushes_most: number;
+  settings: AutoMergeSettings;
+  /** Whether a turn runs that Servo started for it. */
+  working?: boolean;
+}
+
+/** A pull request whose branch the session worked on. */
+export interface AutoMergePull {
+  base: string;
+  branch: string;
+  checks: PullChecks;
+  /** How many threads of review comments are open. */
+  comments: number;
+  /** Its newest commit, for `MergePull::head`. */
+  head: string;
+  number: number;
+  /** What there is to it when auto-merge is on. */
+  on?: AutoMergeOn | null;
+  /** Whether nothing is in the way of a merge. */
+  ready: boolean;
+  /** What it waits for, or what Servo does about it, in a few words. */
+  says: string;
+  state: PullState;
+  /** On one line. Whoever opened the pull request wrote it. */
+  title: string;
+  /** The page of it at the host of the repository. */
+  url?: string | null;
+}
+
+/** What auto-merge does about a pull request. */
+export interface AutoMergeSettings {
+  /** Whether it is woken for failed checks. */
+  ci: boolean;
+  /** Whether it is woken for review comments. */
+  comments: boolean;
+  /** Whether the model is woken for conflicts, and for a branch that is out of date. */
+  conflicts: boolean;
+  merge: WhoMerges;
+  /** Whether it may answer them there, under the owner's name. */
+  reply: boolean;
+  /** Whether it may resolve those, in a turn that Servo started. */
+  resolve: boolean;
+}
+
+/** Whether auto-merge is on now. */
+export interface AutoMergeStarted {
+  /**
+   * What the owner has to agree to first, one sentence each. When there are some, nothing was
+   * turned on.
+   */
+  asks?: string[];
+}
+
+/** How the session's pull requests stand. */
+export interface AutoMergeStatus {
+  /** What a pull request starts with, once the owner has chosen it. */
+  defaults?: AutoMergeSettings | null;
+  /** Whether the model is opening a pull request, which auto-merge is on for then. */
+  opening?: boolean;
+  /** Why GitHub can't be asked now. The rest is as it was before. */
+  problem?: string | null;
+  /** Drafts, then other open ones, then those that are merged or closed. */
+  pulls: AutoMergePull[];
+}
 
 /** What a session is a run of, when an automation started it. */
 export interface AutomationRun {
@@ -907,6 +995,11 @@ export type CallId = string;
 export interface CancelGitHubSignIn {
 }
 
+/** Wait for the sign-in to an MCP server no longer, if there is one. */
+export interface CancelMcpSignIn {
+  name: string;
+}
+
 /**
  * Cancel the slash command this client is running. One that does not allow it is
  * refused and goes on.
@@ -961,6 +1054,12 @@ export interface ChangeCause {
    * of the session made.
    */
   label: string;
+}
+
+/** Change one setting of an installed Agent Plugin. */
+export interface ChangePackage {
+  name: string;
+  setting: PackageSetting;
 }
 
 /** Show another page in place of one that is `ShowPage::open`, or close that one. */
@@ -1101,6 +1200,18 @@ export interface CheckGlob {
   permission_id: PermissionId;
 }
 
+/**
+ * Start an MCP server, ask what it offers, and stop it again. Its program runs outside the
+ * sandbox, so an app asks this only for what the owner has just seen and clicked.
+ */
+export interface CheckMcpServer {
+  cwd?: string | null;
+  /** One that is not saved, as `SaveMcpServer::definition`. Nothing of it is kept. */
+  definition?: JsonValue;
+  /** A server that is defined, or the name that `definition` would have. */
+  name: string;
+}
+
 /** Ask what would happen to a line if the model ran it now. Nothing of it is run. */
 export interface CheckPermissions {
   line: string;
@@ -1128,6 +1239,16 @@ export interface CheckProvider {
   /** The model of it that reviews commands from now on. */
   reviewer?: string | null;
 }
+
+export type CheckState =
+  | "failed"
+  /** Also one that was skipped, or that does not say either way. */
+  | "passed"
+  /** It runs, or has yet to begin. */
+  | "running"
+  /** One that this build does not know. */
+  | "other"
+  | NewerWord;
 
 export type CheckStatus =
   | "pass"
@@ -1209,6 +1330,14 @@ export interface CloseSession {
    */
   end?: boolean;
   handle: string;
+}
+
+export interface ClosedIssue {
+  number: number;
+  /** `owner/name`, when it is in another repository. */
+  repository?: string | null;
+  title: string;
+  url: string;
 }
 
 /**
@@ -1381,6 +1510,24 @@ export type CommandState =
   /** It goes on as a background job. */
   | "job"
   | NewerWord;
+
+/** The lines that a thread of comments is about. */
+export interface CommentPlace {
+  /** The last lines of the change above the comment, each after a space, `+`, or `-`. */
+  code: string;
+  end?: number | null;
+  /** The lines changed since. */
+  outdated?: boolean;
+  path: string;
+  resolved?: boolean;
+  /**
+   * The first line, and none for the whole file. For one that is outdated these are the
+   * lines as they were.
+   */
+  start?: number | null;
+  /** The same for a comment and the replies to it. */
+  thread: string;
+}
 
 /** The name of a file: see `SessionOps::complete`. */
 export interface CompleteFile {
@@ -1668,6 +1815,11 @@ export interface ContextUse {
   used?: number | null;
   /** The model's context window in tokens, when anything states it. */
   window?: number | null;
+}
+
+/** Go on with a pull request that is paused, and count its pushes and its cost anew. */
+export interface ContinueAutoMerge {
+  number: number;
 }
 
 /** What a block adds to the line that stands for folded blocks. What is left out is 0. */
@@ -3453,6 +3605,26 @@ export interface FindInPage {
   text: string;
 }
 
+/** Fetch what `source` names, for the owner to look at. Nothing of it runs. */
+export interface FindPackage {
+  /** The folder that a source like `./mine` is in. */
+  cwd?: string | null;
+  /** Which one of a list. */
+  name?: string | null;
+  /** As `servo plugin add` takes it: a repository, an address, or a folder. */
+  source: string;
+}
+
+/**
+ * Look for the version that an installed Agent Plugin may have now. One whose files were
+ * changed gets those back that were approved.
+ */
+export interface FindPackageUpdate {
+  /** The newest one, whatever the days that a version has to have been known. */
+  latest?: boolean;
+  name: string;
+}
+
 /** Look for text in everything behind the rows, whatever its case. */
 export interface FindRecords {
   inspect: string;
@@ -4168,6 +4340,11 @@ export interface InputForm {
 export interface InstallVoice {
 }
 
+/** Every installed Agent Plugin, by name. */
+export interface InstalledPackages {
+  packages: PackageListing[];
+}
+
 /** Stop the turn or command that is running. An idle session is unchanged. */
 export interface Interrupt {
   /** Whether every background job is stopped too. */
@@ -4281,6 +4458,12 @@ export interface ListFolders {
   path?: string | null;
 }
 
+/** Ask which MCP servers a session would have. None is started. */
+export interface ListMcpServers {
+  /** The project whose servers are listed too, when its owner trusts it. */
+  cwd?: string | null;
+}
+
 /**
  * The models that a new session could ask. For a session that is open, its own
  * `session.models` also says what a change would cost.
@@ -4290,6 +4473,17 @@ export interface ListModels {
   cwd?: string | null;
   /** Whether to ask every provider again. Otherwise a list that is kept is enough. */
   refresh?: boolean;
+}
+
+/** List the open pull requests of a project. */
+export interface ListOpenPulls {
+  /** Ask GitHub now, and do not take what it said within the last minute. */
+  refresh?: boolean;
+  root: string;
+}
+
+/** Ask which Agent Plugins are installed. */
+export interface ListPackages {
 }
 
 /** The prompts that the owner sent before, from any surface. */
@@ -4353,6 +4547,12 @@ export interface ListedFolder {
   repository?: boolean;
 }
 
+/** One package of a list. */
+export interface ListedPackage {
+  about: PackageAbout;
+  inside: PackageInside;
+}
+
 /** Local ports the owner allowed jobs to listen on. */
 export interface LocalPortGrants {
   /** Ports allowed for this project, from `grants.json`. */
@@ -4385,6 +4585,128 @@ export interface MakeProject {
   name?: string | null;
   /** The folder to make, which is not there yet. */
   path: string;
+}
+
+/** One thing that an `McpPrompt` takes. */
+export interface McpArgument {
+  description: string;
+  name: string;
+  required: boolean;
+}
+
+/** How a look at an MCP server went. */
+export type McpCheckState =
+  | "ready"
+  /** It wants somebody to sign in first. */
+  | "needs_sign_in"
+  /** The project has it, and its owner has not approved it, so it was not started. */
+  | "needs_approval"
+  /** It could not be started or reached. */
+  | "failed"
+  | NewerWord;
+
+/** What an MCP server offers, or why nobody knows. */
+export interface McpChecked {
+  /** What went wrong, and what to do about it. */
+  problem?: Warning | null;
+  prompts?: McpPrompt[];
+  resources?: McpResource[];
+  state: McpCheckState;
+  tools?: McpTool[];
+}
+
+/** A request that an MCP server words for the person. */
+export interface McpPrompt {
+  /** What it takes. */
+  arguments?: McpArgument[];
+  description: string;
+  name: string;
+  title?: string | null;
+}
+
+/** Something that an MCP server holds and that can be read. */
+export interface McpResource {
+  description: string;
+  /** What a person reads for it. */
+  label: string;
+  template?: boolean;
+  /** Its address, or for a `template` the pattern of many. */
+  uri: string;
+}
+
+/** One definition of an MCP server. */
+export interface McpServerInfo {
+  /**
+   * As an entry of `mcp.servers` in the config, `disabled` aside. What looks like a secret
+   * is hidden in it. Absent when another definition is used.
+   */
+  definition?: JsonValue;
+  /** The file that defines it. */
+  file?: string | null;
+  /** Whether its file is one that Servo only reads, so that it cannot be changed here. */
+  fixed?: boolean;
+  name: string;
+  /** The file that is used instead. */
+  overridden_by?: string | null;
+  /** The Agent Plugin that brings it. */
+  package?: string | null;
+  /** What it offered when it last ran. Its tools are not kept. */
+  prompts?: McpPrompt[];
+  resources?: McpResource[];
+  scope: ConfigScope;
+  /** Whether a sign-in is kept for it. It can have run out. */
+  signed_in?: boolean;
+  state: McpServerState;
+  /** The variables of Servo's environment that it reads. */
+  variables?: string[];
+}
+
+/** An MCP server is out of the config. */
+export interface McpServerRemoved {
+  /** Why something of it is still in the keychain. */
+  warning?: Warning | null;
+}
+
+/** Whether a session uses a definition. */
+export type McpServerState =
+  | "on"
+  /** Its entry turns it off. */
+  | "off"
+  /** The project has it, and its owner has not approved it as it is. */
+  | "needs_approval"
+  /** The definition in another file is used. */
+  | "overridden"
+  | NewerWord;
+
+/** The MCP servers of the owner, and of a project. */
+export interface McpServers {
+  /** By name. One that a nearer definition is used instead of comes after that one. */
+  servers: McpServerInfo[];
+  /** The folders of projects whose servers are left out because nobody trusts them. */
+  untrusted?: string[];
+  /** What the config has that is no server, or not all used. */
+  warnings?: Warning[];
+}
+
+/** Where the owner signs in. */
+export interface McpSignInPage {
+  /** An `http` or `https` address, for the app to open in a browser on this computer. */
+  url: string;
+}
+
+/** A sign-in to an MCP server is over. It worked unless there is a `problem`. */
+export interface McpSignedIn {
+  name: string;
+  problem?: Warning | null;
+  /** What the server lets Servo do, in its own words. */
+  scopes?: string[];
+}
+
+/** A tool of an MCP server. */
+export interface McpTool {
+  description?: string | null;
+  name: string;
+  title?: string | null;
 }
 
 /** How many memories were loaded, saved, changed, and removed. What is left out is 0. */
@@ -4431,6 +4753,16 @@ export type MentionKind =
   /** What a `NamedFile` is. */
   | "pull_request"
   | NewerWord;
+
+/** Merge a pull request that is ready, whatever its settings say of who merges it. */
+export interface MergePull {
+  /**
+   * The commit that the owner saw, which is `AutoMergePull::head`. With another one there
+   * now, nothing is merged.
+   */
+  head: string;
+  number: number;
+}
 
 /** Why a session asks another model than before. */
 export type ModelChangeReason =
@@ -4868,6 +5200,47 @@ export interface OpenFolder {
   path: string;
 }
 
+/** What a list shows of a pull request. */
+export interface OpenPull {
+  /**
+   * Whether it waits for a review by the person who is signed in. One that a team was asked
+   * for does not count.
+   */
+  asks_me?: boolean;
+  /** The login of who opened it. There is none when the account is gone. */
+  author?: string | null;
+  /** The branch that it goes to. */
+  base: string;
+  /** The branch that it brings in. */
+  branch: string;
+  checks: PullChecks;
+  /** How many comments it has, those on the code and those of reviews included. */
+  comments: number;
+  /** Whose fork `branch` is in, when it is in one. */
+  fork?: string | null;
+  number: number;
+  state: PullState;
+  /** On one line. */
+  title: string;
+  updated_at?: string | null;
+  /** The page of it at the host of the repository. */
+  url: string;
+}
+
+/** The open pull requests of a project, as they were at most a minute ago. */
+export interface OpenPulls {
+  /** Whether there are others. */
+  more?: boolean;
+  /** The one that changed last is first. */
+  pulls: OpenPull[];
+  /** What went wrong, when `why` is `failed`. */
+  reason?: string | null;
+  /** `owner/name`, once the project is known to have a repository on GitHub. */
+  repository?: string | null;
+  /** Why there are none to show, when that is not because there are none. */
+  why?: NoPulls | null;
+}
+
 /** Open the records of a session, whether it runs or not, as they are now. It starts nothing. */
 export interface OpenRecords {
   id: SessionId;
@@ -4977,6 +5350,222 @@ export interface OutsideText {
   /** Where it came from, as in `Input::from`. */
   from: string;
   text: string;
+}
+
+/** What is known of one version of a package. */
+export interface PackageAbout {
+  agents?: PackagePart[];
+  /** The branch or the tag, and the commit, in words. */
+  at: string;
+  /** Whom it names, or the owner of the repository that it is in. */
+  author?: string | null;
+  commands?: PackagePart[];
+  description?: string | null;
+  /** The repository or the folder that it is from. */
+  from: string;
+  name: string;
+  /** The npm packages that it needs and does not have. */
+  npm?: string[];
+  /** The programs that commands in the sandbox find by name. */
+  programs?: string[];
+  /** What it runs or connects to outside the sandbox. */
+  runs?: PackageRun[];
+  skills?: PackagePart[];
+  /** What of it is not loaded. */
+  skipped?: PackageSkipped[];
+  variables?: PackageVariable[];
+  version?: string | null;
+}
+
+/** What differs between the installed version and another one. */
+export interface PackageDifference {
+  /** The installed version. Its parts are missing when its files were changed. */
+  before: PackageAbout;
+  files?: PackageFile[];
+  /** Where the package was, when it is somewhere else now. */
+  moved_from?: string | null;
+  /** Whether it is the approved version again, whose files were changed. */
+  restores?: boolean;
+}
+
+/** One file that another version has otherwise. */
+export interface PackageFile {
+  /** Absent when there are too many files to compare the lines of each. */
+  diff?: FileDiff | null;
+  file: ChangedFile;
+}
+
+/** One Agent Plugin, which can be approved. */
+export interface PackageFindingOne extends SeenPackage {
+  kind: "one";
+}
+
+/** A list. Each is found by its name, with the same source. */
+export interface PackageFindingSeveral {
+  kind: "several";
+  packages: ListedPackage[];
+}
+
+/** What a source led to. */
+export type PackageFinding =
+  | PackageFindingOne
+  | PackageFindingSeveral;
+
+/** This variable of Servo's own environment. */
+export interface PackageGrantEnvironment {
+  environment: string;
+}
+
+/** The secret stored under this name. */
+export interface PackageGrantSecret {
+  secret: string;
+}
+
+/** Where the value of a `PackageVariable` comes from. */
+export type PackageGrant =
+  | PackageGrantEnvironment
+  | PackageGrantSecret
+  | "settings";
+
+/** It cannot be installed, and why. */
+export interface PackageInsideRefused {
+  refused: string;
+}
+
+/** How much of a `ListedPackage` is known. */
+export type PackageInside =
+  | "read"
+  | "unread"
+  | PackageInsideRefused;
+
+/** An installed package. */
+export interface PackageListing {
+  about: PackageAbout;
+  /** Whether it follows a branch, so that it can update by itself. */
+  follows?: boolean;
+  /** The variables that its servers need and were not given. */
+  missing?: string[];
+  /** How many bytes its programs have saved. */
+  saved: number;
+  state: PackageState;
+  /** The version that it could have, when a look has found one. */
+  update?: PackageNews | null;
+  updates_by_itself?: boolean;
+  /** For how many days a version has to have been known. */
+  wait_days: number;
+}
+
+/** A version that Servo knows of and that is not installed. */
+export interface PackageNews {
+  /** The day Servo first saw it, such as `2026-12-20`. */
+  since: string;
+  version?: string | null;
+  /** Whether it waits for the owner, because of what it changes. */
+  waits?: boolean;
+}
+
+/** A command, a skill, or an agent. */
+export interface PackagePart {
+  description?: string | null;
+  /** Its whole name, `<package>:<part>`. */
+  name: string;
+}
+
+/** Something that a package runs, or connects to, outside the sandbox. */
+export interface PackageRun {
+  /** The command that the model reaches it by, when it is a server. */
+  command?: string | null;
+  /** The command line, or the address. */
+  line: string;
+  /** When it runs and what it gets, a sentence each. */
+  notes?: string[];
+}
+
+export interface PackageSettingEnabled {
+  enabled: boolean;
+}
+
+export interface PackageSettingUpdatesByItself {
+  updates_by_itself: boolean;
+}
+
+export interface PackageSettingWaitDays {
+  wait_days: number;
+}
+
+/**
+ * Where the value of the variable `name` comes from, or nothing to keep it from the
+ * package.
+ */
+export interface PackageSettingVariable {
+  variable: {
+    from?: PackageGrant | null;
+    name: string;
+  };
+}
+
+/** A setting of one package. */
+export type PackageSetting =
+  | PackageSettingEnabled
+  | PackageSettingUpdatesByItself
+  | PackageSettingWaitDays
+  | PackageSettingVariable;
+
+/** A part of a package that is not loaded. */
+export interface PackageSkipped {
+  what: string;
+  why: string;
+}
+
+/** It is on, but for this many parts that were never shown. */
+export interface PackageStatePartlyApproved {
+  partly_approved: number;
+}
+
+/** Whether an installed package loads. */
+export type PackageState =
+  | "on"
+  | "off"
+  | "changed"
+  | PackageStatePartlyApproved;
+
+/** It has the version it would get. */
+export interface PackageUpdateFindingCurrent {
+  kind: "current";
+}
+
+/** It is held to a tag or a commit. */
+export interface PackageUpdateFindingHeld {
+  kind: "held";
+  at: string;
+}
+
+/** There is a newer one, which it may have from this day on, such as `2026-12-20`. */
+export interface PackageUpdateFindingTooYoung {
+  kind: "too_young";
+  from: string;
+}
+
+export interface PackageUpdateFindingReady extends SeenPackageUpdate {
+  kind: "ready";
+}
+
+/** What a look for another version came to. */
+export type PackageUpdateFinding =
+  | PackageUpdateFindingCurrent
+  | PackageUpdateFindingHeld
+  | PackageUpdateFindingTooYoung
+  | PackageUpdateFindingReady;
+
+/** A variable that the servers of a package name. */
+export interface PackageVariable {
+  /** What the owner gave it. */
+  given?: PackageGrant | null;
+  /** Whether the servers do without it. */
+  has_default?: boolean;
+  /** Whether the environment of Servo has it. */
+  in_environment?: boolean;
+  name: string;
 }
 
 /**
@@ -6166,6 +6755,146 @@ export interface ProviderTested {
   markdown: string;
 }
 
+/** A pull request with all that its page shows. */
+export interface Pull {
+  /** Lines. */
+  added: number;
+  /** Who was asked for a review and has not given it: a login, or the name of a team. */
+  asked: string[];
+  /** All of them, in the order that GitHub has. */
+  checks: PullCheck[];
+  /** When it was merged, or closed without that. */
+  closed_at?: string | null;
+  /** The issues that it closes once it is merged. */
+  closes: ClosedIssue[];
+  /** The oldest first. */
+  comments: PullComment[];
+  /** The oldest first. */
+  commits: PullCommit[];
+  /** Whether it conflicts with its base. GitHub does not always know yet. */
+  conflicts?: boolean | null;
+  created_at?: string | null;
+  files: PullFile[];
+  /** The newest commit of its branch. */
+  head: string;
+  labels: PullLabel[];
+  /** How many of each GitHub has more. */
+  left_out: PullLeftOut;
+  /** The login of who merged it. */
+  merged_by?: string | null;
+  removed: number;
+  /** What the repository's rules still ask of its reviewers, or that they have it. */
+  review?: ReviewState | null;
+  /** The last one of each person. */
+  reviews: PullReview[];
+  /** What a list shows of it. */
+  summary: OpenPull;
+  /** What its author wrote about it, as Markdown. */
+  text: PullText;
+}
+
+/** One pull request, as it was at most a minute ago. */
+export interface PullAnswer {
+  pull?: Pull | null;
+  /** What went wrong, when `why` is `failed`. */
+  reason?: string | null;
+  /** `owner/name`, once the project is known to have a repository on GitHub. */
+  repository?: string | null;
+  /** Why there is no `pull`. A number that GitHub has no pull request for is `not_visible`. */
+  why?: NoPulls | null;
+}
+
+/** A check, or a commit status. */
+export interface PullCheck {
+  ended_at?: string | null;
+  name: string;
+  started_at?: string | null;
+  state: CheckState;
+  /** The page that tells more. Whoever runs the check chose it. */
+  url?: string | null;
+}
+
+/** How the checks of a pull request's newest commit stand. */
+export interface PullChecks {
+  failed: number;
+  /** Those that failed, and then those that run. */
+  open?: PullCheck[];
+  passed: number;
+  running: number;
+}
+
+/** A comment on the pull request, or on its code. */
+export interface PullComment {
+  at?: string | null;
+  author?: string | null;
+  /** What it is about, when that is code. */
+  place?: CommentPlace | null;
+  /** The review that it came with, which `reviews` need not have. */
+  review?: string | null;
+  text: PullText;
+}
+
+export interface PullCommit {
+  at?: string | null;
+  /** The login of who wrote it, or the name in the commit where no account has its address. */
+  author?: string | null;
+  /** How its checks stand together, when it has some. */
+  checks?: CheckState | null;
+  /** The whole of its ID. */
+  id: string;
+  message: PullText;
+}
+
+export interface PullFile {
+  /** Lines. */
+  added: number;
+  /** What it was called before. */
+  from?: string | null;
+  /**
+   * The hunks of a unified diff. GitHub gives none for a large file and for one that is not
+   * text.
+   */
+  patch?: PullText | null;
+  path: string;
+  removed: number;
+  state: PullFileState;
+}
+
+export type PullFileState =
+  | "added"
+  | "removed"
+  | "modified"
+  | "renamed"
+  | "copied"
+  /** One that this build does not know. */
+  | "other"
+  | NewerWord;
+
+export interface PullLabel {
+  /** Six hexadecimal digits. */
+  color?: string | null;
+  name: string;
+}
+
+/** How many are not in the answer. The page on GitHub has them. */
+export interface PullLeftOut {
+  checks: number;
+  comments: number;
+  commits: number;
+  files: number;
+  reviews: number;
+}
+
+export interface PullReview {
+  at?: string | null;
+  author?: string | null;
+  /** What `PullComment::review` names it by. */
+  id: string;
+  /** That of the last one with which the person approved or asked for changes, if any did. */
+  state: ReviewState;
+  text: PullText;
+}
+
 export type PullState =
   | "draft"
   | "open"
@@ -6174,6 +6903,13 @@ export type PullState =
   /** One that this build does not know. */
   | "other"
   | NewerWord;
+
+/** A text of somebody on GitHub. */
+export interface PullText {
+  /** Whether its end is missing. */
+  cut?: boolean;
+  text: string;
+}
 
 /** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
 export interface QuestionBlock {
@@ -6380,6 +7116,18 @@ export interface ReadAppSettings {
 }
 
 /**
+ * Read how the session's pull requests stand. `AutoMergeStatus` is told from then on,
+ * whenever it is another.
+ */
+export interface ReadAutoMerge {
+  /**
+   * Ask GitHub before it is answered. Servo asks by itself for as long as a surface shows the
+   * session.
+   */
+  refresh?: boolean;
+}
+
+/**
  * Read a file that was sent with a message, as
  * `SessionDriver::read_blob` does, a part of at most
  * 2 MiB at a time.
@@ -6520,6 +7268,14 @@ export interface ReadOutput {
    * `CommandOutput::saved`.
    */
   seq: number;
+}
+
+/** Read one pull request of a project, whatever its state. */
+export interface ReadPull {
+  number: number;
+  /** Ask GitHub now, and do not take what it said within the last minute. */
+  refresh?: boolean;
+  root: string;
 }
 
 /** Read what is behind a row. */
@@ -6721,6 +7477,20 @@ export interface ReloadReport {
   warnings: Warning[];
 }
 
+/** Take an MCP server out of a config, and forget its sign-in unless another file defines it. */
+export interface RemoveMcpServer {
+  cwd?: string | null;
+  name: string;
+  scope?: ConfigScope;
+}
+
+/** Remove an Agent Plugin and its settings. */
+export interface RemovePackage {
+  name: string;
+  /** Whether what its programs have saved goes too. */
+  saved?: boolean;
+}
+
 /**
  * Take a provider out of the owner's config, and its stored key with it. One that a model in
  * the config needs is refused.
@@ -6802,6 +7572,20 @@ export type ReviewResult =
   | "flag"
   /** There was no answer to act on. */
   | "failed"
+  | NewerWord;
+
+/** What a review, or all of them together, came to. */
+export type ReviewState =
+  | "approved"
+  | "changes_requested"
+  /** Only of one review. */
+  | "commented"
+  /** Only of one review, which no longer counts. */
+  | "dismissed"
+  /** Only of all of them: one is needed. */
+  | "required"
+  /** One that this build does not know. */
+  | "other"
   | NewerWord;
 
 /** One review that was made. */
@@ -7109,6 +7893,24 @@ export interface SandboxPosture {
   writable_paths?: string[];
 }
 
+/**
+ * Write an MCP server into the owner's config, or into that of a project that they trust. It
+ * runs outside the sandbox from the next session on, and one of a project is approved as it is.
+ */
+export interface SaveMcpServer {
+  cwd?: string | null;
+  /**
+   * As an entry of `mcp.servers` in the config. A variable, a header, or the client secret of
+   * a sign-in is also taken as `{"given": value}`, which goes to the keychain. What was
+   * hidden in `McpServerInfo::definition` stays as it is when it is sent back.
+   */
+  definition: JsonValue;
+  name: string;
+  /** Whether one of this name in this scope is written over. Without it that is refused. */
+  replace?: boolean;
+  scope?: ConfigScope;
+}
+
 /** Say something on a page that is `ShowPage::open`. */
 export interface SayOnPage {
   page_id: number;
@@ -7136,6 +7938,24 @@ export interface SearchSessions {
 /** Remember that the owner has seen what the work in a session came to. */
 export interface SeeSession {
   id: SessionId;
+}
+
+/** A version of an Agent Plugin that Servo fetched and that waits for the owner's yes. */
+export interface SeenPackage {
+  about: PackageAbout;
+  /**
+   * Names exactly this version, for an `ApprovePackage`. It is good once, and only for the
+   * last few that were found.
+   */
+  seen: string;
+}
+
+/** A newer version that waits for the owner's yes, and what is different in it. */
+export interface SeenPackageUpdate {
+  about: PackageAbout;
+  difference: PackageDifference;
+  /** As `SeenPackage::seen`. */
+  seen: string;
 }
 
 /** Send a message as a turn of its own. */
@@ -7446,6 +8266,12 @@ export type Set =
   | SetName
   | SetMode;
 
+/** Change what auto-merge does for a pull request that it is on for. */
+export interface SetAutoMerge {
+  number: number;
+  settings: AutoMergeSettings;
+}
+
 /**
  * Set what this session and its agents may cost in all, in place of
  * `budgeting.limits.cost`. The log keeps it for a resume, and `ReadSpendingTotals` says
@@ -7635,8 +8461,23 @@ export interface ShownRow {
 export interface SignInToGitHub {
 }
 
+/**
+ * Begin to sign in to an MCP server. `McpSignedIn` says how it went. One for the same server
+ * that is under way ends without it.
+ */
+export interface SignInToMcp {
+  cwd?: string | null;
+  name: string;
+}
+
 /** Forget Servo's sign-in on this computer. The owner withdraws it on GitHub. */
 export interface SignOutOfGitHub {
+}
+
+/** Forget the sign-in to an MCP server on this computer. */
+export interface SignOutOfMcp {
+  cwd?: string | null;
+  name: string;
 }
 
 export interface SkillBlock {
@@ -7899,6 +8740,19 @@ export interface Standing {
   used?: boolean;
 }
 
+/** Turn auto-merge on. */
+export interface StartAutoMerge {
+  /** What the owner said yes to, each as `AutoMergeStarted::asks` had it. */
+  agreed?: string[];
+  /** Which pull request of the session. Without it the model opens one, in a turn of its own. */
+  number?: number | null;
+  /**
+   * What it does. Without them it is the owner's defaults, which are the `auto_merge`
+   * settings of the config.
+   */
+  settings?: AutoMergeSettings | null;
+}
+
 /** A session that is to be made. */
 export interface StartSession {
   /** Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree. */
@@ -7972,6 +8826,12 @@ export interface SteerInput {
 export interface Steered {
   delivery: DeliveryKind;
   turn_id: TurnId;
+}
+
+/** Turn auto-merge off. The turn that Servo started for it ends, and what was pushed stays. */
+export interface StopAutoMerge {
+  /** Which pull request. Without it that is all of them, and one that the model opens. */
+  number?: number | null;
 }
 
 /**
@@ -8741,6 +9601,16 @@ export interface Welcome {
   version: string;
 }
 
+/** Who merges a pull request once nothing is in the way. */
+export type WhoMerges =
+  /** The owner, by themselves. */
+  | "none"
+  /** Servo, once it has asked the owner. */
+  | "ask"
+  /** Servo. */
+  | "auto"
+  | NewerWord;
+
 /** Why a queued message was not sent. */
 export type Withdrawal =
   /** Somebody took it back, to edit it or to keep it. */
@@ -8855,8 +9725,21 @@ export interface AppCalls {
   "inspect.find": { params: FindRecords; reply: FoundRows };
   "inspect.open": { params: OpenRecords; reply: RecordsOpened };
   "inspect.read": { params: ReadRecords; reply: DetailText };
+  "mcp.cancel": { params: CancelMcpSignIn; reply: EmptyResult };
+  "mcp.check": { params: CheckMcpServer; reply: McpChecked };
+  "mcp.list": { params: ListMcpServers; reply: McpServers };
+  "mcp.remove": { params: RemoveMcpServer; reply: McpServerRemoved };
+  "mcp.save": { params: SaveMcpServer; reply: ConfigChange };
+  "mcp.sign_in": { params: SignInToMcp; reply: McpSignInPage };
+  "mcp.sign_out": { params: SignOutOfMcp; reply: EmptyResult };
   "models.list": { params: ListModels; reply: ModelOffers };
   "models.set_default": { params: SetDefaultModel; reply: DefaultModelSet };
+  "packages.approve": { params: ApprovePackage; reply: EmptyResult };
+  "packages.find": { params: FindPackage; reply: PackageFinding };
+  "packages.find_update": { params: FindPackageUpdate; reply: PackageUpdateFinding };
+  "packages.list": { params: ListPackages; reply: InstalledPackages };
+  "packages.remove": { params: RemovePackage; reply: EmptyResult };
+  "packages.set": { params: ChangePackage; reply: EmptyResult };
   "prompts.add": { params: AddPrompt; reply: EmptyResult };
   "prompts.list": { params: ListPrompts; reply: Prompts };
   "providers.add": { params: AddProvider; reply: ProviderAdded };
@@ -8867,6 +9750,8 @@ export interface AppCalls {
   "providers.reviewers": { params: ListReviewers; reply: ReviewerChoices };
   "providers.set_key": { params: SetProviderKey; reply: ProviderChecked };
   "providers.test": { params: TestProvider; reply: ProviderTested };
+  "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
+  "pulls.read": { params: ReadPull; reply: PullAnswer };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
@@ -8915,6 +9800,7 @@ export interface AppNotifications {
 export interface ServoNotifications {
   "files.changed": FilesChanged;
   "github.signed_in": GitHubSignedIn;
+  "mcp.signed_in": McpSignedIn;
   "piece": Piece;
   "sessions.changed": SessionsChanged;
   "sessions.ended": SessionEnded;
@@ -8934,6 +9820,12 @@ export interface SessionCalls {
   "aside.close": { params: CloseAside; reply: EmptyResult };
   "attachment": { params: Attach; reply: StagedFile };
   "attachment.release": { params: ReleaseAttachment; reply: EmptyResult };
+  "auto_merge.continue": { params: ContinueAutoMerge; reply: EmptyResult };
+  "auto_merge.merge": { params: MergePull; reply: EmptyResult };
+  "auto_merge.set": { params: SetAutoMerge; reply: EmptyResult };
+  "auto_merge.start": { params: StartAutoMerge; reply: AutoMergeStarted };
+  "auto_merge.status": { params: ReadAutoMerge; reply: AutoMergeStatus };
+  "auto_merge.stop": { params: StopAutoMerge; reply: EmptyResult };
   "blob.read": { params: ReadBlob; reply: BlobPart };
   "budget.set": { params: SetBudget; reply: EmptyResult };
   "changes": { params: ReadChanges; reply: ChangeSet };
@@ -8986,6 +9878,7 @@ export interface AgentCalls {
 /** What a session tells an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionNotifications {
   "agent.closed": AgentClosed;
+  "auto_merge.changed": AutoMergeStatus;
   "event": StreamItem;
   "state": State;
   "ui.aside": Aside;

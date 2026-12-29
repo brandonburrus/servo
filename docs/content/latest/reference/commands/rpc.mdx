@@ -131,6 +131,8 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `workspaces.set` | Names a project, gives it an icon and a color, or hides it with its sessions |
 | `workspaces.create` | Makes an empty folder, optionally as a git repository, and trusts it |
 | `workspaces.pulls` | Finds the newest pull request of each branch, through [the GitHub plugin](/reference/built-in-plugins/github) |
+| `pulls.list` | Lists the open pull requests of a project, with their checks |
+| `pulls.read` | Reads one pull request: its text, checks, reviews, comments, commits, and files |
 | `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
 | `folders.open` | Lets the app read a folder that you chose |
 | `folders.trust` | Says what a folder needs your trust for, and saves your answer |
@@ -139,8 +141,8 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |
 | `files.watch` | Reports when files or folders change |
 
-These calls only read, except for `workspaces.set` and `workspaces.create`. Except for `workspaces.pulls`, they never follow a link or run `git` on a project.
-`workspaces.pulls` only asks GitHub about a project you trust.
+These calls only read, except for `workspaces.set` and `workspaces.create`. Except for the three that read pull requests, they never follow a link or run `git` on a project.
+Those three only ask GitHub about a project you trust.
 A file that [the sandbox protects](/reference/built-in-plugins/sandbox) is listed, but an app can't read it.
 A hidden project comes back when you start a session there.
 
@@ -157,6 +159,48 @@ for everything [the GitHub plugin](/reference/built-in-plugins/github) reads.
 | `github.sign_out` | Deletes the sign-in on this computer |
 
 No answer holds a token. Servo keeps the sign-in in your system keychain, and there is none without a keychain.
+
+## Auto-merge
+
+An app can do what [`/auto-merge`](/reference/slash-commands/auto-merge/) does, for an open session:
+
+| Method | What it does |
+|---|---|
+| `session.auto_merge.status` | Shows the session's pull requests, then reports each change |
+| `session.auto_merge.start` | Turns auto-merge on for a pull request, or has the model open one |
+| `session.auto_merge.set` | Changes what auto-merge does for a pull request |
+| `session.auto_merge.stop`, `session.auto_merge.continue` | Turns auto-merge off, or goes on after a pause |
+| `session.auto_merge.merge` | Merges a pull request, if its newest commit is still the one you saw |
+
+`start` turns nothing on until the app has shown you what you agree to.
+
+## Agent Plugins and MCP servers
+
+An app can manage [Agent Plugins](/docs/customize/agent-plugins/) as [`servo plugin`](/reference/commands/plugin/) does:
+
+| Method | What it does |
+|---|---|
+| `packages.list` | Lists the installed Agent Plugins and what each one brings |
+| `packages.find` | Fetches an Agent Plugin for you to look at, and runs nothing |
+| `packages.find_update` | Looks for a newer version, and says what differs |
+| `packages.approve` | Installs exactly the version you were shown |
+| `packages.set`, `packages.remove` | Changes a setting of an Agent Plugin, or removes it |
+
+It can also manage MCP servers as [`servo mcp`](/reference/commands/mcp/) does:
+
+| Method | What it does |
+|---|---|
+| `mcp.list` | Lists the servers that a session would have, and starts none |
+| `mcp.check` | Starts a server, lists what it offers, and stops it. You can try one before you save it |
+| `mcp.save`, `mcp.remove` | Changes your user config, or the `.servo.json` of a project you trust |
+| `mcp.sign_in` | Gives a page for you to sign in at, then reports whether you are signed in |
+| `mcp.cancel`, `mcp.sign_out` | Stops waiting for the sign-in, or deletes it on this computer |
+
+A secret that you type for a server goes to your keychain, and the config only names it. In a list, an app gets a server's
+definition with anything that looks like a secret hidden.
+
+An Agent Plugin or a server can run programs outside the sandbox. A session that is already running uses a change
+after [`/reload`](/reference/slash-commands/reload/).
 
 ## Session records
 

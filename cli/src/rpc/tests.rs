@@ -13,6 +13,8 @@ use crate::tests::store_session;
 mod agents;
 mod inspecting;
 mod keeping;
+mod mcp;
+mod packing;
 mod passing;
 mod projecting;
 mod providing;

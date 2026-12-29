@@ -438,6 +438,8 @@ pub(crate) struct State {
     /// When GitHub last answered, and since when it does not, with why.
     pub(crate) looked: Option<Instant>,
     pub(crate) problem: Option<(Instant, String)>,
+    /// Why the plugin can't work in this project, as of the last time an app asked.
+    pub(crate) unable: Option<String>,
     /// Whether to look without waiting.
     pub(crate) due: bool,
     pub(crate) store: Option<Store>,
