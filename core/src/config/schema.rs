@@ -676,6 +676,31 @@ const fn row_line(left: &'static str, right: &'static str) -> [Entry; 8] {
     ]
 }
 
+const APP: Node = Node::Object(&[
+    entry(
+        "bash_verbosity",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""command""#),
+            "How much of a command block is shown by default: what the command is for, the \
+             command too, or also what it printed.",
+        ),
+        Node::OneOf(&["description", "command", "output"]),
+    ),
+    entry(
+        "transcript_verbosity",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""condensed""#),
+            "`condensed` folds finished work next to each other into one line; `full` shows \
+             each thought and command.",
+        ),
+        Node::OneOf(&["full", "condensed"]),
+    ),
+]);
+
 const TUI: Node = Node::Object(&[
     entry(
         "bash_verbosity",
@@ -1802,6 +1827,13 @@ const ROOTS: &[Entry] = &[
         NextSession,
         doc(Unset, "What the terminal surfaces show."),
         TUI,
+    ),
+    entry(
+        "app",
+        UserOnly,
+        Reload,
+        doc(Unset, "What the conversations of the Mac app show."),
+        APP,
     ),
     // Open by design: `experimental.rs` applies what this build takes of it.
     entry(

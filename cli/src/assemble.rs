@@ -807,6 +807,7 @@ pub(crate) struct Installed {
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     pub(crate) dictations: Vec<Arc<dyn servo_agent_sdk::Dictation>>,
+    pub(crate) auto_merge: Option<Arc<dyn servo_agent_sdk::AutoMerge>>,
 }
 
 impl Installed {
@@ -824,6 +825,7 @@ impl Installed {
             prompt_adornments: crate::plugins::adornments(&prepared.plugins),
             statuses: crate::plugins::statuses(&prepared.plugins),
             dictations: crate::plugins::dictations(&prepared.plugins),
+            auto_merge: prepared.plugins.contributions().auto_merge(),
         }
     }
 

@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Mac app
-description: "The planned native Mac app: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
+description: "The Mac app, which is being built: its window, sessions by workspace, how a conversation is shown and driven, files, voice, the inspector, settings, approvals, notifications, the menu bar and quick window, how it carries and updates Servo, and what comes in the release after the first."
 tags: [spec, tech, desktop, macos]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
@@ -9,23 +9,42 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 
 # Mac app
 
-**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Nothing is built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
+**Status**: Approved by the owner on 2026-12-24 and, as changed since, on 2026-12-28. Being built in `app/`, and not released: [what comes first](#what-comes-first) says which part is there · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F66`, `F67`, `F86`, `F158`) · **Decisions**: [ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md), [ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md), [ADR-0062](../adr/0062-a-session-has-its-own-host.md), [ADR-0108](../adr/0108-a-chat-is-a-session-in-a-folder-of-its-own.md), [ADR-0109](../adr/0109-an-edit-in-an-app-keeps-trust.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md), [ADR-0136](../adr/0136-terminals-in-the-mac-app-are-the-owners.md)
 
 The terminal shows one session well. It cannot keep every session in view, tell the owner about one
 while they work elsewhere, or show changes and pictures as a window can. This app does, and is
 complete enough to work in all day. The terminal stays, and both show the same sessions at the same
 time.
 
-It is written in Swift for macOS 26 and later, and reaches Servo only through [`servo rpc`](rpc.md).
+It is a [Tauri](https://tauri.app) app for macOS 26 and later, in `app/` of this repository: a page in TypeScript and React, which the system's web view draws, and a small Rust
+program that owns the window, the menu bar, and the process ([ADR-0150](../adr/0150-the-mac-app-is-a-tauri-app.md)). It reaches Servo only through [`servo rpc`](rpc.md).
 
-The owner approved what the first release holds, how it asks, what a notification can do, and how it
+The owner approved what the app holds, how it asks, what a notification can do, and how it
 is released, as below. A change to what the owner sees or does goes back to them
 before it is built. The app does everything the terminal does with a session. Only what is
 about the terminal itself stays there: `/theme`, `/keybinds`, the title and status rows, and
 `servo run`.
 
 The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it looks, and this spec says what it does.
+
+## What comes first
+
+The first release is small: setup, the sidebar, and working sessions. The rest of this page follows in releases of its own.
+
+| Release | What it brings |
+|---|---|
+| 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
+| 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
+| 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
+| 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
+| 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
+| 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
+| 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+
+Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
+Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
+A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
 
 ## The window
 
@@ -57,7 +76,8 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   name. When there is no room for the whole way, a button in its middle lists the parts that are left out. The branch opens a
   list to switch, to start a new one, and to move into a worktree.
 - **Buttons that stand together look alike.** Those at the top of the sidebar and in the toolbar have icons of one size and
-  weight on one line, and no ground of their own until the pointer is on them. In the toolbar, those that belong together share one
+  weight on one line, and no ground of their own until the pointer is on them. The one for a new session stands over the filter
+  of the list. In the toolbar, those that belong together share one
   piece of glass.
 - **Back and forward** stand before the way, also as `⌘[` and `⌘]`. They go through what this window showed: sessions, agents, the
   inspector, [all sessions](#all-sessions), and the page for a new session. A session that was deleted is passed over. Like the choice of a session, they stop nothing.
@@ -66,6 +86,8 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
 - **A model is named without its provider**, whose logo stands beside it. Once a session has messages, the menu
   says for each other model what reading the conversation again costs, once. A provider's name is beside the model
   only when two usable models read the same.
+- **These menus are Servo's own**, with an icon that is on the line of each name and says something, such as the bars of an effort. The arrows, `Return`, and `Esc`
+  go to an open one, and a click beside it only closes it. They open below their button, and above it when there is no room, lined up with its left edge or, at the right end, its right edge. The menu bar is the system's.
 - **Each permission mode says what it does** in its menu. `Auto` also has a button that opens [its
   settings](#settings), where the reviewer is chosen.
 - **The context is a ring** that fills. Its color goes from green, up to 30%, over yellow at 50% and orange at 70% to
@@ -77,8 +99,8 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   working`, which `Return` gives, `Stop them`, or `Cancel`. A session that is also open in a
   terminal is always left. Logging out and restarting for an update leave everything without asking.
 - **When the window is narrow**, the panel goes first, then the sidebar, each with a button that
-  brings it over the conversation. Long titles are cut in the middle and shown whole under the
-  pointer.
+  brings it over the conversation. A long title fades out at the end. Under the pointer it
+  slides by until its start comes round again, and with reduced motion it is shown whole beside the pointer.
 
 ### The sidebar
 
@@ -86,10 +108,11 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   is at its bottom left.
 - **It shows what belongs to the app**: the workspaces that the owner opened in it, and in those the sessions that were started or
   continued there, or by an [automation](automations.md). A folder is opened with `Open folder…`, on the first start, or by `servo app`.
-- **The terminal's sessions are hidden at first.** `Terminal sessions`, under `Show` below and in the menu `View`, shows them in the same
-  workspaces. A workspace that has only such ones says how many, such as `2 in the terminal`, with `Show`. What is hidden is also left out
+- **The terminal's sessions are hidden at first.** `Terminal Sessions`, under `Show` below and in the menu `View`, shows them in the same
+  workspaces. Nothing in the list says that there are some. What is hidden is also left out
   of `Needs you`, [all sessions](#all-sessions), the search, the menu bar, and notifications. One that the owner
   continues in the app is shown from then on. A session whose [source](rpc.md#about-sessions) is `run`, or that has none, counts as the terminal's.
+- **A workspace can leave the sidebar** with `Remove from Sidebar` in its context menu. Nothing of it is deleted, and opening the folder brings it back.
 - **`Needs you` is first**, with every shown session that waits for the owner, whatever its workspace and however the rest is
   grouped. The one that waits longest is on top. A row has its workspace's icon and the line of what it asks. The session is
   only there meanwhile, and goes back to its place once it is answered. A filter does not hide it. Without such a session the
@@ -112,11 +135,13 @@ The [canvas](https://claude.ai/artifact/VrDJN7yxQiCuro8o9ojsGC) shows how it loo
   merged, closed, or none), and where a session was started: the app, an automation, or, when they are shown, a terminal. Each filter takes several
   choices, such as draft and open. The same menu closes or opens every group, and marks everything as read. These choices
   belong to the app, not to Servo.
-- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived` and `Terminal sessions`, which add those.
+- **`Show` in that menu adds to every row**: the repository and the branch, on a second line, and the time. It also has `Archived` and `Terminal Sessions`, which add those.
 - **A context menu** on a session pins, renames, stops, exports, marks as seen, archives, and
   deletes it, copies its ID, and opens its pull request. Pinning is only there, and not on the row. Keeping a session whole is on
   the page for [storage](#storage).
 - **Rows do not move** while the pointer is over the sidebar.
+- **Its rows are 30 points high with text of 13**, whatever icon size the system is set to, and a name fills the row from the
+  same place. `↑` and `↓` go from session to session.
 
 What the context menu does:
 
@@ -167,8 +192,7 @@ or in the toolbar, with only the sessions of that one, and from the heading `Ses
 - **At the top are a search**, in names and messages, the workspace, the state, and the grouping: by state, workspace, or date. The workspace it was
   opened from is one of these filters, with a button that takes it away.
 - **`Needs you` and `Working` are cards**, with what the session does or asks, the last message, and what [its card](#a-card-about-a-session) says. A
-  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked): the whole of it has to be in
-  view, and nothing can be pressed in the first 500 ms. Any other question opens the session.
+  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked). Any other question opens the session.
 - **`Finished` and `Idle` are rows**, with the workspace, the branch or pull request, the changes, the cost, and the time. A click opens one, and the
   context menu is that of the sidebar.
 - **Several can be selected**, to stop, archive, export, or delete them. Deleting says once what goes and what stays, for all of them.
@@ -212,6 +236,23 @@ and is in [search](#search-everything) too.
 chat that becomes a project, with the same defaults, and the name is empty. The folder is new and stays empty, and the
 session that is being written starts there. [`workspaces.create`](rpc.md#about-workspaces) makes it.
 
+### The light of the message field
+
+Two cyan lights are on the rim of the message field, half a turn apart, and say what goes on. They go around clockwise:
+
+| State | They |
+|---|---|
+| The field is empty | Rest at the middle of its upper and lower edge, dim |
+| Text is in it, with the keyboard or without | Drift, a turn in about 33 seconds, brighter |
+| The owner types | Go a little faster, until about half a second after the last key |
+| Servo works | Go around in about 4 seconds, bright, each with a faint tail in teal, blue, purple, pink, and amber |
+
+- **Servo's work counts most**, then typing, then the text. While Servo waits for an answer, it does not work.
+- **In light mode all of it is fainter**, because it stands out more on a pale ground.
+- **Nothing jumps.** Speed and brightness ease from state to state. When all is quiet again, the lights roll on to the next middle and dim.
+- **With `Reduce motion` they stay in the middle**, and only their brightness and color change.
+- **A draft that waits in a window without the keyboard does not move them**, so it costs no power.
+
 ### A new session
 
 The message field is in the middle of the conversation, under `New session in` and the workspace's name, and moves to
@@ -235,16 +276,25 @@ opens the session there. The arrows and
 ### How it looks and moves
 
 - **It follows Apple's Human Interface Guidelines** for macOS 26. Liquid Glass is on what floats:
-  the sidebar, the toolbar's buttons, the message field, and menus. What is read is always on solid ground: the conversation,
+  the sidebar and the toolbar's buttons. The message field and Servo's menus are drawn by Servo to look like it, with a rim and a shadow, and the field with a lit
+  top edge, because glass over a solid page shows next to nothing. What is read is always on solid ground: the conversation,
   the panel with its code and terminals, dialogs, settings, and the pages of the first start. Glass is never on glass.
 - **Color says something.** It is on a workspace's icon, a state, code, and the button to press next.
   Buttons that are on, folders, what the owner wrote, and the settings have none, and the settings look like
   those of macOS.
+- **The app's icon is `docs/brand/servo.icon`**, which the project uses from there, so there is one of it.
+- **The title bar has no ground of its own**: no band and no line. The conversation fades out below it.
+- **Everything answers the pointer.** What can be clicked has the hand and a hover state, text and the message field have the text cursor, and an
+  edge that can be dragged has the arrows for it. What cannot be used now has the plain arrow.
 - **Menus have an icon for each entry**, and a model has the logo of its provider, in the menu, under the field, and
   in the settings.
 - **Shortcuts use Apple's symbols** — `⌘`, `⇧`, `⌥`, and `⌃` — in Apple's order
   (`⌃⌥⇧⌘`) and without `+`: `⌘K`, `⇧⌘Z`, `⌥⌘Esc`. Menus, hints, settings, and the
   quick window draw them that way, never `Cmd+K` or `Shift+Command+K`.
+- **The app brings its fonts**: Geist for the interface and the conversation, and JetBrains Mono for code, inline code, commands, changes, files, and
+  the terminal. Code has no ligatures, so `->` and `!=` look as they were typed. Characters that a font lacks come from the system's. Both are under the SIL Open Font License 1.1, and
+  the license of each ships with it.
+- **Text is as heavy as its font**: the app turns off the smoothing with which macOS makes text heavier, by about a third in dark mode.
 - **The colors have the terminal's hues** ([DESIGN](../DESIGN.md)), adjusted for a window, which has large areas and small icons that a terminal has not. In dark they are
   a little calmer, and in light a little stronger, on a paler page. Text has a contrast of at least 4.5 to 1, and an icon of 3 to 1. The main
   button, a switch that is on, and a ticked box are a deeper teal than the accent, with light text. The button and the switch have a soft gradient,
@@ -252,7 +302,12 @@ opens the session there. The arrows and
   light, dark, or the system's. How solid the sidebar and menus are can be set, and `Reduce transparency` makes
   them solid.
 - **Nothing waits for an animation.** A click or key takes effect in the first frame, each movement
-  can be interrupted, and none is longer than 280 ms. With `Reduce motion` nothing travels.
+  can be interrupted, and none is longer than 280 ms, except for the logo while the app starts, the light on what was copied, and the
+  [light of the message field](#the-light-of-the-message-field). With `Reduce motion` nothing travels.
+
+**While the app starts**, the window shows Servo's logo in dots with a little depth, as
+[the terminal draws it](../DESIGN.md): white, or in the text's color in light mode, fading to teal at the lower right.
+It is as large, as dim, and as slow as there: 384 points, one sway in 16 seconds, and one turn in 60. `Loading` pulses below it, until the sessions are there. With `Reduce motion` both are still.
 
 **The first start** shows one page in the whole window, without a sidebar: `Choose a folder`, then the trust
 question for it, then the [guided setup](provider-setup.md) when no model is configured. Each step
@@ -280,12 +335,37 @@ How these pages work:
 - **The newest 200 blocks are shown first**, and older ones load as the owner scrolls up. The view
   stays at the end while it is there, and stays put when the owner has scrolled away, with a button
   that says how much is new.
+- **It scrolls past its end**, as [in the terminal](../DESIGN.md), until a little of the last message is left at the top. What comes next fills the
+  room below, and the view moves up again once that is full. Sending a message keeps the room, and `Go to the End` gives it back.
+  When something folds at the end, what is above it stays where it is.
+- **Sending a message moves nothing**, wherever the owner has scrolled to.
+- **The view glides** as a reply grows, and does not go down line by line.
+- **The scroller reaches from below the title to the bottom of the window**, whatever room there is past the end. Its knob is
+  8 points wide, 11 under the pointer, and never shorter than 56. It shows while the owner scrolls and while the pointer is at
+  the right edge, or always when the system's setting says so.
 - **Work is folded**: commands, thoughts, and skills next to each other are one line until a click
   opens it, a command, or its full output. A setting shows everything. How long it took is at the
   right under the pointer. The time of what runs now is always there. One folded command shows its description, and
   one folded thought opens to its text, without a second line that says how long it took.
+- **Each kind of work has the icon that the docs have for it**: a dashed bubble for thoughts, a prompt for commands, and those of jobs, questions, skills,
+  memories, MCP, agents, and hooks. A folded line has one before each of its parts.
+- **A thought is at most 240 points high**, and a longer one scrolls in that room, fading out where there is more. One that goes
+  on follows its newest line until the owner scrolls away from it.
+- **How much shows is a setting**: [`app.bash_verbosity` and `app.transcript_verbosity`](config.md), with the values that the terminal's have.
+  By default a command that is not folded has its first line below its description. With `output` its output is open from the
+  start, in as much room as a thought has. With `full` nothing folds. The app reads them again when the owner comes back to it.
+- **Quick work can be read before it folds.** A command that comes stays for 900 ms with its description and first line, even if
+  it is finished sooner. Then the newest one that came meanwhile takes its place and the others fold. When a reply or
+  anything else to read comes, all of them fold at once.
+- **A thought that goes on is one line**: `Thinking` and the start of its newest line, as in the terminal. Each line stays for at least a
+  second. A click shows the thought.
+- **The text of a reply comes evenly**, at most 132 ms late, and each part fades in over 250 ms. `Reduce motion` turns this off.
+- **`New since 14:02`**, in the accent with a line at each side, stands above the first block that came while the owner was in another
+  window. It goes with the next message, and is not there when nothing came. It stays at its place while new work folds.
+- **What a copy button took lights up** for half a second: the message, the reply, or the code.
+- **A warning, an error, and a hint begin with that word**, `Warning:`, `Error:`, or `Hint:`, as [in the terminal](../DESIGN.md), and their texts stand in one column.
 - **A finished turn ends with one line**: how long it took, what it cost, and the lines that it added and removed.
-- **A message has buttons under the pointer**: undo from here, fork from here, and copy.
+- **A message has buttons under the pointer**, below its text: undo from here, fork from here, and copy.
 - **A message shows its images above its text**, and a click opens one large. Other files are named in the message.
 - **Looking starts nothing.** A saved session is read from its log, and its host starts with the
   first message or command.
@@ -390,6 +470,17 @@ keeps the answer, and `Put in message` copies it to the field. It can be asked w
 Replies and Markdown files are drawn the same way: GitHub's Markdown, with tables, task lists, alerts, footnotes,
 strikethrough, and `#123` as a link in a project on GitHub.
 
+- **HTML that GitHub allows is drawn**, such as `<details>`, `<kbd>`, `<sub>`, `<br>`, and tables. It becomes the page's own elements, with none of its styles, classes, or
+  handlers. Any other tag stays text. A picture is a link, since loading it would tell its server that somebody reads the reply.
+
+- **Bold, italic, and inline code have the color of the text around them**, unlike in the terminal. Inline code has a fixed-width font on a quiet ground.
+  Links and code blocks have colors.
+- **Replies are 16 points on lines of 26**, in the text's color at 88% over the ground. Bold text and titles have the full color. The user's messages are 16
+  on 24, code blocks 13 on 21, and tables 15 on 22.
+- **A title is close to what it is about**: weight 650, 24, 20, or 18 points, with 1.55 times its size above it and 0.4 times the text's size below. Other
+  blocks are 0.95 of the text's size apart, and items of a list 0.45. A paragraph that is only bold is a title of the third level.
+- **Inline code shorter than 28 characters stays on one line**, except in a narrow column.
+- **No word stands alone on the last line of a paragraph**, once the paragraph is complete. While it is written, its words stay where they are.
 - **A `mermaid` fence is drawn as a picture** by [mermaid](https://mermaid.js.org) itself, in the
   app's colors. The library is part of the app and runs in a web view without network, and gets the text of the
   fence and nothing else. `Show source` switches to the text, which is also what is shown while the fence is open and when it
@@ -417,12 +508,11 @@ A question, a permission, or a sandbox rerun is a card. **It has a fixed place**
 conversation and the field, so nothing that is written above can move its buttons. One card is
 shown, the oldest first, with `1 of 3` when more wait.
 
-- **Nothing on a card can be pressed for 500 ms** after it appears, changes, or takes the place of
-  another.
+- **A card can be answered at once**, by owner decision, however long its command is. Only the second press of a double click is left
+  out, since the first can have brought another card under the pointer.
 - **The whole command is on the card**, in a fixed-width font and never cut, with its folder, the
   agent that asks if it is one, and the rule or mode that raised the question, which is marked in
-  it. A long one scrolls inside the card. Until its end has been reached, only `No` works. Reading
-  it to the end with VoiceOver counts.
+  it. A long one scrolls inside the card, and fades out with an arrow where there is more.
 - **The card says what and why, and then shows the command.** The first line is what the command does, in the
   description that the model gave it. The second has the folder, and the rule, mode, or reviewer that asks.
 - **The card shows the rule that `Always` would save**, as it is written, in a field: `From now on, allow` and then `git push`. A
@@ -432,6 +522,8 @@ shown, the oldest first, with `1 of 3` when more wait.
 - **The choices are those of [permissions](permissions.md#asking-the-owner)**, in its words. `No` is alone at the
   left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
+- **A request that is newer than the app** offers only `No`.
+- **A question with a [page](automations.md#making-one)** shows it where a command would stand. With a page that is newer than the app, the last choice is the only one, which changes nothing.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address
@@ -763,9 +855,9 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 - **It is signed and notarized**, and so are the two macOS `servo` binaries of a release. That
   happens in the release workflow, in a protected environment that waits for the owner's approval
   ([ADR-0082](../adr/0082-native-mac-app-over-servo-rpc.md)).
-- **It updates itself** with [Sparkle](https://sparkle-project.org), once a day by default and only
+- **It updates itself**, once a day by default and only
   after the owner says yes, from the same releases. An update has to have the owner's Apple
-  signature and Sparkle's own. `update.check` in config turns the daily check off here too.
+  signature and one of the updater's own. Whether that is Tauri's updater or [Sparkle](https://sparkle-project.org) is decided with the first release. `update.check` in config turns the daily check off here too.
 - **Sessions that work go on through it.** When the new version cannot talk to them, the question
   says so first, with their number: they finish their work, and have to be stopped before they can
   be opened again.
@@ -840,9 +932,8 @@ Measured on an M1 with 8 GB, with the app's own signposts, in a test that runs f
 | `⌘K` to its field taking keys | The next frame |
 | Processor use with nothing working | At most 0.1% |
 
-The list of blocks is AppKit's table with SwiftUI inside each row, because SwiftUI's own lists guess
-the height of rows they have not drawn, and a reply that grows makes them jump. A prototype has to
-meet the scrolling target before the rest is built on it.
+None of these is measured in CI yet. A row that did not change is not drawn again, a reply that grows draws only its last part, and the newest 200 blocks
+are there at first.
 
 ## Testing
 
@@ -867,7 +958,7 @@ meet the scrolling target before the rest is built on it.
 | Forks | Files the same, changed, and not known; a source that runs a turn; brought over twice and taken back; a file that does not fit; a fork whose source was deleted |
 | Archive, export, delete | The open session; one that runs; undone in time and too late; shown and brought back; each form, with and without thinking; a session with agents, with the only copy of some work, and one that is kept |
 | Storage and what is new | Each limit; a trim that is confirmed and one that is not; a kept session; a version without entries of one kind; a search without a result; the first start after an update |
-| Being asked | Each kind; a question with one choice, with several, without any, and answered in the owner's own words; a rule edited until it no longer covers the command, and one for each of two commands; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
+| Being asked | Each kind; a question with one choice, with several, without any, and answered in the owner's own words; a rule edited until it no longer covers the command, and one for each of two commands; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a double click on the first of two cards; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
 | First start | No provider, no folder, both; GitHub signed in, left out, cancelled, with a code that ran out, and with a repository that Servo cannot see; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |
@@ -875,19 +966,20 @@ meet the scrolling target before the rest is built on it.
 | Release | Both processors; a notarized app opened on a Mac that never saw it; an update from the version before; an update with a wrong signature is refused |
 | Access | Everything by keyboard; VoiceOver; larger text; more contrast; reduced motion; light and dark |
 
-Unit tests run the recorded sessions of [`servo rpc`](rpc.md#testing) through the app's own types.
-Interface tests run against a real `servo rpc` with a scripted model. The app's checks run in CI
-only when the app or the protocol changes, within the 10 minute cap.
+`task mac:test` checks the types, runs the unit tests of the page and the shell, and builds the page. What the app does with sessions runs against a real `servo rpc` with a scripted
+model, without a window, on Linux (`task mac:sessions`). CI runs both only when the app or the protocol changes, within the 10 minute cap. How it looks is checked by eye, in the
+page's own scenes (`npm run dev` in `app/page`).
 
 ## Decisions
 
 | Decision | Why |
 |---|---|
-| Native, for macOS first | The owner's choice. The integrations are the reason for an app |
-| The first release is for sessions and conversations, complete | The owner's choice. It can be worked in all day, and the rest is added to something in use |
+| For macOS first, with Tauri | The owner's choice. A native one was built and compared: it took more work to look as designed, and its screens would be built again for the web |
+| The first release is setup, the sidebar, and working sessions | The owner's choice. Something small is in use early, and each later part is a release |
+| The app is in this repository, in `app/` | The owner's choice. The protocol and the app that speaks it change together |
 | A short, sandboxed command can be approved from a notification, once | The owner's choice. It is offered only when all of it is in view, and macOS makes sure that the owner is there |
 | Sessions are grouped by workspace | The owner's choice, after the Copilot app. Other groupings are one menu away |
-| Full parity, voice and the inspector included, in the first release | The owner's choice. Nothing has to be looked up in a terminal |
+| Full parity, voice and the inspector included, before the app is complete | The owner's choice. Nothing has to be looked up in a terminal |
 | Files can be read before a session starts | The owner's choice. Other apps show it only afterwards, when the question is already asked |
 | Signing in to GitHub is a step the owner can leave out, and needs no `gh` | The owner's choice. Not everybody has `gh`, or uses GitHub |
 | The sign-in to GitHub can only read | The owner's choice. A login that shows an icon should not be able to write |
@@ -903,13 +995,12 @@ only when the app or the protocol changes, within the 10 minute cap.
 | Servo cannot see a terminal | It is the owner's, with their keys and without a sandbox. A session that could type there would have neither rules nor a sandbox |
 | A pull request can be read and handed to Servo, and nothing else | The owner's choice. Opening one, committing, and merging are asked for in the conversation, or by [auto-merge](auto-merge.md) |
 | A workspace has all its settings on one page | The owner's choice. They were spread over six pages, each with a menu that was easily missed |
-| A card has a fixed place and is slow to press | New output would otherwise move a button under the pointer |
+| A card has a fixed place | New output would otherwise move a button under the pointer |
 | The keyboard reaches a card only on purpose | Typing goes on when a card appears |
 | No default for the global shortcut | `⌃⌥Space` and its like are taken by VoiceOver and by switching keyboards |
 | macOS 26 and later | One look and one set of system calls. The owner's Mac runs it |
 | Its own `servo` inside | Nothing to install first, and an app and a protocol that always fit |
 | Released with every Servo version | One version to think about |
-| Sparkle for updates | It is what Mac apps outside the store use, and checks both signatures |
 
 ## Out of scope
 

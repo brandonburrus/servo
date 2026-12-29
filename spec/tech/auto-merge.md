@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 
 # Auto-merge
 
-**Status**: Built for the terminal, by the design that the owner approved on 2026-12-28 with its [screens](#what-the-owner-sees), and on 2026-12-29 with the model in charge of the pull request. What an app needs of it (`S915`) is not · **Owner**: @brandonburrus
+**Status**: Built, by the design that the owner approved on 2026-12-28 with its [screens](#what-the-owner-sees), and on 2026-12-29 with the model in charge of the pull request. · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F59`) · **Decisions**: [ADR-0147](../adr/0147-the-model-looks-after-its-pull-request.md)
 
 `/auto-merge` takes a session's pull request to a merge. The session's model looks after it: it fixes what is in the way, pushes, and deals with the comments. Servo watches GitHub,
@@ -405,8 +405,22 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | The settings beside what they are for | `PageForm`, a question of a page with things to pick, switches, and one setting with several values |
 | A command that is not in the prompt's index | `CommandSpec::unlisted` |
 
-**Not built** (`S915`), in [`servo rpc`](rpc.md): `auto_merge.status`, `auto_merge.start`, `auto_merge.set`, `auto_merge.stop`, `auto_merge.continue`, and `auto_merge.merge`, which
-takes the commit that the owner saw, and the notification `auto_merge.changed`.
+### For an app
+
+A plugin that contributes an `AutoMerge` with `Registry::auto_merge` is asked by the session's host for a client that is not a terminal. The calls are those of the
+[session connection](protocols.md#session-connection), and `session.auto_merge.*` in [`servo rpc`](rpc.md). Without the plugin they are refused with `not_available`.
+
+| Method | Params | Answer |
+|---|---|---|
+| `auto_merge.status` | `refresh?`, to ask GitHub first | `pulls`, each with its state, `head`, checks, open comments, whether it is `ready`, what it waits for in words, and, where auto-merge is on, its settings, why it is paused, its pushes, and its cost. `defaults`, `opening`, and `problem` when GitHub can't be asked |
+| `auto_merge.start` | `number?`, `settings?`, `agreed?` | `asks`: what the owner has to agree to first, a sentence each. When there are some, nothing is turned on, and the app sends them back in `agreed`. Without `number` the model opens a pull request |
+| `auto_merge.set` | `number`, `settings` | `{}` |
+| `auto_merge.stop` | `number?`, or all | `{}` |
+| `auto_merge.continue` | `number` of one that is paused | `{}` |
+| `auto_merge.merge` | `number`, and `head`, the commit that the owner saw | `{}`. Refused with `changed` when the branch has another commit now |
+
+- **`auto_merge.changed`** has the whole status again, for a client that read it once, whenever it differs.
+- **What began goes on when the client leaves**, a merge included.
 
 ## Testing
 

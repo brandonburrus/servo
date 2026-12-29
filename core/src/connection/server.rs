@@ -27,9 +27,11 @@ use servo_agent_sdk::protocol::connection::{
 use servo_agent_sdk::protocol::connection::{BLOB_PART_MOST, BlobPart};
 use servo_agent_sdk::view::{BlockPage, ReadBlocks, VIEW_LIMIT, ViewChange};
 use servo_agent_sdk::{
-    Attachment, AttachmentKind, Delivery, EmptyResult, EndReason, Error, EventStream, ForkTake,
-    FrontendHost, Input, Moment, Result, RpcError, SessionHandle, SessionId, StoredSession,
-    StreamItem, SwitchTo, ViewItem, ViewPages, ViewStream, WarnParams, Warning, WatchFrom, Watched,
+    Attachment, AttachmentKind, AutoMerge, AutoMergeStatus, ContinueAutoMerge, Delivery,
+    EmptyResult, EndReason, Error, ErrorCode, EventStream, ForkTake, FrontendHost, Input,
+    MergePull, Moment, ReadAutoMerge, Result, RpcError, SessionHandle, SessionId, SetAutoMerge,
+    StartAutoMerge, StopAutoMerge, StoredSession, StreamItem, SwitchTo, ViewItem, ViewPages,
+    ViewStream, WarnParams, Warning, WatchFrom, Watched,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{UnixListener, UnixStream};
@@ -465,6 +467,8 @@ enum Then {
     Follow(Option<String>, EventStream),
     /// The conversation as blocks.
     FollowView(ViewStream, Arc<dyn ViewPages>),
+    /// How the pull requests stand by the answer, which is what the client knows from then on.
+    Pulls(AutoMergeStatus),
     Finish,
 }
 
@@ -530,6 +534,8 @@ struct Served {
     giver: Arc<Giver>,
     /// Whether it was told that another session took the place of this one.
     sent_along: bool,
+    /// What it knows of the session's pull requests, once it has read them.
+    pulls_told: Option<AutoMergeStatus>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -583,6 +589,7 @@ impl Served {
             typed_in: None,
             giver: Arc::default(),
             sent_along: false,
+            pulls_told: None,
         }
     }
 
@@ -663,6 +670,7 @@ impl Served {
                     }
                     self.shared.look_at_agents();
                     self.tell_state();
+                    self.tell_pulls();
                     self.send_along();
                     // A client that follows the events is given the last of them first.
                     if self.events.is_none()
@@ -889,6 +897,10 @@ impl Served {
             Then::Greeted(greeting) => {
                 self.greeting = greeting;
                 self.tell_state();
+                None
+            }
+            Then::Pulls(looked) => {
+                self.pulls_told = Some(looked);
                 None
             }
             Then::Finish => Some(Left::Deliberately),
@@ -1276,6 +1288,36 @@ impl Served {
                 session.models(asked.refresh).await
             }),
             Complete::METHOD => self.run(id, params, |asked| complete(shared, asked)),
+            ReadAutoMerge::METHOD => {
+                let merges = merges(&self.shared);
+                let answer = parsed::<ReadAutoMerge>(params).map(|asked| (merges, asked));
+                match answer {
+                    Ok((Ok(merges), asked)) if asked.refresh => {
+                        let work = tokio::spawn(async move { merges.look(session).await });
+                        self.go_on(Box::pin(async move {
+                            let looked = work.await.unwrap_or_else(|error| Err(cut_short(&error)));
+                            pulls_answered(id, looked)
+                        }))
+                    }
+                    Ok((Ok(merges), _)) => Some(pulls_answered(id, Ok(merges.known(&session)))),
+                    Ok((Err(error), _)) | Err(error) => Some(pulls_answered(id, Err(error))),
+                }
+            }
+            StartAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.start(session, asked).await
+            }),
+            SetAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.set(session, asked).await.map(|()| EmptyResult::new())
+            }),
+            StopAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.stop(session, asked).await.map(|()| EmptyResult::new())
+            }),
+            ContinueAutoMerge::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.go_on(session, asked).await.map(|()| EmptyResult::new())
+            }),
+            MergePull::METHOD => self.steer(id, params, |it, session, asked| async move {
+                it.merge(session, asked).await.map(|()| EmptyResult::new())
+            }),
             Present::METHOD => {
                 let answer = parsed::<Present>(params).map(|present| self.present(present));
                 Some(answered::<Present>(id, answer))
@@ -1456,6 +1498,56 @@ impl Served {
             let answer = work.await.map_err(|error| RpcError::failed(&error));
             answered::<C>(id, answer)
         }))
+    }
+
+    /// Have the plugin that looks after the pull requests do what is asked. It goes on in a task
+    /// of its own, so that what began at GitHub is finished when the client leaves.
+    fn steer<C, F>(
+        &mut self,
+        id: u64,
+        params: &RawValue,
+        work: impl FnOnce(Arc<dyn AutoMerge>, Arc<dyn SessionHandle>, C) -> F,
+    ) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        let ready = parsed::<C>(params).and_then(|asked| Ok((merges(&self.shared)?, asked)));
+        match ready {
+            Ok((merges, asked)) => {
+                let work = work(merges, Arc::clone(&self.shared.session), asked);
+                self.own::<C, F>(id, work)
+            }
+            Err(error) => Some(answered::<C>(id, Err(error))),
+        }
+    }
+
+    /// Answer the call `id` with what `work` comes to in a task of its own.
+    fn own<C, F>(&mut self, id: u64, work: F) -> Option<Done>
+    where
+        C: Call,
+        F: Future<Output = std::result::Result<C::Reply, RpcError>> + Send + 'static,
+    {
+        let work = tokio::spawn(work);
+        self.go_on(Box::pin(async move {
+            let answer = work.await.unwrap_or_else(|error| Err(cut_short(&error)));
+            answered::<C>(id, answer)
+        }))
+    }
+
+    /// Tell a client that has read them how the pull requests stand, when they stand otherwise.
+    fn tell_pulls(&mut self) {
+        let Some(told) = self.pulls_told.as_ref().filter(|_| self.has_room()) else {
+            return;
+        };
+        let Ok(merges) = merges(&self.shared) else {
+            return;
+        };
+        let known = merges.known(&self.shared.session);
+        if known != *told {
+            self.link.tell(&known);
+            self.pulls_told = Some(known);
+        }
     }
 
     /// Run [`Open`], whose answer brings the events that follow it, of `agent` or of the
@@ -1724,6 +1816,19 @@ fn parsed<C: Call>(params: &RawValue) -> std::result::Result<C, RpcError> {
         .map_err(|error| RpcError::with_code(INVALID_PARAMS, format!("{}: {error}", C::METHOD)))
 }
 
+/// What looks after the session's pull requests.
+fn merges(shared: &Shared) -> std::result::Result<Arc<dyn AutoMerge>, RpcError> {
+    let surfaces = shared.frontend.surfaces();
+    let merges = surfaces.and_then(|surfaces| surfaces.auto_merge(&shared.session));
+    merges.ok_or_else(|| {
+        RpcError::of(
+            ErrorCode::NotAvailable,
+            "auto-merge is not there in this session",
+            "turn the auto_merge plugin on in the config",
+        )
+    })
+}
+
 /// Whether an answer keeps its place among the events and the state around it, because
 /// the call changes what they say. Any other goes ahead of what is long.
 fn keeps_place(method: &str) -> bool {
@@ -1747,7 +1852,21 @@ fn keeps_place(method: &str) -> bool {
             | GiveServers::METHOD
             | RunSlash::METHOD
             | Leave::METHOD
+            | ReadAutoMerge::METHOD
     )
+}
+
+fn pulls_answered(id: u64, read: std::result::Result<AutoMergeStatus, RpcError>) -> Done {
+    let known = read.as_ref().ok().cloned();
+    Done {
+        then: known.map_or(Then::Nothing, Then::Pulls),
+        ..answered::<ReadAutoMerge>(id, read)
+    }
+}
+
+/// Work in a task of its own that ended without an answer.
+fn cut_short(error: &tokio::task::JoinError) -> RpcError {
+    RpcError::failed(&Error::Other(format!("it was cut short: {error}")))
 }
 
 fn answered<C: Call>(id: u64, answer: std::result::Result<C::Reply, RpcError>) -> Done {

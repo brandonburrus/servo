@@ -1,0 +1,323 @@
+import type * as Servo from "servo-protocol";
+import { type Range, hasHidden, short, spelled, spelledWith } from "./seen";
+import { capital } from "./words";
+
+export interface Choice {
+  kind: "no" | "always" | "session" | "once";
+  name: string;
+  /** What it lets happen, when its name alone does not say that. */
+  detail?: string | undefined;
+  answer: Servo.Answer;
+}
+
+/** What `This session` and `Always` allow from now on. */
+export interface Rule {
+  pattern: Servo.PermissionPattern;
+  permission: Servo.PermissionId;
+  /** Which parts of the question it is for, counted from 0. */
+  items: number[];
+}
+
+export interface Question {
+  id: Servo.QuestionId;
+  choices: string[];
+  takesSeveral: boolean;
+  /** Whether what the owner writes in the field is an answer. */
+  takesWords: boolean;
+  allowsBlank: boolean;
+}
+
+/** Something that waits for the owner, as its card shows it. */
+export interface Ask {
+  order: number;
+  title: string;
+  reasons: string[];
+  /** The whole command, with everything in it visible. */
+  command?: string;
+  page?: string;
+  warning?: string;
+  /** The parts of `command` or `page` that deserve a second look. */
+  marks: Range[];
+  /** From left to right. `No` is first. */
+  choices: Choice[];
+  question?: Question;
+  rules: Rule[];
+  ports?: number[];
+}
+
+type Ran = (call: Servo.CallId) => Servo.CommandBlock | undefined;
+
+/** The card for `block`. `ran` finds the command that it is about. */
+export function askOf(block: Servo.Block, ran: Ran): Ask | null {
+  const call = (id: Servo.CallId | null | undefined) => (id == null ? undefined : ran(id));
+  switch (block.kind) {
+    case "question": return asked(block);
+    case "permission": return permission(block, call(block.call_id));
+    case "sandbox": return rerun(block, call(block.call_id));
+    case "grant": return listens(block, call(block.call_id));
+    default: return null;
+  }
+}
+
+const empty = (order: number, title: string): Ask => ({
+  order, title, reasons: [], marks: [], choices: [], rules: [],
+});
+const unique = <T>(all: T[]): T[] => {
+  const seen = new Set<string>();
+  return all.filter((it) => {
+    const key = JSON.stringify(it);
+    return !seen.has(key) && seen.add(key);
+  });
+};
+const oneLine = (text: string) => spelled(text).replaceAll("\n", " ");
+
+function asked(it: Servo.BlockCommon & Servo.QuestionBlock): Ask {
+  const ask = empty(it.order, spelled(it.question));
+  if (it.title) ask.reasons = [spelled(it.title)];
+  if (it.warning) ask.warning = spelled(it.warning);
+  const choices = it.choices ?? [];
+  ask.question = {
+    id: it.question_id, choices, takesSeveral: !!it.multiple && !it.page,
+    takesWords: !it.page && !it.only_choices && (!choices.length || !!it.own_words),
+    allowsBlank: !!it.allow_blank,
+  };
+  if (it.page) {
+    const page = written(it.page);
+    if (page) {
+      ask.page = page.text;
+      ask.marks = page.marks;
+    } else {
+      // What it asks for is not all known, so only the choice that changes nothing is left.
+      ask.question.choices = choices.slice(-1);
+      ask.reasons.push("This app is too old to show all of it. Answer it in a terminal");
+    }
+  }
+  return ask;
+}
+
+/**
+ * `page` as text, or `null` when it has something that this version does not know. Only Servo's own
+ * titles start at the edge, so that no text on the page can pass for one.
+ */
+function written(page: Servo.QuestionPage): { text: string; marks: Range[] } | null {
+  let text = [page.path.join(" › "), page.about].map(oneLine).join("\n");
+  const marks: Range[] = [];
+  const add = (line: string, sign = "  ") => {
+    for (const part of spelled(line).split("\n")) text += `\n${sign}${part}`;
+  };
+  for (const section of page.sections) {
+    text += `\n\n${oneLine(section.title)}`;
+    for (const line of section.lines) {
+      switch (line.type) {
+        case "field": {
+          const from = text.length + 3;
+          add(`${line.name}: ${line.value}`);
+          if (line.warns) marks.push({ from, to: text.length });
+          break;
+        }
+        case "text":
+        case "note": add(line.text); break;
+        case "added": add(line.text, "  + "); break;
+        case "removed": add(line.text, "  - "); break;
+        default: return null;
+      }
+    }
+  }
+  return { text, marks };
+}
+
+function permission(
+  it: Servo.BlockCommon & Servo.PermissionBlock, call: Servo.CommandBlock | undefined,
+): Ask {
+  const items = it.items ?? [];
+  const said = call?.description ? spelled(call.description) : null;
+  const ask = empty(it.order, said ?? (it.rerun ? "Run the command again" : "Run a command"));
+  const places = items.flatMap(({ start, end }) =>
+    start != null && end != null && start <= end ? [{ from: start, to: end }] : [],
+  );
+  const shown = spelledWith(it.line, places);
+  ask.command = shown.text;
+  ask.marks = shown.marks;
+  const { reasons } = ask;
+  if (it.agent) reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
+  const dir = it.shell?.dir ?? it.agent?.dir ?? call?.dir;
+  if (dir) reasons.push(`In ${spelled(short(dir))}`);
+  if (it.shell) reasons.push(`In the shell ${spelled(it.shell.name)}`);
+  if (it.unreadable) reasons.push(`Servo could not read all of it: ${spelled(it.unreadable)}`);
+  for (const item of items) {
+    const why = because(item.cause);
+    if (item.kind === "file" && item.path) {
+      const does = item.access === "write" ? "writes" : "reads";
+      reasons.push(`It ${does} ${spelled(short(item.path))}. ${why}`);
+    } else reasons.push(why);
+  }
+  ask.reasons = unique(reasons);
+
+  const answer = (answer: Servo.PermissionAnswer): Servo.Answer => ({
+    answer, permission_id: it.permission_id,
+  });
+  const no: Choice = { kind: "no", name: "No", answer: answer({ deny: { reason: null } }) };
+  const once: Choice = { kind: "once", name: "Once", answer: answer("once") };
+  // An answer that outlasts the line needs a glob for every part of it, which the owner can read.
+  const globs = items.flatMap((item): Servo.PermissionPattern[] =>
+    item.suggested && !hasHidden(item.suggested)
+      ? [{ access: item.access ?? null, kind: item.kind, pattern: item.suggested }]
+      : [],
+  );
+  if (it.unreadable || !globs.length || globs.length !== items.length) {
+    ask.choices = [no, once];
+    return ask;
+  }
+  const kept = unique(globs);
+  const detail = kept.map((glob) => glob.pattern).join(", ");
+  const session: Choice = {
+    kind: "session", name: "This session", detail, answer: answer({ session: kept }),
+  };
+  const always: Choice = {
+    kind: "always", name: "Always", detail, answer: answer({ always: kept }),
+  };
+  ask.choices = items.every(canBeAlways) ? [no, always, session, once] : [no, session, once];
+  ask.rules = kept.map((pattern) => ({
+    pattern, permission: it.permission_id,
+    items: globs.flatMap((glob, at) => (JSON.stringify(glob) === JSON.stringify(pattern) ? [at] : [])),
+  }));
+  return ask;
+}
+
+/** Whether an entry in the owner's config can settle it. */
+const canBeAlways = (item: Servo.PermissionItem) =>
+  item.kind === "command" && item.suggested != null &&
+  (item.cause.type === "mode" || item.cause.type === "reviewer");
+
+export const lead = ({ pattern }: Rule) =>
+  pattern.kind !== "file" ? "From now on, allow"
+  : `From now on, allow ${pattern.access === "write" ? "writing" : "reading"}`;
+
+/** What a rule covers when `glob` stands in it. */
+export function covers({ pattern }: Rule, glob: string): string {
+  if (/[*?[{]/.test(glob)) return "This covers everything that it matches.";
+  // Anything may follow the glob of a command.
+  return pattern.kind === "file"
+    ? "This covers only this file."
+    : "This covers every command that starts with it.";
+}
+
+/** The answer of `choice` when the owner wrote `globs` in place of those of the rules. */
+export function answerWith(ask: Ask, choice: Choice, globs: string[]): Servo.Answer {
+  const permission = ask.rules[0]?.permission;
+  if (!permission || globs.length !== ask.rules.length) return choice.answer;
+  const patterns = unique(ask.rules.map((rule, at) => ({ ...rule.pattern, pattern: globs[at]!.trim() })));
+  if (choice.kind === "session") return { answer: { session: patterns }, permission_id: permission };
+  if (choice.kind === "always") return { answer: { always: patterns }, permission_id: permission };
+  return choice.answer;
+}
+
+export function because(cause: Servo.PermissionCause): string {
+  const from = (source: string | null | undefined) =>
+    !source ? "" : source === "-c" ? " from -c" : ` in ${spelled(short(source))}`;
+  switch (cause.type) {
+    case "entry": return `Asked by the entry “${spelled(cause.entry)}”${from(cause.source)}`;
+    case "mode": return `Asked by the mode ${capital(cause.mode)}${from(cause.source)}`;
+    case "guard": return capital(spelled(cause.reason));
+    case "reviewer": {
+      const reason = spelled(cause.reason);
+      if (cause.failed) return `The permission reviewer could not check it: ${reason}`;
+      const before =
+        cause.flagged <= 1 ? ""
+        : cause.flagged === 2 ? ", after 1 other command"
+        : `, after ${cause.flagged - 1} other commands`;
+      return `Flagged by the permission reviewer${before}: ${reason}`;
+    }
+    default: return "Asked by a permission rule";
+  }
+}
+
+function listens(
+  it: Servo.BlockCommon & Servo.GrantBlock, call: Servo.CommandBlock | undefined,
+): Ask {
+  const choice = (kind: Choice["kind"], name: string, decision: Servo.GrantDecision): Choice => ({
+    kind, name, answer: { decision, grant_id: it.grant_id },
+  });
+  const no = choice("no", "No", "deny");
+  if (it.request.type !== "listen") {
+    // What it lets happen is not known, so nobody can allow it here.
+    const ask = empty(it.order, "Something that this app is too old to show");
+    return { ...ask, reasons: ["Answer it in a terminal, or update the app"], choices: [no] };
+  }
+  const { ports, command } = it.request;
+  const named =
+    ports.length > 1
+      ? `ports ${ports.slice(0, -1).join(", ")} and ${ports.at(-1)}`
+      : `port ${ports[0] ?? "?"}`;
+  const ask = empty(it.order, `Let this job listen on ${named}?`);
+  ask.command = spelled(command);
+  ask.ports = ports;
+  if (it.agent) ask.reasons.push(`Agent ${spelled(it.agent.id)} (${spelled(it.agent.label)})`);
+  const dir = it.agent?.dir ?? call?.dir;
+  if (dir) ask.reasons.push(`In ${spelled(short(dir))}`);
+  ask.reasons.push("Programs on this Mac can then connect to it");
+  ask.choices = [
+    no, choice("always", "Always in this project", "project"),
+    choice("session", "This session", "session"), choice("once", "Once", "once"),
+  ];
+  return ask;
+}
+
+/** The most parts of a grant that a card names. A longer one can't be taken unread. */
+const MOST_GRANTS = 8;
+const MOST_DENIALS = 4;
+
+function rerun(
+  it: Servo.BlockCommon & Servo.SandboxBlock, call: Servo.CommandBlock | undefined,
+): Ask {
+  const { detail } = it;
+  const ask = empty(it.order, call?.description ? spelled(call.description) : "Run a command");
+  if (call) ask.command = spelled(call.command);
+  if (call?.dir) ask.reasons.push(`In ${spelled(short(call.dir))}`);
+  if (detail.denials.length || detail.exit_code != null) {
+    const denied = detail.denials
+      .slice(0, MOST_DENIALS)
+      .map((one) => `${spelled(one.operation)} ${spelled(short(one.target))}`);
+    const more = detail.denials.length - denied.length;
+    if (more > 0) denied.push(`and ${more} more`);
+    ask.reasons.push(`The sandbox refused: ${denied.join(", ")}`);
+    ask.reasons.push("Running it again does twice what it already did");
+  } else {
+    ask.reasons.push("It reads a secret, which the sandbox blocks");
+  }
+  const answer = (decision: Servo.ApprovalDecision): Servo.Answer => ({
+    approval_id: it.approval_id, decision,
+  });
+  ask.choices = [{ kind: "no", name: "No", answer: answer("deny") }];
+  if (detail.grant) {
+    const allowed = named(detail.grant);
+    if (allowed)
+      ask.choices.push({
+        kind: "once", name: "Once, and allow this", detail: allowed, answer: answer("allow_once"),
+      });
+    else ask.reasons.push("What it asks for is too long to show");
+  }
+  // A run with no sandbox would get around the rule that denied the file.
+  if (detail.guarded) {
+    ask.reasons.push("A deny rule covers part of it, so it stays in the sandbox");
+  } else {
+    const isOnly = ask.choices.length === 1;
+    ask.choices.splice(1, 0, {
+      kind: isOnly ? "once" : "always", name: "Once, without the sandbox",
+      answer: answer("allow_unsandboxed"),
+    });
+  }
+  return ask;
+}
+
+function named(grant: Servo.Capabilities): string | null {
+  const write = grant.write ?? [];
+  const allowed = write.length ? [`write ${write.map((it) => spelled(short(it))).join(", ")}`] : [];
+  let count = write.length;
+  if (grant.network === "open") allowed.push("network access");
+  else if (grant.network && Array.isArray(grant.network.hosts)) {
+    count += grant.network.hosts.length;
+    allowed.push(`connect to ${grant.network.hosts.map(spelled).join(", ")}`);
+  } else if (grant.network) return null;
+  return count > MOST_GRANTS || !allowed.length ? null : allowed.join(" and ");
+}

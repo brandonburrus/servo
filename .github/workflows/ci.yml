@@ -59,6 +59,7 @@ jobs:
       e2e: ${{ steps.plan.outputs.e2e }}
       macos: ${{ steps.plan.outputs.macos }}
       lint: ${{ steps.plan.outputs.lint }}
+      app: ${{ steps.plan.outputs.app }}
       floors: ${{ steps.plan.outputs.floors }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -150,6 +151,64 @@ jobs:
           version: 3.53.1
       - name: Compile and try the types
         run: task app:test
+
+  # The Mac app's shell, on a Mac: its format, lint, and tests, with the page built into it.
+  # A Mac is only asked for when the app or the protocol changed.
+  mac-app:
+    name: Mac app
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: app/shell
+      - name: Check the shell and run its tests
+        run: task mac:shell
+
+  # What the app's page does with sessions, against the `servo` of this commit. It needs no Mac.
+  mac-app-sessions:
+    name: Mac app sessions
+    needs: plan
+    if: needs.plan.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3
+        with:
+          version: 3.53.1
+      - name: Install Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build servo and run the page's tests
+        run: task mac:sessions
 
   # The spec bundle under a name of its own, so a spec mistake reads as one. The
   # checks are Python over Markdown: no Rust toolchain and nothing to restore.

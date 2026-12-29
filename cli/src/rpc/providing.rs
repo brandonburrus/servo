@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use servo_agent_sdk::protocol::connection::Call;
 use servo_agent_sdk::protocol::rpc::{
     AddProvider, CheckProvider, DefaultModelSet, ListChoices, ListModels, ListProviders,
     ProviderList, ProviderTested, RemoveProvider, SetDefaultModel, TestProvider,
@@ -15,9 +14,6 @@ use servo_agent_sdk::{
 
 use super::{App, refusal};
 use crate::providers::admin::Admin;
-
-/// The calls that a key can be in.
-pub(super) const HOLD_A_KEY: [&str; 2] = [CheckProvider::METHOD, AddProvider::METHOD];
 
 type Result<T> = std::result::Result<T, RpcError>;
 
