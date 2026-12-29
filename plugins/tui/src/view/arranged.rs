@@ -528,3 +528,127 @@ fn an_empty_conversation_shows_a_tip_that_leaves_with_the_first_message() {
     let rows = frame(&mut app, 80, 20);
     assert!(!rows.iter().any(|row| row.contains("Tip:")), "{rows:#?}");
 }
+
+fn says(app: &mut App, words: &str) {
+    app.apply(item(Event::transient(TransientPayload::ModelDelta {
+        req_id: ReqId::from("r".to_owned()),
+        block: None,
+        reasoning: None,
+        text: Some(words.to_owned()),
+        tool_call_delta: None,
+        opaque: None,
+    })));
+}
+
+/// The number of the first `message` that a frame shows, and the row it is on.
+fn first_message(app: &mut App) -> (usize, usize) {
+    let rows = frame(app, 80, 24);
+    let found = conversation(&rows)
+        .iter()
+        .enumerate()
+        .find_map(|(at, row)| {
+            // The one over the transcript's first row names a message above the window.
+            let words = row
+                .split("message ")
+                .nth(1)
+                .filter(|_| !row.contains('↑'))?;
+            Some((words.trim().parse().ok()?, at))
+        });
+    found.unwrap_or_else(|| panic!("no message: {rows:#?}"))
+}
+
+/// Steering leaves the transcript where it is: a reader who scrolled stays on their row,
+/// and the rows of a view that follows never come back down.
+#[test]
+fn steering_does_not_scroll_the_transcript() {
+    use servo_agent_sdk::Delivery;
+
+    for (up, notches) in [(true, 0), (true, 1), (true, 3), (true, 12), (false, 1)] {
+        for draft in ["short", "one\ntwo\nthree\nfour"] {
+            for thinking in [true, false] {
+                let case = format!("up {up}, {notches} notches, thinking {thinking}, {draft:?}");
+                let mut app = plain();
+                for line in 0..40 {
+                    app.apply(asked(&format!("message {line}")));
+                }
+                begins(&mut app, 1, "t1", "go");
+                match thinking {
+                    true => thinks(&mut app, "First the parser."),
+                    false => says(&mut app, "A reply"),
+                }
+                frame(&mut app, 80, 24);
+                app.paste(draft);
+                frame(&mut app, 80, 24);
+                for _ in 0..notches {
+                    wheel(
+                        &mut app,
+                        match up {
+                            true => MouseEventKind::ScrollUp,
+                            false => MouseEventKind::ScrollDown,
+                        },
+                    );
+                    frame(&mut app, 80, 24);
+                }
+                let mut seen = vec![first_message(&mut app)];
+                app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                seen.push(first_message(&mut app));
+                let ticket = app.handing(draft);
+                seen.push(first_message(&mut app));
+                app.delivered(ticket, &Delivery::Steered(TurnId::from("t1".to_owned())));
+                seen.push(first_message(&mut app));
+                let read = CommittedPayload::UserMessage {
+                    typed: None,
+                    msg_id: MsgId::from("steered".to_owned()),
+                    content: vec![ContentPart::Text {
+                        text: draft.to_owned(),
+                    }],
+                    steered: true,
+                    queue_id: None,
+                };
+                send(&mut app, 2, read);
+                seen.push(first_message(&mut app));
+                says(&mut app, "Now this");
+                seen.push(first_message(&mut app));
+
+                let scrolled = up && notches > 0;
+                assert_eq!(app.follow, !scrolled, "{case}");
+                match scrolled {
+                    true => assert!(seen.iter().all(|at| *at == seen[0]), "{case}: {seen:?}"),
+                    false => assert!(seen.iter().map(|at| at.0).is_sorted(), "{case}: {seen:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// What a draft or a list pushed up comes back down once it is gone, and no further than
+/// where the rows stood.
+#[test]
+fn a_draft_that_is_dropped_gives_the_rows_back() {
+    let mut app = plain();
+    for line in 0..40 {
+        app.apply(asked(&format!("message {line}")));
+    }
+    let before = first_message(&mut app);
+    app.paste("one\ntwo\nthree\nfour");
+    assert!(first_message(&mut app).0 > before.0);
+    app.input.clear();
+    assert_eq!(first_message(&mut app), before);
+}
+
+/// A line of a thought stays for a moment, and then the newest one takes its place.
+#[test]
+fn a_line_of_a_thought_stays_long_enough_to_be_read() {
+    let mut stream = super::ThoughtStream::default();
+    let first = "Look at the parser";
+    let both = "Look at the parser\nThen the tests\n";
+    assert_eq!(stream.line(first, true).0, first);
+    assert_eq!(stream.line(both, true).0, first, "it only just came");
+    assert_eq!(stream.line(both, false).0, "Then the tests");
+
+    let mut stream = super::ThoughtStream::default();
+    stream.line(first, true);
+    let long_ago = std::time::Instant::now().checked_sub(super::LINE_HOLD);
+    stream.line = Some((0, long_ago.expect("a clock that ran for a second")));
+    assert_eq!(stream.line(both, true).0, "Then the tests");
+}

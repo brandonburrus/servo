@@ -97,7 +97,7 @@ fn in_a_repository(home: &Home, mock: &Mock) -> Terminal {
         command.cwd(&repo);
     });
     terminal.wait_for("Trust this project?");
-    terminal.press_until("\u{1b}[B", "\u{203a} Trust");
+    terminal.mark("\u{1b}[B", "Trust");
     terminal.type_at("\r");
     terminal.wait_until_ready();
     terminal

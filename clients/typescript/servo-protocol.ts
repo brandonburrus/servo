@@ -1182,6 +1182,31 @@ export interface CloseSession {
   handle: string;
 }
 
+/**
+ * What a `SlashCommand` does, in the words a surface shows while it runs.
+ *
+ * It is data rather than a function, so that a surface in another process has the words
+ * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+ *
+ * ```
+ * # use servo_agent_sdk::CommandActivity;
+ * let jobs = CommandActivity::new("Opening background jobs")
+ *     .with_form("logs", "Reading the log")
+ *     .with_form("kill", "Stopping {}");
+ * assert_eq!(jobs.of(""), "Opening background jobs");
+ * assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+ * assert_eq!(jobs.of("kill dev"), "Stopping dev");
+ * ```
+ */
+export interface CommandActivity {
+  /** What it does with words after its name that begin no form. `{}` stands for them. */
+  argument?: string | null;
+  /** What each of its forms does. */
+  forms?: FormActivity[];
+  /** What it does with nothing after its name. */
+  text: string;
+}
+
 /** A `BlockKind::Command` or a `BlockKind::Shell`. */
 export interface CommandBlock {
   /** Its call, once the model has named it. */
@@ -3487,6 +3512,14 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** What one form of a slash command does. See `CommandActivity`. */
+export interface FormActivity {
+  /** The first word of its arguments: `kill`. */
+  form: string;
+  /** What it does. `{}` stands for the words after the form. */
+  text: string;
+}
+
 /** One of several lines to type in. */
 export interface FormField {
   /** What could be typed, shown while it is empty. */
@@ -5530,13 +5563,21 @@ export interface Presentation {
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */
   max_width?: number | null;
+  /** Whether new text fades in, and what is only news fades out. */
+  motion?: boolean;
   /**
    * What the person is told while they look elsewhere, and how. A host from before it
    * had this says nothing of it.
    */
   notifications?: Notifications;
+  /** The lights around the prompt. */
+  prompt_lights?: PromptLights;
+  /** Whether misspelled words of a message are marked. */
+  spelling?: boolean;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
+  /** Whether the terminal's tab says how the session stands. */
+  tab_status?: boolean;
   /** How much of a thought the surface shows while the model has it. */
   thinking?: ThinkingVerbosity;
   /** Whether an empty conversation shows a tip. */
@@ -5638,6 +5679,16 @@ export interface PromptLayout {
   /** Where each contribution's block stands in the text. */
   sections: PromptSection[];
 }
+
+/** The lights that go around the border of the terminal's prompt. */
+export type PromptLights =
+  /** A plain border. */
+  | "none"
+  /** Two lights of one color, with a trail of the same while a turn runs. */
+  | "monotone"
+  /** The same lights, with a trail in the colors of the rainbow. */
+  | "rainbow"
+  | NewerWord;
 
 /** One thing a system prompt says, by the hash of how it says it. */
 export interface PromptPart {
@@ -7269,6 +7320,11 @@ export type SlashOutcome =
 
 /** One slash command, with what a surface needs before it runs it. */
 export interface SlashState {
+  /**
+   * What it does, for the line that says so while it runs. A host from before there was
+   * one says nothing.
+   */
+  activity?: CommandActivity;
   /** The other spellings it answers to. */
   aliases?: string[];
   /** Whether `CancelSlash` stops it. */

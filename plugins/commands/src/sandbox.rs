@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{CommandActivity, FrontendServices, Result, SessionHandle, SlashCommand};
 
 use crate::permissions::{Part, open};
 
@@ -16,6 +16,10 @@ impl SlashCommand for Sandbox {
 
     fn summary(&self) -> &str {
         "Look through what commands can change, read, and reach"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening sandbox rules")
     }
 
     fn details(&self) -> &str {

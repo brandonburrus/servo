@@ -168,6 +168,16 @@ fn form_schema(form: Form) -> Value {
         Form::Width => json!({
             "anyOf": [{ "type": "integer", "minimum": 60 }, { "type": "string", "enum": ["full"] }]
         }),
+        Form::Theme => json!({
+            "anyOf": [
+                { "type": "string" },
+                {
+                    "type": "object",
+                    "properties": { "dark": { "type": "string" }, "light": { "type": "string" } },
+                    "additionalProperties": false
+                }
+            ]
+        }),
         Form::RowEntries => json!({
             "type": "array",
             "maxItems": 8,

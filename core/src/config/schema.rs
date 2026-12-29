@@ -167,6 +167,8 @@ pub(super) enum Form {
     ResponseFormat,
     /// A number of columns, or `"full"`.
     Width,
+    /// The name of a theme, or an object with one for each page.
+    Theme,
     /// A list of templates and programs.
     RowEntries,
     /// A text, a secret, or a variable of the environment, for a program of a package.
@@ -782,6 +784,52 @@ const TUI: Node = Node::Object(&[
             "Whether a new session shows a tip above the prompt until the first message.",
         ),
         Node::Bool,
+    ),
+    entry(
+        "motion",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether the terminal fades new text in and old news out, and keeps a short step \
+             on screen long enough to read. A terminal without 24-bit color never fades.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "tab_status",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether the terminal's tab shows the session's name and whether Servo works (`●`), \
+             needs you (`?`) or is done (`✓`), with the terminal's own progress bar where it has \
+             one.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "spelling",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether misspelled English words in a message are underlined while you write it. \
+             The check runs on your computer, and leaves out what looks like code.",
+        ),
+        Node::Bool,
+    ),
+    entry(
+        "prompt_lights",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""monotone""#),
+            "The two lights that go around the border of the prompt. `monotone` gives them a \
+             trail of their own color while Servo works, `rainbow` one of many colors, and \
+             `none` leaves the border plain. They need 24-bit color.",
+        ),
+        Node::OneOf(&["none", "monotone", "rainbow"]),
     ),
     entry(
         "logo",
@@ -1820,8 +1868,13 @@ const ROOTS: &[Entry] = &[
         "theme",
         UserOnly,
         Restart,
-        doc(Json(r#""dark""#), "The theme Servo draws with."),
-        Node::String,
+        doc(
+            Json(r#""auto""#),
+            "The theme Servo draws with. `auto` is `dark` or `light`, whichever the terminal's \
+             background is, and an object with `dark` and `light` names two themes of your own \
+             for them.",
+        ),
+        Node::Any(Form::Theme),
     ),
 ];
 
@@ -1957,6 +2010,7 @@ fn locate_in(
             None => return Ok(()),
         },
         Node::Map(inner) => inner,
+        Node::Any(Form::Theme) if matches!(&**segment, "dark" | "light") => &Node::String,
         Node::String
         | Node::OneOf(_)
         | Node::OneOfOrTime(_)
@@ -2269,6 +2323,9 @@ fn walk(
     source: &std::path::Path,
 ) -> Result<(), ConfigError> {
     match node {
+        Node::Any(Form::Theme) => expect(value, path, source, "a string", |value| {
+            value.is_string() || value.is_object()
+        }),
         Node::Any(_) => Ok(()),
         Node::String | Node::OneOf(_) | Node::OneOfOrTime(_) => {
             expect(value, path, source, "a string", Value::is_string)

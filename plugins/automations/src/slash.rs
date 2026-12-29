@@ -7,10 +7,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserSource, BrowserView, FrontendServices,
-    NoticeKind, OpenPage, Page, PageAction, PageAnswer, PageChoice, PagePart, PageQuestion,
-    QuestionLine, Result, Role, RunItem, RunOutlook, SessionHandle, Sheet, SlashCommand,
-    StoredSession, SwitchTo, shown_path,
+    Browser, BrowserCell, BrowserColumn, BrowserRow, BrowserSource, BrowserView, CommandActivity,
+    FrontendServices, NoticeKind, OpenPage, Page, PageAction, PageAnswer, PageChoice, PagePart,
+    PageQuestion, QuestionLine, Result, Role, RunItem, RunOutlook, SessionHandle, Sheet,
+    SlashCommand, StoredSession, SwitchTo, shown_path,
 };
 use tokio::time::MissedTickBehavior;
 
@@ -63,6 +63,10 @@ impl SlashCommand for AutomationSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening automations")
     }
 
     fn opens(&self) -> bool {

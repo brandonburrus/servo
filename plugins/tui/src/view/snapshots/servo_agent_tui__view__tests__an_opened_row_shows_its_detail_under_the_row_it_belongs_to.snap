@@ -25,4 +25,4 @@ expression: "drawn_at(&reading(&blocks, &status, &open), 80, 24)"
  │                                                                            │
  │                                                                            │
  ╰────────────────────────────────────────────────────────────────────────────╯
- Sonnet 5                                  j+k Scroll  PgUp/PgDn Page  Esc Back
+ Sonnet 5                                   ↑↓ Scroll  PgUp/PgDn Page  Esc Back

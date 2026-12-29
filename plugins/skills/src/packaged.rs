@@ -7,7 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_agent_sdk::packages::{Package, PackageCommand, PackageText};
 use servo_agent_sdk::{
-    Error, FrontendServices, Registry, Result, SessionHandle, SlashCommand, SlashCommandOptions,
+    CommandActivity, Error, FrontendServices, Registry, Result, SessionHandle, SlashCommand,
+    SlashCommandOptions,
 };
 
 use crate::arguments::filled_in;
@@ -120,6 +121,10 @@ impl SlashCommand for Prompt {
 
     fn summary(&self) -> &str {
         &self.summary
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new(format!("Starting {}", self.command.name))
     }
 
     fn usage(&self) -> &str {

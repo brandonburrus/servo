@@ -43,13 +43,13 @@ impl StatusContribution for KeychainStatus {
 
     fn status(&self) -> Option<String> {
         (WAITING.load(Ordering::Acquire) > 0)
-            .then(|| "Waiting for OS Keychain...".to_owned())
+            .then(|| "Waiting for you to unlock the keychain".to_owned())
     }
 }
 ```
 
 The `secrets` plugin registers a `keychain` status that reports
-`Waiting for OS Keychain...`. Its waits are counted for the whole process, so a
+`Waiting for you to unlock the keychain`. Its waits are counted for the whole process, so a
 store rebuilt by `/reload` or another loader is still observed by the surface
 that started earlier.
 

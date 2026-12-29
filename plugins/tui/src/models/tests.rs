@@ -218,7 +218,7 @@ fn a_search_finds_every_model_by_all_its_words() {
         Outcome::Picked(ModelPick::new("anthropic/haiku-4-5"))
     );
     typed(&mut screen, "/nothing");
-    shows(&screen, &["No model matches", "0 matches"]);
+    shows(&screen, &["Nothing matches", "0 matches"]);
     assert_eq!(screen.key(&press(KeyCode::Enter)), Outcome::Stay);
     screen.key(&ctrl('u'));
     assert_eq!(screen.key(&press(KeyCode::Esc)), Outcome::Stay);

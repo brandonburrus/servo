@@ -153,8 +153,9 @@ impl App {
 
     /// A draw took the view where it was to go.
     pub(super) fn reaches_aim(&mut self) {
-        if let Some(aim) = &mut self.aim {
+        if let Some(aim) = self.aim.as_mut().filter(|aim| !aim.reached) {
             aim.reached = true;
+            self.flashes(crate::flash::Lit::Match);
         }
     }
 

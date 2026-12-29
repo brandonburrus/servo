@@ -65,7 +65,7 @@ can be turned off with `tui.disabled`.
   for a command that an entry, the `manual` mode, or the reviewer of the `auto` mode
   raises. It shows the whole line
   with control characters spelled out and marks the part that raised it. While it
-  is up, the activity line says `Waiting for permission...`. Questions wait in
+  is up, the activity line says `Waiting for you to allow a command`. Questions wait in
   order, oldest first, and one can come from a background job while no turn runs.
 - The permission questions of [agents](/reference/built-in-plugins/agents/#permission),
   in the same box with an `Agent:` row. The line above the status line counts the agents that wait.
@@ -91,19 +91,19 @@ can be turned off with `tui.disabled`.
   cancels the question.
 
   While the box is visible, the activity line above it says
-  `Waiting for user input...` and the turn and total duration timers are hidden.
+  `Waiting for your answer` and the turn and total duration timers are hidden.
   An approval, permission, or startup question takes precedence and hides the box while
   keeping the draft, chosen options, and context; replay never reopens a
   resolved or canceled question.
 
 - A plugin's live status takes the activity line above the prompt: the first
   non-empty status in plugin-priority then registration order is drawn as an
-  accent spinner and dim single-line label, ahead of `Waiting for user input...`
+  accent spinner and dim single-line label, ahead of `Waiting for your answer`
   and the turn's ordinary status.
 
   The turn and total duration timers are hidden while it is shown, the spinner
   keeps ticking on an idle surface, and the line clears when no plugin reports a
-  status. The `secrets` plugin contributes `Waiting for OS Keychain...` while an
+  status. The `secrets` plugin contributes `Waiting for you to unlock the keychain` while an
   operation waits for the OS keychain to be unlocked or approved.
 
 - A title line and a status line that
@@ -339,6 +339,13 @@ validation rules.
 | `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
 | `disabled` | `false` | Turns off the `tui` plugin. User-only. |
 
+### New since you left
+
+When something arrives while you are in another window, a line such as
+`New since 14:02` stands above the first of it. The line goes when you send
+something. It needs a terminal that reports which window is in front, as Ghostty,
+kitty, and iTerm2 do.
+
 ### Condensed turns
 
 With `transcript_verbosity` at `condensed`, one summary row stands for contiguous work, such
@@ -373,6 +380,36 @@ paste keep their own colors. These have no Markdown colors:
 - a heading underlined with `=` or `-`, and code that is only indented
 - a line over 64 KiB
 - the code past the first 400 lines of a fence, which is not highlighted
+
+### Unknown names
+
+A red line goes under a name in your message that Servo can't find:
+
+- a command at the start, such as `/revew`
+- a file after an `@`, such as `@src/cart.sr`
+
+You can still send the message. Servo doesn't mark a name while you type it, or one with
+a `:` in it, which can name a resource of an MCP server.
+
+### Spelling
+
+A gray line goes under an English word that looks misspelled, once you type past it.
+Press `Ctrl+S` or click the word to see corrections, and press `Enter` to take one.
+
+- **Add to my words** keeps the word in `~/.servo/words.txt`, and no session marks it
+  again. You can edit that file, which has one word on each line.
+- Servo skips what looks like code: paths, names such as `to_cents` or `cartTotal`,
+  anything in backticks, and the names of files and folders in your project.
+- Servo skips words with a capital letter inside a sentence, since most are names.
+- A message in another language gets no lines.
+
+The check runs on your computer and sends nothing. To turn it off, set `spelling` to `false`
+under [`experimental.tui`](/reference/configuration/terminal/).
+
+The lines are curly in kitty, Ghostty, WezTerm, iTerm2, Alacritty, foot, and VS Code, and
+straight in other terminals. The dictionary comes from
+[SCOWL](http://wordlist.aspell.net/), copyright 2000-2011 by Kevin Atkinson, under
+[its own license](https://github.com/brandonburrus/servo/blob/main/plugins/tui/src/proof/en_US.LICENSE).
 
 ### Keys and colors
 

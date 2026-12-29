@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 60, 24)"
  │                                                        │
  │                                                        │
  ╰────────────────────────────────────────────────────────╯
- Sonnet 5                   j+k Move  Enter Open  Esc Close
+ Sonnet 5                    ↑↓ Move  Enter Open  Esc Close

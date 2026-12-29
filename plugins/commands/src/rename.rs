@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand};
+use servo_agent_sdk::{
+    CommandActivity, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+};
 
 /// `/rename`: give this session a name.
 pub(super) struct Rename;
@@ -14,6 +16,10 @@ impl SlashCommand for Rename {
 
     fn summary(&self) -> &str {
         "Give this session a name"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Renaming this session")
     }
 
     fn usage(&self) -> &str {

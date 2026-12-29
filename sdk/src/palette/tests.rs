@@ -537,6 +537,24 @@ fn a_tint_is_the_page_with_a_little_of_the_role_in_it() {
             });
             let held = contrast(prose, tint);
             assert!(held >= 7.0, "{}: {role:?} holds {held:.2}", theme.name());
+
+            // What differs stands out from the rest of its row, and still reads.
+            let Paint::Background(Tone::Rgb(r, g, b)) = palette.tint_marked(role) else {
+                panic!("{}: {role:?} has one tint and not the other", theme.name());
+            };
+            let marked = (r, g, b);
+            let apart = contrast(marked, tint);
+            assert!(
+                apart >= 1.15,
+                "{}: {role:?} is {apart:.2} apart",
+                theme.name()
+            );
+            let held = contrast(prose, marked);
+            assert!(
+                held >= 7.0,
+                "{}: marked {role:?} holds {held:.2}",
+                theme.name()
+            );
         }
     }
 }
