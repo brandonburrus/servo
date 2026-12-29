@@ -153,6 +153,7 @@ impl DescendantOpen {
             if self.rewrite {
                 open.forget_reaped();
             }
+            let _ = open.save_usage();
         }
         Some(self.children)
     }
