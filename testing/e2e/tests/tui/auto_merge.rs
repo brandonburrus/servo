@@ -1,5 +1,5 @@
 //! `/auto-merge` with a GitHub that is a folder and a `gh` that is a script: a failed check is
-//! fixed, pushed, and merged after a yes, and a pull request is opened for work without one.
+//! fixed and pushed by the model, and merged after a yes, and a pull request is opened for work without one.
 
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -168,16 +168,17 @@ fn confirm(surface: &mut Surface) {
     surface.type_at("\r");
 }
 
-/// The first `/auto-merge` asks for the settings and keeps them. From there on Servo does
-/// everything between the failed check and the merge but the fix.
+/// The first `/auto-merge` asks for the settings and keeps them. From there on Servo wakes the
+/// model for the failed check, the model fixes and pushes, and Servo merges.
 #[test]
 fn a_failed_check_is_fixed_and_merged_after_a_yes() {
-    let desk = Desk::new(Some(312), vec![runs(COMMIT), says("It passes now.")]);
+    let fix = format!("{COMMIT} && auto-merge push");
+    let desk = Desk::new(Some(312), vec![runs(&fix), says("It passes now.")]);
     let mut surface = desk.open(&[]);
     surface.wait_for("PRs: #312 ✕");
     surface.type_at("/auto-merge ci merge=ask\r");
-    surface.wait_for("✓ Fix failed checks");
-    surface.wait_for("○ Fix merge conflicts");
+    surface.wait_for("✓ Wake it for failed checks");
+    surface.wait_for("○ Wake it for merge conflicts");
     confirm(&mut surface);
     surface.wait_for("Auto-Merge is on for #312");
     surface.wait_for("Servo activated from a failed check on #312: tests");
@@ -209,14 +210,15 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
     desk.leave(surface);
 }
 
-/// A check that failed is fixed while another runs, and the fix is pushed once that is done.
+/// A check that failed is fixed while another runs. A push waits for that one, and then the model
+/// is woken for it.
 #[test]
-fn a_fix_is_held_until_the_other_checks_are_done() {
+fn a_push_waits_for_the_other_checks() {
     let replies = vec![
-        runs(COMMIT),
-        says("It passes now."),
+        runs(&format!("{COMMIT} && auto-merge push")),
+        says("It waits for the checks."),
         says("Hello."),
-        runs("auto-merge push 312"),
+        runs("auto-merge push"),
         says("It is pushed."),
     ];
     let desk = Desk::new(Some(312), replies);
@@ -225,10 +227,10 @@ fn a_fix_is_held_until_the_other_checks_are_done() {
     let mut surface = desk.open(&[]);
     surface.wait_for("1/2");
     surface.type_at("/auto-merge ci\r");
-    surface.wait_for("✓ Fix failed checks");
+    surface.wait_for("✓ Wake it for failed checks");
     confirm(&mut surface);
     surface.wait_for("Servo activated from a failed check on #312: tests");
-    surface.wait_for("Holding 1 commit for #312 until its running check finishes");
+    surface.wait_for("It waits for the checks.");
     let [ours, theirs] = desk.heads();
     assert_ne!(ours, theirs, "nothing is pushed yet");
     surface.wait_until_idle();
@@ -240,8 +242,11 @@ fn a_fix_is_held_until_the_other_checks_are_done() {
     surface.wait_for("It is pushed.");
     let [ours, theirs] = desk.heads();
     assert_eq!(ours, theirs);
-    let (_, told) = last_message(&desk.mock.requests()[0]);
+    let requests = desk.mock.requests();
+    let (_, told) = last_message(&requests[0]);
     assert!(told.contains("1 check still runs"), "{told}");
+    let (_, told) = last_message(&requests[1]);
+    assert!(told.contains("so nothing was pushed"), "{told}");
     surface.wait_for("PRs: #312 ✓");
     surface.type_at("/auto-merge stop\r");
     surface.wait_for("Auto-Merge is off for #312");
@@ -260,7 +265,7 @@ fn a_pull_request_is_opened_for_work_without_one() {
     std::fs::write(desk.workspace.project.join("retry.txt"), "again\n").expect("a file");
     let mut surface = desk.open(&[]);
     surface.type_at("/auto-merge ci\r");
-    surface.wait_for("✓ Fix failed checks");
+    surface.wait_for("✓ Wake it for failed checks");
     confirm(&mut surface);
     surface.wait_for("Servo activated from Auto-Merge, to open a pull request");
     surface.wait_for("PRs: #312 ✓");
@@ -300,9 +305,9 @@ fn one_that_failed_in_a_sha256_project_is_opened_when_the_owner_says_so() {
     std::fs::write(desk.workspace.project.join("retry.txt"), "again\n").expect("a file");
     let mut surface = desk.open(&[]);
     surface.type_at("/auto-merge ci\r");
-    surface.wait_for("✓ Fix failed checks");
+    surface.wait_for("✓ Wake it for failed checks");
     confirm(&mut surface);
-    surface.wait_for("the turn ended without a pull request");
+    surface.wait_for("No pull request is open yet");
     surface.wait_until_idle();
     surface.type_at("try it again\r");
     surface.wait_for("PRs: #312 ✓");

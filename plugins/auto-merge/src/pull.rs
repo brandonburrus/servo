@@ -126,6 +126,16 @@ impl Pull {
             && self.in_the_way == InTheWay::Nothing
     }
 
+    /// Whether nothing is in the way but commits of the base branch, which the repository
+    /// wants it to have first.
+    pub(crate) fn is_only_behind(&self) -> bool {
+        let rest = Self {
+            in_the_way: InTheWay::Nothing,
+            ..self.clone()
+        };
+        self.in_the_way == InTheWay::Behind && rest.is_ready()
+    }
+
     /// The first thing it waits for, in words.
     pub(crate) fn waits_for(&self) -> Option<String> {
         let failed = self.failed().count();
