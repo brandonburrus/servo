@@ -4,6 +4,9 @@
 
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
+- A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
+  ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
+- The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 

@@ -79,11 +79,12 @@ class RunTests(unittest.TestCase):
     def test_a_release_archives_the_docs_and_records_a_log(self) -> None:
         commands = self.main("1.3.0")
         order = ["notes", "git fetch", "archive.mjs 1.2.2", "release.mjs", "v1.3.0 false"]
-        order += ["cargo build", "record-golden-log", "nextest", "git add", "git status"]
+        order += ["cargo build", "record-golden-log", "nextest", "UPDATE_SAID=1"]
+        order += ["git add", "git status"]
         self.assertEqual(len(commands), len(order))
         for command, part in zip(commands, order, strict=True):
             self.assertIn(part, command)
-        for file in ("1-3-0.md", "1.3.0.jsonl", "docs/content/versions/1.2.2"):
+        for file in ("1-3-0.md", "1.3.0.jsonl", "said/1.3.0.txt", "docs/content/versions/1.2.2"):
             self.assertIn(file, commands[-2])
 
     def test_a_candidate_archives_nothing(self) -> None:
