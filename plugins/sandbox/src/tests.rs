@@ -6337,7 +6337,7 @@ async fn a_server_on_every_address_is_found_whichever_port_it_took() {
 #[tokio::test]
 async fn package_caches_can_be_written_and_what_runs_elsewhere_cannot() {
     let root = home_scratch("caches");
-    let home = canonical(root.path());
+    let home = normalized(root.path());
     let work = home.join("work");
     for folder in ["work", ".cargo/bin", ".cargo/registry", ".npm"] {
         std::fs::create_dir_all(home.join(folder)).expect("folder");
