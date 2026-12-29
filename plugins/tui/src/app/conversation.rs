@@ -2821,3 +2821,6 @@ fn as_tool_event(payload: EventPayload) -> (EventPayload, bool) {
         other => (other, false),
     }
 }
+
+#[cfg(test)]
+mod tests;

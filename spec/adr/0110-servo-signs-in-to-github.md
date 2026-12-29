@@ -3,18 +3,18 @@ type: Architecture Decision Record
 title: "ADR-0110: Servo can sign in to GitHub itself, and only to read"
 description: An optional sign-in through a read-only GitHub App and the device flow, kept in the keychain and used by the github plugin before gh's login.
 tags: [spec, adr, plugins, security, desktop]
-status: draft
+status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 ---
 
 # ADR-0110: Servo can sign in to GitHub itself, and only to read
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-27
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0082](0082-native-mac-app-over-servo-rpc.md)
 **Amends**: [ADR-0099](0099-github-references-resolve-through-gh.md)
-**Amended by**: [ADR-0122](0122-servo-pushes-and-merges-for-the-owner.md)
+**Amended by**: [ADR-0122](0122-servo-pushes-and-merges-for-the-owner.md) · [ADR-0144](0144-servos-sign-in-can-write.md)
 
 ## Context
 

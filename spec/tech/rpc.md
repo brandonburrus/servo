@@ -29,9 +29,8 @@ The owner approved the command, its methods, and the form of a block, as below. 
 ## What is built
 
 `hello`, `bye`, `sessions.list`, `sessions.watch`, `sessions.read`, `sessions.open`, `sessions.close`, `sessions.stop`, search, names, marks, deletion, exports, and forks of [stored sessions](#about-sessions), every `session.*`
-call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `workspaces.pulls`, `pulls.list`, and `pulls.read`, [the records of a session](#about-a-sessions-records), and [voice](#voice).
-Signing in to GitHub is planned. So is the rest of this page. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
-`sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`. The terminal does not use blocks yet.
+call that the session connection has, [the conversation as blocks](#the-conversation-as-blocks) included, the three `sessions.*` notifications, everything [about Servo](#about-servo) and [agents](#about-agents), [workspaces](#about-workspaces) and [files](#about-files) except for `pulls.list` and `pulls.read`, [the records of a session](#about-a-sessions-records), [signing in to GitHub](#about-github), and [voice](#voice). The rest of this page is planned. Swift and TypeScript types exist for what is built. The types are in `sdk/src/protocol/rpc.rs`, and those of the blocks in
+`sdk/src/protocol/view.rs`. The rules that make blocks are in `core/src/view/fold.rs`.
 
 ## The process
 
@@ -151,7 +150,8 @@ Also for the [Mac app](mac-app.md):
   folder `path`, copies the chat's files without following a link, runs `git init` there when `git` is `true`, [moves the
   session](starting-sessions.md#moving-a-session), and then deletes the chat's folder. An app that has it open gets
   `sessions.moved` with the same `id`.
-  - It is refused with `busy` while a turn or job runs, and with `exists` when there is something at `path`. A path in the
+  - It is refused with `invalid` while the chat has no message yet, with `busy` while a turn or job runs, and with
+    `exists` when there is something at `path`. A path in the
     Servo home is refused too.
   - Until the move is in the log nothing has changed for the chat, and a failure removes the folder that was made.
   - The project is trusted, unless a copied file is one that trust covers. Then the next start asks, as for
@@ -280,12 +280,14 @@ refuses these calls from a page, so a phone that is signed in cannot turn on thi
 
 | Method | Params | Answer |
 |---|---|---|
-| `github.status` | none | `via`: `servo`, `gh`, or `none`; the `login` when there is one; and `choose_url`, where the owner picks repositories |
-| `github.sign_in` | none | `code`, `url`, and `expires_at`. The app shows the code and opens `url`. A second call ends the first |
+| `github.status` | none | `via`: `servo`, `gh`, or `none`; the `login` when it is known; and `choose_url`, where the owner picks repositories |
+| `github.sign_in` | none | `code`, `url`, and `expires_in` in seconds. The app shows the code and opens `url`. A second call ends the first |
 | `github.cancel`, `github.sign_out` | none | `{}` |
 
-- **`github.signed_in`** follows a sign-in, with the `login`, or with `failed`: `expired`, `denied`, or `unreachable`.
-- **`url` is always `https://github.com/login/device`.** Servo refuses any other address from the answer.
+- **`github.signed_in`** follows a sign-in, with the `login`, or with `failed`: `expired`, `denied`, `unreachable`, or `not_kept`, and the `reason` in words. One that was cancelled, or ended by another, says nothing.
+- **`url` is always `https://github.com/login/device`.** Servo refuses any other address from the answer. Beside the code the app tells the owner to enter only one that it shows, since anybody
+  can start a sign-in in Servo's name.
+- **No sign-in without a place for it.** `github.sign_in` looks at the secret store first, and is refused with `not_available` and the reason.
 - **No token is in an answer, an event, or a log.**
 
 ### About agents
@@ -428,9 +430,10 @@ shows the same conversation.
 - **Changes are sent as hunks**: each file with its status and its lines, each line with its kind
   and its old and new number. [`/diff`](visibility.md) uses the same form for every view.
 - **The raw events stay available** with `session.open`, for the inspector and for scripts.
-- **The terminal will use blocks too**, through the `view` method of the session's handle in the SDK,
-  which a session in the same process has as well. So `/btw` is covered. Until the terminal has
-  moved, both ways exist, and they share the lines of text that say what something was (`sdk/src/telling.rs`).
+- **The terminal does not use blocks**, by [the owner's decision](../adr/0138-the-terminal-keeps-drawing-from-events.md). It draws what blocks leave out, such as the colors of a
+  command's output and the output saved in a file, so it would read the events beside them, and it would not be faster. Both
+  share the lines of text that say what something was (`sdk/src/telling.rs`), and a test on each side holds them to the same
+  words for the logs of every release (`core/tests/fixtures/said`).
 
 ## What the session connection gains
 

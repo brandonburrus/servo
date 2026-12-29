@@ -3,7 +3,7 @@ use crate::gh::tests::scripted;
 
 fn reader(folder: &Path, named: &str, script: &str) -> Reader {
     let finder = Finder::new(folder, Repository::on_github(named));
-    Reader::new(Arc::new(finder), scripted(folder, script), folder)
+    Reader::new(Arc::new(finder), scripted(folder, script).into(), folder)
 }
 
 #[tokio::test]
@@ -13,7 +13,7 @@ async fn it_asks_about_the_repository_of_the_project_only() {
     let reader = reader(folder.path(), "you/shop", said);
     let repository = reader.repository().await.expect("a repository");
     assert_eq!(repository.to_string(), "you/shop");
-    let asked = reader.get("pulls?state=all", ".").await.expect("an answer");
+    let asked = reader.get("pulls?state=all").await.expect("an answer");
     assert_eq!(asked[5], "repos/you/shop/pulls?state=all");
     let asked = reader.query("query { viewer }", Some(7)).await;
     let asked = asked.expect("an answer");
@@ -37,11 +37,7 @@ async fn it_refuses_what_leaves_the_repository_or_changes_something() {
         "/user",
         "a#b",
     ] {
-        assert_eq!(
-            reader.get(path, ".").await,
-            Err(GitHubProblem::NoSuch),
-            "{path}"
-        );
+        assert_eq!(reader.get(path).await, Err(GitHubProblem::NoSuch), "{path}");
     }
     for query in [
         "mutation { mergePullRequest }",
@@ -69,10 +65,7 @@ fn a_text_in_a_query_may_hold_any_word() {
 async fn an_answer_that_cannot_be_read_says_so() {
     let folder = tempfile::tempdir().expect("a folder");
     let reader = reader(folder.path(), "you/shop", "echo not json");
-    assert_eq!(
-        reader.get("pulls", ".").await,
-        Err(GitHubProblem::Unreadable)
-    );
+    assert_eq!(reader.get("pulls").await, Err(GitHubProblem::Unreadable));
 }
 
 #[tokio::test]
@@ -88,7 +81,11 @@ async fn of_a_log_only_the_end_is_kept() {
 async fn without_a_repository_there_is_nothing_to_ask() {
     let folder = tempfile::tempdir().expect("a folder");
     let finder = Arc::new(Finder::new(folder.path(), None));
-    let reader = Reader::new(finder, scripted(folder.path(), "echo 1"), folder.path());
+    let reader = Reader::new(
+        finder,
+        scripted(folder.path(), "echo 1").into(),
+        folder.path(),
+    );
     assert_eq!(reader.repository().await, None);
-    assert_eq!(reader.get("pulls", ".").await, Err(GitHubProblem::NoSuch));
+    assert_eq!(reader.get("pulls").await, Err(GitHubProblem::NoSuch));
 }

@@ -69,7 +69,22 @@ class SelectTest(unittest.TestCase):
     def test_core_leaves_the_plugins_out(self) -> None:
         planned = self.plan("core/src/lib.rs")
         self.assertEqual(planned["unit"], ["core", "cli"])
-        self.assertEqual(planned["macos"], ["unit", "cli", "e2e"])
+        self.assertEqual(planned["macos"], [])
+
+    def test_macos_runs_for_the_sandbox_and_the_permissions(self) -> None:
+        self.assertEqual(
+            self.plan("spec/log.md", "core/src/permissions/word.rs")["macos"],
+            ["unit", "cli", "e2e"],
+        )
+        self.assertEqual(self.plan("cli/src/sandbox/tests.rs")["macos"], ["cli", "e2e"])
+
+    def test_macos_is_left_out_when_everything_else_runs(self) -> None:
+        self.assertEqual(self.plan("Cargo.lock")["macos"], [])
+        self.assertEqual(self.plan("Taskfile.yml")["macos"], ["unit", "cli", "e2e"])
+
+    def test_macos_runs_whole_on_main_and_for_a_release(self) -> None:
+        planned = affected.outputs(affected.full(self.crates, "a test"), self.crates)
+        self.assertEqual(json.loads(planned["macos"]), ["unit", "cli", "e2e"])
 
     def test_the_sdk_affects_every_crate(self) -> None:
         planned = affected.select(self.root, ["sdk/src/lib.rs"], self.crates)
@@ -77,7 +92,7 @@ class SelectTest(unittest.TestCase):
 
     def test_the_end_to_end_tests_alone_need_no_unit_run(self) -> None:
         planned = self.plan("testing/e2e/tests/tui.rs")
-        self.assertEqual((planned["unit"], planned["e2e"], planned["macos"]), ([], True, ["e2e"]))
+        self.assertEqual((planned["unit"], planned["e2e"], planned["macos"]), ([], True, []))
         self.assertEqual(planned["floors"], "")
 
     def test_the_spec_needs_neither_a_test_nor_lint(self) -> None:
@@ -183,7 +198,7 @@ class MapTest(unittest.TestCase):
         named |= {crate for readers in affected.TEST_INPUTS.values() for crate in readers}
         named |= {affected.E2E_CRATE, affected.CLI_CRATE, *affected.NATIVE_CRATES}
         self.assertLessEqual(named, set(crates.dirs))
-        for path in affected.TEST_INPUTS:
+        for path in (*affected.TEST_INPUTS, *affected.NATIVE_PATHS):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).exists())
 
