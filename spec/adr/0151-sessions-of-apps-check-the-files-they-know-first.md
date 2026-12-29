@@ -38,6 +38,10 @@ them default ones, and that alone made every start search in full.
    When each entry is a folder that this plugin looks in without the setting, spelled as the default is, the plugin opens
    no more than it would by default, and the start looks there. With any other entry it still searches in full.
 
+6. **The mark of a claim is written with a plain `fsync`.** This changes point 3 there, for terminals and apps. On macOS
+   that leaves the mark in the drive's own cache, which saves the start about 14 ms. The search that ends a claim, and one
+   that makes a list, still sync in full.
+
 ## Alternatives Considered
 
 - **Only the first session that an app opens in each project.** The ones after it would be slow for no gain in safety,
@@ -50,4 +54,7 @@ them default ones, and that alone made every start search in full.
 - **Easier**: a session in a large trusted project opens nearly as fast as one in a small project.
 - **Risk**: as in ADR-0134, a new trust file where a start opens nothing is asked about by the next start and not by this
   one. Nothing of it loads before that.
+- **Risk**: a power cut within moments of a start can lose its mark. The next start then uses the list once more, and
+  searches the project after that, so a new trust file is asked about one start later. A start still loads nothing that it
+  has not checked.
 - **Harder**: a session that is opened while the search after another one still runs in the same project searches in full.

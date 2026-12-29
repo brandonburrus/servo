@@ -494,10 +494,12 @@ fn a_list_without_its_project_is_dropped() {
     let project = Project::new();
     project.list(&project.main());
     let gone = PathBuf::from("/no/such/project");
-    project.known().change(START_PATIENCE, |lists| {
-        lists.projects.insert(gone.clone(), List::default());
-        Some(())
-    });
+    project
+        .known()
+        .change(START_PATIENCE, atomic_write, |lists| {
+            lists.projects.insert(gone.clone(), List::default());
+            Some(())
+        });
     project.list(&project.main());
     assert!(!project.known().read().projects.contains_key(&gone));
 }

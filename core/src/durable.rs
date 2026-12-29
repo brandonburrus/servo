@@ -152,7 +152,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// [`atomic_write`] of what the log will name, durable once the log is
-/// ([`sync_dir_before_log`]).
+/// ([`sync_dir_before_log`]), or of what may be lost with the power.
 pub(crate) fn atomic_write_before_log(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     create_temp_beside(path, bytes, Sync::BeforeLog)?;

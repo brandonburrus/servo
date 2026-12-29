@@ -619,6 +619,19 @@ impl Manager {
         startup
     }
 
+    /// Whether startup settled on a model, until a session is opened or the config changes.
+    pub(crate) fn started_with_model(&self) -> bool {
+        self.inner
+            .startup_load
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .is_some_and(|startup| {
+                let setup = startup.config.prompt_setup();
+                setup.runtime.default_model().is_some()
+            })
+    }
+
     /// What startup found in the project, once, for a process that opens the first session in
     /// place of this one.
     pub(crate) fn startup_walk(&self) -> ProjectWalk {

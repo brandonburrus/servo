@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use servo_agent_sdk::redaction::PatternRedactor;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -32,6 +33,8 @@ pub(crate) fn begin(runtime: &Runtime) {
     if !in_use() {
         return;
     }
+    std::thread::spawn(PatternRedactor::prepare);
+    super::look_for_program();
     let (Ok(home), Ok(program), Ok(folder)) = (
         sessions::home(),
         std::env::current_exe(),

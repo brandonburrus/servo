@@ -7,6 +7,7 @@
 //! first time it does. The only files read from outside the workspace root are the
 //! user's own `AGENTS.md` and `CONTEXT.md` in the Servo home.
 
+mod ahead;
 mod files;
 #[cfg(feature = "fuzz")]
 pub mod fuzz_api;
@@ -16,6 +17,8 @@ mod prompt;
 mod rules;
 
 use std::path::{Component, Path, PathBuf};
+
+pub use ahead::look_ahead;
 
 use crate::files::Limits;
 use std::collections::HashMap;
@@ -160,6 +163,16 @@ impl Directories {
     }
 }
 
+fn default_files() -> Vec<String> {
+    DEFAULT_FILES.map(str::to_owned).to_vec()
+}
+
+/// The entries of `files` that can also sit in a subdirectory.
+fn nested_names(files: &[String]) -> Vec<String> {
+    let names = files.iter().filter(|file| !file.contains('/'));
+    names.cloned().collect()
+}
+
 /// Settings after defaults and validation.
 #[derive(Debug)]
 pub(crate) struct Config {
@@ -178,20 +191,11 @@ pub(crate) struct Config {
 
 impl Config {
     fn resolve(settings: Settings) -> Result<Self> {
-        let files = settings.files.unwrap_or_else(|| {
-            DEFAULT_FILES
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect()
-        });
+        let files = settings.files.unwrap_or_else(default_files);
         for file in &files {
             check_relative("files", file)?;
         }
-        let nested_names = files
-            .iter()
-            .filter(|file| !file.contains('/'))
-            .cloned()
-            .collect();
+        let nested_names = nested_names(&files);
         let tokens = at_least_one(
             "max_context_read_tokens",
             settings

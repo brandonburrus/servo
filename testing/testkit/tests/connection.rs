@@ -1737,6 +1737,8 @@ async fn what_changed_since_is_told_after_the_answer_that_opens_a_session() {
     raw.greet().await;
     let state = raw.message().await.expect("it says what surrounds it");
     assert_eq!(state["method"], "state", "{state}");
+    let agents = raw.message().await.expect("it lists the agents next");
+    assert!(agents["params"]["agents"].is_object(), "{agents}");
     host.jobs.run("4");
     raw.write(r#"{"jsonrpc":"2.0","id":2,"method":"open","params":{}}"#)
         .await;

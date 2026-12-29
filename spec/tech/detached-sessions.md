@@ -522,7 +522,9 @@ up a provider. The terminal draws, settles both beside its loop, and only then t
 A key that the owner pastes goes to the keychain and never over the connection.
 
 **The host of a terminal's first session starts with the terminal**, so that the two starts overlap. It
-stops at step 1: it knows of no project, reads nothing, and takes no lock until it is told. It is used when
+stops at step 1: it knows of no project, opens no file of its folder, and takes no lock until it is told.
+What it does while it waits only saves time: it compiles the patterns of secrets, and lists the names on
+`PATH` and those below its folder, to know later whether a subdirectory has context files. It is used when
 the terminal is still in the folder that it was started in, and only for a session that opens on screen. It
 ends when its standard input closes, with the terminal at the latest, or as soon as the session turns out to
 run in another host.
