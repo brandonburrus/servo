@@ -28,6 +28,7 @@ pub(super) const UNRELEASED: &[&[&str]] = &[
     &["session", "output_instructions"],
     &["tui", "motion"],
     &["tui", "prompt_lights"],
+    &["tui", "spelling"],
     &["tui", "tab_status"],
 ];
 

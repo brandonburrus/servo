@@ -7890,6 +7890,9 @@ fn motion_is_turned_off_only_under_experimental() {
     assert!(read("{}").expect("the defaults").tab_status);
     let off = r#"{"experimental": {"tui": {"tab_status": false}}}"#;
     assert!(!read(off).expect("the owner's word").tab_status);
+    assert!(read("{}").expect("the defaults").spelling);
+    let off = r#"{"experimental": {"tui": {"spelling": false}}}"#;
+    assert!(!read(off).expect("the owner's word").spelling);
     let refused = read(r#"{"tui": {"motion": false}}"#).expect_err("it is not released");
     assert!(
         refused.hint().contains("experimental.tui.motion"),

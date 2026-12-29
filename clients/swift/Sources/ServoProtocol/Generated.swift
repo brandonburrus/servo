@@ -15309,6 +15309,8 @@ extension Servo {
         public var notifications: Servo.Notifications?
         /// The lights around the prompt.
         public var promptLights: Servo.PromptLights
+        /// Whether misspelled words of a message are marked.
+        public var spelling: Swift.Bool
         /// What a line sent while a turn runs does by default.
         public var submitWhileRunning: Servo.SubmitWhileRunning
         /// Whether the terminal's tab says how the session stands.
@@ -15330,6 +15332,7 @@ extension Servo {
             motion: Swift.Bool = true,
             notifications: Servo.Notifications? = nil,
             promptLights: Servo.PromptLights = Servo.PromptLights.monotone,
+            spelling: Swift.Bool = true,
             submitWhileRunning: Servo.SubmitWhileRunning,
             tabStatus: Swift.Bool = true,
             thinking: Servo.ThinkingVerbosity = Servo.ThinkingVerbosity.line,
@@ -15345,6 +15348,7 @@ extension Servo {
             self.motion = motion
             self.notifications = notifications
             self.promptLights = promptLights
+            self.spelling = spelling
             self.submitWhileRunning = submitWhileRunning
             self.tabStatus = tabStatus
             self.thinking = thinking
@@ -15362,6 +15366,7 @@ extension Servo {
             case motion
             case notifications
             case promptLights = "prompt_lights"
+            case spelling
             case submitWhileRunning = "submit_while_running"
             case tabStatus = "tab_status"
             case thinking
@@ -15380,6 +15385,7 @@ extension Servo {
             motion = try box.decodeIfPresent(Swift.Bool.self, forKey: .motion) ?? true
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
             promptLights = try box.decodeIfPresent(Servo.PromptLights.self, forKey: .promptLights) ?? Servo.PromptLights.monotone
+            spelling = try box.decodeIfPresent(Swift.Bool.self, forKey: .spelling) ?? true
             submitWhileRunning = try box.decode(Servo.SubmitWhileRunning.self, forKey: .submitWhileRunning)
             tabStatus = try box.decodeIfPresent(Swift.Bool.self, forKey: .tabStatus) ?? true
             thinking = try box.decodeIfPresent(Servo.ThinkingVerbosity.self, forKey: .thinking) ?? Servo.ThinkingVerbosity.line
@@ -15398,6 +15404,7 @@ extension Servo {
             if motion != true { try box.encode(motion, forKey: .motion) }
             try box.encodeIfPresent(notifications, forKey: .notifications)
             if promptLights != Servo.PromptLights.monotone { try box.encode(promptLights, forKey: .promptLights) }
+            if spelling != true { try box.encode(spelling, forKey: .spelling) }
             try box.encode(submitWhileRunning, forKey: .submitWhileRunning)
             if tabStatus != true { try box.encode(tabStatus, forKey: .tabStatus) }
             if thinking != Servo.ThinkingVerbosity.line { try box.encode(thinking, forKey: .thinking) }

@@ -2495,6 +2495,7 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_tips(tui.tips)
         .with_motion(tui.motion)
         .with_tab_status(tui.tab_status)
+        .with_spelling(tui.spelling)
         .with_prompt_lights(tui.prompt_lights)
         .with_max_completions(tui.max_completions)
         .with_key_names(tui.key_names)

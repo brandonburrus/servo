@@ -64,6 +64,7 @@ mod passing;
 mod picker;
 mod pictures;
 mod plugin;
+mod proof;
 mod queue;
 mod readout;
 mod seen;

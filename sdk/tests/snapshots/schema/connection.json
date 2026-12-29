@@ -10513,6 +10513,11 @@
           "default": "monotone",
           "description": "The lights around the prompt."
         },
+        "spelling": {
+          "default": true,
+          "description": "Whether misspelled words of a message are marked.",
+          "type": "boolean"
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."

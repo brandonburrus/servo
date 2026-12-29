@@ -180,6 +180,7 @@ fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
 
 fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
     View {
+        doubts: crate::proof::Doubts::default(),
         fades: None,
         passing: Box::leak(Box::default()),
         flash: None,

@@ -113,6 +113,8 @@ pub(crate) struct View<'a> {
     pub(crate) marks: Vec<(Range<usize>, Role)>,
     /// How the Markdown of the prompt looks, below those.
     pub(crate) written: crate::written::Looks,
+    /// The words of it that may not say what was meant.
+    pub(crate) doubts: crate::proof::Doubts,
     /// Whether the line is one `Enter` runs as a command: it opens with a typed `!`.
     pub(crate) shell: bool,
     /// The most columns the conversation takes, or none for all there are.
@@ -377,7 +379,7 @@ impl View<'_> {
 /// leading slash command, a mid-prompt skill or mention, an issue where the project has
 /// some, in the color of how it stands, and a typed shell `!`.
 /// A paste takes precedence over the other marks.
-fn prompt_marks(
+pub(crate) fn prompt_marks(
     draft: &crate::input::Draft,
     candidates: &[Candidate],
     agents: &[String],
@@ -477,25 +479,8 @@ impl<'a> From<&'a App> for View<'a> {
         // transcript as well. An ask has the field, and the field its own list.
         let up = app.shown();
         let writing = matches!(up, None | Some(Shown::Ask { .. }));
-        let marks: Vec<(Range<usize>, Role)> = app
-            .input
-            .unsettled()
-            .map(|range| (range, Role::Dim))
-            .into_iter()
-            .chain(prompt_marks(
-                &draft,
-                &app.candidates,
-                app.files.agents(),
-                &app.numbers,
-            ))
-            .collect();
-        let written = match prompt.starts_with(['/', '!']) {
-            true => crate::written::Looks::default(),
-            false => {
-                let own = marks.iter().map(|(range, _)| range.clone()).collect();
-                app.written.borrow_mut().of(prompt, own)
-            }
-        };
+        let (marks, written) = app.marked(&draft);
+        let doubts = app.doubts(&draft, &marks, &written);
         Self {
             blocks: app.blocks_shown(),
             prompt,
@@ -506,6 +491,7 @@ impl<'a> From<&'a App> for View<'a> {
             way_back: app.way_back(),
             marks,
             written,
+            doubts,
             shell: draft.typed_at(0) && draft.text.starts_with('!'),
             max_width: app.look.max_width,
             fades: app.palette.ground().filter(|_| app.look.motion),
@@ -2195,6 +2181,14 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 KeyAction::Complete,
                 match menu.finishes() {
                     true => "Run",
+                    false
+                        if menu
+                            .picked()
+                            .is_some_and(|row| row.kind == crate::menu::Kind::Word) =>
+                    {
+                        "Replace"
+                    }
+                    false if menu.word().is_some() => "Add",
                     false => "Select",
                 },
             ),
@@ -2243,6 +2237,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
     let mut hints: Vec<Hint> = [
         // It gives its place up to the key for a message that waits: the row has four.
         hint(KeyAction::Newline, "Newline").filter(|_| opens.is_none()),
+        hint(KeyAction::Spelling, "Spelling").filter(|_| {
+            let mut doubts = view.doubts.iter();
+            doubts.any(|(_, doubt)| *doubt == crate::proof::Doubt::Misspelled)
+        }),
         hint(KeyAction::Browse, "Browse"),
     ]
     .into_iter()
@@ -5168,6 +5166,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
         .collect();
     let chrome = crate::markdown::Chrome::new(view.palette);
     let marks = crate::written::beneath(&marks, &view.written, &chrome);
+    let marks = crate::proof::under(marks, &view.doubts);
 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the

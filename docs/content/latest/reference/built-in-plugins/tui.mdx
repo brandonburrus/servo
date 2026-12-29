@@ -377,6 +377,36 @@ paste keep their own colors. These have no Markdown colors:
 - a line over 64 KiB
 - the code past the first 400 lines of a fence, which is not highlighted
 
+### Unknown names
+
+A red line goes under a name in your message that Servo can't find:
+
+- a command at the start, such as `/revew`
+- a file after an `@`, such as `@src/cart.sr`
+
+You can still send the message. Servo doesn't mark a name while you type it, or one with
+a `:` in it, which can name a resource of an MCP server.
+
+### Spelling
+
+A gray line goes under an English word that looks misspelled, once you type past it.
+Press `Ctrl+S` or click the word to see corrections, and press `Enter` to take one.
+
+- **Add to my words** keeps the word in `~/.servo/words.txt`, and no session marks it
+  again. You can edit that file, which has one word on each line.
+- Servo skips what looks like code: paths, names such as `to_cents` or `cartTotal`,
+  anything in backticks, and the names of files and folders in your project.
+- Servo skips words with a capital letter inside a sentence, since most are names.
+- A message in another language gets no lines.
+
+The check runs on your computer and sends nothing. To turn it off, set `spelling` to `false`
+under [`experimental.tui`](/reference/configuration/terminal/).
+
+The lines are curly in kitty, Ghostty, WezTerm, iTerm2, Alacritty, foot, and VS Code, and
+straight in other terminals. The dictionary comes from
+[SCOWL](http://wordlist.aspell.net/), copyright 2000-2011 by Kevin Atkinson, under
+[its own license](https://github.com/brandonburrus/servo/blob/main/plugins/tui/src/proof/en_US.LICENSE).
+
 ### Keys and colors
 
 Keys are not a `tui` setting. They live in their own file,

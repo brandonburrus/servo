@@ -809,6 +809,17 @@ const TUI: Node = Node::Object(&[
         Node::Bool,
     ),
     entry(
+        "spelling",
+        UserOnly,
+        Reload,
+        doc(
+            Json("true"),
+            "Whether misspelled English words in a message are underlined while you write it. \
+             The check runs on your computer, and leaves out what looks like code.",
+        ),
+        Node::Bool,
+    ),
+    entry(
         "prompt_lights",
         UserOnly,
         Reload,

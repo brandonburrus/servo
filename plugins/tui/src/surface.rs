@@ -302,6 +302,7 @@ impl Board {
 pub(crate) struct Shared {
     board: Board,
     screen: Mutex<Screen>,
+    curls: crate::proof::Curls,
     terminal: Mutex<Tty>,
     keys: Mutex<Keyboard>,
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
@@ -361,6 +362,7 @@ impl Shared {
         Self {
             board: Board::new(app),
             screen: Mutex::new(screen),
+            curls: crate::proof::Curls::here(),
             terminal: Mutex::new(terminal),
             keys: Mutex::new(Keyboard::reading(keys)),
             commands: Mutex::new(commands),
@@ -738,6 +740,7 @@ impl Shared {
                 self.record(frame.buffer_mut());
                 // Last, so whatever was drawn over a link has taken its place.
                 crate::links::link(frame.buffer_mut());
+                crate::proof::curl(frame.buffer_mut(), &app.palette, self.curls);
                 // Ahead of the frame, which is written when this returns.
                 let (pictures, unsent) =
                     crate::pictures::show(frame.buffer_mut(), &self.board.changed);

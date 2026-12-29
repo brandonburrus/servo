@@ -1795,6 +1795,9 @@ pub(crate) struct App {
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How the Markdown of the prompt looks, for the text it was last read in.
     pub(crate) written: std::cell::RefCell<crate::written::Written>,
+    pub(crate) proof: crate::proof::Proof,
+    /// The list for a misspelled word, while it is up.
+    pub(crate) spelling: Option<proofing::Spelling>,
     /// How many ticks the transcript has seen while busy, for its spinners.
     pub(crate) ticks: u64,
     /// How many ticks the surface has seen, for prompt adornments; unlike the
@@ -1932,6 +1935,8 @@ impl App {
             unlisted: false,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             written: std::cell::RefCell::default(),
+            proof: crate::proof::Proof::default(),
+            spelling: None,
             reading: Reading::default(),
             aim: None,
             recall: None,
@@ -2369,6 +2374,7 @@ impl App {
         changed |= self.lights_go();
         changed |= self.flash_goes();
         changed |= self.hovers();
+        changed |= self.proof.came();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -4298,6 +4304,9 @@ impl App {
     /// it here means the rows on the screen are the rows for the text on the
     /// screen, whichever path put the text there.
     pub(crate) fn list(&self) -> Option<Menu> {
+        if let Some(menu) = self.spells() {
+            return Some(menu);
+        }
         // Nothing is typed in NORMAL, whose keys the list would compete with.
         if self.unlisted || self.input.normal() == Some(true) || self.recalling().is_some() {
             return None;
@@ -4391,6 +4400,9 @@ impl App {
         let Some(menu) = self.list() else {
             return;
         };
+        if menu.word().is_some() {
+            return self.spell(&menu);
+        }
         let Some(done) = menu.completed(self.input.text()) else {
             return;
         };
@@ -4623,6 +4635,7 @@ impl App {
             KeyAction::Dictate => return Action::Dictate,
             KeyAction::Sessions => return Action::ShowSessions,
             KeyAction::SearchPrompts => self.recall_prompts(),
+            KeyAction::Spelling => self.show_spelling(),
             KeyAction::AnswerAgent => self.take_agents(),
             KeyAction::EditFirstQueued => return self.ask_queue(Ask::Edit(End::First)),
             KeyAction::EditLastQueued => return self.ask_queue(Ask::Edit(End::Last)),
@@ -5083,6 +5096,7 @@ pub(crate) use older::log;
 pub(crate) use older::{Above, LONG_PAGE, PAGE, Reading};
 pub(crate) use open::{Opened, Spot};
 pub(crate) mod permission;
+pub(crate) mod proofing;
 mod queue;
 pub(crate) mod recall;
 mod reviewing;

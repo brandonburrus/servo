@@ -1747,6 +1747,11 @@ fn extract_tui(
             )
         })?;
     }
+    if let Some(block) = merged.get("tui")
+        && let Some(spelling) = bool_field(block, "spelling", origins, &key("tui.spelling"))?
+    {
+        tui.spelling = spelling;
+    }
     if let Some(width) = merged.pointer("/tui/max_width") {
         tui.max_width = extract_max_width(width, origins)?;
     }

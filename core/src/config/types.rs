@@ -885,6 +885,8 @@ pub struct TuiConfig {
     pub motion: bool,
     /// Whether the terminal's tab says how the session stands. User-only.
     pub tab_status: bool,
+    /// Whether misspelled words of a message are marked. User-only.
+    pub spelling: bool,
     /// The lights around the prompt. User-only.
     pub prompt_lights: PromptLights,
     /// The most options the completion list shows at once, or 0 for no list. User-only.
@@ -920,6 +922,7 @@ impl Default for TuiConfig {
             tips: true,
             motion: true,
             tab_status: true,
+            spelling: true,
             prompt_lights: PromptLights::default(),
             max_completions: DEFAULT_MAX_COMPLETIONS,
             key_names: KeyNames::default(),

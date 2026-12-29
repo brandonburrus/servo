@@ -219,7 +219,7 @@ In a terminal that reports the mouse, a click does what the keys do:
 |---|---|
 | An item in the conversation | It opens or closes. |
 | The language above a code block, such as `rust` | The code is copied. |
-| The prompt | The cursor goes there. |
+| The prompt | The cursor goes there. On a [misspelled word](/reference/built-in-plugins/tui/#spelling), its corrections open too. |
 | A row of a list, table, picker, or completion list | The row is selected. Another click takes it, as `Enter` does. |
 | A view, a scope, or a part of the path | It opens. |
 | A key on the status line, such as `Ctrl+O Browse` | The same as pressing the key. |
@@ -836,6 +836,7 @@ changed: naming it in the file is a warning.
 | `cycle_permissions` | `ctrl+p` | | Move this session to the next permission mode. |
 | `dictate` | `ctrl+t` | | Start or stop [dictation](/reference/slash-commands/voice/), when a plugin provides it. |
 | `search_prompts` | `ctrl+r` | | List [earlier prompts](#earlier-prompts) to use one again. In vim's NORMAL mode the default key is redo. |
+| `spelling` | `ctrl+s` | | Correct a [misspelled word](/reference/built-in-plugins/tui/#spelling). Press it again for the word before it. |
 | `attach_clipboard` | `ctrl+v` | | [Attach the image](/reference/built-in-plugins/tui/#attached-files) on the clipboard. |
 | `answer_agent` | `ctrl+y` | | Open the permission questions that agents wait on, and keep the draft. |
 | `edit_first_queued` | `alt+up` | | Open the next message to be sent in the prompt. |

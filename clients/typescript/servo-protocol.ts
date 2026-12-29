@@ -5373,6 +5373,8 @@ export interface Presentation {
   notifications?: Notifications;
   /** The lights around the prompt. */
   prompt_lights?: PromptLights;
+  /** Whether misspelled words of a message are marked. */
+  spelling?: boolean;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
   /** Whether the terminal's tab says how the session stands. */

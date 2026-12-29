@@ -158,6 +158,7 @@ impl App {
                 let row = text.get(from..from + len).unwrap_or_default();
                 let at = from + byte_at(row, usize::from(along));
                 self.input.goes_to(at);
+                self.spells_at(at);
                 Clicked::Moved
             }
             Press::Waiting(action) if front == Front::Prompt => {

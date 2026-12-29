@@ -13,6 +13,11 @@
 - The [terminal's tab](DESIGN.md#the-tab) shows the session's title and whether Servo works, waits or is done, and the theme
   [follows the terminal](DESIGN.md#themes) between light and dark by default, as the owner chose from a mock, who asked for no word about it on the attention line.
   `tui.tab_status` turns the tab off, under `experimental` until release.
+- What takes a click [lights up under the mouse](tech/surfaces.md#mouse) and says what the click does, a click on the language over a snippet copies it,
+  what was copied or jumped to lights up once, what came while the person was away begins under `New since 14:02`, and a changed line has a
+  stronger fill where its words differ. The owner chose each from a mock.
+- The prompt [marks names it cannot find and misspelled words](tech/surfaces.md#doubtful-words), as the owner approved with the crate `spellbook`.
+  `tui.spelling` turns the words off, under `experimental` until release.
 - What Servo is doing is said [in words for a person](DESIGN.md#the-readout), as the owner approved: `Opening Session Inspector` in place of `Running /inspect`.
   `SlashCommand::activity` is required, which breaks plugins without it, and each kind of the model's work has one word of its own.
 - What stands at the end of a list row is cut before it covers the row's name or runs into the pane beside the list, which the owner saw on `/auto-merge`.

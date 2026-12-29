@@ -709,6 +709,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   colours. A heading underlined with `=` or `-`, a single `~`, and code that is only
   indented stay plain, since prose has them by accident. So does a line over 64 KiB,
   and code past 400 lines of a fence has no syntax colours.
+- **Doubt is a line under the word**, never a color of the word. A command or a file that Servo cannot find has a curly `ALERT` line, and a
+  misspelled English word a curly `DIM` one, which is the quieter of the two. A word has none while the caret is at its end, so nothing is
+  marked while it is typed. A terminal that is not known to draw curly lines has straight ones. `Ctrl+S`, taught on the status line while a
+  word is marked, or a click on the word opens the field's list with the word in its top edge: at most five corrections in `PROSE`, then
+  `Add to my words` in `DIM`.
 - **The `❯` reports what Enter will do**: `DIM` on a field with neither text nor
   files, `ACCENT` when the line will start a turn (a `→` in `STEER` blue without the [lights](#prompt-lights)), and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
