@@ -12,12 +12,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
       - run: |
           mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" && W=$(pwd -P)
+          /usr/bin/curl -sSL "https://go.dev/dl/$(/usr/bin/curl -sS 'https://go.dev/VERSION?m=text' | head -1).darwin-arm64.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/go/bin:$PATH"
           sw_vers; which -a curl git python3 pip3 gh go
           base() { cat <<P
           (version 1)
