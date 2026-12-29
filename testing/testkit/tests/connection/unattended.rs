@@ -68,7 +68,7 @@ async fn a_question_does_not_outlast_the_last_terminal_when_the_user_wants_that(
     let told = format!("{:?}", host.model.seen.lock().unwrap()[2].messages);
     for name in ["open", "later"] {
         assert!(!host.made(name));
-        let said = format!("`touch {name}` needs the owner's permission");
+        let said = format!("`touch {name}` needs the user's permission");
         assert!(told.contains(&said), "{told}");
     }
     assert_eq!(told.matches(NOBODY_GIVES).count(), 2, "{told}");

@@ -24,8 +24,8 @@ use async_trait::async_trait;
 use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
     ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
-    HistoryPage, HostedWork, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId,
-    TurnReason, WatchFrom, Watched, format_usd, read_only_mark,
+    HistoryPage, HostedWork, OwnTurn, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId,
+    TurnReason, WatchFrom, Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -65,6 +65,10 @@ pub(crate) enum Stop {
     Exiting,
 }
 
+/// The plugin whose worktrees agents work in, as the turn that tells one of its uncommitted
+/// files is recorded.
+const WORKTREE: &str = "worktree";
+
 impl Stop {
     fn state(self) -> AgentState {
         match self {
@@ -76,7 +80,7 @@ impl Stop {
     fn reason(self) -> &'static str {
         match self {
             Self::Parent => "stopped by the session that started it",
-            Self::Owner => "stopped by the owner",
+            Self::Owner => "stopped by the user",
             Self::Ancestor => "stopped by a session above the one that started it",
             Self::ParentEnded => "stopped because the session that started it ended",
             Self::Exiting => "Servo exited while it worked",
@@ -171,9 +175,9 @@ struct Open {
 }
 
 impl Open {
-    /// End the session's intake if it has nothing left to do or to read since the turn
-    /// `judged` ended.
-    fn end_if_quiet(&self, judged: Option<&TurnId>) -> bool {
+    /// Whether the session has nothing left to do or to read since the turn `judged` ended.
+    /// Its intake ends with that, unless `goes_on` says that it stays open.
+    fn is_quiet(&self, judged: Option<&TurnId>, goes_on: bool) -> bool {
         // Asked before the intake is locked. A wake that fires locks the two the other
         // way round, and one that has fired has counted its turn by the time it is no
         // longer pending.
@@ -184,7 +188,32 @@ impl Open {
         let agents = &self.lineage.hosting.place().agents;
         // An answer in its mail counted a turn before it was put there. One that is left
         // when no turn is counted is one a hook would not have it read.
-        !woken && self.started.end_if_quiet(judged, || agents.live() == 0)
+        let quiet = || agents.live() == 0;
+        !woken
+            && match goes_on {
+                true => self.started.is_quiet(judged, quiet),
+                false => self.started.end_if_quiet(judged, quiet),
+            }
+    }
+
+    /// Have the agent see to `files`, which it has not committed. `None` when there are none
+    /// or its session is over.
+    fn tell_uncommitted(&self, files: &[String]) -> Option<TurnId> {
+        let count = match files.len() {
+            0 => return None,
+            1 => "1 file that is not committed".to_owned(),
+            many => format!("{many} files that are not committed"),
+        };
+        let text = format!(
+            "You are about to end, and your worktree has {count}. Commit what belongs to your \
+             work and discard the rest: nobody does it for you. What you leave stays in the \
+             worktree, and the session that started you is told. Then give your whole answer \
+             again, because only your last message reaches that session."
+        );
+        let hosting = &self.lineage.hosting;
+        let turn = OwnTurn::new(WORKTREE, "files that are not committed", text)
+            .with_outside(vec![("git-status".to_owned(), listed(files))]);
+        hosting.place().own.start(turn, &hosting.redaction()).ok()
     }
 }
 
@@ -829,15 +858,17 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         let (number, label) = (stored.number, stored.label.clone());
         let mut facts = Vec::new();
         let mut files = Vec::new();
+        let mut uncommitted = Vec::new();
         if cut_off && let Some(session) = &stored.session {
             retire_below(&lineage.host, session).await;
         }
         // Closed already when it ended and nobody was told: closing it again changes
         // nothing and says what is there.
         if latest && stored.spec.worktree.is_some() && !stored.unmade() {
-            let work = lineage.host.close_agent(&stored.spec).await;
+            let work = closed(lineage, &stored.spec, &number.to_string()).await;
             facts = work.facts;
             files = work.files;
+            uncommitted = work.uncommitted;
         }
         let session = stored.session.clone();
         // What cannot be read has no words to tell, and is told as that.
@@ -877,16 +908,15 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         if owed.is_empty() {
             continue;
         }
-        let info = agent
-            .describe(&lineage.host, &place.tree, number.to_string(), 0)
-            .await;
-        facts.insert(0, headline(&info, &label));
+        let state = agent.cell().state;
+        facts.insert(0, headline(number, &label, state));
         for owed in owed {
             let answer = record::words_for(&said, &owed);
-            let (facts, reason, files) = if owed.continued {
+            let (facts, reason, files, uncommitted) = if owed.continued {
                 (
                     vec![continued(number, &label, owed.state)],
                     None,
+                    Vec::new(),
                     Vec::new(),
                 )
             } else {
@@ -896,12 +926,13 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
                     std::mem::take(&mut facts),
                     reason,
                     std::mem::take(&mut files),
+                    std::mem::take(&mut uncommitted),
                 )
             };
             drop(place.agents.mail().post(Report {
                 agent: ReportedAgent::new(number.to_string(), session.clone(), owed.turn),
                 facts,
-                words: words(reason, answer.as_deref(), &files),
+                words: words(reason, answer.as_deref(), &files, &uncommitted),
                 wakes: false,
             }));
         }
@@ -996,6 +1027,31 @@ async fn work(lineage: &Lineage, agent: &Arc<Agent>) -> Ending {
     ending
 }
 
+/// An agent that was told what it had not committed when it was about to end.
+struct Told {
+    /// The turn it was told in.
+    turn: TurnId,
+    /// How it would have ended.
+    before: Ending,
+}
+
+impl Told {
+    /// `ending`, with the answer the agent had given already when it was cut short before it
+    /// gave another.
+    fn answered(told: Option<Self>, ending: Ending, last: Option<TurnId>) -> Ending {
+        match told {
+            Some(Self { turn, before }) if last.as_ref() == Some(&turn) || last == before.turn => {
+                Ending {
+                    answer: before.answer,
+                    turn: before.turn,
+                    ..ending
+                }
+            }
+            _ => ending,
+        }
+    }
+}
+
 /// Follow a working agent until it has nothing left to do or something ends it.
 async fn follow(
     lineage: &Lineage,
@@ -1003,24 +1059,34 @@ async fn follow(
     open: &Arc<Open>,
     stop: &CancellationToken,
 ) -> Ending {
+    let own_worktree = agent.cell().spec.worktree.is_some();
+    let mut told: Option<Told> = None;
+    // The turn after which its worktree was last looked at.
+    let mut looked: Option<TurnId> = None;
     loop {
         let settled = tokio::select! {
             biased;
-            () = stop.cancelled() => return stopped(agent),
+            () = stop.cancelled() => {
+                return Told::answered(told, stopped(agent), open.started.last_turn());
+            }
             settled = open.started.settled() => settled,
         };
+        let last = settled.last.as_ref().map(|last| last.turn_id.clone());
         if settled.ended {
-            return ended_early(lineage, agent).after(&settled);
+            let ending = ended_early(lineage, agent).after(&settled);
+            return Told::answered(told, ending, last);
         }
         if let Some(ending) = verdict(&settled) {
-            return ending.after(&settled);
+            return Told::answered(told, ending.after(&settled), last);
         }
         let place = open.lineage.hosting.place();
         // The turn is over and went well. What is left is to find that nothing else
         // is coming, in the one step that also keeps anything else from coming.
-        let judged = settled.last.as_ref().map(|last| &last.turn_id);
+        let judged = last.as_ref();
+        // Once it ended, nobody can ask it to commit what it worked on.
+        let looks = own_worktree && told.is_none() && looked != last;
         let look = || {
-            if open.end_if_quiet(judged) {
+            if open.is_quiet(judged, looks) {
                 return Some(true);
             }
             // Another turn runs, or ran while nobody looked: it is judged first.
@@ -1035,12 +1101,30 @@ async fn follow(
         };
         let quiet = tokio::select! {
             biased;
-            () = stop.cancelled() => return stopped(agent),
+            () = stop.cancelled() => return Told::answered(told, stopped(agent), last),
             quiet = open.started.until(look) => quiet,
         };
-        if quiet {
-            return Ending::new(AgentState::Finished, None).after(&settled);
+        if !quiet {
+            continue;
         }
+        let ending = Ending::new(AgentState::Finished, None).after(&settled);
+        if !looks {
+            return ending;
+        }
+        let spec = agent.cell().spec.clone();
+        let files = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Told::answered(told, stopped(agent), last),
+            files = lineage.host.uncommitted(&spec) => files,
+        };
+        // It can have been given more to do meanwhile, and is asked after that.
+        if open.is_quiet(judged, true) {
+            told = open.tell_uncommitted(&files).map(|turn| Told {
+                turn,
+                before: ending,
+            });
+        }
+        looked = last;
     }
 }
 
@@ -1203,6 +1287,17 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
     }))
 }
 
+/// What agent `id` left in its worktree, and what can be done about it.
+async fn closed(lineage: &Lineage, spec: &ChildSpawnSpec, id: &str) -> AgentWork {
+    let mut work = lineage.host.close_agent(spec).await;
+    if !work.uncommitted.is_empty() {
+        work.facts.push(format!(
+            "To have it commit or discard them, run: agent send {id} MESSAGE"
+        ));
+    }
+    work
+}
+
 /// Write the ending down, and leave the answer for whoever is owed it.
 async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     let hosting = &lineage.hosting;
@@ -1219,15 +1314,15 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
             cell.assignment.clone(),
         )
     };
+    let id = agent.number.to_string();
     let work = if spec.worktree.is_some() {
-        lineage.host.close_agent(&spec).await
+        closed(lineage, &spec, &id).await
     } else {
         AgentWork::default()
     };
     // One that finished before the stop reached it has an answer nobody has heard.
     let reported = spec.step.is_some()
         || (stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped);
-    let id = agent.number.to_string();
     lineage.emitter.commit(CommittedPayload::AgentEnded {
         id: id.clone(),
         state: ending.state,
@@ -1236,10 +1331,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         reported,
     });
     let report = (!reported).then(|| {
-        let info = AgentInfo::new(id.clone(), agent.label.clone(), "", ending.state)
-            .with_reason(ending.reason.clone());
-        let info = with_use(info, used_by(&place.tree, session.as_ref()));
-        let mut facts = vec![headline(&info, &agent.label)];
+        let mut facts = vec![headline(agent.number, &agent.label, ending.state)];
         facts.extend(work.facts.iter().cloned());
         Report {
             agent: ReportedAgent::new(id, session.clone(), ending.turn.clone()),
@@ -1248,6 +1340,7 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
                 ending.reason.as_deref(),
                 ending.answer.as_deref(),
                 &work.files,
+                &work.uncommitted,
             ),
             // The owner who stopped one is at the session already. An agent that is
             // waiting for this one has nobody else to tell it.
@@ -1331,45 +1424,28 @@ fn how(state: AgentState) -> &'static str {
     }
 }
 
-/// What Servo says about an ending that others followed. What it had used by then is
-/// not written down, so it is left out.
+/// What Servo says about an ending that others followed.
 fn continued(number: u64, label: &str, state: AgentState) -> String {
     format!(
-        "agent {number} ({}) {} before it was given more to do",
-        name(label),
-        how(state)
+        "{} before it was given more to do",
+        headline(number, label, state)
     )
 }
 
-/// What Servo says about an ending, in facts it knows itself.
-fn headline(info: &AgentInfo, label: &str) -> String {
-    let plural = |count: u64, one: &str| {
-        if count == 1 {
-            format!("1 {one}")
-        } else {
-            format!("{count} {one}s")
-        }
-    };
-    // Less than this prints as nothing, which says no more than leaving it out.
-    let cost = info
-        .cost_micros
-        .filter(|micros| *micros >= 50)
-        .map_or_else(String::new, |micros| {
-            format!(", costing {}", format_usd(micros as f64 / 1_000_000.0))
-        });
-    format!(
-        "agent {} ({}) {} after {} and {}{cost}",
-        info.id,
-        name(label),
-        how(info.state),
-        plural(info.requests, "request"),
-        plural(info.tokens, "token"),
-    )
+/// What Servo says about an ending, in facts it knows itself. What the agent used is in
+/// `agent list`, for a model that asks.
+fn headline(number: u64, label: &str, state: AgentState) -> String {
+    format!("agent {number} ({}) {}", name(label), how(state))
 }
 
 /// What is not Servo's to vouch for: why it failed, what it said, and the names of
-/// the files it changed.
-fn words(reason: Option<&str>, answer: Option<&str>, files: &[String]) -> String {
+/// the files it changed and of those it did not commit.
+fn words(
+    reason: Option<&str>,
+    answer: Option<&str>,
+    files: &[String],
+    uncommitted: &[String],
+) -> String {
     let mut parts = Vec::new();
     if let Some(reason) = reason {
         parts.push(format!("Why it ended: {reason}"));
@@ -1381,7 +1457,20 @@ fn words(reason: Option<&str>, answer: Option<&str>, files: &[String]) -> String
     if !files.is_empty() {
         parts.push(format!("Files changed:\n{}", files.join("\n")));
     }
+    if !uncommitted.is_empty() {
+        parts.push(format!("Files not committed:\n{}", listed(uncommitted)));
+    }
     parts.join("\n\n")
+}
+
+/// Up to twenty of `files`, a line each, and how many more there are.
+fn listed(files: &[String]) -> String {
+    const MOST: usize = 20;
+    let mut listed = files[..files.len().min(MOST)].join("\n");
+    if let Some(more) = files.len().checked_sub(MOST).filter(|more| *more > 0) {
+        listed.push_str(&format!("\nand {more} more"));
+    }
+    listed
 }
 
 /// What an agent left behind in its worktree.
@@ -1392,6 +1481,8 @@ pub struct AgentWork {
     pub facts: Vec<String>,
     /// The files it changed. A command named them, so they are not vouched for.
     pub files: Vec<String>,
+    /// The files it did not commit, which its worktree still has. A command named these too.
+    pub uncommitted: Vec<String>,
 }
 
 /// Every agent below `lineage`'s session, each one's own right after it.

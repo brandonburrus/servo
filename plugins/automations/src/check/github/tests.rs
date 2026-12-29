@@ -476,7 +476,7 @@ async fn what_is_assigned_to_the_owner_starts_a_run_whoever_did_it() {
         items(&office),
         [(
             "#5 It hangs: assigned to you".to_owned(),
-            "The owner assigned issue #5 to themselves.\n\nEvery day.".to_owned()
+            "The user assigned issue #5 to themselves.\n\nEvery day.".to_owned()
         )]
     );
     assert!(office.entry().line.is_empty(), "eve's is not the owner's");

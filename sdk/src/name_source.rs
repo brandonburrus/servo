@@ -172,6 +172,10 @@ pub struct Reference {
     pub attributes: Vec<(String, String)>,
     /// What it holds, or `None` for something that is only named.
     pub body: Option<String>,
+    /// What the model has to know of blocks with this tag, in Servo's own words. It gets this
+    /// as a message of its own right after the one that has the block, and only when it does
+    /// not have it any more.
+    pub manual: Option<String>,
 }
 
 impl Reference {
@@ -191,7 +195,10 @@ impl Reference {
         self
     }
 
-    with_fields!(with_body => body: Option<String>);
+    with_fields!(
+        with_body => body: Option<String>,
+        with_manual => manual: Option<String>,
+    );
 }
 
 #[cfg(test)]

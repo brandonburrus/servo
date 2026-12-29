@@ -1602,6 +1602,13 @@
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
+        "content": {
+          "description": "What the model reads of it, which starts with `Not run:`. A log from before this\nwas written down has none, and there the model read\n`denied by <plugin>: <reason>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "plugin": {
           "description": "The plugin that refused it, by id.",
           "type": "string"
@@ -4040,6 +4047,13 @@
       "description": "Where a fork works, and what its files started as.",
       "type": "object",
       "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes that were not\ncommitted there. Absent when the branch started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The branch of that worktree.",
           "type": [

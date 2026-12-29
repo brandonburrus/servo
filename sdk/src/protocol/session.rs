@@ -221,6 +221,10 @@ pub struct ForkWorkspace {
     /// The commit that branch started at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// The source's `HEAD`, when `start` is a commit Servo made of the changes that were not
+    /// committed there. Absent when the branch started at `HEAD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     /// Which files it started with.
     pub files: ForkedFiles,
 }
@@ -234,6 +238,7 @@ impl ForkWorkspace {
             worktree: None,
             branch: None,
             start: None,
+            base: None,
             files: ForkedFiles::Here,
         }
     }
@@ -253,9 +258,12 @@ impl ForkWorkspace {
             worktree: Some(worktree.into()),
             branch: Some(branch.into()),
             start: Some(start.into()),
+            base: None,
             files,
         }
     }
+
+    with_fields!(with_base => base: Option<String>);
 }
 
 /// How deep children may go by default: a session, its child, and that child's

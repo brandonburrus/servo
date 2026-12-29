@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::future::join_all;
 use servo_agent_sdk::{
-    AgentInfo, AgentSent, ChildHandle, Command, CommandEffect, CommandIo, CommandSpec, Error,
-    Invocation, Result, SessionOps,
+    AgentInfo, AgentSent, AgentState, ChildHandle, Command, CommandEffect, CommandIo, CommandSpec,
+    Error, Invocation, Result, SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
@@ -15,9 +15,10 @@ use crate::render;
 use crate::start::{Agents, Options};
 use crate::transcript::{self, View};
 
-/// Neutral on purpose: it says what the command does and never when to use an agent.
-const SUMMARY: &str = "Give a self-contained task to another session with `agent start`. It works \
-     in its own context and reports its answer back here by itself.";
+/// It says what agents are for in one sentence, and never when work is worth one: that is the
+/// model's to decide.
+const SUMMARY: &str = "Use to delegate work. Give a self-contained task to another session with \
+     `agent start`. It works in its own context and reports its answer back here by itself.";
 
 const USAGE: &str = "usage: agent start [options] \"<task>\"
        agent list  [--all] [--json]
@@ -49,7 +50,7 @@ Options of start:
 
 An agent without --worktree works in the directory of this session and can change the
 same files as everyone else there. Jobs and agents that an agent leaves running stop
-when it ends, so a server it starts does not outlive it. An agent cannot ask the owner
+when it ends, so a server it starts does not outlive it. An agent cannot ask the user
 anything; one that needs a decision ends with the question.
 
 A limited number of agents work at once and the others wait in a queue. A session whose
@@ -289,10 +290,15 @@ pub(crate) async fn stop(session: &dyn SessionOps, ids: &[String]) -> Result<Str
     }
     // Together, because each one is given time to end.
     let ended = join_all(agents.iter().map(|agent| agent.stop())).await;
-    let lines = ended
-        .into_iter()
-        .map(|info| info.map(|info| format!("agent {} is {}", info.id, info.state)))
-        .collect::<Result<Vec<_>>>()?;
+    let mut lines = Vec::new();
+    for (agent, info) in agents.iter().zip(ended) {
+        let info = info?;
+        lines.push(format!("agent {} is {}", info.id, info.state));
+        // Nobody else says where the work of one that is stopped is: it has no answer.
+        if info.state == AgentState::Stopped {
+            lines.extend(agent.wait().await?.notes);
+        }
+    }
     Ok(lines.join("\n"))
 }
 

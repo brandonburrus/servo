@@ -119,7 +119,7 @@ on user input:
       args = parse(call)          -> on error: tool result "invalid arguments: …"
       hooks.tool_before(&mut call) -> Continue | Deny(reason)
         (Deny => emit tool.vetoed; no tool.started, nothing runs, and the result the
-         model reads is "denied by <plugin>: <reason>")
+         model reads is "Not run: <reason>")
       emit tool.started
       out = shell_manager.run(args, cancel), streaming to broadcast (tool.output)
       if out failed on its own and the sandbox refused something:

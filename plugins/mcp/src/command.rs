@@ -127,7 +127,7 @@ impl Hold {
                 "has no readOnlyHint tag, so it may change things".to_owned(),
                 if can_be_named(tool) {
                     format!(
-                        "the owner can allow it with \"{} {tool}\": \"allow\" in \
+                        "the user can allow it with \"{} {tool}\": \"allow\" in \
                          permissions.commands",
                         self.command
                     )

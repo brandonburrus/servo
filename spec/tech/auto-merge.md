@@ -213,9 +213,9 @@ after the start is handed over once and never holds up the merge. One by an app 
 The owner reads that a check failed or that somebody left a comment, and answers "fix it for me". So whatever Servo told the owner about a followed pull request, and gave the model
 no turn for, goes to the model with the owner's next message: a problem whose setting is off, a pause, a refused merge, and the merge itself.
 
-- **It starts no turn.** It is the `context` of a [`user_message` hook](plugin-system.md), which stands after the owner's message and is marked as the plugin's, so nothing in it reads as theirs.
+- **It starts no turn.** It is the `note` of a [`user_message` hook](plugin-system.md), which stands after the owner's message as [Servo's own words](provider-apis.md#messages), so nothing in it reads as theirs.
 - **It holds facts in Servo's words**: the pull request, what is in the way, which setting is off, and the ID of each comment. For the rest it names `auto-merge status`, which prints
-  comments and logs as text from outside. A check's name, a path, and a user's name are GitHub's, so they are quoted and cut to 100 characters.
+  comments and logs as text from outside. A check's name, a path, a user's name, and why GitHub refused something are GitHub's, so what the owner was told stands between quotes.
 - **Each fact is told once**, as it is at that moment. What was solved before the message is not mentioned.
 - **It asks for nothing.** It says that these are the owner's to decide, and that the model acts on one only when the owner's message asks for it.
 - **[Whose comments count](#whose-comments-count) holds here too.** A stranger's comment is only counted, unless the owner hands it over.
@@ -400,7 +400,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | A notification | `SessionOps::tell_owner` with an `OwnerNews`, each of which is one fixed line |
 | A hold that keeps a session from being empty | `SessionOps::stay_open` |
 | Its records | `SessionCtx::record`, as a `plugin.event`. They hold IDs and settings, and no text from GitHub but the reason of a refusal, redacted |
-| Words for the model after the owner's message | `UserMessagePatch::context` |
+| Words for the model after the owner's message | `UserMessagePatch::note` |
 | The line under the prompt field | `PromptAdornmentSpan` has a link, begins one of several listed things, or turns |
 | The settings beside what they are for | `PageForm`, a question of a page with things to pick, switches, and one setting with several values |
 | A command that is not in the prompt's index | `CommandSpec::unlisted` |

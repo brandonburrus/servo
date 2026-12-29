@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::json;
 use servo_agent_e2e::common::agents::{
-    Running, Workspace, asks, git, never, runs, says, stderr, to, wait_until,
+    COMMIT, Running, Workspace, asks, git, never, runs, says, stderr, to, wait_until,
 };
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
@@ -281,10 +281,13 @@ fn what_an_agent_started_from_is_kept_only_as_the_last_copy() {
             workspace.write("draft", "not committed\n");
         }
         let command = format!("agent start --worktree --name builder 'build it'\n{UNTIL_DONE}");
-        let work = if change { "echo built > built" } else { "true" };
+        let work = match change {
+            true => format!("echo built > built; {COMMIT}"),
+            false => "true".to_owned(),
+        };
         let mock = Mock::start(vec![
             to("lead the work", runs(&command)),
-            to("build it", runs(work)),
+            to("build it", runs(&work)),
             to("build it", says("built")),
             to("lead the work", says("done")),
             to("lead the work", says("done")),

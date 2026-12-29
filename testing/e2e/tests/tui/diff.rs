@@ -1,7 +1,7 @@
 //! `/diff` over a real session: what each view compares, and what it never does.
 
 use serde_json::json;
-use servo_agent_e2e::common::agents::{after, says};
+use servo_agent_e2e::common::agents::{COMMIT, after, says};
 
 use super::*;
 
@@ -145,7 +145,10 @@ fn the_work_of_an_agent_in_its_own_copy_is_a_row_to_go_into() {
         runs("agent start --worktree --name exporter 'write the export'"),
         to(
             "write the export",
-            after(2, runs("echo 'import csv' > shop/export.py")),
+            after(
+                2,
+                runs(&format!("echo 'import csv' > shop/export.py; {COMMIT}")),
+            ),
         ),
         to("write the export", says("it is written")),
         says("waiting"),

@@ -3122,6 +3122,13 @@
     "ForkWorkspace": {
       "description": "Where a fork works, and what its files started as.",
       "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes that were not\ncommitted there. Absent when the branch started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The branch of that worktree.",
           "type": [

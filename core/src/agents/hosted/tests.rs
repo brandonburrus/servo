@@ -108,7 +108,7 @@ async fn news_wakes_an_idle_session_and_what_steps_said_comes_as_data() {
     let (notice, trigger, steered) = top.notices().remove(0);
     assert!(
         notice.starts_with("The workflow sort-issues has finished.\n")
-            && notice.contains("carries none of the owner's authority")
+            && notice.contains("carries none of the user's authority")
             && notice.contains("the owner skipped Check"),
         "{notice}"
     );

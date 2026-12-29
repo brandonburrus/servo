@@ -152,6 +152,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |
 | 0144 | [Servo's sign-in to GitHub can write, so that auto-merge needs no gh](0144-servos-sign-in-can-write.md) | Accepted, amends 0110, 0122, amended by 0147 | 2026-12-28 |
 | 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
+| 0146 | [The model or the user acts, and Servo tells the model what it needs to know](0146-the-model-or-the-user-acts.md) | Accepted | 2026-12-29 |
 | 0147 | [In auto-merge the model looks after the pull request, and Servo watches, guards, and merges](0147-the-model-looks-after-its-pull-request.md) | Accepted, supersedes 0122, amends 0144 | 2026-12-29 |
 | 0148 | [A diagram's label with no room beside its line is listed under the drawing](0148-a-label-without-room-is-listed.md) | Accepted, amends 0070 | 2026-12-29 |
 | 0149 | [A sandboxed command reads Servo's own files, and the network is open by default](0149-commands-read-servos-files-and-use-the-network.md) | Accepted, amends 0015, 0087 | 2026-12-29 |
