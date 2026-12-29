@@ -96,7 +96,7 @@ pub(super) fn narrow_project_permissions(
              ~/.servo/config.json",
         ));
     }
-    let commands = project.commands()?.into_iter();
+    let commands = project.commands(true)?.into_iter();
     let files = project.files()?.into_iter();
     let allowed = commands
         .map(|(key, rule)| (key, rule.verdict))

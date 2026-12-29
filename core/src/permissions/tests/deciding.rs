@@ -517,7 +517,7 @@ fn a_question_suggests_a_glob_that_covers_its_command() {
         ("sleep 5", Some("sleep")),
         ("python3 x.py", Some("python3")),
         ("rm notes", Some("rm")),
-        ("sudo reboot", Some("sudo")),
+        ("ssh host uptime", Some("ssh")),
         ("curl example", Some("curl")),
         ("mcp-github create_issue x", Some("mcp-github create_issue")),
         ("git $X", Some("git")),

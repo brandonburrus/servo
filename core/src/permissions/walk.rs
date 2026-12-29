@@ -148,6 +148,8 @@ pub(super) struct Walker<'a> {
     pub(super) later: usize,
     /// One of those waits for what runs in the background, or kills it.
     ends_later: bool,
+    /// The functions around what is read, by name.
+    within: Vec<String>,
 }
 
 impl<'a> Walker<'a> {
@@ -200,6 +202,7 @@ impl<'a> Walker<'a> {
             tracked: 0,
             later: 0,
             ends_later: false,
+            within: Vec::new(),
         };
         walk(
             &mut walker,
@@ -348,6 +351,7 @@ impl<'a> Walker<'a> {
     fn pipeline(&mut self, pipeline: &ast::Pipeline, scope: &Scope) -> Flow {
         let mut timed = Self::time_words(pipeline, scope);
         let mut flow = Flow::stay(scope);
+        self.note_copies(pipeline);
         for command in &pipeline.seq {
             let after = self.command(command, std::mem::take(&mut timed), scope);
             // Every part of a longer pipeline has a shell of its own.
@@ -359,6 +363,21 @@ impl<'a> Walker<'a> {
             std::mem::swap(&mut flow.done, &mut flow.failed);
         }
         flow
+    }
+
+    /// Note a function that is on both sides of a pipe in its own body, as in
+    /// `:(){ :|:& };:`.
+    fn note_copies(&mut self, pipeline: &ast::Pipeline) {
+        let copies = |name: &&String| {
+            let calls = pipeline.seq.iter().filter(|command| {
+                matches!(command, ast::Command::Simple(simple)
+                    if simple.word_or_name.as_ref().is_some_and(|word| word.value == **name))
+            });
+            calls.count() > 1
+        };
+        if let Some(name) = self.within.iter().find(copies) {
+            self.reading.copies_itself = Some(name.clone());
+        }
     }
 
     /// `time` in front of a pipeline is part of the grammar, but an entry can name
@@ -416,7 +435,9 @@ impl<'a> Walker<'a> {
             self.redirect(redirect, &mut scope);
         }
         self.later += 1;
+        self.within.push(name.clone());
         self.compound(body, &scope);
+        self.within.pop();
         self.later -= 1;
     }
 

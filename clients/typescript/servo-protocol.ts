@@ -5139,6 +5139,8 @@ export interface PermissionPattern {
 
 /** What decides a session's commands right now. */
 export interface PermissionReport {
+  /** What Servo refuses by itself in every mode, one kind of command each. */
+  always_refused?: string[];
   /** What the owner allowed for this session. */
   answers?: PermissionPattern[];
   entries?: PermissionEntry[];

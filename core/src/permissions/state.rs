@@ -14,6 +14,7 @@ use servo_agent_sdk::{
 use tokio::sync::watch;
 
 use super::examine::remembered_as;
+use super::harmful;
 use super::history::History;
 use super::inherit::{Inherited, InheritedEntry, anchored, is_relative};
 use super::lineage::{Held, Lineage};
@@ -469,7 +470,13 @@ impl Permissions {
             entries: policy
                 .entries()
                 .into_iter()
-                .map(|entry| InheritedEntry {
+                .enumerate()
+                .map(|(at, entry)| InheritedEntry {
+                    // The commands come first, in the order they have there.
+                    from_project: policy
+                        .commands
+                        .get(at)
+                        .is_some_and(|rule| rule.from_project),
                     pattern: entry.pattern,
                     verdict: entry.verdict,
                     source: entry.source,
@@ -686,6 +693,7 @@ impl Permissions {
                 glob,
                 verdict: PermissionVerdict::Allow,
                 source: None,
+                from_project: false,
             });
         }
         state.rebuild();
@@ -790,6 +798,7 @@ impl Permissions {
         if policy.read_only_commands {
             report.read_only_commands = read_only::names();
         }
+        report.always_refused = harmful::listed();
         report.files_enforced = files_enforced;
         report.reviewer = self.reviewer_report();
         let state = self.state();

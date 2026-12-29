@@ -33,7 +33,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         mode_source: owner
             .source(&key(&["mode"]))
             .map_or(PermissionModeSource::Default, PermissionModeSource::Config),
-        commands: rules(owner.commands()?),
+        commands: rules(owner.commands(false)?),
         files: rules(owner.files()?),
         read_only_commands: owner.read_only_commands()?.unwrap_or(true),
         auto: owner.auto(false)?,
@@ -43,7 +43,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
     let settled = |name| from_override(&owner.origins, &["permissions", name]);
     for layer in of(ConfigScope::Project) {
         let project = Block::of(&layer.value, &layer.path);
-        config.commands.extend(rules(project.commands()?));
+        config.commands.extend(rules(project.commands(true)?));
         config.files.extend(rules(project.files()?));
         config.auto.flag.extend(project.auto(true)?.flag);
         if let Some(mode) = project.mode()?
@@ -74,8 +74,13 @@ impl PermissionsConfig {
     pub fn narrow(&mut self, other: Self) {
         let refuses = |verdict| verdict != PermissionVerdict::Allow;
         let set = !other.mode_is_default();
-        for rule in other.commands {
-            if refuses(rule.verdict) && !self.commands.contains(&rule) {
+        for mut rule in other.commands {
+            rule.from_project = true;
+            // One that both files hold stays the owner's.
+            let known = self.commands.iter().any(|own| {
+                (&own.glob, own.verdict, &own.source) == (&rule.glob, rule.verdict, &rule.source)
+            });
+            if refuses(rule.verdict) && !known {
                 self.commands.push(rule);
             }
         }
@@ -230,7 +235,10 @@ impl Block {
     }
 
     /// The command entries, each with the key it is written at.
-    pub(super) fn commands(&self) -> Result<Vec<(KeyPath, CommandRule)>, ConfigError> {
+    pub(super) fn commands(
+        &self,
+        from_project: bool,
+    ) -> Result<Vec<(KeyPath, CommandRule)>, ConfigError> {
         self.entries("commands")
             .map(|(glob, value)| {
                 let key = key(&["commands", glob]);
@@ -246,6 +254,7 @@ impl Block {
                     glob,
                     verdict: self.verdict(&key, value)?,
                     source: self.source(&key),
+                    from_project,
                 };
                 Ok((key, rule))
             })
