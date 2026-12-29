@@ -20,6 +20,7 @@ use servo_agent_sdk::{
 
 use self::new_mode::NewMode;
 pub(crate) use self::new_mode::TOLD_FILE;
+use super::early;
 use super::library::Library;
 use super::news::Told;
 use super::open::{Hosts, Reached};
@@ -135,6 +136,7 @@ impl Hosted {
             warnings,
             mut notes,
         } = reached?;
+        early::end();
         self.manager.note_opened();
         // One that cannot be marked is only shown as new for longer.
         let _ = self.library.mark_seen(&session.id()).await;

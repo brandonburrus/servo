@@ -242,6 +242,10 @@ wait, no other starts.
 - What a session in that folder gets: its context files, skills, config, and hooks, as they are then.
   A project that you do not [trust](/docs/customize/configuration-and-trust/) refuses the run.
 - Your permission rules and sandbox. A project can make the mode stricter, never looser.
+- No network for its commands, whatever your config allows, when the check has `by: anyone` or a
+  script with `hosts`, or when what it found is by somebody who cannot write to the repository. The
+  sandbox enforces this, so it does not hold where there is none. The network is back once the run
+  ends and you go on in its session.
 - The environment of your login shell.
 - The [`notify`](#the-notify-command) command.
 

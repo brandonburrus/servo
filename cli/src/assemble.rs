@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -1401,6 +1402,8 @@ pub(crate) struct CliRefresher {
     /// Read by the agents this run starts.
     pub(crate) sandbox: RunSandbox,
     pub(crate) read_only: bool,
+    /// Whether a run is at work whose commands get no network.
+    pub(crate) offline: Arc<AtomicBool>,
     /// Whether the sandbox is what keeps it from writing, which a reload may not end.
     pub(crate) enforced: bool,
 }
@@ -1562,6 +1565,7 @@ impl SessionRefresher for CliRefresher {
             headless: &self.headless,
             permissions: &self.permissions,
             read_only: self.read_only,
+            offline: Arc::clone(&self.offline),
         })?;
         let refreshed = Installed::of(&prepared);
         let hosting = self.hosting.clone();

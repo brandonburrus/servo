@@ -2861,6 +2861,10 @@
           "format": "uint64",
           "minimum": 0
         },
+        "offline": {
+          "description": "Whether its commands get no network, whatever the config allows. A sandbox has to be\nthere to hold them to it.",
+          "type": "boolean"
+        },
         "on_ask": {
           "description": "What becomes of a question. Absent when whoever started the run did not say.",
           "anyOf": [

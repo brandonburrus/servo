@@ -391,8 +391,11 @@ pub struct Daily {
 pub fn survey(store: &SessionStore, kinds: &Kinds) -> Result<Survey, StoreError> {
     let mut index = Index::read(store);
     let mut survey = survey_with(store, kinds, &mut index)?;
-    for unit in &mut survey.units {
-        unit.open = store.holder(&unit.top.id).is_ok_and(|by| by.is_some());
+    let held = crate::parallel::each(&survey.units, |unit| {
+        store.holder(&unit.top.id).is_ok_and(|by| by.is_some())
+    });
+    for (unit, open) in survey.units.iter_mut().zip(held) {
+        unit.open = open;
     }
     Ok(survey)
 }
@@ -411,17 +414,30 @@ fn survey_with(
         .entries
         .into_iter()
         .partition(|meta| family.top(&meta.id) == meta.id);
-    for meta in tops.into_iter().chain(agents) {
+    let metas: Vec<_> = tops.into_iter().chain(agents).collect();
+    let known = &*index;
+    let looked = crate::parallel::each(&metas, |meta| {
         let dir = store.dir(&meta.id)?;
-        let sizes = index
-            .sizes(store, kinds, &meta.id, &dir)
-            .unwrap_or_else(|error| {
-                unmeasured.push((meta.id.clone(), error.to_string()));
-                Sizes::default()
-            });
+        let sizes = known.sizes(store, kinds, &meta.id, &dir);
         let used = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
         // One whose record does not read could be a kept one.
         let kept = Record::read(&dir).map_or(true, |record| record.kept);
+        Ok::<_, StoreError>((sizes, used, kept))
+    });
+    for (meta, looked) in metas.into_iter().zip(looked) {
+        let (sizes, used, kept) = looked?;
+        let sizes = match sizes {
+            Ok((sizes, measured)) => {
+                if let Some(measured) = measured {
+                    index.keep(&meta.id, measured);
+                }
+                sizes
+            }
+            Err(error) => {
+                unmeasured.push((meta.id.clone(), error.to_string()));
+                Sizes::default()
+            }
+        };
         let top = family.top(&meta.id);
         match units.get_mut(&top) {
             Some(unit) => {
@@ -448,9 +464,12 @@ fn survey_with(
     let mut unreadable = 0;
     for skipped in &listed.skipped {
         let dir = store.dir(&skipped.id)?;
-        unreadable += index
-            .sizes(store, kinds, &skipped.id, &dir)
-            .map_or(0, |sizes| sizes.total());
+        if let Ok((sizes, measured)) = index.sizes(store, kinds, &skipped.id, &dir) {
+            unreadable += sizes.total();
+            if let Some(measured) = measured {
+                index.keep(&skipped.id, measured);
+            }
+        }
     }
     let mut units: Vec<Unit> = units.into_values().collect();
     units.sort_by(|a, b| {

@@ -205,7 +205,7 @@ A workspace is such a `root` with what the owner calls it.
   Neither call changes anything at GitHub. Both keep an answer for 1 minute, and ask again before that with `refresh`.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
-- **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
+- **No sandboxed command can [write the file](executors.md#macos-containment)**, so that none can give a folder
   the name of another.
 - **`workspaces.changed`** follows a change of a name, a look, or a grant to every process that called `workspaces.list`, within
   2 seconds. A session that starts in a new project is told of by `sessions.changed`, whose rows have `root` too.
@@ -383,6 +383,8 @@ shows the same conversation.
 | `session.view.text` | A block's `id`, the `part` it adds to (`markdown`, `command`, or the `output`'s `end`), and what to `add`, while something is being written |
 | `session.view.removed` | The `id` of a block that is not part of the conversation after all: a reply that is asked for again, or a command that never started |
 | `session.view.queue` | The messages that wait now, as in the answer to `session.view.open` |
+| `session.view.close` | Nothing more is told, and `session.view.history` is refused again |
+| `session.view.agent` | A change to the blocks of an agent that is open: its name as `agent`, and as `change` one of `block`, `text`, `removed`, and `queue` with what those hold |
 
 | Field of every block | Meaning |
 |---|---|
@@ -421,7 +423,12 @@ shows the same conversation.
 - **A client that falls behind** is told each block that changed meanwhile, whole. It loses nothing and has nothing to ask for.
 - **How much a running command printed** (`bytes` and `lines`) is as of the last whole block. The pieces do not
   say it.
-- **An agent's own conversation** is still only given as events, with `open`.
+- **An agent's own conversation** comes the same way: `session.view.open`, `session.view.history`, and `session.view.close` take
+  an `agent`, by the name that `session.state` lists it by. Any number of them can be open beside the session's. An agent that
+  has ended is read from its log. `session.agent.closed` says that nothing more changes, right after the answer for one that has
+  ended. Its blocks can be read until the app closes them, and it is opened again when it is put back to work.
+  A `user` block there is its task or a message to it, from the session that started it or from the owner.
+- **A change to an agent's blocks has a notification of its own**, since a block of the session can name an `agent` itself.
 - **A change to a block that a client has not loaded is ignored** by the client: its `order` is
   before the oldest it has. The block arrives as it is then when the client pages back.
 - **Folding is the surface's.** Neighbors that say `folds` become one line, made from their

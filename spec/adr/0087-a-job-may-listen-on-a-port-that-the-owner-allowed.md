@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md)
+**Amended by**: [ADR-0149](0149-commands-read-servos-files-and-use-the-network.md)
 **Builds on**: [ADR-0084](0084-the-web-interface-signs-in-with-a-key.md)
 
 ## Context

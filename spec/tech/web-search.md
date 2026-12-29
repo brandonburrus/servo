@@ -377,7 +377,7 @@ because it may keep what is typed in a form.
 The plugin is a crate, `servo-agent-plugin-search` in `plugins/search`, with the ID `search`. The owner approved it. `plugins/web` is the placeholder of the
 [web interface](web.md). It depends on the SDK and on the workspace's HTTP client, and not on the `mcp` plugin.
 
-1. Built: the command and its boundary (`S151`), the four services with the setup in the first search, and the stop (`S951`, `S952`, `S1010`).
+1. Built: the command and its boundary (`S151`), the four services with the setup in the first search, and the stop (`S951`, `S952`, `S1018`).
 2. `S953`: ask Exa for its limit and for written permission, and repeat the limit's test from a second network. Its
    [terms](https://exa.ai/terms-of-service) do not say whether a program may use the free address by default.
 3. `S150`: the trial with its first box.

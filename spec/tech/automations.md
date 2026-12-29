@@ -374,8 +374,7 @@ servo automation serve                       the service itself, where none can 
 - **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
   sessions. `servo rpc` offers them as `automations.*`.
 - **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
-  it. `show` prints the task and the script. A sandboxed command can read the files as well, because they say no more than `show`
-  does, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
+  it. `show` prints the task and the script. A sandboxed command can read the files as well, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
 - **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.
 - **The next start of `servo` says what ran**, on the [attention line](../DESIGN.md#the-attention-line):
   `4 automation runs since last time, 1 did not finish · /automation`. It counts scheduled runs that ended since the last start,
@@ -426,7 +425,7 @@ Mac, and a systemd user unit on Linux. Both run only while the owner is logged i
 
 - **The plugin cannot start a session, so it asks its host** through [`RunHost`](#names-in-the-sdk). The CLI answers with what
   `servo run --detach` and `servo session` use. The [web interface](web.md) shares the installer.
-- **A check script has a sandbox of its own**, because a session's lets a command read everything but what is protected or denied.
+- **A check script has a sandbox of its own**, because a session's lets a command read everything but what is protected or denied, and use the network.
   This one starts from nothing: the folders of the system, the interpreter, the approved copy of the script, its notes,
   and what `reads` names. What is protected stays closed, also when `reads` names it. An executor says whether it can do this, and one that cannot counts as no sandbox.
 
@@ -501,12 +500,18 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
 
 ## Security
 
-- **The model cannot make one alone.** The `macos` sandbox closes Servo's home and the folders of
-  launchd to commands, also when the workspace holds them, and `automation propose` asks the owner.
+- **The model cannot make one alone.** The `macos` sandbox keeps commands from writing to Servo's home and the folders of
+  launchd, also when the workspace holds them, and `automation propose` asks the owner.
 - **Without a sandbox, as on Linux until `F39`, that is not so.** A command there can write these
   files, turn an automation on, or install a service of its own, as it can do anything else that the
   owner can. What is left is that the owner sees each run in the lists. The docs say this before
   they say how to turn one on there.
+- **A run can send what it reads.** Its commands have the [network of any session](executors.md#macos-containment), open by default. A check script has none.
+- **A run that a stranger can have a say in has no network** ([ADR-0149](../adr/0149-commands-read-servos-files-and-use-the-network.md)), by owner
+  decision, whatever the owner's config allows. That is each run of an automation with `by: anyone` or a script with `hosts`, and each run
+  whose item, or the issue or pull request that it is about, is by somebody who cannot write to the repository (`RunItem::by_stranger`), also when its words
+  were left out, since the run could fetch them. `RunTerms::offline` carries it, so a run that goes on after a crash is held to it, its agents are too, and the network is back
+  once the run is over. A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
 - **What a stranger wrote is the main danger**: a comment, a web page that a script read, a commit
   message. It is marked, the sandbox and the owner's rules hold, only people who can write count by
   default, nothing allowed earlier carries over, and the day has a limit.

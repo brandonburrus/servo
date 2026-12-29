@@ -10,8 +10,8 @@
 //! stops it and unlinks the socket. Nothing here touches the shell: the shims and
 //! the `SERVO_*` environment are handed to it through [`Dispatcher::shell_env`].
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -48,6 +48,7 @@ use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
+use crate::sealed::Sealed;
 use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
@@ -261,7 +262,7 @@ pub struct Dispatcher {
     callers: Arc<Callers>,
     /// What settles permission for a command when it is invoked, once a session
     /// has said.
-    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
+    checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
     closed: Arc<AtomicBool>,
     /// Owner question handling for model calls, installed when the surface can
     /// ask a person and the session has started.
@@ -283,7 +284,7 @@ pub struct Dispatcher {
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// A prepared dispatcher holds its bound listener and server here until the
     /// reload commits and [`Dispatcher::activate`] starts accepting.
-    pending: Mutex<Option<(UnixListener, Arc<Server>)>>,
+    pending: Mutex<Option<(UnixListener, Sealed<Server>)>>,
     /// The runtime the deferred listener is spawned on.
     spawn: Option<tokio::runtime::Handle>,
     /// The invocations a shutdown still has to stop.
@@ -608,9 +609,9 @@ impl Dispatcher {
         let questions = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let callers = Arc::new(Callers::default());
-        let checkpoint = Arc::new(Mutex::new(None));
+        let checkpoint = Sealed::new(Mutex::new(None));
         let host_env = wiring(&socket, &token, session_id.as_ref());
-        let state = Arc::new(Server {
+        let state = Sealed::new(Server {
             host_env,
             table: Arc::clone(&table),
             gate: Arc::clone(&gate),
@@ -618,7 +619,7 @@ impl Dispatcher {
             token: token.clone(),
             active: Arc::clone(&active),
             callers: Arc::clone(&callers),
-            checkpoint: Arc::clone(&checkpoint),
+            checkpoint: checkpoint.clone(),
             questions: Arc::clone(&questions),
             closed: Arc::clone(&closed),
             emitter,
@@ -1365,7 +1366,7 @@ struct Server {
     token: String,
     active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
-    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
+    checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
     questions: Arc<Mutex<Option<QuestionWiring>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
@@ -1549,7 +1550,7 @@ impl AsyncWrite for Channel {
     }
 }
 
-async fn accept(listener: UnixListener, server: Arc<Server>) {
+async fn accept(listener: UnixListener, server: Sealed<Server>) {
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, _) = match listener.accept().await {
@@ -1586,7 +1587,7 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
             continue;
         };
         let id = slot.id;
-        let serving = Arc::clone(&server);
+        let serving = server.clone();
         let connection = tokio::spawn(async move {
             let _permit = permit;
             // A connection's failure is the shim's: it is already gone, or it went
@@ -1613,7 +1614,11 @@ async fn hung_up(stream: tokio::net::unix::OwnedReadHalf) {
 }
 
 /// One connection: read the request, run the command, answer.
-async fn serve(stream: UnixStream, server: Arc<Server>, slot: &ConnectionSlot) -> io::Result<()> {
+async fn serve(
+    stream: UnixStream,
+    server: Sealed<Server>,
+    slot: &ConnectionSlot,
+) -> io::Result<()> {
     let peer = stream
         .peer_cred()
         .ok()
@@ -2900,6 +2905,11 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
     }
 
     let mut shadowed = Vec::new();
+    let on_path = names_read_ahead();
+    let may_be_on_path = |name: &str| {
+        let names = on_path.as_ref();
+        names.is_none_or(|names| names.contains(OsStr::new(name)))
+    };
     for name in names {
         let link = bin.join(name);
         let current = std::fs::read_link(&link).ok();
@@ -2909,6 +2919,7 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<Warning>> {
         }
         // The program finding itself on `PATH` is what was asked for.
         if exe.file_name() != Some(OsStr::new(name))
+            && may_be_on_path(name)
             && let Some(found) = find_on_path(name)
         {
             shadowed.push((name, found));
@@ -2944,6 +2955,36 @@ fn shadows(shadowed: &[(&String, PathBuf)]) -> Option<Warning> {
             ))
         }
     }
+}
+
+/// How long after it was made a list of the names on `PATH` still counts.
+const NAMES_STAY: Duration = Duration::from_secs(2);
+
+/// Being made on a thread of its own: when it began, and every name on `PATH`.
+type NamesAhead = (Instant, std::thread::JoinHandle<HashSet<OsString>>);
+
+static NAMES_ON_PATH: Mutex<Option<NamesAhead>> = Mutex::new(None);
+
+/// Read which names are on `PATH`, for a process that is about to open a session and still
+/// waits to hear which.
+pub fn read_path_ahead() {
+    let began = Instant::now();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let reading = std::thread::Builder::new().spawn(move || {
+        std::env::split_paths(&path)
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flat_map(|entries| entries.flatten().map(|entry| entry.file_name()))
+            .collect()
+    });
+    let mut ahead = NAMES_ON_PATH.lock().unwrap_or_else(PoisonError::into_inner);
+    *ahead = reading.ok().map(|reading| (began, reading));
+}
+
+/// What [`read_path_ahead`] read, once, unless that is too long ago.
+fn names_read_ahead() -> Option<HashSet<OsString>> {
+    let mut ahead = NAMES_ON_PATH.lock().unwrap_or_else(PoisonError::into_inner);
+    let (began, reading) = ahead.take()?;
+    (began.elapsed() < NAMES_STAY).then(|| reading.join().ok())?
 }
 
 /// The first executable of that name on this process's `PATH`, if any.

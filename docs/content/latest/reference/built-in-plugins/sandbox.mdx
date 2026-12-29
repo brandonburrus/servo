@@ -46,12 +46,13 @@ The generated profile starts from `(deny default)` and then allows:
   for both reads and writes;
 - writing the workspace, the current command's private session scratch
   directory `<session>/tmp/` (exported as `TMPDIR`), linked-worktree Git history
-  where a commit needs it, and `/dev/null`. Other temporary directories,
+  where a commit needs it, [package caches](#package-caches), and `/dev/null`. Other temporary directories,
   including shared `/private/tmp`, and `/dev/tty` are not writable;
 - process creation, signalling only processes in the same sandbox, and the
   system services commands need to start: `sysctl-read` and a fixed
   `mach-lookup` allowlist for the system logger, notification center,
-  preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
+  preferences, and Open Directory services, and in an open network for the two
+  services that check certificates. `/dev/random` and `/dev/urandom`
   are readable;
 - looking into processes in the same sandbox only (see
   [Other processes](#other-processes));
@@ -62,25 +63,30 @@ The generated profile starts from `(deny default)` and then allows:
 Protected paths are denied for read and write. The user's home (`HOME`, falling
 back to the account home when unset or empty) contributes `~/.ssh`, `~/.gnupg`,
 and `~/Library/Keychains`; the Servo home (`SERVO_HOME`, defaulting to
-`~/.servo`) contributes `config.json`, `keybinds.json`, `secrets.json`,
-`credentials.json`, `trust.json`, `trust-files.json`, `grants.json`, `workspaces.json`, `run`, `sessions`, `deleted`,
-`history`, `logs`, `locks`, `plugins`, and every `*.lock` file directly in it; and
-the resolved user config file (`SERVO_CONFIG`, otherwise
-`<servo_home>/config.json`) is protected wherever it points, with the `.lock`
-file beside it. So is the shared user config, `~/.agents/servo.json`.
+`~/.servo`) contributes `secrets.json`, `credentials.json`, `deleted`, `run`,
+`locks`, `packages-data`, and every `*.lock` file directly in it.
 
-In `automations`, `state.json`, `log`, and `checks` are protected. Commands can read the automations and their
-scripts beside them, but can't write them.
+Three kinds of file in `~/.ssh` can be read, because `ssh` and git read them before they
+ask for a key: `config`, `known_hosts`, and public keys (`*.pub`). The folder cannot be
+listed.
 
-`sandbox.read_deny` adds read-denied credential and history paths, defaulting to
-`~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
-`~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
-`~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
-`~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
-`~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
-`~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
-`~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
-layers append, and protected paths remain denied whatever the list says.
+These can be read and never written, whatever a rerun grants:
+
+- In the Servo home: `config.json`, `keybinds.json`, `trust.json`, `trust-files.json`,
+  `grants.json`, `workspaces.json`, `sessions`, `usage`, `history`, `logs`,
+  `automations`, and `plugins`, which holds [memory](/reference/built-in-plugins/memory/).
+  Lock files in these folders cannot be read.
+- The resolved user config file, wherever `SERVO_CONFIG` points. The `.lock` file beside it
+  cannot be read.
+- The shared user config, `~/.agents/servo.json`.
+
+A hard link to one of them is refused too. An entry of `sandbox.read_deny` that names one,
+or `~/.ssh`, closes it for reading. The session's own directory stays readable.
+
+`sandbox.read_deny` adds read-denied paths. The
+[defaults](/reference/configuration/sandbox-and-permissions/#sandbox) are credential files,
+shell and prompt histories, and the folders of common browsers. Setting it replaces those
+defaults; project layers append, and protected paths remain denied whatever the list says.
 
 A `read_deny` path, anything under it, and the folders above it cannot be moved
 or removed, though a command can still write to it in place where writes are
@@ -116,6 +122,34 @@ of its directory or a folder above it, because commands would then write whereve
 the link leads. Links in `/`, such as `/tmp` and `/var`, do not count. Remove a
 link you did not make. If you moved the directory yourself, start a new session
 where it is now.
+
+### Package caches
+
+While the network mode is `open`, commands can also write what a package manager keeps of
+its downloads. No other mode, no read-only session, and no
+[run that starts without a network](/reference/built-in-plugins/automations/#what-a-run-gets) gets this.
+
+| Tool | Where it writes | Set through |
+|---|---|---|
+| npm, npx | `<servo_home>/package-cache/npm` | `npm_config_cache` |
+| pip | `<servo_home>/package-cache/pip` | `PIP_CACHE_DIR` |
+| uv, uvx | `<servo_home>/package-cache/uv` | `UV_CACHE_DIR` |
+| Go | `<servo_home>/package-cache/go/pkg/mod` and `go-build` | `GOMODCACHE`, `GOCACHE` |
+| Bun | `<servo_home>/package-cache/bun` | `BUN_INSTALL_CACHE_DIR` |
+| Deno | `<servo_home>/package-cache/deno` | `DENO_DIR` |
+
+All sessions share `package-cache`, and nothing outside the sandbox uses it. The usual cache
+of each tool, such as `~/.npm`, stays read-only, because an MCP server that starts with `npx`
+runs what it finds there. You can delete the folder at any time.
+
+Cargo has no cache of its own in the sandbox. Commands can read `~/.cargo` and not write it, so a
+build whose crates are already there runs without a question. When it needs a new crate, Servo asks
+once. Allowing it lets that one command write `~/.cargo/registry` and the lock file
+`~/.cargo/.package-cache`. For a crate from a Git repository, Servo asks to run the command without
+the sandbox. You can run `cargo fetch` in your own terminal first to avoid either question.
+
+If `package-cache` is a symbolic link, it stays closed. pnpm, Gradle, Maven, and tools that install
+programs for you, such as `cargo install`, write elsewhere, so Servo asks for them.
 
 ### Git metadata
 
@@ -360,16 +394,20 @@ variable, or an alias.
 
 | `network.mode` | Behavior |
 |---|---|
-| `off` (default; alias `deny`) | Deny all IP network except the dispatcher socket. |
+| `off` (alias `deny`) | Deny all IP network except the dispatcher socket. |
 | `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only, plus the dispatcher socket. |
-| `open` | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
+| `open` (default) | Allow direct inbound and outbound IP network with no host filter, plus the DNS and dispatcher sockets. User configuration only; combining it with deny rules is a configuration error. |
+
+When `mode` is not set, the policy is `open`, or `allowlist` if `allow` or `deny` has a
+rule. That holds for a rule in a project's file too.
 
 Rules take `host`, `host:port`, or `[ipv6]:port`. A leading `*.` matches strict
 subdomains, and port `0` is rejected.
 
 `sandbox.network.listen` and `sandbox.network.connect` are user-only lists of local ports.
 A job that names a listen port with `job start --port` may bind and accept on it once
-allowed, and a server others could reach is ended with its reason; a command may connect
+allowed, and a server others could reach is ended with its reason. In `open` mode any
+command may listen; a command may connect
 to a connect-listed port in `off` and `allowlist` modes, through the broker where one runs.
 Deny rules still win, and Servo's own port is always refused.
 
@@ -446,8 +484,10 @@ session was granted. File entries do not hold for hosted commands.
 ## Limits
 
 - Reads are broadly allowed outside the protected and `read_deny` paths. The sandbox
-  restricts writes, credential and history paths, process signalling, and egress. It is
-  not a file confidentiality boundary for the rest of the home directory.
+  restricts writes, credential and history paths, process signalling, and egress where
+  `network.mode` limits it. It is
+  not a file confidentiality boundary for the rest of the home directory, and in the
+  default `open` mode a command can send what it reads to any address.
 - MCP servers run on the host, outside the sandbox. A stdio server runs with your user's
   rights and environment, and requests to a remote server leave from the host instead of
   through the proxy, so `sandbox.network` governs neither.

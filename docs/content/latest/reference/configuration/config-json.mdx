@@ -105,7 +105,7 @@ The published file describes the latest release.
 | [`model`](/reference/configuration/models/#model) | `permissions`, `backup`, and `backup_switch` are user-only | object of roles | `default` required after overrides |
 | [`providers`](/reference/configuration/models/#providers) | All but `extra_body`, which a trusted project may set | object keyed by provider name | none built in |
 | [`budgets`](#budgets) | No | object | `system_prompt_warn_limit: 10000` |
-| [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
+| [`sandbox`](/reference/configuration/sandbox-and-permissions/#sandbox) | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `open` |
 | [`bash`](/reference/configuration/sandbox-and-permissions/#bash) | `env_strip` is user-only; project limits may only be kept or lowered | object | limits on time and output |
 | [`tui`](/reference/configuration/terminal/#tui) | `disabled`, `hook_timeout_s`, `submit_while_running`, `editing_mode`, `diff_tint`, `start`, `max_width`, `max_completions`, `key_names`, `tips`, `notifications`, and programs in `components` are user-only | object | set key by key |
 | [`theme`](/reference/configuration/terminal/#theme) | Yes | string | `"dark"` |
@@ -412,7 +412,7 @@ Every plugin and built-in defaults to
     "mode": "macos",
     // read_deny and env_allow default to the lists in the sandbox reference.
     "network": {
-      "mode": "off",
+      "mode": "open",
       "allow": [],
       "deny": [],
       "listen": [],

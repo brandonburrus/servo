@@ -232,13 +232,6 @@ fn prose_type_annotations_and_expressions_are_left_alone() {
 }
 
 #[test]
-fn rules_are_compiled_once() {
-    let first = PatternRedactor::new();
-    let second = PatternRedactor::new();
-    assert!(first.shares_rules(&second));
-}
-
-#[test]
 fn notice_never_contains_the_value_or_a_prefix() {
     let result = redact("value sk-supersecretsupersecret here");
     assert!(

@@ -714,7 +714,11 @@ impl Desk {
         let of = AutomationRun::new(name.as_str())
             .with_item(item.as_ref().map(|item| item.id.clone()))
             .with_trigger(trigger);
+        // A stranger can have started it, or have written what it is about.
+        let strangers = item.as_ref().is_some_and(|item| item.by_stranger)
+            || automation.checks.iter().any(Check::hears_strangers);
         let terms = terms(automation)
+            .with_offline(strangers)
             .with_limits(limits)
             .with_automation(Some(of.clone()));
         let title = match &item {
