@@ -346,3 +346,16 @@ export const MODELS: Servo.ModelOffers = {
     },
   ],
 };
+
+const slash = (name: string, kind?: string, summary = ""): Servo.SlashState => ({
+  name, summary, usage: "", cancellable: false, echoed: true, ...(kind ? { kind } : {}),
+});
+export const COMMANDS: Servo.SlashState[] = [
+  ...(
+    "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal inspect jobs "
+    + "mcp memory model new permissions plugin provider reload rename sandbox storage undo usage workflows worktree"
+  ).split(" ").map((it) => slash(it)),
+  slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("release-notes", "Skill", "Write the notes from what was merged"),
+  slash("linear:triage", "MCP prompt", "Sort new issues and find duplicates"),
+];

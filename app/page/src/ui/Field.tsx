@@ -3,10 +3,13 @@ import { partsOf } from "../model/typed";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
+  command: "cmd2", bang: "bang", shell: "mcode",
 } as const;
 
 export interface FieldHandle {
   focus(): void;
+  /** Put `text` in place of all there is, with the caret at `at`, as one step that can be undone. */
+  write(text: string, at: number): void;
 }
 
 /** What is typed, without the break that only gives an empty last line its room. */
@@ -82,8 +85,12 @@ interface Step {
   at: [number, number];
 }
 
-export function Field({ text, hint, change, press, handle }: {
-  text: string; hint: string; change: (text: string) => void;
+export function Field({ text, hint, list, change, moved, press, handle }: {
+  text: string; hint: string; change: (text: string, caret: number) => void;
+  /** The list that is open for it, by the ID of its element. */
+  list?: string | undefined;
+  /** The caret went elsewhere, or nowhere when some text is selected. */
+  moved: (caret: number) => void;
   /** Whether the key was taken. */
   press: (event: React.KeyboardEvent) => boolean;
   handle: Ref<FieldHandle>;
@@ -96,7 +103,13 @@ export function Field({ text, hint, change, press, handle }: {
   const next = useRef<Step[]>([]);
   const lastTyped = useRef(0);
 
+  const last = useRef({ moved, edit: (_: string, __: [number, number]) => {} });
   useImperativeHandle(handle, () => ({
+    write(now, at) {
+      own.current!.focus();
+      lastTyped.current = 0;
+      last.current.edit(now, [at, at]);
+    },
     focus() {
       own.current!.focus();
       const end = shown.current?.length ?? 0;
@@ -113,13 +126,21 @@ export function Field({ text, hint, change, press, handle }: {
   useEffect(() => {
     past.current = [];
     next.current = [];
+    const look = () => {
+      if (isComposing.current || document.activeElement !== own.current) return;
+      const at = selection(own.current!);
+      // What is typed says so itself, right after this.
+      if (at && textOf(own.current!) === shown.current) last.current.moved(at[0] === at[1] ? at[0] : -1);
+    };
+    document.addEventListener("selectionchange", look);
+    return () => document.removeEventListener("selectionchange", look);
   }, []);
 
   const show = (now: string, at: [number, number]) => {
     draw(own.current!, now);
     select(own.current!, ...at);
     shown.current = now;
-    change(now);
+    change(now, at[1]);
   };
   const edit = (now: string, at: [number, number]) => {
     const root = own.current!;
@@ -135,6 +156,7 @@ export function Field({ text, hint, change, press, handle }: {
     const box = root.getBoundingClientRect();
     if (caret?.height && caret.bottom > box.bottom) root.scrollTop += caret.bottom - box.bottom + 6;
   };
+  last.current = { moved, edit };
   const typed = () => {
     if (isComposing.current) return;
     const now = textOf(own.current!);
@@ -157,7 +179,7 @@ export function Field({ text, hint, change, press, handle }: {
   return (
     <div
       ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
-      aria-multiline aria-label="Message" aria-placeholder={hint} data-ph={hint} spellCheck={false}
+      aria-multiline aria-label="Message" {...(list ? { "aria-controls": list, "aria-expanded": true } : {})} aria-placeholder={hint} data-ph={hint} spellCheck={false}
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
       onInput={typed}
       onCompositionStart={() => { isComposing.current = true; }}

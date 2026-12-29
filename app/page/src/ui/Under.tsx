@@ -73,8 +73,7 @@ export function Under({ at, desk, place, offers, load }: {
     .find((it) => it.name === current);
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
   const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? "Model";
-  const efforts = (!at.isNew && at.model?.reasoning.supported) || known?.model.efforts || [];
-  const effort = at.isNew ? (at.chosen.effort ?? known?.model.effort) : at.model?.reasoning.effort;
+  const { levels: efforts, current: effort } = at.efforts(offers);
   const mode = MODES.find(([id]) => id === (at.isNew ? at.chosen.mode : at.mode));
 
   const options = (kind: Kind): Option[] => {

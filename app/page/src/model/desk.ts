@@ -50,6 +50,7 @@ export class Desk extends Store implements Listener {
   private detail: Detail = { commands: "command", folds: true };
   private conversations = new Map<string, Conversation>();
   private fresh = new Map<string, Conversation>();
+  private commands = new Map<string, Servo.SlashState[]>();
   /** The conversation that was shown last is at the end. */
   private recent: Conversation[] = [];
 
@@ -334,11 +335,24 @@ export class Desk extends Store implements Listener {
     if (from && this.own.sessions.includes(from)) this.takes(to);
   }
 
+  /** What can be run in it. Before it is open, that is what its project had last. */
+  commandsFor = (it: Conversation) => it.commands ?? this.commands.get(it.root) ?? null;
+  learns(root: string, commands: Servo.SlashState[]) {
+    this.commands.set(root, commands);
+  }
+
   draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
 
+  private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
+
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean {
+    if (!method.startsWith("session.")) return false;
+    const { handle, params: asked } = params as Servo.InSession<unknown>;
+    return this.as(handle)?.asked(method.slice("session.".length), asked, answer) ?? false;
+  }
+
   told(method: string, params: unknown) {
-    const as = (handle: string) =>
-      [...this.conversations.values()].find((it) => it.handle === handle);
+    const { as } = this;
     if (method.startsWith("session.")) {
       const { handle, params: said } = params as Servo.InSession<unknown>;
       return as(handle)?.told(method.slice("session.".length), said);

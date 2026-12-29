@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
-import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
+import { COMMANDS, MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
  * A stand-in for `servo rpc` that plays the scenes of the design, so that a browser can draw the page
@@ -62,6 +62,7 @@ export class SceneHost implements Host {
     const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
       activity: { phase: scene.isWorking ? "working" : "idle" },
+      commands: COMMANDS,
       model: {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },

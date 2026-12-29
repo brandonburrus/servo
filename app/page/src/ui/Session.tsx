@@ -1,7 +1,9 @@
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { commandOffers, commandsSource, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
+import { Finder } from "../model/offers";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
 import { Problem } from "../model/server";
@@ -11,6 +13,7 @@ import { twins } from "../design/orbit.js";
 import { AskCard, NeedCard } from "./Cards";
 import { Field, type FieldHandle } from "./Field";
 import { Icon } from "./icons";
+import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { Message, RowView, Told, wholes } from "./Rows";
@@ -70,7 +73,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               </h2>
             </div>
           )}
-          <Box at={at} place={place} isAsking={!!(need || ask)} />
+          <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
@@ -200,7 +203,9 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking: boolean }) {
+function Box({ at, desk, place, offers, isAsking }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; isAsking: boolean;
+}) {
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
@@ -212,8 +217,19 @@ function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking
   const answers = question?.takesWords ? question : null;
   // Waiting for the owner is not work.
   const mode = (isWorking || (at.sending.length > 0 && at.stage.is !== "crashed")) && !isAsking ? "working" : null;
-  const now = useRef({ mode, isEmpty });
-  now.current = { mode, isEmpty };
+  const now = useRef({ mode, isEmpty, offers });
+  now.current = { mode, isEmpty, offers };
+  // What can be named in a message. Each kind of thing is a source of its own.
+  const [finder] = useState(() => new Finder([
+    commandsSource(() => commandOffers(desk.commandsFor(at), (name) => at.run(name))),
+    valuesSource({
+      efforts: () => at.efforts(now.current.offers), setEffort: (effort) => void at.set({ effort }),
+      complete: (command, typed) => at.complete({ kind: "arguments", command, typed }),
+    }),
+  ], (text, caret) => field.current?.write(text, caret)));
+  useStore(finder);
+  // It was typed already when `change` ran, so this is for what came from elsewhere.
+  useLayoutEffect(() => finder.got(draft), [draft]);
 
   useEffect(() => field.current?.focus(), [at, place.fieldCalls]);
   useEffect(() => setPick((n) => n + 1), [isWorking]);
@@ -252,6 +268,7 @@ function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking
     : "Send after this turn  ⏎, or into it  ⌘⏎";
   return (
     <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"}`}>
+      <Offered finder={finder} />
       <div
         className="glass field" style={{ borderRadius: 24, padding: 7, cursor: "text" }}
         onMouseDown={(event) => {
@@ -265,12 +282,15 @@ function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking
           <span style={{ width: 5, flex: "none" }} />
           <Field
             handle={field} text={draft} hint={hint}
-            change={(text) => {
+            list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
+            change={(text, caret) => {
               typedAt.current = performance.now();
               lamp.current?.kick();
+              finder.look(text, caret);
               at.write(text);
             }}
             press={(event) => {
+              if (finder.press(event)) return true;
               if (event.key === "Escape") {
                 if (at.notice) at.say(null);
                 else at.stop();

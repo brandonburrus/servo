@@ -1,11 +1,13 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
+import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Problem } from "./server";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
 
 export type Stage =
@@ -72,6 +74,20 @@ export class Conversation extends Store {
   /** What the first message starts it with, as far as the owner chose. */
   chosen: Chosen = {};
   draft: string;
+
+  private readonly inSession: Asks = {
+    ask: async (method, params) => this.server.askIn(await this.open(), method, params),
+  };
+  readonly changes = new Changes(this.inSession);
+  agents: Servo.AgentInfo[] = [];
+  /** What can be run here, once Servo said so. */
+  commands: Servo.SlashState[] | null = null;
+  /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
+  panel: boolean | null = null;
+  private hasChanged = false;
+  private looksForChanges: ReturnType<typeof setTimeout> | null = null;
+  /** The dialog that puts files back, while it is open. */
+  undo: Undo | null = null;
 
   handle: string | null = null;
   viewers = 0;
@@ -384,7 +400,7 @@ export class Conversation extends Store {
   closeIfIdle() {
     const { handle } = this;
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
-    if (this.asks.length || this.outbox.length || this.queue.length) return;
+    if (this.asks.length || this.outbox.length || this.queue.length || this.undo) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -392,7 +408,12 @@ export class Conversation extends Store {
 
   // Hearing
 
+  asked(method: string, params: unknown, answer: Answering): boolean {
+    return this.undo?.asked(method, params, answer) ?? false;
+  }
+
   told(method: string, params: unknown) {
+    if (this.undo?.told(method, params)) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -400,6 +421,7 @@ export class Conversation extends Store {
         this.transcript.put(block);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
+        if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
         return;
       }
       case "view.text": return this.transcript.grow(params as Servo.ViewText);
@@ -427,6 +449,11 @@ export class Conversation extends Store {
       this.title = state.session.title ?? this.title;
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
+    }
+    if (state.agents) this.agents = state.agents.list;
+    if (state.commands) {
+      this.commands = state.commands;
+      this.desk.learns(this.root, state.commands);
     }
     if (state.model) this.model = state.model;
     if (state.permissions) this.mode = state.permissions.mode;
@@ -468,7 +495,53 @@ export class Conversation extends Store {
     );
   }
 
+  // What it changed
+
+  get isPanelOpen() {
+    return this.panel ?? this.hasChanged;
+  }
+  showPanel(is: boolean) {
+    this.panel = is;
+    this.changed();
+  }
+
+  /** Something ran that can have changed files. */
+  filesChanged() {
+    this.changes.touch();
+    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    this.looksForChanges = setTimeout(async () => {
+      const { handle } = this;
+      this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
+      this.looksForChanges = null;
+      if (this.hasChanged) this.changed();
+    }, 500);
+  }
+
+  /** Open the dialog that puts files back, at the state before `message` when it is given. */
+  openUndo(message: string | null = null) {
+    if (this.undo) return;
+    const undo = new Undo(this.inSession, message, (said, isDone) => {
+      this.undo = null;
+      if (isDone) this.filesChanged();
+      if (said instanceof Problem) this.fail(said);
+      else if (said) this.say(isDone ? undo.report(said) : new Problem(said, undefined, "warning"));
+      else this.changed();
+    });
+    this.undo = undo;
+    void undo.run();
+    this.changed();
+  }
+
   // Saying
+
+  /** Run a slash command. */
+  async run(name: string, args = "") {
+    try {
+      await this.inSession.ask("slash.run", { name, args });
+    } catch (error) {
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
 
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
@@ -657,6 +730,24 @@ export class Conversation extends Store {
     }
   }
 
+  /** How hard its model can think, and how hard it does. */
+  efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
+    const name = (this.isNew ? this.chosen.model : null) ?? this.modelName ?? offers?.current;
+    const known = offers?.providers
+      .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
+      .find((it) => it.name === name)?.model;
+    return {
+      levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
+      current: (this.isNew ? (this.chosen.effort ?? known?.effort) : this.model?.reasoning.effort) ?? null,
+    };
+  }
+
+  /** What could be meant by typed words. It answers nothing while no session is open. */
+  async complete(what: Servo.Complete): Promise<Servo.Completions | null> {
+    if (!this.handle || !this.hasView) return null;
+    return this.server.askIn(this.handle, "complete", what).catch(() => null);
+  }
+
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
     return this.handle && this.hasView
@@ -678,6 +769,9 @@ export class Conversation extends Store {
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
+
+/** What can change files, beside the owner. */
+const WRITES = new Set(["command", "shell", "agent", "turn_end"]);
 
 /** Why a line that a terminal runs itself is not sent. The model would get it as a message. */
 export function refusal(text: string): Problem | null {
