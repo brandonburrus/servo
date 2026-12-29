@@ -71,7 +71,7 @@ it is dropped before it is shown or recorded.
 
 Newer Claude models reject a request with a 400 when the system prompt, the tools, or any earlier
 message differs from what the thinking followed. Many things in Servo change those: a context
-edit, compaction, `/reload`, a secret learned later that redacts older text, a note that names
+edit, compaction, a system prompt that has to be [written anew](agent-loop.md#a-prompt-that-changes), a secret learned later that redacts older text, a note that names
 the current model, a `model.request` hook, or a new version of the `bash` tool's description.
 
 Tracking each cause would miss one, so Servo compares the result instead:

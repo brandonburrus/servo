@@ -128,6 +128,7 @@ fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> 
 /// it is first used: nothing else in a log can be read without it.
 fn created(id: &SessionId) -> servo_agent_sdk::CommittedPayload {
     servo_agent_sdk::CommittedPayload::SessionCreated {
+        system_prompt_layout: None,
         schema_version: servo_agent_core::SCHEMA_VERSION,
         session_id: id.clone(),
         parent_id: None,
