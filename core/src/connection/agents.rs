@@ -9,7 +9,9 @@ use futures::StreamExt as _;
 use futures::stream::Fuse;
 use serde::Deserialize;
 use servo_agent_sdk::protocol::connection::AgentTold;
-use servo_agent_sdk::{AgentInfo, ChildHandle, Error, EventStream, Result, StreamItem};
+use servo_agent_sdk::{
+    AgentInfo, ChildHandle, Error, EventStream, Result, StreamItem, ViewItem, ViewPages, ViewStream,
+};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::server::Shared;
@@ -132,6 +134,31 @@ pub(super) async fn stop(host: Arc<Shared>, id: String) -> Result<AgentInfo> {
 pub(super) struct Followed {
     pub(super) agent: String,
     pub(super) events: Fuse<EventStream>,
+}
+
+/// An agent whose conversation a client has open as blocks.
+pub(super) struct AgentView {
+    pub(super) agent: String,
+    /// Nothing once its session has closed. Its blocks can still be read then.
+    pub(super) changes: Option<Fuse<ViewStream>>,
+    pub(super) pages: Arc<dyn ViewPages>,
+}
+
+/// The next change to the blocks of any agent in `views`, as [`next`] takes turns.
+pub(super) async fn next_change(views: &mut [AgentView]) -> (String, Option<ViewItem>) {
+    futures::future::poll_fn(|cx| {
+        for at in 0..views.len() {
+            if let Some(changes) = &mut views[at].changes
+                && let Poll::Ready(item) = changes.poll_next_unpin(cx)
+            {
+                let agent = views[at].agent.clone();
+                views.rotate_left(at + 1);
+                return Poll::Ready((agent, item));
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// The next item of any agent in `followed`, and which one it is of. That agent is the
