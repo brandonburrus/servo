@@ -76,6 +76,10 @@ pub(crate) enum Subject {
     Line,
     /// A Servo command as it was invoked.
     Invoked(Vec<String>),
+    /// Work that a command begins, as a permission entry names it.
+    Start(Vec<String>),
+    /// Something that only an answer to this very question settles.
+    Once,
     /// Files a sandbox kept a run from, and the ones it was already let past.
     Refused {
         denials: Vec<Denial>,
@@ -473,6 +477,10 @@ impl Gate {
         let examined = match &asked.subject {
             Subject::Line => self.examine(asked.line, around, cancel).await,
             Subject::Invoked(argv) => self.examine_command(argv, around, cancel).await,
+            Subject::Once => return false,
+            Subject::Start(argv) => {
+                return self.permissions.policy().start(argv) == PermissionVerdict::Allow;
+            }
             Subject::Refused { denials, approved } => {
                 let policy = self.permissions.policy();
                 let files = file_access(&policy, approved);
@@ -678,8 +686,15 @@ fn redacted_item(
     item.suggested = item
         .suggested
         .filter(|glob| redaction.redact_text(glob) == *glob);
-    if let PermissionCause::Entry { entry, .. } = &mut item.cause {
-        scrub(entry);
+    match &mut item.cause {
+        PermissionCause::Entry { entry, .. } => scrub(entry),
+        PermissionCause::Start {
+            question, about, ..
+        } => {
+            scrub(question);
+            about.iter_mut().for_each(scrub);
+        }
+        _ => {}
     }
     // Redaction can move what follows it, so the position is found again in
     // the line as it is shown, or dropped when it is not there.
@@ -860,7 +875,7 @@ impl crate::background::Passes for JobPasses {
 }
 
 /// An invocation as a line would write it, for the owner to read.
-fn shown(argv: &[String]) -> String {
+pub(crate) fn shown(argv: &[String]) -> String {
     let plain = |word: &str| {
         !word.is_empty()
             && word
@@ -1007,6 +1022,7 @@ fn because(cause: &PermissionCause) -> String {
         },
         PermissionCause::Mode { mode, .. } => format!("permission mode {}", mode.as_str()),
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Start { .. } => "its owner starts it, or allows it to start".to_owned(),
         PermissionCause::Reviewer {
             reason,
             failed: true,

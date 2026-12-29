@@ -257,6 +257,21 @@ impl Dirs {
     }
 }
 
+impl Dirs {
+    /// The one folder `dir`, which whoever names it vouches for.
+    pub(crate) fn only(dir: PathBuf) -> Self {
+        Self {
+            global: vec![dir],
+            project: Vec::new(),
+            project_root: None,
+            home: None,
+            project_trusted: false,
+            packages: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
 fn default_global(servo_home: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
     // Servo's own home may be relocated by `SERVO_HOME`, so it is not `~/.servo`
     // spelled out.

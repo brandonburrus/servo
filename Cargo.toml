@@ -80,6 +80,7 @@ servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.24.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.24.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.24.0" }
 servo-agent-plugin-voice = { path = "plugins/voice", version = "0.24.0" }
+servo-agent-plugin-workflows = { path = "plugins/workflows", version = "0.24.0" }
 servo-agent-plugin-worktree = { path = "plugins/worktree", version = "0.24.0" }
 
 # Only the crates below are third-party so far. Everything else the harness

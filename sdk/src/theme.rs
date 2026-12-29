@@ -46,6 +46,8 @@ pub enum Role {
     /// What somebody else does or decides: the name of an agent and the mark of its work,
     /// the reviewer, and on a page what another level sets.
     Agent,
+    /// Everything that is a workflow: its name, and the mark of each line about it.
+    Workflow,
     /// What is open on GitHub: the number of an issue or a pull request.
     GithubOpen,
     /// What is merged on GitHub, or closed because it is done.
@@ -65,7 +67,7 @@ pub enum Role {
 
 impl Role {
     /// Every role.
-    pub const ALL: [Role; 20] = [
+    pub const ALL: [Role; 21] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -79,6 +81,7 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::Workflow,
         Role::GithubOpen,
         Role::GithubMerged,
         Role::GithubClosed,
@@ -90,7 +93,7 @@ impl Role {
 
     /// The roles every theme gives a tone, which is every role but
     /// [`Role::Page`].
-    pub const TONED: [Role; 19] = [
+    pub const TONED: [Role; 20] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
@@ -104,6 +107,7 @@ impl Role {
         Role::Key,
         Role::Paste,
         Role::Agent,
+        Role::Workflow,
         Role::GithubOpen,
         Role::GithubMerged,
         Role::GithubClosed,
@@ -129,6 +133,7 @@ impl Role {
             Role::Key => "key",
             Role::Paste => "paste",
             Role::Agent => "agent",
+            Role::Workflow => "workflow",
             Role::GithubOpen => "github_open",
             Role::GithubMerged => "github_merged",
             Role::GithubClosed => "github_closed",
@@ -309,7 +314,7 @@ pub struct Theme {
     pub(crate) ground: Ground,
     pub(crate) slots_only: bool,
     page: Option<Rgb>,
-    roles: [Rgb; 19],
+    roles: [Rgb; 20],
     code: [Rgb; 14],
     /// The themes for a dark page and for a light one, when this one follows the terminal's.
     pair: Option<Arc<[Theme; 2]>>,

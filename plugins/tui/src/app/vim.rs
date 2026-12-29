@@ -172,6 +172,7 @@ impl App {
                         | Shown::Help { .. }
                         | Shown::Models { .. }
                         | Shown::Form { .. }
+                        | Shown::Inputs { .. }
                 )
             ),
             _ => false,

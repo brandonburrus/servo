@@ -19,6 +19,7 @@ const TURN: Going = Going {
     commands: 0,
     agents: 0,
     jobs: 0,
+    workflows: 0,
 };
 
 #[test]
@@ -29,6 +30,7 @@ fn the_question_names_what_is_going_and_nothing_else() {
             commands,
             agents,
             jobs,
+            workflows: 0,
         }
         .said()
     };
@@ -183,15 +185,18 @@ fn a_session_that_is_left_is_said_to_go_on_with_what_it_does() {
         commands: 1,
         agents: 2,
         jobs: 1,
+        workflows: 1,
     };
     assert_eq!(
         left(going, Some("Rate limiter"), false, false).as_deref(),
-        Some("Rate limiter goes on: 1 turn, 1 command, 2 agents, 1 job. /sessions shows it.")
+        Some(
+            "Rate limiter goes on: 1 turn, 1 command, 1 workflow, 2 agents, 1 job. /sessions shows it."
+        )
     );
     // The command has said the rest.
     assert_eq!(
         left(going, None, false, true).as_deref(),
-        Some("The previous session goes on: 1 turn, 1 command, 2 agents, 1 job.")
+        Some("The previous session goes on: 1 turn, 1 command, 1 workflow, 2 agents, 1 job.")
     );
 }
 

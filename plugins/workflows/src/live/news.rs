@@ -1,0 +1,201 @@
+//! What the session hears of a run: what Servo knows, and apart from that the words of steps.
+
+use std::sync::Arc;
+
+use servo_agent_sdk::protocol::{WorkflowNews, WorkflowRepair};
+use servo_agent_sdk::{Error, JobNews, Result};
+
+use super::{Held, Live, standing};
+use crate::run::State;
+use crate::show;
+
+/// Why a run ended that its owner stopped.
+const BY_OWNER: &str = "the user stopped it";
+
+/// The most of the words of one step in the news.
+const WORDS_MAX: usize = 16 * 1024;
+
+impl Live {
+    pub(super) fn log_start(&self) {
+        let held = self.held();
+        let workflow = held.run.workflow();
+        let steps = workflow.steps.iter().map(|step| step.name.clone());
+        let news = WorkflowNews::started(&self.name, self.number, steps.collect());
+        self.log(&news.with_diagram(crate::page::plan(workflow).mermaid()));
+    }
+
+    /// Say how the run stands, with what the session has to read.
+    pub(super) fn tell(self: &Arc<Self>, held: &mut Held) {
+        let Some(post) = self.post.get() else {
+            return;
+        };
+        let state = standing(held.run.state());
+        let note = show::progress(&held.run);
+        let failed = std::mem::take(&mut held.fresh);
+        if state.is_over() {
+            let ms = held.stored.ended_ms.unwrap_or_default();
+            let ms = ms.saturating_sub(held.stored.started_ms);
+            let mut news = WorkflowNews::ended(&self.name, self.number, state, ms);
+            if let WorkflowNews::Ended {
+                reason,
+                cost_micros,
+                by_owner,
+                ..
+            } = &mut news
+            {
+                *reason = held.run.reason().map(str::to_owned);
+                *cost_micros = post.spent().cost_micros;
+                *by_owner = held.run.reason() == Some(BY_OWNER);
+            }
+            self.log(&news);
+            // Whoever stopped it knows, or is told by who did.
+            if held.run.state() == State::Stopped {
+                post.stands(state, Some(note));
+            } else {
+                post.tell(ended(self, held), state, Some(note));
+            }
+            return;
+        }
+        if failed.is_empty() {
+            post.stands(state, Some(note));
+            return;
+        }
+        for (at, work) in failed.iter().enumerate() {
+            let is_last = at + 1 == failed.len();
+            let reason = held.run.why(*work);
+            let (step, entry) = (held.run.name(*work), show::input(&held.run, *work));
+            self.log(&WorkflowNews::step_failed(
+                &self.name,
+                self.number,
+                step,
+                entry,
+                reason,
+            ));
+            let news = failure(self, held, *work).with_wakes(is_last);
+            post.tell(news, state, Some(note.clone()));
+        }
+    }
+
+    /// Write an event into the log of the session, from which a surface draws its line.
+    fn log(&self, news: &WorkflowNews) {
+        if let Some(post) = self.post.get() {
+            let (kind, data) = news.event();
+            post.log(&kind, data);
+        }
+    }
+
+    pub(super) fn warn(&self, error: &std::io::Error) {
+        if let Some(post) = self.post.get() {
+            post.note(&format!(
+                "The state of the workflow {} could not be written: {error}. It goes on, and is \
+                 not there after a restart.",
+                self.name
+            ));
+        }
+    }
+
+    /// Do what the owner decided about a step that failed. The session hears of it the next
+    /// time it asks the model.
+    ///
+    /// # Errors
+    ///
+    /// When the step does not wait for a repair any more.
+    pub(crate) fn repair(self: &Arc<Self>, step: &str, how: WorkflowRepair) -> Result<()> {
+        let done = self.change(|run| match how {
+            WorkflowRepair::Redo => run.redo(step),
+            _ => run.skip(step),
+        });
+        done.map_err(Error::Invalid)?;
+        self.log(&WorkflowNews::repaired(&self.name, self.number, step, how));
+        let did = match how {
+            WorkflowRepair::Redo => format!("had the step {step} run again"),
+            _ => format!("skipped the step {step}"),
+        };
+        self.note(&format!("The user {did} in the workflow {}.", self.name));
+        Ok(())
+    }
+
+    /// End the run because the owner wants that, and leave the session a line about it.
+    pub(crate) async fn stop_for_owner(self: &Arc<Self>) {
+        self.stop(BY_OWNER).await;
+        self.note(&format!("The user stopped the workflow {}.", self.name));
+    }
+
+    fn note(&self, line: &str) {
+        if let Some(post) = self.post.get() {
+            post.note(line);
+        }
+    }
+}
+
+fn failure(live: &Live, held: &Held, work: usize) -> JobNews {
+    let run = &held.run;
+    let name = run.name(work);
+    let reason = run.why(work);
+    let goes_on = match run.working().len() {
+        0 => "Nothing else can go on until it is repaired.".to_owned(),
+        1 => "What needs it waits, and 1 other step works on.".to_owned(),
+        many => format!("What needs it waits, and {many} other steps work on."),
+    };
+    let quoted = show::quoted(&name);
+    let mut ways = vec![format!("`workflow redo {quoted}`")];
+    if run.has_run_out(work) {
+        ways = vec![format!(
+            "`workflow finish {quoted}` to take its last round as it is"
+        )];
+    } else if run.record.works[work].stages.is_empty() {
+        ways.push(format!("`workflow finish {quoted} name=value...`"));
+    }
+    ways.push(format!("`workflow skip {quoted}`"));
+    let facts = vec![
+        format!(
+            "The step {name} of the workflow {} has failed: {reason}.",
+            live.name
+        ),
+        goes_on,
+        format!(
+            "`workflow show {quoted}` has the details. To go on: {}, or `workflow stop`.",
+            ways.join(", ")
+        ),
+    ];
+    let told = held.stored.steps.get(&work);
+    JobNews::new(facts).with_words(told.and_then(|told| told.said.as_deref()).map(cut))
+}
+
+fn ended(live: &Live, held: &Held) -> JobNews {
+    let run = &held.run;
+    let ended = held.stored.ended_ms.unwrap_or_default();
+    let took = show::lasted_ms(ended.saturating_sub(held.stored.started_ms));
+    let reason = run.reason().unwrap_or_default();
+    let first = match run.state() {
+        State::Failed => format!(
+            "The workflow {} has failed after {took}: {reason}.",
+            live.name
+        ),
+        _ => format!("The workflow {} has finished after {took}.", live.name),
+    };
+    let mut facts = vec![first];
+    let failed = show::failed(run);
+    if !failed.is_empty() {
+        let (names, more) = failed.split_at(failed.len().min(8));
+        let more = match more.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        facts.push(format!("Steps that failed: {}{more}.", names.join(", ")));
+    }
+    facts.push("`workflow show` has every step and its results.".to_owned());
+    JobNews::new(facts).with_words(show::result(run).as_deref().map(cut))
+}
+
+/// `text`, or its beginning with a line that says so.
+fn cut(text: &str) -> String {
+    if text.len() <= WORDS_MAX {
+        return text.to_owned();
+    }
+    let mut to = WORDS_MAX;
+    while !text.is_char_boundary(to) {
+        to -= 1;
+    }
+    format!("{}\n[the rest is in `workflow show`]", &text[..to])
+}
