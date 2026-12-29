@@ -26,6 +26,7 @@ use crate::events::Emitter;
 use crate::grants::GrantsStore;
 use crate::plugins::RedactionBoundary;
 use crate::review::{InheritedReview, ReviewSource, Reviewing};
+use crate::sealed::Sealed;
 use crate::session::{Desk, Identity, Refusal, checkout_of};
 
 /// What a review is told of a run that `automation` started.
@@ -246,7 +247,7 @@ pub(super) struct State {
 /// They hold the same one, so a mode the owner picks and an answer they give
 /// apply to an agent that is already running from its next command.
 pub struct Permissions {
-    state: Mutex<State>,
+    state: Sealed<Mutex<State>>,
     /// Whether a question nobody can answer ends the run.
     ends_run: AtomicBool,
     /// The first one that did, from a command inside a call that is still running.
@@ -301,7 +302,7 @@ impl Permissions {
         Self {
             history: Arc::new(Mutex::new(history)),
             reviews: Arc::default(),
-            state: Mutex::new(State {
+            state: Sealed::new(Mutex::new(State {
                 parent,
                 held: None,
                 policy: Arc::new(configured.clone()),
@@ -321,7 +322,7 @@ impl Permissions {
                 reviewing: None,
                 problem: None,
                 asks_instead: false,
-            }),
+            })),
             ends_run: AtomicBool::new(false),
             unanswered: Mutex::new(None),
             checkout: OnceLock::new(),
