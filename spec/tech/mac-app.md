@@ -38,7 +38,8 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
-| 2, everyday work | `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
+| 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
+| 2, everyday work | A command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
@@ -392,7 +393,7 @@ How these pages work:
   composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
-- **`@` and `/` complete** files, skills, and commands. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
+- **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
   description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
 - **Every slash command works**, one at a time in a session. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
   short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
@@ -403,14 +404,17 @@ How these pages work:
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
 - **A line that begins with `!` runs in the shell**, in the session's folder, and the model gets the output. The field says `Shell` in the place of `+`, and the command
   stands in the conversation in a box with its output.
-- **`+` opens a menu** with what can begin or join a message: a mention, a skill, a shell command, and a side question.
+- **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
-  attachments](terminal-attachments.md).
+  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text. An answer to a question
+  and a line for the shell carry no files.
+- **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
+- **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
   a mention with the file's name and the line numbers. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.

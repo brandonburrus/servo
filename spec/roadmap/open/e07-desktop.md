@@ -19,7 +19,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S183** — Open a session that a terminal has open, and the other way around, with both able to type and to answer.
   - [ ] **S722** — Show every session in a sidebar, with those that need the owner first, then those pinned, then grouped by workspace or by status, with filters and the pull request of each branch, in windows and tabs, where closing one stops nothing.
   - [ ] **S723** — Show and drive the whole conversation: steering, waiting messages, slash commands, completion, search, buttons that help after a failed turn, questions with their choices on a card, and approvals that show the rule they would save and that no stray key can answer.
-  - [ ] **S188** — Attach files by drop and paste, and show pictures.
+  - [x] **S188** — Attach files by drop and paste, name them with `@` and issues with `#`, and show pictures ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S323** — Show changes beside a tree of the files, in the panel or the whole window, with hunks, colors, and one or two columns, comment on lines or attach them, and undo ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S1017** — Run every slash command from the message field, with a list that completes them, their pages, forms, and questions as dialogs, and shell commands with `!` ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S1014** — Show the tree of agents and the background jobs in the panel, open an agent's conversation, and stop it.
