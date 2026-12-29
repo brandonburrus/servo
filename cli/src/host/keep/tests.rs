@@ -2,7 +2,7 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use futures::channel::mpsc::UnboundedSender;
-use servo_agent_core::host::{HostFiles, HostNews, NewsKind};
+use servo_agent_core::host::{HostFiles, HostNews, NewsKind, Teller};
 use servo_agent_sdk::{
     Activity, AgentLoad, AttentionKind, ChildSpec, CommittedPayload, Error, Escalation,
     HistoryPage, Input, ModelInfo, Moment, Notifications, QuestionId, Result, RunTells, RunTerms,
@@ -246,7 +246,7 @@ async fn the_file_says_what_the_session_does_now() {
         record(),
         session.clone(),
         beside(&session),
-        Telling::new(None, Notifications::default()),
+        Telling::new(None, Notifications::default(), home.path()),
     ));
 
     // Nothing changed, so it says since when it was so before.
@@ -334,7 +334,7 @@ async fn a_file_that_was_removed_is_not_written_again() {
         record(),
         session.clone(),
         beside(&session),
-        Telling::new(None, Notifications::default()),
+        Telling::new(None, Notifications::default(), home.path()),
     ));
     let taken = file.lock().expect("one at a time").take();
     taken.expect("it is there").remove().expect("it goes");
@@ -399,7 +399,7 @@ impl Keeping {
             record(),
             session.clone(),
             beside(&session),
-            Telling::new(Some(notify), of),
+            Telling::new(Some(notify), of, home.path()),
         ));
         looks(&session).await;
         Self {
@@ -464,21 +464,59 @@ async fn the_owner_is_told_of_a_session_that_no_surface_shows() {
     assert_eq!(kept.news(), Some(news));
 
     // Whoever attaches has seen it.
-    kept.session.set(|told| told.surfaces = 1);
+    kept.session.set(|told| {
+        told.surfaces = 1;
+        told.attended = true;
+    });
     assert_eq!(kept.until_news(|news| news.is_none()).await, None);
 }
 
 #[tokio::test]
 async fn an_owner_who_has_the_session_open_is_told_nothing() {
     let kept = Keeping::start().await;
-    kept.session.set(|told| told.surfaces = 1);
+    kept.session.set(|told| {
+        told.surfaces = 1;
+        told.attended = true;
+    });
     kept.session
         .says(attention(AttentionKind::Error, "Stopped: error"));
     looks(&kept.session).await;
-    kept.session.set(|told| told.surfaces = 0);
+    kept.session.set(|told| {
+        told.surfaces = 0;
+        told.attended = false;
+    });
     looks(&kept.session).await;
     assert_eq!(kept.shown.all(), [""; 0]);
     assert_eq!(kept.news(), None);
+}
+
+/// A surface behind other windows shows a notification itself, and an app reads what for.
+#[tokio::test]
+async fn the_file_has_the_news_of_a_session_that_is_open_and_not_in_view() {
+    let kept = Keeping::start().await;
+    kept.session.set(|told| told.surfaces = 1);
+    kept.session
+        .says(attention(AttentionKind::Error, "Stopped: error"));
+    let news = kept.until_news(|news| news.is_some()).await;
+    assert_eq!(news.expect("an app finds it").line, "Stopped: error");
+    kept.session.set(|told| told.attended = true);
+    assert_eq!(kept.until_news(|news| news.is_none()).await, None);
+    assert_eq!(kept.shown.all(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_host_shows_nothing_while_an_app_tells_the_owner() {
+    let kept = Keeping::start().await;
+    let teller = Teller::begin(kept.home.path()).expect("an app is there");
+    kept.session
+        .says(attention(AttentionKind::NeedsYou, "Needs you: question"));
+    let news = kept.until_news(|news| news.is_some()).await;
+    assert_eq!(news.expect("the app finds it").kind, NewsKind::NeedsYou);
+    kept.session.set(|told| told.ended = true);
+    // What it began to show is waited for.
+    kept.keeping.await.expect("it did not fall over");
+    drop(teller);
+    assert_eq!(kept.shown.all(), [""; 0]);
 }
 
 #[tokio::test]

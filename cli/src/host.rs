@@ -613,7 +613,7 @@ impl Host {
             Some(automation) => notify::told_of(tui.notifications, automation.tells),
             None => tui.notifications,
         };
-        Telling::new(by, of)
+        Telling::new(by, of, &self.home)
     }
 }
 

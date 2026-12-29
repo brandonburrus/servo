@@ -42,6 +42,7 @@ use serde_json::value::RawValue;
 use servo_agent_core::connection::{
     Incoming, Lane, Outbound, Reader, encode_refusal, encode_reply, encode_tell, pass_reply,
 };
+use servo_agent_core::host::Teller;
 use servo_agent_core::{ConfigOverride, ProjectConfigPolicy};
 use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
@@ -58,7 +59,7 @@ use servo_agent_sdk::protocol::rpc::{
     ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadStorage,
     ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor,
     SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork,
+    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork, TellOwner,
     TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
@@ -172,6 +173,8 @@ struct App {
     reading: Reading,
     inspecting: Inspecting,
     searching: Searching,
+    /// Kept while the app tells the owner what the sessions want.
+    teller: Mutex<Option<Teller>>,
     #[cfg(feature = "voice")]
     voicing: voicing::Voicing,
     greeting: Mutex<Greeting>,
@@ -222,6 +225,7 @@ impl App {
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
             searching: Searching::default(),
+            teller: Mutex::default(),
             #[cfg(feature = "voice")]
             voicing: voicing::Voicing::new(std::env::current_exe().ok()),
             home,
@@ -339,6 +343,7 @@ impl App {
                 }
             }
             PresentSession::METHOD => self.run(id, params, opening::present),
+            TellOwner::METHOD => self.run(id, params, keeping::tell),
             StopSession::METHOD => self.run(id, params, |_, asked: StopSession| async move {
                 let stopped = stopping::stop(&asked.id).await;
                 stopped.map_err(|fail| failure(&fail))?;
