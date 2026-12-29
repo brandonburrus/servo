@@ -13,6 +13,7 @@ use lexopt::prelude::*;
 use servo_agent_core::{BASH_ENV, ConfigError, ConfigOverride, check_outside_name, chosen_title};
 use servo_agent_plugin_budgeting::usage::Day;
 use servo_agent_plugin_mcp::{AddRequest, McpError, parse_scope};
+use servo_agent_plugin_workflows::Ask;
 use servo_agent_sdk::ApprovalPolicy;
 use servo_agent_sdk::ConfigScope;
 use servo_agent_sdk::PermissionMode;
@@ -71,6 +72,7 @@ pub(crate) enum Command {
     Doctor(DoctorArgs),
     Mcp(McpArgs),
     Skill(SkillArgs),
+    Workflow(WorkflowArgs),
     Memory(MemoryArgs),
     GitHub(GitHubArgs),
     Usage(UsageArgs),
@@ -278,7 +280,7 @@ impl Access {
         (self == Self::AgentBash && !overrides.is_empty()).then(|| {
             Fail::new(
                 "-c is not available from a bash tool call",
-                "drop the override; a run takes the config a person set",
+                "drop the override; a run takes the config the user set",
             )
         })
     }
@@ -320,7 +322,7 @@ impl Access {
             .find(|name| get(name).is_some_and(|value| !value.is_empty()))?;
         Some(Fail::new(
             format!("${found} is not available from a bash tool call"),
-            "unset the variable; a run takes the config a person set",
+            "unset the variable; a run takes the config the user set",
         ))
     }
 }
@@ -366,11 +368,11 @@ fn widening_flag(args: &RunArgs) -> Option<Fail> {
         // It turns off the hooks, one that blocks commands among them.
         RunArgs { simple: true, .. } => Some(Fail::new(
             "--simple is not available from a bash tool call",
-            "drop the flag; a run keeps the plugins a person set",
+            "drop the flag; a run keeps the plugins the user set",
         )),
         RunArgs { trust: true, .. } => Some(Fail::new(
             "--trust is not available from a bash tool call",
-            "only a person can trust a project, with servo trust grant",
+            "only the user can trust a project, with servo trust grant",
         )),
         RunArgs { allow, .. } if !allow.is_empty() => Some(Fail::new(
             "--allow is not available from a bash tool call",
@@ -842,6 +844,13 @@ pub(crate) enum SkillArgs {
     Load { name: String },
 }
 
+/// `servo workflow`: the workflows a session in this directory could start.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WorkflowArgs {
+    pub(crate) ask: Ask,
+    pub(crate) json: bool,
+}
+
 /// `servo memory`: what Servo remembers of this project and in every project.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MemoryArgs {
@@ -1045,6 +1054,10 @@ pub(crate) enum HelpTopic {
     Skill,
     SkillLs,
     SkillLoad,
+    Workflow,
+    WorkflowLs,
+    WorkflowShow,
+    WorkflowCheck,
     Memory,
     MemoryLs,
     MemoryShow,
@@ -3729,6 +3742,51 @@ pub(crate) fn skill_load(line: &mut Line<'_>) -> Result<Command, Fail> {
     Ok(Command::Skill(SkillArgs::Load { name }))
 }
 
+pub(crate) fn workflow_ls(line: &mut Line<'_>) -> Result<Command, Fail> {
+    json_only(line, |json| {
+        let ask = Ask::List;
+        Command::Workflow(WorkflowArgs { ask, json })
+    })
+}
+
+pub(crate) fn workflow_show(line: &mut Line<'_>) -> Result<Command, Fail> {
+    workflow_named(line, HelpTopic::WorkflowShow, "show", Ask::Show)
+}
+
+pub(crate) fn workflow_check(line: &mut Line<'_>) -> Result<Command, Fail> {
+    workflow_named(line, HelpTopic::WorkflowCheck, "check", Ask::Check)
+}
+
+fn workflow_named(
+    line: &mut Line<'_>,
+    topic: HelpTopic,
+    verb: &str,
+    ask: fn(String) -> Ask,
+) -> Result<Command, Fail> {
+    const HINT: &str = "pass one name from servo workflow ls";
+    let parser = &mut *line.parser;
+    let (mut name, mut json) = (None, false);
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            Short('j') | Long("json") => json = true,
+            Value(value) => {
+                let text = value
+                    .into_string()
+                    .map_err(|_| Fail::new("a workflow name has to be text", HINT))?;
+                if name.replace(text).is_some() {
+                    return Err(Fail::new("only one workflow name is accepted", HINT));
+                }
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let name =
+        name.ok_or_else(|| Fail::new(format!("workflow {verb} needs a workflow name"), HINT))?;
+    let ask = ask(name);
+    Ok(Command::Workflow(WorkflowArgs { ask, json }))
+}
+
 /// `servo usage [--session <id>] [--since <date>] [--json]`.
 pub(crate) fn usage_args(line: &mut Line<'_>) -> Result<Command, Fail> {
     let parser = &mut *line.parser;
@@ -4303,6 +4361,7 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, fork, or inspect a session
   skill <cmd>            List the skills a session here can load, or print one
+  workflow <cmd>         List, show, or check the workflows a session here can start
   memory <cmd>           List, read, search, or remove what Servo remembers
   mcp <cmd>              List, add, or remove MCP servers, or log in to one
   usage [options]        Report the tokens and cost stored sessions used
@@ -5157,6 +5216,61 @@ first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:
   <name>    A skill name from `servo skill ls`
+";
+
+pub(crate) const WORKFLOW_HELP: &str = "\
+Usage: servo workflow <cmd>
+
+The workflows a session in this directory could start. Without a command, list
+them. A workflow is a directory holding a `WORKFLOW.md`, in `.servo/workflows` of
+the project or in `workflows` of `$SERVO_HOME`. Project workflows are read only
+once the project is trusted. Start one in a session with `/<name>`.
+
+Sub-commands:
+  ls [options]            List the workflows, and what was left out (alias: list)
+  show [options] <name>   Print a workflow's steps, inputs, and limits
+  check [options] <name>  Say everything that is wrong with a workflow
+";
+
+pub(crate) const WORKFLOW_LS_HELP: &str = "\
+Usage: servo workflow ls [options]
+
+List every workflow a session here can start, with where it came from and its
+inputs, those that can be left out in brackets. Then the workflows that share a
+name with one of the project, the broken ones, and how many were not read because
+the project is not trusted. Aliases: `list`.
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const WORKFLOW_SHOW_HELP: &str = "\
+Usage: servo workflow show [options] <name>
+
+Print what a workflow is given, its steps with those of a group below it, and its
+limits.
+
+Arguments:
+  <name>    A workflow name from `servo workflow ls`
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const WORKFLOW_CHECK_HELP: &str = "\
+Usage: servo workflow check [options] <name>
+
+Say everything that is wrong with a workflow, with the line it is on. Nothing
+runs.
+
+Arguments:
+  <name>    A workflow name from `servo workflow ls`, or the path of a workflow
+            directory, which has a `/` in it
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+
+Exit status is 1 when anything is wrong, and 0 otherwise.
 ";
 
 pub(crate) const GITHUB_HELP: &str = "\

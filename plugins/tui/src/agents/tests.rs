@@ -451,7 +451,7 @@ async fn a_queued_agent_is_watched_once_it_starts() {
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is added to its task, which waits for a slot \u{b7} the task of late")
+        .until("A message is added to its task, which waits for a slot: the task of late")
         .await;
     surface.type_line("and the tests");
     surface.until("Added to the task late waits to start").await;
@@ -502,7 +502,7 @@ async fn a_refused_message_says_why_and_comes_back_to_the_field() {
     surface.go_to("1");
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is refused while its limit holds \u{b7} 5 of 5 requests used")
+        .until("A message is refused while its limit holds: 5 of 5 requests used")
         .await;
     surface.type_line("go on");
     let frame = surface
@@ -528,7 +528,7 @@ async fn a_message_refused_after_its_conversation_was_left_is_quoted() {
     surface.type_line("hello");
     surface.press(KeyCode::Esc);
     surface
-        .until("Not sent to reviewer: it is open somewhere else \u{b7} hello")
+        .until("Not sent to reviewer: it is open somewhere else. You wrote: hello")
         .await;
 }
 
@@ -1057,6 +1057,43 @@ async fn the_screen_opens_at_what_an_agent_said() {
     surface.app.agents = Some(screen);
     surface.watch = Watch::default();
     surface.until("is not listed any more").await;
+}
+
+/// A command shows one agent over its page, and the page is there again after that.
+#[tokio::test(start_paused = true)]
+async fn a_command_shows_an_agent_over_its_page() {
+    let tree = talking();
+    tree.get("1").info.lock().unwrap().session_id = Some(SessionId::new("of agent 1"));
+    let mut surface = Surface::over(&tree).await;
+    surface.app.agents = None;
+    let (heard, _readings) = tokio::sync::mpsc::unbounded_channel();
+    surface.app.show_modal(crate::app::modal::Shown::Page {
+        id: crate::app::modal::PageId::next(),
+        pager: Box::new(Pager::new(
+            servo_agent_sdk::Page::text("Under", "the page"),
+            24,
+        )),
+        heard,
+    });
+    assert!(surface.frame(80, 24).contains("the page"));
+
+    let mut left = surface.app.open_agent(SessionId::new("of agent 1"));
+    surface.watch = Watch::default();
+    let frame = surface.until("I am reading it now.").await;
+    assert!(!frame.contains("the page"), "{frame}");
+    assert!(
+        left.try_recv()
+            .is_err_and(|why| why == oneshot::error::TryRecvError::Empty)
+    );
+    surface.press(KeyCode::Esc);
+    assert!(surface.app.agents.is_none(), "it does not go to the list");
+    assert!(surface.frame(80, 24).contains("the page"));
+    assert!(left.await.is_err(), "the command hears of it");
+
+    // It goes with the command, too.
+    let _left = surface.app.open_agent(SessionId::new("of agent 1"));
+    surface.app.leave_agent();
+    assert!(surface.frame(80, 24).contains("the page"));
 }
 
 #[tokio::test(start_paused = true)]

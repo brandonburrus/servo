@@ -16,7 +16,7 @@ reply:
           command: "servo mcp add other -- true"
           description: "Try to add a server"
   - assert:
-      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call\nHint: ask a person to change MCP servers'
+      last_tool_result: '(?s)^exit=2 .*Error: servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a bash tool call\nHint: ask the user to change MCP servers'
     tool_calls:
       - name: bash
         arguments:

@@ -54,6 +54,9 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
             (Role::GithubMerged, band),
             (Role::GithubClosed, band),
             (Role::GithubOpen, selected),
+            (Role::Workflow, page),
+            (Role::Workflow, band),
+            (Role::Workflow, selected),
             (Role::GithubMerged, selected),
             (Role::GithubClosed, selected),
             (Role::Steer, page),
@@ -69,6 +72,11 @@ fn every_role_holds_its_contrast_wherever_it_is_drawn() {
                 // These are GitHub's own colors, to be known by, and what is at the right
                 // of the row says the same in words.
                 role if github.contains(&role) && behind == selected => 4.0,
+                // The owner chose an indigo that nothing else can be taken for. The text in it
+                // is a name that its row or its line says in words as well.
+                Role::Workflow if behind == selected => 2.9,
+                Role::Workflow if behind == band => 3.3,
+                Role::Workflow => 3.7,
                 _ => 4.4,
             };
             assert!(

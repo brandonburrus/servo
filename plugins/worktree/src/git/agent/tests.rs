@@ -91,16 +91,26 @@ impl World {
     }
 
     fn end(&self, held: &AgentWorktree, retire: bool) -> Left {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let scratch = Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        };
         self.tree(held)
-            .end(
-                Sandboxes {
-                    files: &sandboxed,
-                    refs: &sandboxed,
-                },
-                retire,
-                false,
-            )
+            .end(Some((scratch, &sandboxed)), &sandboxed, retire, false)
             .expect("ended")
+    }
+
+    /// The files of the worktree of `held` that no commit has.
+    fn uncommitted(&self, held: &AgentWorktree) -> Vec<String> {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let scratch = Scratch {
+            dir: scratch.path(),
+            unread: &|_| false,
+        };
+        self.tree(held)
+            .uncommitted(scratch, &sandboxed)
+            .expect("git answers")
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -141,6 +151,12 @@ fn commit(dir: &Path, name: &str, text: &str, message: &str) {
     put(dir, name, text);
     run(dir, &["add", name]);
     run(dir, &["commit", "--quiet", "-m", message]);
+}
+
+/// Commit everything in `dir`, as an agent does before it ends.
+fn commit_all(dir: &Path) {
+    run(dir, &["add", "--all"]);
+    run(dir, &["commit", "--quiet", "-m", "all of it"]);
 }
 
 fn read(dir: &Path, name: &str) -> String {
@@ -261,7 +277,7 @@ fn commits_after_head_are_taken_by_picking_them() {
     let held = world.start("parser");
     let path = world.open(&held);
     commit(&path, "one", "1\n", "one");
-    put(&path, "two", "2\n");
+    commit(&path, "two", "2\n", "two");
     let left = world.end(&held, false);
     let tip = run(&world.repo, &["rev-parse", "agents/parser"]);
     assert_eq!(
@@ -277,7 +293,7 @@ fn commits_after_head_are_taken_by_picking_them() {
     );
     assert_eq!(left.files, ["one", "two"]);
     assert!(path.exists(), "it stays for a follow-up");
-    assert_eq!(world.end(&held, false), left, "nothing more to commit");
+    assert_eq!(world.end(&held, false), left, "it says the same again");
 
     fs::create_dir(world.repo.join("sub")).expect("mkdir");
     commit(&world.repo, "mine", "m\n", "meanwhile");
@@ -333,6 +349,7 @@ fn work_on_uncommitted_changes_is_taken_without_them() {
     put(&path, "lines", "mine\n2\n3\n4\n5\n6\n7\n8\nthe agent's\n");
     put(&path, "binary", "a\0b");
     fs::remove_file(path.join("sub/kept")).expect("rm");
+    commit_all(&path);
     let left = world.end(&held, false);
     assert_eq!(left.files, ["binary", "lines", "sub/kept"]);
 
@@ -493,6 +510,13 @@ fn a_filter_runs_in_the_sandbox_and_nowhere_else() {
     assert_eq!(read(&path, "old.txt"), "old\n");
     assert_eq!(read(&path, "new.txt"), "new\n");
     put(&path, "work.txt", "work\n");
+    assert_eq!(world.uncommitted(&held), ["work.txt"]);
+    assert!(!outside.exists(), "{}", read(&world.base, "outside"));
+    sandboxed(&format!(
+        "cd {} && git add --all && git -c user.name=A -c user.email=a@b commit -q -m work",
+        quoted(&path.to_string_lossy())
+    ))
+    .expect("committed");
     let left = world.end(&held, false);
     assert_eq!(left.files, ["work.txt"]);
     assert_eq!(blob("agents/parser:work.txt"), "WORK\n");
@@ -530,7 +554,9 @@ fn an_ignored_file_keeps_the_worktree_and_an_ignored_folder_does_not() {
     commit(&world.repo, ".gitignore", "target/\n.env\n", "ignore");
     let kept = |path: &Path| {
         format!(
-            "Its worktree stays at {}, because it holds a file that git ignores.",
+            "Its worktree for branch agents/{} stays at {}, because it holds a file that git \
+             ignores.",
+            path.file_name().expect("a name").to_string_lossy(),
             path.display()
         )
     };
@@ -548,7 +574,7 @@ fn an_ignored_file_keeps_the_worktree_and_an_ignored_folder_does_not() {
         let path = world.open(&held);
         put(&path, at, "SECRET\n");
         assert_eq!(world.end(&held, false).facts, [kept(&path)], "{at}");
-        put(&path, "work", "w\n");
+        commit(&path, "work", "w\n", "work");
         let left = world.end(&held, true);
         assert_eq!(left.facts.last(), Some(&kept(&path)), "{at}");
         assert_eq!(read(&path, at), "SECRET\n");
@@ -563,7 +589,7 @@ fn the_end_of_the_session_takes_the_worktree_and_leaves_the_branch() {
     let world = World::new();
     let held = world.start("parser");
     let path = world.open(&held);
-    put(&path, "work", "w\n");
+    commit(&path, "work", "w\n", "work");
     let left = world.end(&held, true);
     assert_eq!(left.files, ["work"]);
     assert!(!path.exists());
@@ -588,10 +614,11 @@ fn an_agent_of_an_agent_starts_from_that_ones_worktree() {
     assert_eq!(Path::new(&below.source), path);
     let nested = world.open(&below);
     assert_eq!(nested, world.root().join("proj/agents/lexer"));
-    put(&nested, "lexer", "l\n");
+    commit(&nested, "lexer", "l\n", "lexer");
     let left = world.end(&below, true);
     assert_eq!(left.files, ["lexer"]);
     take(&left, &world.base);
+    commit_all(&path);
     assert_eq!(world.end(&above, true).files, ["half", "lexer"]);
 }
 
@@ -932,15 +959,20 @@ fn a_link_among_the_refs_is_only_ever_followed_in_the_sandbox() {
     put(&path, "work", "w\n");
     let before = run(&world.repo, &["for-each-ref"]);
     let tree = world.tree(&held);
-    tree.end(
-        Sandboxes {
-            files: &broken,
-            refs: &broken,
-        },
-        true,
-        false,
-    )
-    .expect("ended");
+    for looking in [
+        None,
+        Some((
+            Scratch {
+                dir: scratch.path(),
+                unread: &|_| false,
+            },
+            &broken as Sandbox<'_>,
+        )),
+    ] {
+        let left = tree.end(looking, &broken, true, false).expect("ended");
+        assert!(left.facts[0].contains(UNREADABLE), "{:?}", left.facts);
+        assert_eq!(read(&path, "work"), "w\n");
+    }
     tree.forget(&broken);
     assert_eq!(run(&world.repo, &["for-each-ref"]), before);
 }
@@ -989,7 +1021,7 @@ fn the_command_takes_the_work_it_was_printed_for() {
     let world = World::new();
     let held = world.start("parser");
     let path = world.open(&held);
-    put(&path, "work", "w\n");
+    commit(&path, "work", "w\n", "work");
     let left = world.end(&held, false);
     commit(&path, "later", "l\n", "after it was reported");
     run(&path, &["tag", "agents/parser"]);
@@ -1033,6 +1065,7 @@ fn an_agent_that_is_done_does_not_take_the_worktree_of_a_later_one_of_its_name()
 
     assert_ne!(world.open(&first), path);
     // The owner may be done with a branch before its session is.
+    commit_all(&path);
     world.end(&second, true);
     run(&world.repo, &["branch", "-D", &second.branch]);
     let third = world.start("fixer");
@@ -1161,7 +1194,7 @@ fn a_checkout_whose_path_needs_quotes_still_gives_a_command_that_works() {
         .expect("started")
         .worktree;
     let path = world.open(&held);
-    put(&path, "work", "w\n");
+    commit(&path, "work", "w\n", "work");
     take(&world.end(&held, true), &world.base);
     assert_eq!(read(&repo, "work"), "w\n");
 }
@@ -1244,7 +1277,7 @@ fn a_worktree_is_found_after_the_root_moved() {
     let world = World::new();
     let held = world.start("parser");
     let path = world.open(&held);
-    put(&path, "work", "w\n");
+    commit(&path, "work", "w\n", "work");
     for root in [None, Some(world.base.join("other"))] {
         let tree = Tree::find(&held, root.as_deref())
             .expect("git answers")
@@ -1280,8 +1313,61 @@ fn a_repository_around_a_checkout_that_is_gone_is_not_used() {
     assert!(Tree::find(&held, None).expect("no error").is_none());
 }
 
+/// The agent commits its work and nobody else does. What it leaves stays where it is, and
+/// the session that started it is told.
 #[test]
-fn a_worktree_whose_work_is_not_all_committed_stays() {
+fn work_that_is_not_committed_is_named_and_left_as_it_is() {
+    let world = World::new();
+    commit(&world.repo, "old", "o\n", "old");
+    let held = world.start("parser");
+    assert_eq!(world.uncommitted(&held), [""; 0], "there is no worktree");
+    let path = world.open(&held);
+    assert_eq!(world.uncommitted(&held), [""; 0]);
+    commit(&path, "done", "d\n", "done");
+    put(&path, "draft", "d\n");
+    put(&path, "staged", "s\n");
+    run(&path, &["add", "staged"]);
+    fs::remove_file(path.join("old")).expect("rm");
+    let before = (
+        run(&path, &["status", "--porcelain"]),
+        run(&world.repo, &["for-each-ref"]),
+        run(&world.repo, &["count-objects"]),
+    );
+    let names = ["draft", "old", "staged"];
+    assert_eq!(world.uncommitted(&held), names);
+    for retire in [false, true] {
+        let left = world.end(&held, retire);
+        assert_eq!(left.files, ["done"]);
+        assert_eq!(left.uncommitted, names);
+        assert_eq!(left.facts.len(), 3, "{:?}", left.facts);
+        assert_eq!(
+            left.facts[2],
+            format!(
+                "Its worktree for branch agents/parser stays at {}, because it has 3 files that \
+                 are not committed.",
+                path.display()
+            )
+        );
+    }
+    let after = (
+        run(&path, &["status", "--porcelain"]),
+        run(&world.repo, &["for-each-ref"]),
+        run(&world.repo, &["count-objects"]),
+    );
+    assert_eq!(after, before);
+    assert_eq!(
+        world.tree(&held).path(),
+        Some(path.as_path()),
+        "a message to it goes on there"
+    );
+
+    commit_all(&path);
+    assert_eq!(world.end(&held, true).uncommitted, [""; 0]);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_worktree_with_something_to_lose_stays() {
     let world = World::new();
     let stays = |name: &str, why: &str, leave: &dyn Fn(&Path)| {
         let held = world.start(name);
@@ -1291,7 +1377,8 @@ fn a_worktree_whose_work_is_not_all_committed_stays() {
         assert_eq!(
             left.facts.last(),
             Some(&format!(
-                "Its worktree stays at {}, because it {why}.",
+                "Its worktree for branch {} stays at {}, because it {why}.",
+                held.branch,
                 path.display()
             ))
         );
@@ -1307,11 +1394,15 @@ fn a_worktree_whose_work_is_not_all_committed_stays() {
     });
     stays("nested", NESTED, &|path| {
         repository(&path.join("vendor/lib"), false);
+        commit_all(path);
+    });
+    stays("added", "has 1 file that is not committed", &|path| {
+        repository(&path.join("vendor/lib"), false);
     });
     stays("locked", STUCK, &|path| {
         run(path, &["worktree", "lock", "."]);
     });
-    stays("held", UNCOMMITTED, &|path| {
+    stays("held", "has 1 file that is not committed", &|path| {
         put(path, "work", "w\n");
         let checkout = Checkout::detect(path).expect("a checkout");
         fs::write(checkout.git_dir.join("index.lock"), "").expect("lock");
@@ -1323,7 +1414,7 @@ fn a_worktree_whose_work_is_not_all_committed_stays() {
         commit(path, "main", "m\n", "main");
         run(path, &["merge", "--quiet", "--no-commit", "merging-side"]);
     });
-    stays("broken", UNCOMMITTED, &|path| {
+    stays("broken", UNREADABLE, &|path| {
         fs::write(path.join(".git"), "gitdir: /nowhere\n").expect("write");
     });
 }

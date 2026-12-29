@@ -31,6 +31,7 @@ use crate::provider::ProviderFactory;
 use crate::review::{DecisionFactory, Reviewer, UndoCheck};
 use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore, SecretsHandle};
+use crate::snippet::SnippetReader;
 use crate::spend::SpendCap;
 use crate::spending::SpendingSource;
 use crate::status::StatusContribution;
@@ -874,6 +875,16 @@ impl Registry {
         ));
     }
 
+    /// Install what knows a kind of text in a block of code, so that a surface draws it in
+    /// colors of its own.
+    pub fn snippet_reader(&mut self, reader: Arc<dyn SnippetReader>) {
+        self.contributions.snippet_readers.push(Registered::new(
+            self.plugin.clone(),
+            self.priority.get(),
+            reader,
+        ));
+    }
+
     /// Install a secret store.
     ///
     /// At most one enabled plugin may contribute one; a second is a startup
@@ -1073,6 +1084,7 @@ pub struct Contributions {
     name_sources: Vec<RegisteredNameSource>,
     opening_texts: Vec<RegisteredOpeningText>,
     prompt_adornments: Vec<RegisteredPromptAdornment>,
+    snippet_readers: Vec<Registered<dyn SnippetReader>>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
     executors: Vec<RegisteredExecutor>,
@@ -1106,6 +1118,7 @@ impl Contributions {
             name_sources,
             opening_texts,
             prompt_adornments,
+            snippet_readers,
             secret_stores,
             redactors,
             executors,
@@ -1134,6 +1147,7 @@ impl Contributions {
         self.name_sources.extend(name_sources);
         self.opening_texts.extend(opening_texts);
         self.prompt_adornments.extend(prompt_adornments);
+        self.snippet_readers.extend(snippet_readers);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
         self.executors.extend(executors);
@@ -1219,6 +1233,12 @@ impl Contributions {
     #[must_use]
     pub fn prompt_adornments(&self) -> &[RegisteredPromptAdornment] {
         &self.prompt_adornments
+    }
+
+    /// Everything that knows a kind of code, in the order the plugins registered them.
+    #[must_use]
+    pub fn snippet_readers(&self) -> &[Registered<dyn SnippetReader>] {
+        &self.snippet_readers
     }
 
     /// Keep only the slash commands `keep` accepts.

@@ -376,6 +376,9 @@ pub struct SandboxPosture {
     /// Always zero.
     #[serde(default)]
     pub escalation_grants: u32,
+    /// Whether it can keep a session, or an agent, from writing to the project.
+    #[serde(default)]
+    pub keeps_read_only: bool,
 }
 
 impl SandboxPosture {
@@ -406,7 +409,14 @@ impl SandboxPosture {
             egress_broker,
             hosted_boundary_outside_containment,
             escalation_grants,
+            keeps_read_only: false,
         }
+    }
+
+    #[must_use]
+    pub fn with_keeps_read_only(mut self, keeps_read_only: bool) -> Self {
+        self.keeps_read_only = keeps_read_only;
+        self
     }
 
     /// A posture derived from an executor's own description and policy.
@@ -426,6 +436,7 @@ impl SandboxPosture {
             egress_broker: posture.egress_broker,
             hosted_boundary_outside_containment: posture.hosted_boundary_outside_containment,
             escalation_grants: posture.escalation_grants,
+            keeps_read_only: posture.keeps_read_only,
         }
     }
 }

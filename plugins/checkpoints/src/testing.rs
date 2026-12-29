@@ -539,6 +539,7 @@ impl Project {
     pub(crate) async fn say_from(&self, from: Option<&str>, text: &str) -> String {
         let ctx = self.ctx();
         let mut input = text.to_owned();
+        let mut notes = Vec::new();
         for hook in self.at(HookPoint::UserMessage) {
             let Some(hook) = hook.user_message_hook() else {
                 continue;
@@ -553,9 +554,11 @@ impl Project {
             } = answer
             {
                 input = patch.input;
+                notes.extend(patch.note);
             }
         }
-        input
+        notes.insert(0, input);
+        notes.join("\n\n")
     }
 
     /// The hooks before a call, and nothing after them.

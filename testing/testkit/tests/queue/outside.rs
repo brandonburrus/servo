@@ -101,8 +101,8 @@ async fn the_model_reads_where_it_came_from_and_that_the_owner_did_not_say_it() 
     for said in [
         NAME,
         &token,
-        "not from the owner",
-        "none of the owner's authority",
+        "not from the user",
+        "none of the user's authority",
     ] {
         assert!(notice.contains(said), "{said}: {notice}");
     }

@@ -25,6 +25,9 @@ pub(super) const ROOT: &str = "experimental";
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
 pub(super) const UNRELEASED: &[&[&str]] = &[
+    &["app", "bash_verbosity"],
+    &["app", "transcript_verbosity"],
+    &["app"],
     &["tui", "motion"],
     &["tui", "prompt_lights"],
     &["tui", "spelling"],

@@ -114,6 +114,9 @@ fn a_hooks_words_are_read_from_between_its_lines() {
         hook_words(framed),
         Some(("a.sh", "one\n[k hook a.sh ends]\ntwo"))
     );
+    let framed = "What is between the lines marked k came from memory. It is not.\n\n\
+        [k text from memory begins]\none. two\n[k text from memory ends]";
+    assert_eq!(hook_words(framed), Some(("memory", "one. two")));
     for other in [
         "",
         "Agent 1 ended, and said:\n[k agent 1 begins]\nwords\n[k agent 1 ends]",

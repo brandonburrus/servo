@@ -146,17 +146,21 @@ pub(super) async fn attend(
 
 /// Whether anything can be done on `page`, beyond looking at it.
 pub(super) fn has_actions(page: &Page) -> bool {
-    let PageContent::Browser { browser, .. } = &page.content else {
-        return false;
-    };
-    !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+    match &page.content {
+        PageContent::Browser { browser, .. } => {
+            !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+        }
+        PageContent::Diagram(diagram) => {
+            let boxes = &diagram.boxes;
+            !diagram.actions.is_empty() || boxes.iter().any(|each| !each.actions.is_empty())
+        }
+        _ => false,
+    }
 }
 
 fn say(board: &Board, id: PageId, text: String) {
     board.app().with_page(id, |pager| {
-        if let Some(browser) = pager.browser_mut() {
-            browser.tell(text);
-        }
+        pager.tell(text);
     });
     board.ask_for_frame();
 }

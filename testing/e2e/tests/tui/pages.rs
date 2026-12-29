@@ -71,7 +71,7 @@ fn undo_shows_the_files_and_their_lines_and_restores_once_confirmed() {
     surface.wait_for("understood");
     let requests = mock.requests();
     let sent = &last_message(requests.last().expect("a request")).1;
-    assert!(sent.contains("the person ran /undo"), "{sent}");
+    assert!(sent.starts_with("The user ran /undo"), "{sent}");
     leave_from(&mut surface, 0);
 }
 

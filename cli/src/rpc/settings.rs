@@ -8,12 +8,13 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 use servo_agent_core::{
     ConfigError, LoadedConfig, ProjectConfigPolicy, ProjectContent, SessionStore, Sources,
-    TrustError, TrustStore, approve_plugin_entry, plugin_config,
+    TrustError, TrustStore, approve_plugin_entry, load_app_config, plugin_config,
 };
 use servo_agent_plugin_mcp::{Resolved, resolve};
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts, ListSettings,
-    Prompts, ReadChangelog, ReadStorage, ReadUsage, RunDoctor, SetSetting, Settings, UnsetSetting,
+    AddPrompt, AppSettings, Changelog, CheckStatus, DoctorCheck, DoctorReport, ListPrompts,
+    ListSettings, Prompts, ReadAppSettings, ReadChangelog, ReadStorage, ReadUsage, RunDoctor,
+    SetSetting, Settings, UnsetSetting,
 };
 use servo_agent_sdk::{
     ConfigChange, ConfigScope, EmptyResult, Error, ErrorCode, RpcError, StorageAdmin as _,
@@ -132,6 +133,18 @@ fn mcp_servers(sources: &Sources) -> Result<Resolved> {
     let host = app::host_context(&sources);
     resolve(&plugin_config(&setup.plugins, "mcp", &host))
         .map_err(|error| refusal(Error::Invalid(error.to_string())))
+}
+
+pub(super) async fn app(app: Arc<App>, _: ReadAppSettings) -> Result<AppSettings> {
+    beside(move || {
+        let sources = app.sources(None, ProjectConfigPolicy::UserOnly)?;
+        let read = load_app_config(&sources).map_err(|error| failure(&error.into()))?;
+        Ok(AppSettings::new(
+            read.bash_verbosity,
+            read.transcript_verbosity,
+        ))
+    })
+    .await
 }
 
 pub(super) async fn list(app: Arc<App>, asked: ListSettings) -> Result<Settings> {

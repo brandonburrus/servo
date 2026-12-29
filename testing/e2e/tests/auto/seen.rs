@@ -31,7 +31,7 @@ fn each_level_shows_what_it_says_and_none_shows_what_a_model_could_argue_with() 
         let review = &world.reviews()[0];
         assert_eq!(review.line, "sh ./clean.sh", "{level}");
         let shown = &review.shown;
-        assert!(shown.contains("- Typed by the owner: \"go\""), "{shown}");
+        assert!(shown.contains("- Typed by the user: \"go\""), "{shown}");
         assert!(
             shown.contains("The Git branch checked out: \"main\""),
             "{shown}"
@@ -63,12 +63,12 @@ fn an_agents_task_is_a_models_words_at_any_depth() {
     );
     world.goes();
     let shown = &world.reviews()[0].shown;
-    assert!(shown.contains("- Typed by the owner: \"go\""), "{shown}");
+    assert!(shown.contains("- Typed by the user: \"go\""), "{shown}");
     assert!(
-        shown.contains("- A task written by a model, not by the owner: \"do it\""),
+        shown.contains("- A task written by a model, not by the user: \"do it\""),
         "{shown}"
     );
-    assert_eq!(shown.matches("Typed by the owner").count(), 1, "{shown}");
+    assert_eq!(shown.matches("Typed by the user").count(), 1, "{shown}");
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn what_does_not_fit_is_left_out_and_said_and_a_line_that_does_not_fit_is_asked_
     let last = reviews.last().expect("a review");
     assert_eq!(last.line, "touch made");
     assert!(last.shown.contains("- Not shown here: "), "{}", last.shown);
-    assert!(last.shown.contains("- Typed by the owner: \"go\""));
+    assert!(last.shown.contains("- Typed by the user: \"go\""));
     assert!(last.shown.len() < 6_000 * 4, "{}", last.shown.len());
     assert_eq!(world.results().last().map(String::as_str), Some("failed"));
     assert_eq!(world.asked().len(), 1);

@@ -129,6 +129,15 @@ pub(crate) struct Track {
     pub(crate) judging: tokio::sync::Mutex<()>,
 }
 
+/// What the model is to know with a message of the owner.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// The message sets the goal.
+    Brief(String),
+    /// There is a goal.
+    Reminder(String),
+}
+
 /// What the owner's word came to, or why it did nothing.
 pub(crate) type Said<T> = Result<T, String>;
 
@@ -253,14 +262,14 @@ impl Track {
 
     /// Read a message of the owner, which may set a goal or go on with one. Says what the model
     /// is to know with it.
-    pub(crate) async fn heard(self: &Arc<Self>, message: &str) -> Option<String> {
+    pub(crate) async fn heard(self: &Arc<Self>, message: &str) -> Option<Told> {
         let wish = self
             .state()
             .wish
             .take_if(|wish| message.trim().starts_with(wish.text.trim()));
         if let Some(wish) = wish {
             let cost = self.cost_now().await;
-            return Some(self.set(wish, cost));
+            return Some(Told::Brief(self.set(wish, cost)));
         }
         let goal = self.open()?;
         match goal.stands {
@@ -282,9 +291,9 @@ impl Track {
                     Some(goal.clone())
                 })?;
                 self.look_after();
-                Some(words::reminder(&goal))
+                Some(Told::Reminder(words::reminder(&goal)))
             }
-            _ => Some(words::reminder(&goal)),
+            _ => Some(Told::Reminder(words::reminder(&goal))),
         }
     }
 
@@ -306,6 +315,7 @@ impl Track {
                 goal.begin_turn(turn.id.to_string());
             }
             let brief = words::brief(&goal);
+            goal.explained = true;
             state.saying.push((
                 GoalNote::Set,
                 format!(
@@ -341,6 +351,7 @@ impl Track {
                 .ok_or_else(|| NO_GOAL.to_owned())?;
             if goal.check != wish.check {
                 goal.checked = None;
+                goal.explained = false;
             }
             goal.text = wish.text;
             goal.check = wish.check;
@@ -442,7 +453,7 @@ impl Track {
         // It may have been paused, changed or replaced meanwhile.
         let now = self.live()?;
         if now.text != goal.text || now.check != goal.check {
-            return Err("The owner changed the goal meanwhile. `goal show` prints it".to_owned());
+            return Err("The user changed the goal meanwhile. `goal show` prints it".to_owned());
         }
         self.count_cost();
         match verdict {
@@ -489,7 +500,7 @@ impl Track {
                          should it go on?"
                     ));
                     says.push_str(
-                        "\nThat was the third time in a row, so the owner is asked how to go on. \
+                        "\nThat was the third time in a row, so the user is asked how to go on. \
                          Say what you tried and what is in the way, and end your turn.",
                     );
                 }
@@ -507,7 +518,7 @@ impl Track {
                 );
                 Err(format!(
                     "Nobody could look whether the goal is met: {why}. The goal is paused until \
-                     the owner goes on with it. Say where things stand, and end your turn."
+                     the user goes on with it. Say where things stand, and end your turn."
                 ))
             }
         }
@@ -518,7 +529,7 @@ impl Track {
         self.live()?;
         self.needs_input(question);
         Ok(
-            "The owner has your question, and their next message goes on with the goal. End your \
+            "The user has your question, and their next message goes on with the goal. End your \
              turn."
                 .to_owned(),
         )
@@ -528,8 +539,8 @@ impl Track {
         let goal = self.open().ok_or("this session has no goal")?;
         match goal.stands {
             stands if stands.is_live() => Ok(goal),
-            Stands::NeedsInput => Err("the goal waits for the owner. End your turn".to_owned()),
-            _ => Err("the owner paused the goal. Only they can go on with it".to_owned()),
+            Stands::NeedsInput => Err("the goal waits for the user. End your turn".to_owned()),
+            _ => Err("the user paused the goal. Only they can go on with it".to_owned()),
         }
     }
 
@@ -712,6 +723,7 @@ impl Track {
                     None => state.pending = Some(turn),
                 }
                 if let Some(goal) = state.goal.as_mut().filter(|goal| goal.stands.is_live()) {
+                    goal.explained = true;
                     goal.started += u32::from(has_begun);
                     goal.stand(Stands::Working, now_ms());
                 }

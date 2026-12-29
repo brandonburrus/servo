@@ -149,6 +149,13 @@ impl ChildHost for ChildSessions {
             .map_err(|fail| Error::Invalid(fail.message()))
     }
 
+    async fn uncommitted(&self, spec: &ChildSpawnSpec) -> Vec<String> {
+        match &spec.worktree {
+            Some(worktree) => self.uncommitted_files(worktree).await,
+            None => Vec::new(),
+        }
+    }
+
     async fn close_agent(&self, spec: &ChildSpawnSpec) -> AgentWork {
         match &spec.worktree {
             Some(worktree) => self.end_worktree(worktree, false).await,

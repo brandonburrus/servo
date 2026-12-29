@@ -25,6 +25,9 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
   reachable through it, never a second tool definition.
 - **The loop is fixed.** Plugins contribute commands, hooks, providers, executors,
   and frontends. They do not run their own loop or mutate conversation directly.
+- **The model or the user acts.** Servo carries out what one of them started and tells
+  the model what it needs to know. By itself it only guards (sandbox, permissions,
+  secrets) and keeps books nobody has to think about (the snapshots behind `/undo`).
 - **Providers are thin encoders.** The canonical transcript is Servo's own; a
   provider only encodes it for the wire (`encode` must be deterministic).
 - **Frontends are plugins.** `servo-agent-core` must compile and pass its tests
@@ -77,8 +80,12 @@ Load the skill before the work, not after it goes wrong.
   ([ADR-0117](spec/adr/0117-experimental-mirrors-the-config.md)).
 - **The spec is the source of truth, not a history.** Update it in the same change
   that makes it false, and fix a stale line where you find it, whoever caused it.
+  Say what changed in a new file under `spec/log/`, never in `spec/log.md`.
   If the right resolution of a drift is unclear, stop and ask the owner.
   Feature work has a deliverable ID in `spec/roadmap/` before it reaches `main`.
+- **Every branch edits its own files where it can.** A list that each change adds a line
+  to makes every open pull request conflict. Give each entry a file, and print the list
+  with a task, as `task spec:log`, `spec:adrs`, and `spec:roadmap` do.
 - **Feedback describes only what ships.** Errors, warnings, hints, help, and
   other harness output never cite spec artifacts (roadmap IDs, ADRs, the spec) or
   mention planned work.
@@ -115,6 +122,7 @@ Load the skill before the work, not after it goes wrong.
 
 - `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
   the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
+- `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

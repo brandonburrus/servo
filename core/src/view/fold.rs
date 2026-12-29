@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::view::{
     AgentBlock, AttachedFile, Block, BlockId, BlockKind, BlockPart, BlockState, CommandBlock,
     CommandOutput, CommandState, Counts, FailureBlock, GrantBlock, HookBlock, NamedFile, NoteAbout,
@@ -689,6 +690,7 @@ impl Fold {
                 call_id,
                 plugin,
                 reason,
+                ..
             } => self.vetoed(call_id, plugin, reason),
             EventPayload::PermissionReviewed {
                 call_id, result, ..
@@ -768,6 +770,7 @@ impl Fold {
                 asked.own_words = *own_words;
                 asked.look = look.clone();
                 asked.look.warning = look.warning.as_deref().map(safe);
+                asked.look.about = look.about.iter().map(|about| safe(about)).collect();
                 // As it is written: a surface has to show what would mislead the owner.
                 asked.page = page.as_deref().cloned();
                 let text = line(&asked.question);
@@ -975,6 +978,18 @@ impl Fold {
                 let mut note = NoteBlock::new(NoteAbout::Other);
                 note.models.clone_from(models);
                 self.add(BlockKind::Note(note), safe(message));
+            }
+            EventPayload::PluginEvent { plugin, kind, data } => {
+                match WorkflowNews::read(plugin, kind, data) {
+                    Some(WorkflowNews::Asked { line, .. }) => {
+                        let line = safe(&line);
+                        let mut user = UserBlock::default();
+                        user.message.clone_from(&line);
+                        self.add(BlockKind::User(user), line);
+                    }
+                    Some(news) => self.note(NoteAbout::Other, safe(&news.text())),
+                    None => {}
+                }
             }
             EventPayload::Notice {
                 kind: NoticeKind::Goal(_),

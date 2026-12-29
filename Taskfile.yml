@@ -306,6 +306,7 @@ tasks:
     cmds:
       # cargo-deny has no --locked option; it reads Cargo.lock directly.
       - cargo deny check
+      - cargo deny --manifest-path app/shell/Cargo.toml --config deny.toml check
 
   machete:
     desc: Check for unused dependencies
@@ -330,14 +331,34 @@ tasks:
       - python3 -m unittest discover -s scripts/tests
 
   spec:roadmap:
-    desc: Rewrite the tables in spec/ROADMAP.md from spec/roadmap/, and print the next free IDs
+    desc: Print the milestones, open features, and epics from spec/roadmap/, and the next free IDs
+    silent: true
     cmds:
       - python3 scripts/roadmap.py spec
 
+  spec:adrs:
+    desc: Print every decision record with its status and what it amends, and the next free number
+    silent: true
+    cmds:
+      - python3 scripts/spec-adrs.py spec
+
+  spec:log:
+    desc: Print the spec's log, newest first, from the files in spec/log/ and the old spec/log.md
+    silent: true
+    cmds:
+      - python3 scripts/spec-log.py spec
+
+  spec:log:move:
+    desc: Move the entries this branch added to spec/log.md into spec/log/ (task spec:log:move -- what-changed)
+    cmds:
+      - python3 scripts/spec-log.py spec --move {{.CLI_ARGS}}
+
   spec:lint:
-    desc: Check roadmap IDs, checkboxes, relative links, roadmap line length, and the acceptance test list
+    desc: Check roadmap IDs, checkboxes, relative links, line length, acceptance tests, ADR numbers, and log entries
     cmds:
       - python3 scripts/spec-lint.py spec
+      - python3 scripts/spec-adrs.py --check spec
+      - python3 scripts/spec-log.py --check spec
 
   spec:check:
     desc: Run every spec check, as the Spec CI job does
@@ -369,6 +390,44 @@ tasks:
     desc: Measure how fast Swift reads what `servo rpc` sends, in a release build
     cmds:
       - swift test --package-path clients/swift -c release --filter SpeedTests
+
+  mac:page:
+    desc: Install the packages of the Mac app's page, check its types, and build it (needs Node)
+    dir: app/page
+    cmds:
+      - npm ci --no-audit --no-fund
+      - npm run build
+
+  mac:shell:
+    desc: Check the format of the Mac app's shell, lint it, and run its tests (needs a Mac)
+    dir: app/shell
+    deps: [mac:page]
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --all-targets --locked -- -D warnings
+      - cargo test --locked
+
+  mac:sessions:
+    desc: Run the tests of the Mac app's page, its sessions against a real `servo rpc` included, also on Linux
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --locked
+      - SERVO_BIN={{.ROOT_DIR}}/target/debug/servo npm --prefix app/page test
+
+  mac:test:
+    desc: Run every check of the Mac app (needs a Mac)
+    cmds:
+      - task: mac:shell
+      - task: mac:sessions
+
+  mac:build:
+    desc: Build Servo.app with a `servo` inside, signed for this Mac alone (needs a Mac)
+    deps: [mac:page]
+    cmds:
+      - cargo build -p servo-agent --profile dist --locked
+      - mkdir -p app/shell/helpers
+      - cp target/dist/servo app/shell/helpers/servo
+      - cd app/shell && ../page/node_modules/.bin/tauri build --bundles app -- --locked
 
   invariants:
     desc: Run the cheap invariant checks that gate pull requests
