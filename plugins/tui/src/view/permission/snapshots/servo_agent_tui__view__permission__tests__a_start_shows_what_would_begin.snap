@@ -13,10 +13,10 @@ expression: "boxed(&drawn(&mut app, 80, 30))"
 │   Test                                                                     │
 │ Limits: $5.00                                                              │
 │                                                                            │
-│ › No                                                                       │
-│   Once                                                                     │
-│   This session                                                             │
-│   Always                                                                   │
+│ No                                                                         │
+│ Once                                                                       │
+│ This session                                                               │
+│ Always                                                                     │
 │                                                                            │
 │ Tab to give the model a reason.                                            │
 ╰────────────────────────────────────────────────────────────────────────────╯

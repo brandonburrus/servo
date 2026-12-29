@@ -8356,7 +8356,7 @@ fn a_question_about_a_workflow_explains_its_choices() {
     let frame = probe_at(&screen, 80, 24);
     let (x, y) = frame.find("Fix Tests");
     assert_eq!(frame.hue(x, y), hue(Role::Workflow));
-    assert_eq!(frame.hue(x + 10, y), hue(Role::Accent));
+    assert_eq!(frame.hue(x + 10, y), hue(Role::Prose));
     let (first, y) = frame.find("Only this time");
     assert_eq!(frame.hue(first, y), hue(Role::Dim));
     assert_eq!(frame.find("Servo changes it").0, first);
