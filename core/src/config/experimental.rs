@@ -25,6 +25,11 @@ pub(super) const ROOT: &str = "experimental";
 /// Add a setting here with the code that reads it, whether core's or a plugin's, and take
 /// it out when its feature is released. The published schema leaves these out.
 pub(super) const UNRELEASED: &[&[&str]] = &[
+    &["search", "exa"],
+    &["search", "firecrawl"],
+    &["search", "searxng"],
+    &["search", "strategy"],
+    &["search", "tavily"],
     &["tui", "motion"],
     &["tui", "prompt_lights"],
     &["tui", "spelling"],
@@ -241,11 +246,12 @@ pub fn written_key(key: &str) -> String {
     placed_key(key, UNRELEASED)
 }
 
-/// The same for a key that is given name by name, whatever the names in it hold.
+/// The same for a key that is given name by name, whatever the names in it hold. It can also
+/// be below a setting that is not released.
 pub(super) fn placed_path(path: &[&str]) -> Vec<String> {
     let is = |pattern: &&&[&str]| {
         let names = pattern.iter().zip(path);
-        pattern.len() == path.len()
+        pattern.len() <= path.len()
             && names
                 .into_iter()
                 .all(|(want, name)| *want == "*" || want == name)

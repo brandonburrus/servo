@@ -2,6 +2,10 @@
 
 ## 2026-12-29
 
+- The model can [search the web](tech/web-search.md) through Tavily, Firecrawl, Exa, or the owner's own SearXNG server (`S1010`, `S151`, `S951`, `S952`). The first search asks for a
+  service and its key. The keyless trial and its halt wait for Exa's answer (`S953`), so the first box has no trial yet. The settings are under `experimental` until release.
+- `CommandIo::ask_question` says how a question ended, in place of one error for every end but an answer, and a plugin's command can
+  [ask for a secret](tech/plugin-system.md). **Breaking** for the SDK. The protocol of a session's socket is `4`.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
   ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when

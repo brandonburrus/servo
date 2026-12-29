@@ -8,7 +8,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use jiff::ZonedDateTime;
 use servo_agent_sdk::{
-    Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, QuestionReply,
+    Asked, Command, CommandEffect, CommandIo, CommandSpec, Error, Invocation, QuestionReply,
     QuestionRequest, Result, SessionOps,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
@@ -286,9 +286,12 @@ async fn ask(
         .with_page(proposal.page().clone());
     // The limit on the call is for a command that hangs, and not for a person who reads.
     let paused = invocation.pause_timeout();
-    let reply = io.ask_question(&request).await?;
+    let asked = io.ask_question(&request).await?;
     drop(paused);
-    Ok(match reply {
+    if asked == Asked::Declined {
+        return Ok(None);
+    }
+    Ok(match asked.answer()? {
         QuestionReply::AnsweredChoices { choices, .. } => choices.into_iter().next(),
         _ => None,
     })

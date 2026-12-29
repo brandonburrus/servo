@@ -4,10 +4,10 @@ description: "The plugins compiled into the default Servo binary, their load ord
 order: 30
 ---
 
-Servo ships its core behavior as plugins. The default build links twenty-five:
+Servo ships its core behavior as plugins. The default build links twenty-six:
 `core`, `secrets`, `copilot`, `context`, `compaction`, `worktree`, `checkpoints`, `jobs`,
 `agents`, `btw`, `voice`, `tui`, `commands`, `sandbox`, `context_files`, `skills`,
-`memory`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, `reviewer`,
+`memory`, `search`, `github`, `auto_merge`, `goals`, `mcp`, `budgeting`, `hooks`, `reviewer`,
 and `automations`. A build can leave out the terminal interface, and another surface can link
 its own frontend in its place.
 
@@ -33,14 +33,15 @@ explicit priority arrive predictably:
 15. `context_files`
 16. `skills`
 17. `memory`
-18. `github`
-19. `auto_merge`
-20. `goals`
-21. `mcp`
-22. `budgeting`
-23. `hooks`
-24. `reviewer`
-25. `automations`
+18. `search`
+19. `github`
+20. `auto_merge`
+21. `goals`
+22. `mcp`
+23. `budgeting`
+24. `hooks`
+25. `reviewer`
+26. `automations`
 
 Test builds can also link the `fixtures` plugin. It is not part of a released
 binary.
@@ -71,6 +72,7 @@ To turn any other plugin off, set `<plugin>.disabled` to `true`:
 | [`context_files`](/reference/built-in-plugins/context-files/) | Repository context files and rule files, in the prompt and in command output. |
 | [`skills`](/reference/built-in-plugins/skills/) | The `skill` command, the skills in the prompt, and the slash command of each skill. `servo skill` reports the plugin off. |
 | [`memory`](/reference/built-in-plugins/memory/) | The `memory` command, the notes a session starts with, and `/memory`. `servo memory` reports the plugin off. The notes stay on disk. |
+| [`search`](/reference/built-in-plugins/search/) | The `search` command. |
 | [`github`](/reference/built-in-plugins/github/) | Issues and pull requests in a prompt. A `#` is an ordinary character, and Servo no longer runs `gh`. `/auto-merge` can start nothing. |
 | [`auto_merge`](/reference/built-in-plugins/auto-merge/) | `/auto-merge`, and the pull requests under the prompt. |
 | [`goals`](/reference/built-in-plugins/goals/) | `/goal`, and the `goal` command. A goal that is open is not worked on. |
@@ -121,6 +123,7 @@ These plugins have settings of their own. Any other key in their blocks is an er
 | [`context_files`](/reference/configuration/plugin-settings/#context_files) | `files`, `read_nested`, `max_context_read_tokens`, `max_context_read_lines`, `rule_files`, `instruction_files` |
 | [`skills`](/reference/built-in-plugins/skills/#configuration) | `global_dirs`, `project_dirs` |
 | [`memory`](/reference/configuration/plugin-settings/#memory) | `approve` |
+| [`search`](/reference/configuration/plugin-settings/#search) | `strategy`, `tavily`, `firecrawl`, `exa`, `searxng`, under `experimental` |
 | [`github`](/reference/configuration/plugin-settings/#github) | `repo`, `include_body` |
 | [`auto_merge`](/reference/configuration/plugin-settings/#auto_merge) | `conflicts`, `ci`, `comments`, `resolve`, `reply`, `merge`, `limits` |
 | [`goals`](/reference/configuration/plugin-settings/#goals) | `limits` |
@@ -148,6 +151,7 @@ The rest have none:
 | [Commands](/reference/built-in-plugins/commands/) | The slash commands that act on the session, such as `/model`, `/fork`, `/config`, and `/reload` |
 | [Skills](/reference/built-in-plugins/skills/) | Finds agent skills, lists them in the prompt, and adds the `skill` command and a slash command per skill |
 | [Memory](/reference/built-in-plugins/memory/) | Short notes that outlast a session: the `memory` command, the list a session starts with, `/memory`, and `servo memory` |
+| [Search](/reference/built-in-plugins/search/) | The `search` command: web pages that match a query, through Tavily, Firecrawl, Exa, or your SearXNG server |
 | [GitHub](/reference/built-in-plugins/github/) | Issues and pull requests named with `#` in a prompt, read through `gh` |
 | [Auto-Merge](/reference/built-in-plugins/auto-merge/) | Follows pull requests of the session: has the model look after them, and merges as you allowed; `/auto-merge` |
 | [Goals](/reference/built-in-plugins/goals/) | Starts turns until a goal of yours is met; `/goal` and the `goal` command |

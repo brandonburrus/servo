@@ -569,6 +569,31 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot ask the owner".to_owned(),
         ))
     }
+    /// The settings of `plugin` as the config has them now, which can be newer than those the
+    /// plugin was registered with.
+    async fn plugin_settings(
+        &self,
+        _plugin: &str,
+    ) -> Result<serde_json::Map<String, serde_json::Value>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot read the config".to_owned(),
+        ))
+    }
+    /// Write settings of `plugin` to the owner's own config in one go, each a path below the
+    /// plugin's block and the value there, and say which file has them now.
+    ///
+    /// It is for what the owner just decided in a question of the plugin's. The session goes
+    /// by them once the turn that runs is over. Nothing is written when this build would
+    /// refuse or ignore one of them.
+    async fn save_plugin_settings(
+        &self,
+        _plugin: &str,
+        _settings: Vec<(Vec<String>, serde_json::Value)>,
+    ) -> Result<PathBuf> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change the config".to_owned(),
+        ))
+    }
     /// Tell the owner something that they want to know also while they look elsewhere.
     ///
     /// A surface that they have in front of them shows nothing, so this stands beside what

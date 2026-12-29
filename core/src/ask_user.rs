@@ -7,7 +7,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::AsyncWriteExt as _;
 
-const SPEC_NAME: &str = "ask-user";
+pub(crate) const SPEC_NAME: &str = "ask-user";
 const SUMMARY: &str = "Ask the user one question, with choices if you like, and wait for the answer. Use it when you can't go on without a decision that is theirs. An answer is not permission to run a command.";
 const USAGE: &str = "usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n";
 const HELP: &str = "Usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n\nAsk the person at this session one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -m, --multiple            Let the owner select more than one choice.\n\nA choice question may include optional additional context after the choices. The owner can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
@@ -162,6 +162,7 @@ impl Command for AskUser {
         let reply = io.ask_question(&request).await;
         let outcome = reply
             .map_err(|error| error.to_string())
+            .and_then(|asked| asked.answer().map_err(|error| error.to_string()))
             .and_then(|reply| format_reply(&request, reply));
         match outcome {
             Ok(mut text) => {

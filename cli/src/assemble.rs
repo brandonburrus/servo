@@ -1504,6 +1504,35 @@ impl SessionRefresher for CliRefresher {
         }))
     }
 
+    fn plugin_settings(
+        &self,
+        plugin: &str,
+    ) -> PluginResult<serde_json::Map<String, serde_json::Value>> {
+        let workspace = Some(Path::new(&self.workspace));
+        let loaded = app::read_at(workspace, self.policy, &self.overrides)
+            .map_err(|fail| Error::Other(fail.message()))?;
+        // As the plugin gets them when it registers, without what is the host's.
+        let plugins = loaded.prompt_setup().plugins;
+        let config =
+            servo_agent_core::plugin_config(&plugins, plugin, &servo_agent_sdk::HostContext::new());
+        Ok(config.settings().clone())
+    }
+
+    fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: &[(Vec<String>, serde_json::Value)],
+    ) -> PluginResult<PathBuf> {
+        let workspace = Some(Path::new(&self.workspace));
+        app::sources_at(workspace, self.policy, &self.overrides)
+            .and_then(|sources| {
+                servo_agent_core::save_plugin_settings(&sources, plugin, settings)
+                    .map_err(app::fail_from)
+            })
+            .map(|edit| edit.path)
+            .map_err(|fail| Error::Other(fail.message()))
+    }
+
     fn refresh(&self, settings: &SessionSettings) -> PluginResult<SessionRefresh> {
         let prepared = self.prepare_again(&format!("{}/{}", settings.provider, settings.model))?;
         if self.enforced {

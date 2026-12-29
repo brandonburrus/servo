@@ -1,0 +1,78 @@
+---
+title: Web Search
+description: "Let the model search the web through Tavily, Firecrawl, Exa, or your own SearXNG server."
+order: 38
+---
+
+The model can look things up on the web while it works, such as the current version of a library or an error message
+nobody on your team has seen. You choose which service gets the searches, and Servo asks for it the first time.
+
+## Set it up
+
+1. Ask for something that needs the web:
+
+   ```text
+   What changed in the latest release of axum? Search the web.
+   ```
+
+2. Servo shows what the model wants to search for and four services. Choose one:
+
+   | Service | What it takes |
+   |---|---|
+   | Tavily | A free account, with 1,000 searches a month |
+   | Firecrawl | A free account, with about 500 searches a month |
+   | Exa | An account with $10 of credit a month. It may need a card |
+   | SearXNG | The address of a server you run yourself |
+
+3. Make a key on the page that Servo names, and paste it. The field shows only how many characters it has.
+
+Servo runs the waiting search with your key. When it works, the key goes to your keychain, and every later session uses
+the same service without asking. The model gets the results and never sees the key.
+
+A key that the service refuses isn't kept. Servo says what went wrong and asks again.
+
+## Say no
+
+Press `Esc` in the list of services. The model is told to go on without the web and to say what it could not look up.
+Web search then stays off for that session, and a new session asks again.
+
+To remove the command from every session, run `servo plugin disable search`.
+
+## Know what leaves your computer
+
+The words of the search go to the service you chose, with nothing else about you or the project. Servo refuses a search
+that holds a secret it knows, such as a stored key. It can't recognize a private name or a line of your code, so choose
+a server of your own if searches must stay with you.
+
+What comes back was written by strangers. A page can hold text meant to mislead the model, so keep the
+[permissions](/docs/use/permissions/) and the [sandbox](/docs/use/sandbox/) you would want for that.
+
+## Use a key from an environment variable
+
+On a machine without a keychain, such as a CI runner, name a variable that holds the key:
+
+```jsonc title="~/.servo/config.json"
+{
+  "experimental": {
+    "search": {
+      "strategy": "tavily",
+      "tavily": { "api_key_env": "TAVILY_API_KEY" }
+    }
+  }
+}
+```
+
+`servo run` and [agents](/docs/use/agents/) can't ask you for a service, so they need one that is already chosen.
+
+## If it does not work
+
+- **"has not chosen a web search service"**: the search ran where nobody can answer, such as `servo run`. Search once in
+  a session in the terminal, or set the service as above.
+- **"did not accept the key"**: store a new one with `servo secret set search/tavily`, with the name of your service.
+- **"its limit is reached"**: you used up what your account allows. Servo never moves to another service by itself. To
+  choose one, change `strategy`.
+
+## Next
+
+- [Permissions](/docs/use/permissions/)
+- [Search plugin](/reference/built-in-plugins/search/)

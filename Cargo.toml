@@ -25,6 +25,7 @@ members = [
   "plugins/reflection",
   "plugins/reviewer",
   "plugins/sandbox",
+  "plugins/search",
   "plugins/secrets",
   "plugins/skills",
   "plugins/tui",
@@ -76,6 +77,7 @@ servo-agent-plugin-jobs = { path = "plugins/jobs", version = "0.24.0" }
 servo-agent-plugin-memory = { path = "plugins/memory", version = "0.24.0" }
 servo-agent-plugin-mcp = { path = "plugins/mcp", version = "0.24.0" }
 servo-agent-plugin-reviewer = { path = "plugins/reviewer", version = "0.24.0" }
+servo-agent-plugin-search = { path = "plugins/search", version = "0.24.0" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.24.0" }
 servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.24.0" }
 servo-agent-plugin-skills = { path = "plugins/skills", version = "0.24.0" }

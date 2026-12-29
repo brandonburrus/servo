@@ -562,6 +562,26 @@ pub trait SessionRefresher: Send + Sync {
         let _ = model;
         Ok(None)
     }
+
+    /// The settings of `plugin` as config has them now.
+    fn plugin_settings(&self, plugin: &str) -> Result<serde_json::Map<String, serde_json::Value>> {
+        let _ = plugin;
+        Err(Error::Other(
+            "this session cannot read the config".to_owned(),
+        ))
+    }
+
+    /// Write settings of `plugin` to the user config, and say which file that is.
+    fn save_plugin_settings(
+        &self,
+        plugin: &str,
+        settings: &[(Vec<String>, serde_json::Value)],
+    ) -> Result<PathBuf> {
+        let _ = (plugin, settings);
+        Err(Error::Other(
+            "this session cannot change the config".to_owned(),
+        ))
+    }
 }
 
 /// What a session is configured with once, when it is created.

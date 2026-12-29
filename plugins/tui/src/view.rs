@@ -1675,6 +1675,16 @@ struct Hint {
     verb: Cow<'static, str>,
 }
 
+/// `hint` with the word that the question has for what its key does, if it has one.
+fn own_word(hint: Option<Hint>, word: &Option<String>) -> Option<Hint> {
+    let mut hint = hint?;
+    if let Some(word) = word {
+        let word = servo_agent_sdk::without_escapes(word).into_owned();
+        hint.verb = word.into();
+    }
+    Some(hint)
+}
+
 /// The keys that a page teaches itself.
 fn page_hints(hints: Vec<(String, String)>) -> Vec<Hint> {
     let hint = |(key, verb): (String, String)| Hint {
@@ -1836,8 +1846,10 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                 .chain(answers.into_iter().flatten())
                 .collect();
         }
+        let look = &question.look;
+        let submit = |usual| own_word(hint(KeyAction::QuestionSubmit, usual), &look.submit);
+        let decline = own_word(hint(KeyAction::QuestionDecline, "Decline"), &look.decline);
         if question.is_choice() {
-            let decline = hint(KeyAction::QuestionDecline, "Decline");
             if question.context_focused {
                 return [
                     hint(KeyAction::QuestionSubmit, "Submit"),
@@ -1865,31 +1877,20 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
                     keys: vec!["Space".to_owned()],
                     verb: "Toggle".into(),
                 };
-                return [
-                    move_hint,
-                    Some(toggle),
-                    hint(KeyAction::QuestionSubmit, "Submit"),
-                    context,
-                    decline,
-                ]
+                return [move_hint, Some(toggle), submit("Submit"), context, decline]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            }
+            return [move_hint, submit("Choose"), context, decline]
                 .into_iter()
                 .flatten()
                 .collect();
-            }
-            return [
-                move_hint,
-                hint(KeyAction::QuestionSubmit, "Choose"),
-                context,
-                decline,
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
         }
         return [
-            hint(KeyAction::QuestionSubmit, "Submit"),
-            hint(KeyAction::QuestionNewline, "Newline"),
-            hint(KeyAction::QuestionDecline, "Decline"),
+            submit("Submit"),
+            hint(KeyAction::QuestionNewline, "Newline").filter(|_| !question.look.one_line),
+            decline,
         ]
         .into_iter()
         .flatten()
@@ -4809,6 +4810,28 @@ struct QuestionInput {
     held: Vec<Range<usize>>,
 }
 
+/// The answer of `question` as its box shows it. Of a secret, only the length is drawn.
+fn question_answer(question: &Question, inner: usize) -> QuestionInput {
+    if !question.look.secret {
+        return question_input(&question.answer, inner);
+    }
+    let count = question.answer.text().trim().chars().count();
+    let noun = if count == 1 {
+        "character"
+    } else {
+        "characters"
+    };
+    let line = clamp(&format!("{count} {noun}"), inner);
+    QuestionInput {
+        empty: count == 0,
+        cursor_row: 0,
+        cursor_col: cells(&line),
+        offsets: vec![0],
+        lines: vec![line],
+        held: Vec::new(),
+    }
+}
+
 fn question_input(input: &crate::input::Input, inner: usize) -> QuestionInput {
     let raw = input.text();
     let safe = servo_agent_sdk::without_escapes(raw);
@@ -4886,7 +4909,7 @@ fn question_rows(view: &View<'_>, width: usize, most: usize) -> usize {
         };
         question.choices.len() + usize::from(question.blank) + context
     } else {
-        question_input(&question.answer, inner).lines.len().max(1)
+        question_answer(question, inner).lines.len().max(1)
     };
     // Its page covers it.
     if question.reading.is_some() {
@@ -4947,12 +4970,13 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
     let choice_lines: Vec<Vec<(String, Role)>> = (0..question.choices.len())
         .map(|index| question_choice(view, index, inner))
         .collect();
-    let answer = question_input(&question.answer, inner);
+    let answer = question_answer(question, inner);
     let takes_context = choice && !question.look.only_choices;
     let context_input = takes_context.then(|| question_input(&question.context, inner));
     let warned = usize::from(question.look.warning.is_some());
     let mut cursor_col = answer.cursor_col;
     let placeholder = (!choice && answer.empty).then_some(match question.blank {
+        _ if question.look.secret => ("Paste it here", Role::Dim),
         true => ("Type a non-blank answer.", Role::Alert),
         false => ("Type an answer.", Role::Dim),
     });
@@ -5044,6 +5068,7 @@ fn draw_question(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize
             let line = question_drawn_line(&q_lines, y, q_rows, inner);
             text_width = cells(&line);
             let role = match y + warned >= q_lines.len() {
+                true if question.look.refused => Role::Alert,
                 true => Role::Warn,
                 false => Role::Prose,
             };

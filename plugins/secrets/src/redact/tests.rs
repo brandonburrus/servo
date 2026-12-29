@@ -88,6 +88,8 @@ fn common_token_prefixes_are_redacted() {
         "xoxb-1234567890-abcdefghij",
         "AKIAIOSFODNN7EXAMPLE",
         "AIzaSyA1234567890abcdefghijklmnopqrs",
+        "tvly-dev-abcdefghijklmnopqrstuvwxyz012345",
+        "fc-0123456789abcdef0123456789abcdef",
     ] {
         let result = redact(text);
         assert!(result.count >= 1, "{text}");

@@ -158,6 +158,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
     plugins.push(servo_agent_plugin_memory::plugin());
+    plugins.push(servo_agent_plugin_search::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
     plugins.push(servo_agent_plugin_auto_merge::plugin());
     plugins.push(servo_agent_plugin_goals::plugin());
