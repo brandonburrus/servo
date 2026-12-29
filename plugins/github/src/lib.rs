@@ -5,12 +5,16 @@
 //! while the owner types, and reads the title and the text of what a message names. It asks
 //! on the host and with the owner's login, which no command of the model can read: their
 //! sign-in, or the one of `gh`. So it only does so in a project that the owner trusts. For `#123` it
-//! only reads; it changes something only for a plugin that the owner asked to.
+//! only reads; it changes something only for a plugin that the owner asked to. `/github` signs
+//! the owner in and out.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_agent_sdk::{Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result};
+use servo_agent_sdk::{
+    HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result, SlashCommandOptions,
+};
 
 pub use crate::account::{Account, Entering, SignInProblem, Via};
 use crate::asker::Asker;
@@ -19,6 +23,7 @@ use crate::reader::Reader;
 use crate::references::References;
 use crate::repository::Finder;
 use crate::settings::Settings;
+use crate::slash::GitHubSlash;
 
 mod account;
 mod api;
@@ -28,6 +33,8 @@ mod reader;
 mod references;
 mod repository;
 mod settings;
+mod signing;
+mod slash;
 mod text;
 mod writer;
 
@@ -66,15 +73,30 @@ impl Plugin for GitHub {
     async fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         let settings = Settings::read(config)?;
         let host = config.host();
+        let account = Account::new(host.secrets(), host.servo_home());
+        let slash = |folder: &Path, reader| {
+            let account = account.clone();
+            let folder = folder.to_owned();
+            Arc::new(GitHubSlash {
+                account,
+                folder,
+                reader,
+            })
+        };
+        let options = || SlashCommandOptions::new().topic(HelpTopic::Setup);
         // A clone's own files say which repository the owner's login is used on.
         let Some(cwd) = host.cwd().filter(|_| host.project_trusted()) else {
+            if let Some(folder) = host.cwd().or(host.servo_home()) {
+                registry.slash_command_with(slash(folder, None), options());
+            }
             return Ok(());
         };
         let finder = Arc::new(Finder::new(cwd, settings.repo));
-        let account = Account::new(host.secrets(), host.servo_home());
-        let github = Asker::new(self.gh.clone(), Some(account));
+        let github = Asker::new(self.gh.clone(), Some(account.clone()));
         let reader = Reader::new(Arc::clone(&finder), github.clone(), cwd);
-        registry.github_reader(Arc::new(reader));
+        let reader = Arc::new(reader);
+        registry.slash_command_with(slash(cwd, Some(Arc::clone(&reader))), options());
+        registry.github_reader(reader);
         registry.name_source(Arc::new(References::new(
             finder,
             github,

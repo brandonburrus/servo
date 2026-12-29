@@ -12,8 +12,8 @@ use std::ffi::OsString;
 use servo_agent_core::ProjectConfigPolicy;
 
 use crate::args::{
-    self, Access, AutomationArgs, Command, ConfigArgs, Fail, HelpTopic, McpArgs, MemoryArgs,
-    PluginArgs, ProviderArgs, SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs,
+    self, Access, AutomationArgs, Command, ConfigArgs, Fail, GitHubArgs, HelpTopic, McpArgs,
+    MemoryArgs, PluginArgs, ProviderArgs, SandboxArgs, SecretArgs, SecretSub, SkillArgs, TrustArgs,
     WorktreeArgs,
 };
 use crate::completions;
@@ -61,6 +61,7 @@ pub(crate) enum Denial {
     McpAdmin,
     Voice,
     Memory,
+    GitHub,
     Completions,
     Rpc,
     Acp,
@@ -206,6 +207,10 @@ impl Denial {
             Self::Memory => Fail::new(
                 "servo memory is not available from a bash tool call",
                 "the memory command is: memory --help",
+            ),
+            Self::GitHub => Fail::new(
+                "servo github is not available from a bash tool call",
+                "ask a person to sign in to GitHub",
             ),
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
@@ -385,6 +390,11 @@ const PROVIDER_TEST: Needs = Needs {
     runtime: true,
     ..under(ProjectConfigPolicy::SkipUntrusted, Load::Full)
 };
+/// The sign-in to GitHub, which no project has a say in.
+const GITHUB_ACCOUNT: Needs = Needs {
+    runtime: true,
+    ..under(ProjectConfigPolicy::UserOnly, Load::Listing)
+};
 const PROVIDER_LIST: Needs = under(ProjectConfigPolicy::SkipUntrusted, Load::Listing);
 const PROVIDER_EDIT: Needs = Needs {
     writes_config: true,
@@ -420,6 +430,10 @@ const SKILLS: Option<Owner> = Some(Owner {
 const MEMORY: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_memory::ID,
     off: Some("the memory plugin is off, so there are no memories"),
+});
+const GITHUB: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_github::ID,
+    off: Some("the github plugin is off, so nothing here uses GitHub"),
 });
 pub(crate) const BUDGETING: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_budgeting::PLUGIN_ID,
@@ -587,6 +601,18 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: NOTHING,
         plugin: None,
         takes: LISTS_SESSIONS,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "github",
+        aliases: &[],
+        topic: HelpTopic::GitHub,
+        access: denied(Denial::GitHub),
+        parse: |line| args::group(line, "status", &["json"]),
+        help: args::GITHUB_HELP,
+        needs: GITHUB_ACCOUNT,
+        plugin: GITHUB,
+        takes: ONLY_JSON,
     },
     Verb {
         parent: HelpTopic::Root,
@@ -1774,6 +1800,42 @@ pub(crate) const VERBS: &[Verb] = &[
         needs: SKILL_COMMAND,
         plugin: SKILLS,
         takes: takes(&[Value::Skill], &[]),
+    },
+    Verb {
+        parent: HelpTopic::GitHub,
+        name: "sign-in",
+        aliases: &[],
+        topic: HelpTopic::GitHubSignIn,
+        access: denied(Denial::GitHub),
+        parse: |line| args::no_arguments(line, Command::GitHub(GitHubArgs::SignIn)),
+        help: args::GITHUB_SIGN_IN_HELP,
+        needs: GITHUB_ACCOUNT,
+        plugin: GITHUB,
+        takes: takes(&[], &[]),
+    },
+    Verb {
+        parent: HelpTopic::GitHub,
+        name: "status",
+        aliases: &[],
+        topic: HelpTopic::GitHubStatus,
+        access: denied(Denial::GitHub),
+        parse: |line| args::json_only(line, |json| Command::GitHub(GitHubArgs::Status { json })),
+        help: args::GITHUB_STATUS_HELP,
+        needs: GITHUB_ACCOUNT,
+        plugin: GITHUB,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::GitHub,
+        name: "sign-out",
+        aliases: &[],
+        topic: HelpTopic::GitHubSignOut,
+        access: denied(Denial::GitHub),
+        parse: |line| args::no_arguments(line, Command::GitHub(GitHubArgs::SignOut)),
+        help: args::GITHUB_SIGN_OUT_HELP,
+        needs: GITHUB_ACCOUNT,
+        plugin: GITHUB,
+        takes: takes(&[], &[]),
     },
     Verb {
         parent: HelpTopic::Memory,

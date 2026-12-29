@@ -70,11 +70,11 @@ async fn a_failure_is_said_in_words_of_our_own() {
         ),
         (
             "echo 'run: gh auth login' >&2; exit 4",
-            "gh is not signed in to github.com",
+            "not signed in to GitHub: run /github",
         ),
         (
             "echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1",
-            "gh is not signed in to github.com",
+            "not signed in to GitHub: run /github",
         ),
         (
             "echo 'error connecting to api.github.com' >&2; exit 1",

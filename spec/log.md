@@ -11,6 +11,8 @@
   Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
 - The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
   said only what the command does.
+- The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
+  `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
   decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
   Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,
@@ -68,7 +70,7 @@
 - The terminal [does not move to blocks](tech/rpc.md#the-conversation-as-blocks) (`S718`, [ADR-0138](adr/0138-the-terminal-keeps-drawing-from-events.md)), by owner decision. A test holds it and what an app shows to the
   same words. An app can ask for [the pull request of each branch](tech/github.md#pull-requests-by-branch) with `workspaces.pulls` (part of `S882`).
 - An app can [sign the owner in to GitHub](tech/github.md#signing-in) without `gh` (`S882`). By owner decision that app can also write, so that
-  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal is left (`S994`).
+  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal followed (`S994`).
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
   The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).

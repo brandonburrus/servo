@@ -72,6 +72,7 @@ pub(crate) enum Command {
     Mcp(McpArgs),
     Skill(SkillArgs),
     Memory(MemoryArgs),
+    GitHub(GitHubArgs),
     Usage(UsageArgs),
     Storage(StorageArgs),
     Docs(DocsArgs),
@@ -863,6 +864,14 @@ pub(crate) enum MemoryArgs {
     },
 }
 
+/// `servo github`: the owner's sign-in to GitHub.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum GitHubArgs {
+    SignIn,
+    Status { json: bool },
+    SignOut,
+}
+
 /// `servo usage`: what stored sessions say they used.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct UsageArgs {
@@ -1041,6 +1050,10 @@ pub(crate) enum HelpTopic {
     MemoryShow,
     MemorySearch,
     MemoryRm,
+    GitHub,
+    GitHubSignIn,
+    GitHubStatus,
+    GitHubSignOut,
     Usage,
     Storage,
     StorageTrim,
@@ -4301,6 +4314,7 @@ Commands:
   trust <cmd>            Show, grant, or revoke trust for this project root
   automation <cmd>       List, write, or change the tasks that start by themselves
   worktree <cmd>         List or remove git worktrees
+  github <cmd>           Sign in to GitHub, or out, or see who is
   secret <cmd>           Store, list, and remove secrets from the OS keychain
   config <cmd>           Read or change the user config file
   voice <cmd>            Remove the model that voice input downloaded
@@ -5143,6 +5157,42 @@ first 200 lines), the path to its directory, and the other files it carries.
 
 Arguments:
   <name>    A skill name from `servo skill ls`
+";
+
+pub(crate) const GITHUB_HELP: &str = "\
+Usage: servo github <cmd>
+
+Your sign-in to GitHub. Servo uses it when you mention an issue or a pull request by
+its number in a message, such as `fix the crash in #123`, and for `/auto-merge`.
+Without a command, show who is signed in. In a session, `/github` does the same.
+
+Sub-commands:
+  sign-in               Sign in with a code that you enter on GitHub
+  status [options]      Show who is signed in, and with what
+  sign-out              Forget the sign-in on this computer
+";
+
+pub(crate) const GITHUB_SIGN_IN_HELP: &str = "\
+Usage: servo github sign-in
+
+Print a code, and wait until you have entered it on GitHub. Servo keeps the sign-in
+in the system keychain, and it is used before the one of gh.
+";
+
+pub(crate) const GITHUB_STATUS_HELP: &str = "\
+Usage: servo github status [options]
+
+Show who is signed in to GitHub, with Servo or with gh.
+
+Options:
+  -j, --json    Print one versioned JSON object (schema_version 1)
+";
+
+pub(crate) const GITHUB_SIGN_OUT_HELP: &str = "\
+Usage: servo github sign-out
+
+Forget Servo's sign-in on this computer. The one of gh stays, and is used from then
+on.
 ";
 
 pub(crate) const MEMORY_HELP: &str = "\

@@ -210,7 +210,7 @@ async fn a_list_is_read_again_when_it_is_old() {
     let failed = read(&references, "").await;
     assert_eq!(
         failed.problem.as_deref(),
-        Some("gh is not signed in to github.com")
+        Some("not signed in to GitHub: run /github")
     );
     assert!(!failed.absent);
     let count = desk.asked().len();

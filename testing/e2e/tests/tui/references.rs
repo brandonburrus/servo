@@ -3,7 +3,7 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{says, told};
 
 use super::*;
@@ -323,10 +323,31 @@ fn a_repository_can_be_named_and_its_text_left_out() {
     std::fs::write(desk.bin.path().join("gh"), missing).expect("a script");
     let mut surface = desk.open();
     surface.type_at("fix #");
-    surface.wait_for("gh is not signed in to github.com");
+    surface.wait_for("not signed in to GitHub: run /github");
     assert!(!surface.screen.text().contains("secret words"));
     surface.type_at(&BACK.repeat("fix #".len()));
     desk.leave(surface);
+}
+
+/// `/github` says how things stand in the project, and `servo github` in a shell.
+#[test]
+fn the_sign_in_to_github_is_shown_in_a_window_and_a_shell() {
+    let desk = Desk::new(vec![]);
+    let mut surface = desk.open();
+    surface.type_at("/github\r");
+    surface.wait_for("Sign in with a code");
+    surface.wait_for("nobody");
+    surface.wait_for("acme/api");
+    surface.type_at("\u{1b}");
+    surface.wait_until_ready();
+    desk.leave(surface);
+
+    let said = desk
+        .workspace
+        .succeeds(&desk.mock, &["github", "status", "--json"]);
+    let said: Value = serde_json::from_slice(&said.stdout).expect("JSON");
+    assert_eq!(said["schema_version"], 1);
+    assert_eq!(said["host"], "github.com");
 }
 
 /// `servo run` reads no names in its prompt.

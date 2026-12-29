@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Completion, ConfigAdmin, FrontendServices, NoticeKind, PickItem, Result,
-    SessionHandle, SlashCommand,
+    CommandDoc, Completion, ConfigAdmin, FrontendServices, GitHubNeed, GitHubReader,
+    GitHubRepository, NoticeKind, Page, PageAnswer, PickItem, Result, SessionHandle, SlashCommand,
 };
 
 use crate::form::{self, For};
@@ -176,16 +176,71 @@ impl Run<'_> {
         self.services.notice(NoticeKind::Feedback, says);
     }
 
-    /// Have the plugin know what GitHub has now.
+    /// Have the plugin know what GitHub has now, and the owner signed in if that is why it
+    /// can't.
     async fn look(&self) -> Said<Way> {
         let (reader, repository) = self.track.able().await?;
         self.track.work();
+        match self.read(reader, repository).await {
+            Ok(way) => Ok(way),
+            Err(why) => {
+                let (reader, repository) = self.track.able().await?;
+                match reader.need().await {
+                    None => Err(why),
+                    Some(need) => {
+                        self.sign_in(&*reader, &repository, need).await?;
+                        self.read(reader, repository).await
+                    }
+                }
+            }
+        }
+    }
+
+    async fn read(&self, reader: Arc<dyn GitHubReader>, repository: GitHubRepository) -> Said<Way> {
         if self.track.look().await.is_err() {
             let state = self.track.state();
             let why = state.problem.as_ref().map(|(_, why)| why.clone());
             return Err(why.unwrap_or_else(|| "GitHub can't be asked now".to_owned()));
         }
         Ok(Way { reader, repository })
+    }
+
+    /// The open pull request of the branch that is worked on, once it is known.
+    fn current(&self) -> Option<Pull> {
+        let state = self.track.state();
+        let branch = state.kept.branches.last()?;
+        let mut pulls = state.pulls.values();
+        let current = pulls.find(|pull| pull.is_open() && pull.branch == *branch);
+        current.cloned()
+    }
+
+    /// Have the owner do what is missing before GitHub can be changed for them, if they want
+    /// to.
+    async fn sign_in(
+        &self,
+        reader: &dyn GitHubReader,
+        repository: &GitHubRepository,
+        need: GitHubNeed,
+    ) -> Said<()> {
+        let page = self.services.open_page(Page::to_ask_on(form::NAME)).await;
+        let page = page.map_err(|_| {
+            "Auto-Merge needs a sign-in to GitHub: run servo github sign-in in a shell".to_owned()
+        })?;
+        if need == GitHubNeed::SignIn {
+            match page.ask(form::sign_in(self.current(), repository)).await {
+                Some(PageAnswer::Chosen(0)) => {}
+                Some(PageAnswer::Chosen(1)) => {
+                    return Err(
+                        "Run gh auth login in another terminal, then /auto-merge again".into(),
+                    );
+                }
+                _ => return Err("Auto-Merge is off: it needs a sign-in to GitHub".into()),
+            }
+        }
+        let login = reader.sign_in(&*page).await;
+        let login = login.ok_or("Auto-Merge is off: it needs a sign-in to GitHub")?;
+        self.say(&format!("Signed in to GitHub as @{login}"));
+        Ok(())
     }
 
     async fn configure(&self) -> Said<()> {
@@ -238,6 +293,12 @@ impl Run<'_> {
 
     async fn start(&self, numbers: Vec<u64>, words: Option<Settings>) -> Said<()> {
         let way = self.look().await?;
+        // Reading a public repository needs less than changing it.
+        if !matches!(way.reader.writer().await, Ok(Some(_)))
+            && let Some(need) = way.reader.need().await
+        {
+            self.sign_in(&*way.reader, &way.repository, need).await?;
+        }
         let on: Vec<u64> = self.track.state().kept.followed.keys().copied().collect();
         if words.is_none() {
             let shown = match numbers.as_slice() {

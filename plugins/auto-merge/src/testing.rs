@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 use servo_agent_sdk::host::SessionState;
 use servo_agent_sdk::{
     ChildSpec, CommandDoc, ConfigAdmin, ConfigApply, ConfigChange, ConfigEntry, Error, EventStream,
-    ExecutorInfo, FrontendServices, GitHubHandle, GitHubMethod, GitHubProblem, GitHubReader,
-    GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind, OpenPage, OwnTurn,
-    OwnerNews, Page, PageAct, PageAnswer, PageQuestion, PickItem, ProcessExecutor, QuestionReply,
-    QuestionRequest, Result, SecretValue, SessionCtx, SessionDriver, SessionHandle, SessionId,
-    SessionOps, SessionRef, SessionSnapshot, Sessions, Spawned, SpendLimit, Spending, StayOpen,
-    SwitchTo, Switched, TurnId, TurnOutcome,
+    ExecutorInfo, FrontendServices, GitHubHandle, GitHubMethod, GitHubNeed, GitHubProblem,
+    GitHubReader, GitHubRefusal, GitHubRepository, GitHubWriter, Input, ModelInfo, NoticeKind,
+    OpenPage, OwnTurn, OwnerNews, Page, PageAct, PageAnswer, PageQuestion, PickItem,
+    ProcessExecutor, QuestionReply, QuestionRequest, Result, SecretValue, SessionCtx,
+    SessionDriver, SessionHandle, SessionId, SessionOps, SessionRef, SessionSnapshot, Sessions,
+    Spawned, SpendLimit, Spending, StayOpen, SwitchTo, Switched, TurnId, TurnOutcome,
 };
 
 use crate::git::{ObjectFormat, Store, format_of};
@@ -132,6 +132,8 @@ pub(crate) struct Hall {
     pub(crate) protected: Mutex<bool>,
     /// Servo's own sign-in, when the owner has one.
     pub(crate) signed_in: Option<Arc<SignedIn>>,
+    /// What the owner has to do first, and the account that they sign in to, if they do.
+    pub(crate) needs: Mutex<Option<(GitHubNeed, Option<String>)>>,
 }
 
 /// A sign-in that merges what it is asked to.
@@ -331,6 +333,20 @@ impl GitHubReader for Hall {
 
     async fn job_log(&self, job: u64, _most: usize) -> std::result::Result<String, GitHubProblem> {
         Ok(format!("the log of job {job}"))
+    }
+
+    async fn need(&self) -> Option<GitHubNeed> {
+        self.needs.lock().unwrap().as_ref().map(|(need, _)| *need)
+    }
+
+    async fn sign_in(&self, _: &dyn OpenPage) -> Option<String> {
+        let login = self
+            .needs
+            .lock()
+            .unwrap()
+            .take_if(|(_, login)| login.is_some());
+        self.down.lock().unwrap().take_if(|_| login.is_some());
+        login?.1
     }
 
     async fn writer(&self) -> std::result::Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
@@ -627,6 +643,7 @@ impl World {
             asked: AtomicUsize::new(0),
             protected: Mutex::default(),
             signed_in: shape.signed_in.then(Arc::default),
+            needs: Mutex::default(),
         });
         let gh = root.join("gh");
         write_program(

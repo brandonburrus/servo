@@ -721,6 +721,11 @@ export interface BranchPulls {
 export interface Browser {
   /** What can be done on the page whatever row the person is on. */
   actions?: PageAction[];
+  /**
+   * Whether it is there only to ask on, and shows nothing itself. What was on screen
+   * before stays around what is asked.
+   */
+  bare?: boolean;
   /** What the cells of a row are, in order. */
   columns?: BrowserColumn[];
   /** What the page says while it has no rows. */
@@ -4774,6 +4779,23 @@ export interface PageChoice {
   label: string;
   /** What there is to know of it, beside it. */
   note?: string;
+  /**
+   * The `https` address that choosing it opens in the browser. The question stays up then,
+   * and the command hears nothing of it.
+   */
+  opens?: string | null;
+}
+
+/**
+ * A code for the person to enter somewhere else, such as on a web page.
+ *
+ * The surface puts it on the clipboard once it shows it, says so beside it, and does it
+ * again when the person clicks on it. So it is never a secret.
+ */
+export interface PageCode {
+  text: string;
+  /** What there is to know of it, under it. */
+  under?: PagePart[];
 }
 
 /** A place to type in. */
@@ -4871,6 +4893,12 @@ export interface PagePartNote {
 export interface PagePartMarkdown {
   type: "markdown";
   text: string;
+}
+
+/** Words of several colours, some of which can lead to an address. */
+export interface PagePartSpans {
+  type: "spans";
+  spans: PromptAdornmentSpan[];
 }
 
 /** A line across the page. */
@@ -5007,6 +5035,7 @@ export type PagePart =
   | PagePartText
   | PagePartNote
   | PagePartMarkdown
+  | PagePartSpans
   | PagePartRule
   | PagePartHeading
   | PagePartField
@@ -5030,6 +5059,8 @@ export type PagePart =
  */
 export interface PageQuestion {
   choices?: PageChoice[];
+  /** A code that the person takes somewhere else, under the text. */
+  code?: PageCode | null;
   /** Why the last answer was not taken. To refuse one is to ask again with this. */
   error?: string | null;
   field?: PageField | null;
@@ -5055,6 +5086,8 @@ export interface PageQuestion {
    * is none.
    */
   verb?: string | null;
+  /** What goes on while the question is up and can end it, in a line under the choices. */
+  waits?: PromptAdornmentSpan[];
 }
 
 /** What would be done to a file. */
