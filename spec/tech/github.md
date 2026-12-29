@@ -76,6 +76,10 @@ finding a repository is not an error and warns nothing.
 3. The host is one or more labels of ASCII letters, digits, `.`, and `-`, none empty, not
    starting or ending with `.` or `-`, at most 253 characters. The owner and name follow the
    same grammar as `github.repo` (below).
+
+   The remote is read from git's own files, because a session waits for it as it opens and starting
+   `git` three times took 54 ms on a Mac. What those files do not say plainly, such as a config that
+   includes another, is asked of `git`.
 4. **A host is a GitHub host when it is `github.com`, or `gh auth status --hostname <host>
    --json hosts` reports a signed-in account for it.** That check runs beside
    the loop once for a session, on the first completion or send, and is never part of a
