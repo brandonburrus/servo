@@ -19,7 +19,11 @@ async fn each_pull_request_has_its_number_and_its_marks() {
         world.opened(number, branch);
     }
     world.on_github(309, |pull| {
-        pull.checks[0].1 = "FAILURE";
+        pull.checks = ["FAILURE", "", "SUCCESS", "FAILURE"]
+            .iter()
+            .enumerate()
+            .map(|(at, how)| (format!("check {at}"), *how))
+            .collect();
         pull.thread("T_1", "sam", "?");
     });
     world.on_github(320, |pull| {
@@ -34,7 +38,10 @@ async fn each_pull_request_has_its_number_and_its_marks() {
     track.look().await.expect("GitHub answers");
     world.on_github(300, |pull| pull.state = "MERGED");
     track.look().await.expect("GitHub answers");
-    assert_eq!(text(&world), "PRs: #320 ◜, #309 ✕ ❝1, #312 ✓, #300");
+    assert_eq!(
+        text(&world),
+        "PRs: #320 ◜ 0/1, #309 ✕2 ◜ 3/4 ❝1, #312 ✓, #300"
+    );
 
     let state = track.state();
     let spans = spans(&state);
@@ -46,7 +53,7 @@ async fn each_pull_request_has_its_number_and_its_marks() {
         .filter(|span| span.turning)
         .map(|span| &*span.text)
         .collect();
-    assert_eq!(turning, ["◜"]);
+    assert_eq!(turning, ["◜", "◜"]);
     assert_eq!(
         spans.iter().filter(|span| span.item).count(),
         4,
@@ -56,7 +63,7 @@ async fn each_pull_request_has_its_number_and_its_marks() {
         .into_iter()
         .map(Mark::tone)
         .collect();
-    assert_eq!(tones, [Role::Alert, Role::Warn]);
+    assert_eq!(tones, [Role::Alert, Role::Accent, Role::Warn]);
 }
 
 #[tokio::test]

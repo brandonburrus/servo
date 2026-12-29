@@ -24,6 +24,7 @@ to merge. In the sandbox it could not anyway: `gh`'s login is not readable there
 ## Decision
 
 1. **The model only changes files and commits.** Servo watches GitHub, starts each fix, pushes, answers comments, opens, and merges.
+   For a fix that was held while checks ran, the model says when to push, with `auto-merge push` (amended 2026-12-28 by the owner). Servo still does it, with the same safeguards.
 2. **Only the owner turns it on, chooses what is fixed, and says how it merges**: `none`, `ask`, or `auto`. `auto` is a yes given in advance, for the pull requests
    chosen at that moment. It does not cover a person's comment that Servo resolved: there Servo asks.
 3. **A merge names one commit and one base branch.** A yes covers those, and an update from the base branch whose files Servo has checked.

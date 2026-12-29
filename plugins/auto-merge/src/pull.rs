@@ -110,7 +110,13 @@ impl Pull {
     }
 
     pub(crate) fn runs(&self) -> bool {
-        self.checks.iter().any(|check| check.stands == Stands::Runs)
+        self.running() > 0
+    }
+
+    /// How many checks still run.
+    pub(crate) fn running(&self) -> usize {
+        let checks = self.checks.iter();
+        checks.filter(|check| check.stands == Stands::Runs).count()
     }
 
     /// Whether nothing that GitHub knows of is in the way of a merge.
