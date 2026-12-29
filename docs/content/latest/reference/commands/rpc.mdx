@@ -94,6 +94,8 @@ An app can set Servo up without a terminal. These calls do the same as
 | `providers.presets` | Lists the providers that can be added |
 | `providers.check` | Tries a provider and its key, and saves nothing |
 | `providers.add` | Checks a provider, then saves it |
+| `providers.set_key` | Checks another key for a configured provider, then saves it |
+| `providers.reviewers` | Lists the models that can check commands, and who would receive them |
 | `providers.remove` | Removes a provider that nothing uses |
 | `providers.test` | Tests a configured provider |
 | `models.list` | Lists the models of each provider |
@@ -131,6 +133,7 @@ has a `root`, the project it belongs to. All worktrees of a repository belong to
 | `workspaces.pulls` | Finds the newest pull request of each branch, through [the GitHub plugin](/reference/built-in-plugins/github) |
 | `folders.list` | Lists the folders inside a folder, for an app without a file dialog |
 | `folders.open` | Lets the app read a folder that you chose |
+| `folders.trust` | Says what a folder needs your trust for, and saves your answer |
 | `files.list` | Lists one folder of a project |
 | `files.find` | Finds files by name |
 | `files.read` | Reads a text file up to 4 MiB or a picture up to 32 MiB |

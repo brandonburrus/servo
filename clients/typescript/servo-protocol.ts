@@ -3478,6 +3478,12 @@ export interface FolderRoot {
   root: string;
 }
 
+/** What came of `TrustFolder`. */
+export interface FolderTrust {
+  /** What the owner has to be asked. Without it a session can be opened there. */
+  needs?: TrustNeed | null;
+}
+
 export interface ForkAnswerMade extends NewFork {
   kind: "made";
 }
@@ -4300,6 +4306,19 @@ export interface ListProviders {
 export interface ListPulls {
   /** As `Workspace::root` has it, or a worktree of one. */
   root: string;
+}
+
+/**
+ * List the models that could review commands in the permission mode `auto`. It writes
+ * nothing.
+ */
+export interface ListReviewers {
+  /**
+   * The first provider, which is not added yet, with the model that new sessions will
+   * start on. The answer then has no choices when there is nothing to choose: the config
+   * says already how commands are allowed, or nothing can review them.
+   */
+  setup?: ProviderSetup | null;
 }
 
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
@@ -6121,6 +6140,26 @@ export interface ProviderRemoved {
   secret?: string | null;
 }
 
+/** A provider to check, and then to add. */
+export interface ProviderSetup {
+  /** The API, for one that is not built in. */
+  api?: string | null;
+  /** Where it is, when that is not what its preset says. */
+  base_url?: string | null;
+  /** The effort that model is asked for, when it is not left to the model. */
+  default_effort?: string | null;
+  /** The model that new sessions start on from now on. */
+  default_model?: string | null;
+  key?: SetupKey;
+  /** What the config calls it. */
+  name: string;
+  /** The permission mode that new sessions start in from now on. */
+  permissions?: PermissionMode | null;
+  preset?: string | null;
+  /** The model of it that reviews commands from now on. */
+  reviewer?: string | null;
+}
+
 /** A provider that answered. */
 export interface ProviderTested {
   /** What it answered, and what is known of the models that the config names, in Markdown. */
@@ -6781,6 +6820,44 @@ export interface ReviewedLine {
   suggested?: string | null;
 }
 
+/** A model that could review commands, and who is sent them when it does. */
+export interface ReviewerChoice {
+  /** It is made for decisions: it answers with probabilities and writes no reasons. */
+  decides?: boolean;
+  /** It is the one that reviews while the config names no reviewer. */
+  fallback?: boolean;
+  /**
+   * The probability from which a decision model's answer counts as a yes, written as a
+   * number.
+   */
+  flag_above?: string | null;
+  /** As `provider/model`. */
+  model: string;
+  /** Those of them who are sent none today. */
+  new_to?: string[];
+  price?: OfferedPrice | null;
+  /** What its provider calls itself. */
+  provider: string;
+  /**
+   * Who is sent the commands, in the order they go through. Nobody when it runs on this
+   * machine.
+   */
+  receives?: string[];
+  /** The provider to add before it can be asked. */
+  setup?: ProviderChoice | null;
+  /** What to call it. */
+  title: string;
+}
+
+/** The models that could review commands. */
+export interface ReviewerChoices {
+  choices: ReviewerChoice[];
+  /** The same as `ProviderChoices::keeps_keys`. */
+  keeps_keys: boolean;
+  /** Whether a sandbox confines commands here, without which edits are reviewed too. */
+  sandboxed: boolean;
+}
+
 /** The model that reviews commands, and what it goes by. */
 export interface ReviewerReport {
   allow?: PolicyEntry[];
@@ -7385,6 +7462,16 @@ export interface SetDefaultModel {
   effort?: string | null;
   /** As `provider/model`. */
   model: string;
+}
+
+/**
+ * Give a configured provider another key, once the provider has taken it. Nothing is written
+ * when it refuses the key or does not answer.
+ */
+export interface SetProviderKey {
+  key: SetupKey;
+  /** What the config calls the provider. */
+  name: string;
 }
 
 /**
@@ -8258,6 +8345,13 @@ export interface TrustAnswer {
   digest: string;
 }
 
+/** Settle whether the project of a folder is trusted, before any session is opened there. */
+export interface TrustFolder {
+  /** What the owner said to the `FolderTrust::needs` of the call before. */
+  answer?: TrustAnswer | null;
+  path: string;
+}
+
 /** The project that the owner is asked to trust. */
 export interface TrustNeed {
   /** What names all of it as it is now. */
@@ -8751,6 +8845,7 @@ export interface AppCalls {
   "files.watch": { params: WatchFiles; reply: EmptyResult };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "folders.trust": { params: TrustFolder; reply: FolderTrust };
   "github.cancel": { params: CancelGitHubSignIn; reply: EmptyResult };
   "github.sign_in": { params: SignInToGitHub; reply: GitHubCode };
   "github.sign_out": { params: SignOutOfGitHub; reply: EmptyResult };
@@ -8769,6 +8864,8 @@ export interface AppCalls {
   "providers.list": { params: ListProviders; reply: ProviderList };
   "providers.presets": { params: ListChoices; reply: ProviderChoices };
   "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
+  "providers.reviewers": { params: ListReviewers; reply: ReviewerChoices };
+  "providers.set_key": { params: SetProviderKey; reply: ProviderChecked };
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
   "sessions.card": { params: ReadCard; reply: SessionCard };
