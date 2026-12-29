@@ -238,7 +238,7 @@ Both this and `memory.disabled` are user-only. A project can set nothing here.
 **A change is a save, a replacement, or a removal.** Until the owner decides, the old note holds, and a new one is in no index. The model does not wait and goes on. The owner's own edits never wait. Another
 value of `approve` leaves what waits where it is. One change waits for each note. A newer one takes its place, whoever made it, and `memory show` prints the note that holds and says that a change waits.
 
-**Some of reflection's always wait**, at every value: those that it [may only suggest](reflection.md#what-may-become-a-memory), because the owner's own words do not carry them.
+**Some of reflection's always wait**, at every value: those that it [may only suggest](reflection.md#what-may-become-a-memory), because neither the owner's own words nor harmless commands carry them.
 
 ## What the owner sees
 
@@ -264,7 +264,6 @@ What a call did to memories is a component of the Transcript Rollup, after `load
 | When | Text |
 |---|---|
 | Notes wait for approval | `2 memories to approve · /memory` |
-| Planned: a session starts, and reflection changed some since the last one | `Reflection changed 2 memories · /memory` |
 
 ### `/memory`
 
@@ -324,7 +323,7 @@ from a `bash` call, where `memory` is.
 | A stranger who can start an automation reads or writes notes | No run writes. Only a time or the owner starts one today, and one that a stranger can start is to get no notes |
 | A note carries a secret to every later session | A secret that Servo knows refuses the save. One it does not know can be saved, though the help forbids it |
 | A repository's script reads or changes notes | The `memory` command works only with the words on the model's own line. The `macos` sandbox closes the folder itself. **Without a sandbox nothing does** |
-| A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does, or make a command fail and pass in the narrow way that [reflection](reflection.md#what-may-become-a-memory) saves unasked. The note names its branch, whose name the other side chose. **It stays when the branch is dropped** |
+| A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does, or make a command fail and pass in a way that [does not look like it weakens security](reflection.md#what-may-weaken-security), which reflection saves unasked. The note names its branch, whose name the other side chose. **It stays when the branch is dropped** |
 | Invisible or terminal characters in a note | They are removed when it is saved, and again when it is read, since the owner's editor is not Servo's |
 | A note talks the model past a permission | It cannot change one. In the mode `all` without rules, nothing is checked, so nothing else stands between a misled model and a command |
 

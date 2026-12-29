@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- Reflection, still planned, changed after a review of its last round, by owner decision: a lesson from commands [waits only when it may weaken
+  security](tech/reflection.md#what-may-weaken-security), words dictated to Servo count as the owner's, and a session's start speaks of suggestions only. A lesson for the project is
+  compared with the memories too, and at most ten of reflection's memories wait.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
   ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
