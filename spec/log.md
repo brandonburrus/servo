@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
+  ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
   decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
   Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,

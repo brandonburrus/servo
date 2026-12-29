@@ -2006,10 +2006,15 @@ What the person has to act on comes first. It stands under a screen too, without
   A mindmap that is too wide becomes an indented tree, a kanban board stacks its
   columns, an XY chart lies down, a treemap becomes a list with bars, and a packet
   puts fewer bits in a row.
-  It stays the source, outlined as any fenced code is, while the fence is still
+  When a text beside a line finds no room, each such text over four columns is a
+  number on its line, `(1)`, and the texts are listed after a blank row, in `Prose`
+  and with their numbers right-aligned. A line with no room for its number is named
+  there by its ends: `(3) running → running: next step starts`. The title of a
+  sequence diagram's frame is listed the same way when it would be cut.
+  A diagram stays the source, outlined as any fenced code is, while the fence is still
   open and whenever the drawing would say less than the source: it does not
   parse, is of a kind not drawn, does not fit the width, or would drop or cut a
-  label. A node's `click` address is not linked.
+  label that is not listed. A node's `click` address is not linked.
 - **Rules:** `─` × 40 in `FAINT`.
 - **Fenced code:** a rounded outline in the field's characters at half its
   weight (`DIM` plus the dim attribute), spanning the available width. The
