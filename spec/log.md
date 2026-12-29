@@ -4,6 +4,7 @@
 
 - A session that an app opens in a trusted project no longer waits for [the search of the whole project](tech/config.md), which follows once it is open, as for the
   first session of a terminal ([ADR-0144](adr/0144-sessions-of-apps-check-the-files-they-know-first.md)), by owner decision. Before, the search was made twice.
+- A card of the [Mac app](tech/mac-app.md#being-asked) can be answered at once, by owner decision. Before, it waited for 500 ms, and until a long command had been read.
 - The [Mac app](tech/mac-app.md#the-conversation) has [`app.bash_verbosity` and `app.transcript_verbosity`](tech/config.md), gives a long thought
   a room of its own to scroll in, marks each kind of work with its icon, and lets a long session title slide by under the pointer, by owner decision.
 - The [Mac app](tech/mac-app.md#the-conversation) paces quick commands, thoughts, and the text of a reply as the terminal does, marks what is new, and

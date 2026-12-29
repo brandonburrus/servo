@@ -190,27 +190,6 @@ final class WordTests: XCTestCase {
             Seen.output("\u{1b}]8;;http://x\u{1b}\\link\u{1b}]8;;\u{7}!\u{1b}["), "link!")
     }
 
-    func testACardWaitsBeforeItTakesAnAnswer() {
-        var gate = Gate()
-        let start = ContinuousClock.now
-        var ask = Ask(id: 1, title: "Run")
-        ask.command = "make"
-        XCTAssertTrue(gate.show(ask, at: start))
-        XCTAssertFalse(gate.allows(.no, at: start + .milliseconds(400)))
-        let later = start + .milliseconds(500)
-        XCTAssertTrue(gate.allows(.no, at: later))
-        XCTAssertFalse(gate.allows(.once, at: later))
-        gate.read(2)
-        XCTAssertFalse(gate.allows(.once, at: later))
-        gate.read(1)
-        XCTAssertTrue(gate.allows(.once, at: later))
-        // Another one takes its place under the pointer.
-        ask.command = "rm -rf /"
-        XCTAssertTrue(gate.show(ask, at: later))
-        XCTAssertFalse(gate.allows(.once, at: later + .seconds(1)))
-        XCTAssertFalse(gate.show(ask, at: later))
-    }
-
     private func proposal(_ lines: [Servo.QuestionLine]) throws -> Ask {
         let block = Servo.Block(
             id: Servo.BlockId(rawValue: "0.9"), order: 9, state: .live, text: "",
@@ -226,7 +205,7 @@ final class WordTests: XCTestCase {
         return try XCTUnwrap(Ask(block) { _ in nil })
     }
 
-    func testAPageIsReadBeforeAnythingChanges() throws {
+    func testAPageSaysAllThatChanges() throws {
         let ask = try proposal([
             .field(.init(name: "Permissions", value: "all", warns: true)),
             .text(.init(text: "Do it.\nWhat it may do")), .added(.init(text: "new")),
@@ -250,16 +229,6 @@ final class WordTests: XCTestCase {
         XCTAssertEqual(ask.warning, "It runs while you are away")
         let question = try XCTUnwrap(ask.question)
         XCTAssertFalse(question.takesWords)
-
-        var gate = Gate()
-        let start = ContinuousClock.now
-        gate.show(ask, at: start)
-        XCTAssertFalse(gate.takes(1, of: question, at: start))
-        let later = start + Gate.pause
-        XCTAssertTrue(gate.takes(1, of: question, at: later))
-        XCTAssertFalse(gate.takes(0, of: question, at: later))
-        gate.read(ask.id)
-        XCTAssertTrue(gate.takes(0, of: question, at: later))
     }
 
     func testAPageThatIsNotAllKnownCanOnlyBeLeft() throws {

@@ -191,8 +191,7 @@ or in the toolbar, with only the sessions of that one, and from the heading `Ses
 - **At the top are a search**, in names and messages, the workspace, the state, and the grouping: by state, workspace, or date. The workspace it was
   opened from is one of these filters, with a button that takes it away.
 - **`Needs you` and `Working` are cards**, with what the session does or asks, the last message, and what [its card](#a-card-about-a-session) says. A
-  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked): the whole of it has to be in
-  view, and nothing can be pressed in the first 500 ms. Any other question opens the session.
+  command can be allowed with `Once` or refused there, under the rules of [the card in the conversation](#being-asked). Any other question opens the session.
 - **`Finished` and `Idle` are rows**, with the workspace, the branch or pull request, the changes, the cost, and the time. A click opens one, and the
   context menu is that of the sidebar.
 - **Several can be selected**, to stop, archive, export, or delete them. Deleting says once what goes and what stays, for all of them.
@@ -503,12 +502,11 @@ A question, a permission, or a sandbox rerun is a card. **It has a fixed place**
 conversation and the field, so nothing that is written above can move its buttons. One card is
 shown, the oldest first, with `1 of 3` when more wait.
 
-- **Nothing on a card can be pressed for 500 ms** after it appears, changes, or takes the place of
-  another.
+- **A card can be answered at once**, by owner decision, however long its command is. Only the second press of a double click is left
+  out, since the first can have brought another card under the pointer.
 - **The whole command is on the card**, in a fixed-width font and never cut, with its folder, the
   agent that asks if it is one, and the rule or mode that raised the question, which is marked in
-  it. A long one scrolls inside the card. Until its end has been reached, only `No` works. Reading
-  it to the end with VoiceOver counts.
+  it. A long one scrolls inside the card, and fades out with an arrow where there is more.
 - **The card says what and why, and then shows the command.** The first line is what the command does, in the
   description that the model gave it. The second has the folder, and the rule, mode, or reviewer that asks.
 - **The card shows the rule that `Always` would save**, as it is written, in a field: `From now on, allow` and then `git push`. A
@@ -519,8 +517,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   left. `Always`, `This session`, and `Once` are at the right, with `Once` the prominent one. `No` also refuses
   a sandbox rerun, which the terminal calls `Deny` today.
 - **A request that is newer than the app** offers only `No`.
-- **A question with a [page](automations.md#making-one)** shows it where a command would stand. Until its end has been
-  reached, only the last choice works, which changes nothing. With a page that is newer than the app, that choice is the only one.
+- **A question with a [page](automations.md#making-one)** shows it where a command would stand. With a page that is newer than the app, the last choice is the only one, which changes nothing.
 - **A card never takes the keyboard by itself.** `⌘J` moves there, to `No`, and `Tab` and `Space`
   go on from it. VoiceOver announces a new card. No choice answers to `Return`.
 - **A job that wants to [listen on a port](executors.md#listening-on-this-computer)** asks `Let this job listen on port 4321?`, with its command, the address
@@ -958,7 +955,7 @@ paragraph that changed.
 | Forks | Files the same, changed, and not known; a source that runs a turn; brought over twice and taken back; a file that does not fit; a fork whose source was deleted |
 | Archive, export, delete | The open session; one that runs; undone in time and too late; shown and brought back; each form, with and without thinking; a session with agents, with the only copy of some work, and one that is kept |
 | Storage and what is new | Each limit; a trim that is confirmed and one that is not; a kept session; a version without entries of one kind; a search without a result; the first start after an update |
-| Being asked | Each kind; a question with one choice, with several, without any, and answered in the owner's own words; a rule edited until it no longer covers the command, and one for each of two commands; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a click in the first 500 ms; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
+| Being asked | Each kind; a question with one choice, with several, without any, and answered in the owner's own words; a rule edited until it no longer covers the command, and one for each of two commands; a command of 10,000 characters; hidden characters; answered elsewhere; typing on when a card appears; a double click on the first of two cards; two cards at once; text that arrives above a card; the whole way by keyboard, and with VoiceOver; an answer typed in the field |
 | Notifications | Each row; a command that just fits and one that just does not, on macOS 26 and 27; previews hidden; locked; too late; a second question for the same session; a session in front; permission denied |
 | Quick window | From a full-screen app; no shortcut chosen; one that macOS uses; a new session and an old one; an untrusted folder; a session that waits for an approval |
 | First start | No provider, no folder, both; GitHub signed in, left out, cancelled, with a code that ran out, and with a repository that Servo cannot see; a new project; only a chat; a key from the shell, a pasted one, a wrong one; setup closed halfway; from the disk image |

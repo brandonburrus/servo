@@ -2,6 +2,15 @@ import AppKit
 import ServoKit
 import SwiftUI
 
+/// Whether this press is the second of a double click, whose first one can have brought another card
+/// under the pointer.
+private var isSecondClick: Bool {
+    guard let event = NSApplication.shared.currentEvent, event.type == .leftMouseUp else {
+        return false
+    }
+    return event.clickCount > 1
+}
+
 /// What Servo asks, between the conversation and the field.
 struct AskCard: View {
     let conversation: Conversation
@@ -11,9 +20,6 @@ struct AskCard: View {
     /// Another card, or none, has the keyboard.
     var focus: FocusState<Bool>.Binding
 
-    @State private var gate = Gate()
-    /// Changes when the gate opens, which nothing else tells.
-    @State private var isReady = false
     @State private var picked: Set<String> = []
     @State private var edits: [Ask.Rule: RuleEdit] = [:]
 
@@ -30,11 +36,11 @@ struct AskCard: View {
                 }
                 if let question = ask.question {
                     Button("Skip") {
-                        guard gate.isReady() else { return }
+                        guard !isSecondClick else { return }
                         conversation.decline(question)
                     }
                     .buttonStyle(WordButton()).font(.servo(13))
-                    .focused(focus).disabled(!isReady)
+                    .focused(focus)
                     .padding(.leading, count > 1 ? 8 : 0)
                     .help("Tell the model that you don't answer")
                 }
@@ -52,11 +58,11 @@ struct AskCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let page = ask.page {
-                CommandPaper(command: page, marks: ask.marks, sign: nil) { gate.read(ask.id) }
+                CommandPaper(command: page, marks: ask.marks, sign: nil)
                     .id(ask)
             }
             if let command = ask.command {
-                CommandPaper(command: command, marks: ask.marks) { gate.read(ask.id) }
+                CommandPaper(command: command, marks: ask.marks)
                     .id(ask)
             }
             if !ask.rules.isEmpty { rules }
@@ -67,15 +73,9 @@ struct AskCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Servo is asking")
         .onChange(of: ask, initial: true) { _, new in
-            isReady = false
             picked = []
             edits = [:]
-            gate.show(new)
             AccessibilityNotification.Announcement("Servo is asking: \(new.title)").post()
-        }
-        .task(id: ask) {
-            try? await Task.sleep(for: Gate.pause)
-            if !Task.isCancelled { isReady = true }
         }
     }
 
@@ -86,7 +86,6 @@ struct AskCard: View {
                 RuleRow(conversation: conversation, rule: rule, edit: edit(of: rule))
             }
         }
-        .disabled(!isReady)
     }
 
     private func edit(of rule: Ask.Rule) -> Binding<RuleEdit> {
@@ -108,10 +107,6 @@ struct AskCard: View {
             ForEach(ask.choices) { choice in
                 if choice.kind == .no {
                     button(choice).focused(focus)
-                    if gate.isUnread {
-                        Text("Read the command to its end to allow it")
-                            .font(.servo(12)).foregroundStyle(Color.dim)
-                    }
                     Spacer(minLength: 8)
                 } else {
                     button(choice)
@@ -126,28 +121,23 @@ struct AskCard: View {
         let lasts = !ask.rules.isEmpty && (choice.kind == .always || choice.kind == .session)
         let detail = lasts ? globs?.joined(separator: ", ") : choice.detail
         Button(choice.name) {
-            guard gate.allows(choice.kind) else { return }
+            guard !isSecondClick else { return }
             guard lasts else { return conversation.answer(ask, with: choice) }
             if let globs { conversation.answer(ask, with: choice, globs: globs) }
         }
         .buttonStyle(CardButton(isProminent: isLast))
-        .disabled(!isReady || !gate.allows(choice.kind) || lasts && globs == nil)
+        .disabled(lasts && globs == nil)
         .help(detail.map { "\(choice.name): \($0)" } ?? choice.name)
         .accessibilityHint(detail ?? "")
     }
 
     @ViewBuilder private func choices(of question: Ask.Question) -> some View {
-        if gate.isUnread {
-            Text("Read it to its end to choose")
-                .font(.servo(12)).foregroundStyle(Color.dim)
-        }
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
+            ForEach(Array(question.choices.enumerated()), id: \.offset) { _, choice in
                 Button {
-                    guard gate.takes(index, of: question) else { return }
                     if question.takesSeveral {
                         if picked.remove(choice) == nil { picked.insert(choice) }
-                    } else {
+                    } else if !isSecondClick {
                         conversation.reply(to: question, choices: [choice])
                     }
                 } label: {
@@ -172,16 +162,14 @@ struct AskCard: View {
                     .frame(minHeight: 38).contentShape(.rect)
                 }
                 .buttonStyle(RowButton())
-                .disabled(gate.isUnread && index != question.choices.count - 1)
                 .accessibilityAddTraits(picked.contains(choice) ? .isSelected : [])
             }
         }
-        .disabled(!isReady)
         if question.takesSeveral {
             HStack(spacing: 8) {
                 Spacer(minLength: 8)
                 Button("Answer") {
-                    guard gate.isReady() else { return }
+                    guard !isSecondClick else { return }
                     // In the order that the model named them.
                     conversation.reply(
                         to: question, choices: question.choices.filter(picked.contains))
@@ -189,7 +177,6 @@ struct AskCard: View {
                 .buttonStyle(CardButton(isProminent: true))
                 .disabled(picked.isEmpty && !question.allowsBlank)
             }
-            .disabled(!isReady)
         }
     }
 }
@@ -267,15 +254,19 @@ private struct RuleRow: View {
     }
 }
 
-/// The whole command, or the page of a question. It scrolls when it is long, and says when its end was in view.
+/// The whole command, or the page of a question. It scrolls when it is long, and fades out where there
+/// is more.
 private struct CommandPaper: View {
     let command: String
     let marks: [Range<Int>]
     /// What stands before it.
     var sign: String? = "$"
-    let read: () -> Void
 
     @State private var height: CGFloat = 40
+    @State private var isAtEnd = false
+
+    private static let most: CGFloat = 220
+    private var goesOn: Bool { height > CommandPaper.most && !isAtEnd }
 
     var body: some View {
         ScrollView {
@@ -293,17 +284,27 @@ private struct CommandPaper: View {
             } action: {
                 height = $0
             }
-            // VoiceOver gets here only past the rest.
-            .accessibilityAction(named: "I have read all of it", read)
         }
-        .frame(height: min(height, 220))
+        .frame(height: min(height, CommandPaper.most))
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: goesOn ? 44 : 0)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if goesOn {
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.dim).padding(.bottom, 6)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .background(Color.paper, in: .rect(cornerRadius: 12))
         .onScrollGeometryChange(for: Bool.self) { place in
-            place.contentSize.height > 0 && place.containerSize.height > 0
-                && place.contentOffset.y + place.containerSize.height >= place.contentSize.height
-                    - 4
-        } action: { _, isAtEnd in
-            if isAtEnd { read() }
+            place.contentOffset.y + place.containerSize.height >= place.contentSize.height - 4
+        } action: { _, new in
+            isAtEnd = new
         }
         .scrollIndicators(.visible)
     }
@@ -412,7 +413,7 @@ struct NeedCard: View {
         .accessibilityElement(children: .contain)
         .task(id: need) {
             isReady = false
-            try? await Task.sleep(for: Gate.pause)
+            try? await Task.sleep(for: .milliseconds(500))
             if !Task.isCancelled { isReady = true }
         }
     }

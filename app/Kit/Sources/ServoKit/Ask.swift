@@ -61,7 +61,7 @@ public struct Ask: Identifiable, Hashable, Sendable {
     public var reasons: [String]
     /// The whole command, with everything in it visible.
     public var command: String?
-    /// What has to be read before anything but the last choice of ``question`` can be taken.
+    /// What the choices of ``question`` are about.
     public var page: String?
     /// What is not as usual about it.
     public var warning: String?
@@ -431,52 +431,4 @@ extension Array where Element: Equatable {
 public func short(_ path: String, home: String = NSHomeDirectory()) -> String {
     if path == home { return "~" }
     return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-}
-
-/// When the buttons of a card can be pressed.
-///
-/// A card can appear under a click that was meant for something else, so it waits before it takes
-/// one. Whoever allows a command, or what a page proposes, has had all of it in view.
-public struct Gate: Equatable, Sendable {
-    public static let pause = Duration.milliseconds(500)
-
-    private var shown: Ask?
-    private var since: ContinuousClock.Instant?
-    private var isRead = false
-
-    public init() {}
-
-    /// The card is `ask` now. It says whether that is another one than before.
-    @discardableResult
-    public mutating func show(_ ask: Ask?, at now: ContinuousClock.Instant = .now) -> Bool {
-        guard ask != shown else { return false }
-        shown = ask
-        since = now
-        isRead = ask?.command == nil && ask?.page == nil
-        return true
-    }
-
-    /// The end of the command, or of the page, was in view.
-    public mutating func read(_ ask: Ask.ID) {
-        if shown?.id == ask { isRead = true }
-    }
-
-    public func isReady(at now: ContinuousClock.Instant = .now) -> Bool {
-        since.map { now - $0 >= Gate.pause } ?? false
-    }
-
-    public func allows(_ kind: Ask.Choice.Kind, at now: ContinuousClock.Instant = .now) -> Bool {
-        isReady(at: now) && (kind == .no || isRead)
-    }
-
-    /// Whether the choice at `index` of `question` can be taken. The last one of a page changes
-    /// nothing.
-    public func takes(
-        _ index: Int, of question: Ask.Question, at now: ContinuousClock.Instant = .now
-    ) -> Bool {
-        isReady(at: now) && (isRead || index == question.choices.count - 1)
-    }
-
-    /// Whether all but `No` waits for the rest of the command to be read.
-    public var isUnread: Bool { shown != nil && !isRead }
 }
