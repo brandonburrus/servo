@@ -8,7 +8,7 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
-use crate::folder::{FILE, Found, shown};
+use crate::folder::{Closed, FILE, Found, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
 use crate::start::{Begun, Who, Workflows, told};
@@ -171,7 +171,7 @@ impl WorkflowCommand {
             }
             Request::Read(name) => {
                 let found = self.workflows.find(&name, Some(session.as_ref()))?;
-                definition(&found, &session.read_denied().unwrap_or_default())?
+                definition(&found, &Closed::of(session.as_ref()))?
             }
             Request::Check(name) => {
                 let found = self.workflows.find(&name, Some(session.as_ref()))?;
@@ -389,11 +389,11 @@ pub(crate) fn list(workflows: &Workflows, session: &dyn SessionOps) -> String {
 ///
 /// # Errors
 ///
-/// Says why it cannot be read, also when it is one of `denied`.
-fn definition(found: &Found, denied: &[std::path::PathBuf]) -> Result<String> {
+/// Says why it cannot be read, also when it is `closed`.
+fn definition(found: &Found, closed: &Closed) -> Result<String> {
     let folder = found.at.path();
     let file = folder.join(FILE);
-    if denied.iter().any(|denied| file.starts_with(denied)) {
+    if closed.has(&file) {
         return Err(Error::Invalid(format!(
             "this session's commands may not read {}",
             file.display()

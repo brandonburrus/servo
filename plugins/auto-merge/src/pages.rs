@@ -531,7 +531,10 @@ async fn do_it(
     let gh = track.can_write().await;
     match act.action.as_str() {
         MERGE => {
-            track.merge_now(number);
+            let Some((_, pull)) = track.both(number) else {
+                return Ok(false);
+            };
+            track.merge_now(number, &pull.head);
             page.say(&format!("Merging #{number}"));
         }
         SETTINGS => {

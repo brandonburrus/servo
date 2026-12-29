@@ -163,6 +163,7 @@ impl Registry {
     pub fn redactor(&mut self, r: Arc<dyn Redactor>);
     pub fn status(&mut self, s: Arc<dyn StatusContribution>);
     pub fn dictation(&mut self, s: Arc<dyn Dictation>);
+    pub fn auto_merge(&mut self, a: Arc<dyn AutoMerge>);              // auto-merge.md, "For an app"
     pub fn change_source(&mut self, s: Arc<dyn ChangeSource>);        // visibility.md
     pub fn spending_source(&mut self, s: Arc<dyn SpendingSource>);    // visibility.md
     pub fn warning(&mut self, message: impl Into<String>, hint: impl Into<String>);
@@ -901,6 +902,8 @@ pub trait SessionSurfaces: Send + Sync + 'static {
     /// The source of spoken text of those plugins; `None` leaves it as it is.
     fn dictations(&self, session: &Arc<dyn SessionHandle>)
         -> Option<Vec<Arc<dyn Dictation>>>;
+    /// What looks after its pull requests, when one of those plugins does.
+    fn auto_merge(&self, session: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>>;
 }
 
 #[async_trait]

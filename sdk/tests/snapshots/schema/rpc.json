@@ -298,6 +298,29 @@
       "description": "Identifies one approval request, so an answer applies to that request\nand no other.",
       "type": "string"
     },
+    "ApprovePackage": {
+      "description": "Install exactly what the owner has just seen and said yes to. Its servers and hooks run\noutside the sandbox from the next session on.",
+      "properties": {
+        "install_packages": {
+          "description": "Whether npm or Bun may fetch the packages in [`PackageAbout::npm`].",
+          "type": "boolean"
+        },
+        "seen": {
+          "type": "string"
+        },
+        "variables": {
+          "description": "The variables of Servo's environment that it may read, of those it names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "seen"
+      ],
+      "type": "object"
+    },
     "ArchiveSession": {
       "description": "Archive a session with its agents, or bring it back. One that runs cannot be archived, and\ngoing on in one brings it back.",
       "properties": {
@@ -1157,6 +1180,18 @@
       "description": "Wait for the code no longer, if one was given.",
       "type": "object"
     },
+    "CancelMcpSignIn": {
+      "description": "Wait for the sign-in to an MCP server no longer, if there is one.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "CancelVoice": {
       "description": "Stop listening and drop the words that are not settled, or stop a download, which goes on\nfrom there another time.",
       "type": "object"
@@ -1259,6 +1294,22 @@
       "required": [
         "label",
         "at_ms"
+      ],
+      "type": "object"
+    },
+    "ChangePackage": {
+      "description": "Change one setting of an installed Agent Plugin.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "setting": {
+          "$ref": "#/$defs/PackageSetting"
+        }
+      },
+      "required": [
+        "name",
+        "setting"
       ],
       "type": "object"
     },
@@ -1390,6 +1441,28 @@
       ],
       "type": "object"
     },
+    "CheckMcpServer": {
+      "description": "Start an MCP server, ask what it offers, and stop it again. Its program runs outside the\nsandbox, so an app asks this only for what the owner has just seen and clicked.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "definition": {
+          "description": "One that is not saved, as [`SaveMcpServer::definition`]. Nothing of it is kept."
+        },
+        "name": {
+          "description": "A server that is defined, or the name that `definition` would have.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "CheckProvider": {
       "description": "Ask a provider for its models, which is also how its key is checked. It is free, and\nwrites nothing.",
       "properties": {
@@ -1458,6 +1531,31 @@
       ],
       "type": "object"
     },
+    "CheckState": {
+      "oneOf": [
+        {
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "Also one that was skipped, or that does not say either way.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "It runs, or has yet to begin.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
     "CheckStatus": {
       "oneOf": [
         {
@@ -1500,6 +1598,34 @@
       },
       "required": [
         "handle"
+      ],
+      "type": "object"
+    },
+    "ClosedIssue": {
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repository": {
+          "description": "`owner/name`, when it is in another repository.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "url"
       ],
       "type": "object"
     },
@@ -1726,6 +1852,52 @@
           "type": "string"
         }
       ]
+    },
+    "CommentPlace": {
+      "description": "The lines that a thread of comments is about.",
+      "properties": {
+        "code": {
+          "description": "The last lines of the change above the comment, each after a space, `+`, or `-`.",
+          "type": "string"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outdated": {
+          "description": "The lines changed since.",
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "start": {
+          "description": "The first line, and none for the whole file. For one that is outdated these are the\nlines as they were.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "thread": {
+          "description": "The same for a comment and the replies to it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread",
+        "path",
+        "code"
+      ],
+      "type": "object"
     },
     "ConfigApply": {
       "description": "When a change to one user-config key reaches a running `servo`.\n\nOrdered from soonest to latest, so the latest of several keys is their\nmaximum.",
@@ -2905,6 +3077,49 @@
       ],
       "type": "object"
     },
+    "FindPackage": {
+      "description": "Fetch what `source` names, for the owner to look at. Nothing of it runs.",
+      "properties": {
+        "cwd": {
+          "description": "The folder that a source like `./mine` is in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Which one of a list.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "As `servo plugin add` takes it: a repository, an address, or a folder.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "FindPackageUpdate": {
+      "description": "Look for the version that an installed Agent Plugin may have now. One whose files were\nchanged gets those back that were approved.",
+      "properties": {
+        "latest": {
+          "description": "The newest one, whatever the days that a version has to have been known.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "FindRecords": {
       "description": "Look for text in everything behind the rows, whatever its case.",
       "properties": {
@@ -3997,6 +4212,21 @@
       "description": "Download what voice input needs. The answer comes once it is there, and [`VoiceProgress`]\non the way.",
       "type": "object"
     },
+    "InstalledPackages": {
+      "description": "Every installed Agent Plugin, by name.",
+      "properties": {
+        "packages": {
+          "items": {
+            "$ref": "#/$defs/PackageListing"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "packages"
+      ],
+      "type": "object"
+    },
     "KeepSession": {
       "description": "Keep the files of a session and its agents from every cleanup, or stop that.",
       "properties": {
@@ -4184,6 +4414,19 @@
       },
       "type": "object"
     },
+    "ListMcpServers": {
+      "description": "Ask which MCP servers a session would have. None is started.",
+      "properties": {
+        "cwd": {
+          "description": "The project whose servers are listed too, when its owner trusts it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ListModels": {
       "description": "The models that a new session could ask. For a session that is open, its own\n`session.models` also says what a change would cost.",
       "properties": {
@@ -4200,6 +4443,26 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "ListOpenPulls": {
+      "description": "List the open pull requests of a project.",
+      "properties": {
+        "refresh": {
+          "description": "Ask GitHub now, and do not take what it said within the last minute.",
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
+    "ListPackages": {
+      "description": "Ask which Agent Plugins are installed.",
       "type": "object"
     },
     "ListPrompts": {
@@ -4302,6 +4565,22 @@
       ],
       "type": "object"
     },
+    "ListedPackage": {
+      "description": "One package of a list.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/PackageAbout"
+        },
+        "inside": {
+          "$ref": "#/$defs/PackageInside"
+        }
+      },
+      "required": [
+        "about",
+        "inside"
+      ],
+      "type": "object"
+    },
     "MakeProject": {
       "description": "Make a chat a project: a new folder with a copy of its files, where the session goes on.\n\nA failure leaves the chat as it was. The owner is asked about trust at the next start only\nwhen the chat has files that trust is about.",
       "properties": {
@@ -4328,6 +4607,358 @@
       "required": [
         "id",
         "path"
+      ],
+      "type": "object"
+    },
+    "McpArgument": {
+      "description": "One thing that an [`McpPrompt`] takes.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "required"
+      ],
+      "type": "object"
+    },
+    "McpCheckState": {
+      "description": "How a look at an MCP server went.",
+      "oneOf": [
+        {
+          "enum": [
+            "ready"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "needs_sign_in",
+          "description": "It wants somebody to sign in first.",
+          "type": "string"
+        },
+        {
+          "const": "needs_approval",
+          "description": "The project has it, and its owner has not approved it, so it was not started.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It could not be started or reached.",
+          "type": "string"
+        }
+      ]
+    },
+    "McpChecked": {
+      "description": "What an MCP server offers, or why nobody knows.",
+      "properties": {
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Warning"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What went wrong, and what to do about it."
+        },
+        "prompts": {
+          "items": {
+            "$ref": "#/$defs/McpPrompt"
+          },
+          "type": "array"
+        },
+        "resources": {
+          "items": {
+            "$ref": "#/$defs/McpResource"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/McpCheckState"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/McpTool"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "McpPrompt": {
+      "description": "A request that an MCP server words for the person.",
+      "properties": {
+        "arguments": {
+          "description": "What it takes.",
+          "items": {
+            "$ref": "#/$defs/McpArgument"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "type": "object"
+    },
+    "McpResource": {
+      "description": "Something that an MCP server holds and that can be read.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "description": "What a person reads for it.",
+          "type": "string"
+        },
+        "template": {
+          "type": "boolean"
+        },
+        "uri": {
+          "description": "Its address, or for a `template` the pattern of many.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "label",
+        "description"
+      ],
+      "type": "object"
+    },
+    "McpServerInfo": {
+      "description": "One definition of an MCP server.",
+      "properties": {
+        "definition": {
+          "description": "As an entry of `mcp.servers` in the config, `disabled` aside. What looks like a secret\nis hidden in it. Absent when another definition is used."
+        },
+        "file": {
+          "description": "The file that defines it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fixed": {
+          "description": "Whether its file is one that Servo only reads, so that it cannot be changed here.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "overridden_by": {
+          "description": "The file that is used instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "package": {
+          "description": "The Agent Plugin that brings it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompts": {
+          "description": "What it offered when it last ran. Its tools are not kept.",
+          "items": {
+            "$ref": "#/$defs/McpPrompt"
+          },
+          "type": "array"
+        },
+        "resources": {
+          "items": {
+            "$ref": "#/$defs/McpResource"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope"
+        },
+        "signed_in": {
+          "description": "Whether a sign-in is kept for it. It can have run out.",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/McpServerState"
+        },
+        "variables": {
+          "description": "The variables of Servo's environment that it reads.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "scope",
+        "state"
+      ],
+      "type": "object"
+    },
+    "McpServerRemoved": {
+      "description": "An MCP server is out of the config.",
+      "properties": {
+        "warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Warning"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why something of it is still in the keychain."
+        }
+      },
+      "type": "object"
+    },
+    "McpServerState": {
+      "description": "Whether a session uses a definition.",
+      "oneOf": [
+        {
+          "enum": [
+            "on"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Its entry turns it off.",
+          "type": "string"
+        },
+        {
+          "const": "needs_approval",
+          "description": "The project has it, and its owner has not approved it as it is.",
+          "type": "string"
+        },
+        {
+          "const": "overridden",
+          "description": "The definition in another file is used.",
+          "type": "string"
+        }
+      ]
+    },
+    "McpServers": {
+      "description": "The MCP servers of the owner, and of a project.",
+      "properties": {
+        "servers": {
+          "description": "By name. One that a nearer definition is used instead of comes after that one.",
+          "items": {
+            "$ref": "#/$defs/McpServerInfo"
+          },
+          "type": "array"
+        },
+        "untrusted": {
+          "description": "The folders of projects whose servers are left out because nobody trusts them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "What the config has that is no server, or not all used.",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "type": "object"
+    },
+    "McpSignInPage": {
+      "description": "Where the owner signs in.",
+      "properties": {
+        "url": {
+          "description": "An `http` or `https` address, for the app to open in a browser on this computer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    },
+    "McpSignedIn": {
+      "description": "A sign-in to an MCP server is over. It worked unless there is a `problem`.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Warning"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scopes": {
+          "description": "What the server lets Servo do, in its own words.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "McpTool": {
+      "description": "A tool of an MCP server.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -5053,6 +5684,124 @@
       ],
       "type": "object"
     },
+    "OpenPull": {
+      "description": "What a list shows of a pull request.",
+      "properties": {
+        "asks_me": {
+          "description": "Whether it waits for a review by the person who is signed in. One that a team was asked\nfor does not count.",
+          "type": "boolean"
+        },
+        "author": {
+          "description": "The login of who opened it. There is none when the account is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base": {
+          "description": "The branch that it goes to.",
+          "type": "string"
+        },
+        "branch": {
+          "description": "The branch that it brings in.",
+          "type": "string"
+        },
+        "checks": {
+          "$ref": "#/$defs/PullChecks"
+        },
+        "comments": {
+          "description": "How many comments it has, those on the code and those of reviews included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "fork": {
+          "description": "Whose fork `branch` is in, when it is in one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PullState"
+        },
+        "title": {
+          "description": "On one line.",
+          "type": "string"
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "The page of it at the host of the repository.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "url",
+        "branch",
+        "base",
+        "comments",
+        "checks"
+      ],
+      "type": "object"
+    },
+    "OpenPulls": {
+      "description": "The open pull requests of a project, as they were at most a minute ago.",
+      "properties": {
+        "more": {
+          "description": "Whether there are others.",
+          "type": "boolean"
+        },
+        "pulls": {
+          "description": "The one that changed last is first.",
+          "items": {
+            "$ref": "#/$defs/OpenPull"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "What went wrong, when `why` is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "description": "`owner/name`, once the project is known to have a repository on GitHub.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoPulls"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there are none to show, when that is not because there are none."
+        }
+      },
+      "required": [
+        "pulls"
+      ],
+      "type": "object"
+    },
     "OpenRecords": {
       "description": "Open the records of a session, whether it runs or not, as they are now. It starts nothing.",
       "properties": {
@@ -5232,6 +5981,603 @@
       "required": [
         "from",
         "message"
+      ],
+      "type": "object"
+    },
+    "PackageAbout": {
+      "description": "What is known of one version of a package.",
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/PackagePart"
+          },
+          "type": "array"
+        },
+        "at": {
+          "description": "The branch or the tag, and the commit, in words.",
+          "type": "string"
+        },
+        "author": {
+          "description": "Whom it names, or the owner of the repository that it is in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/PackagePart"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The repository or the folder that it is from.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "npm": {
+          "description": "The npm packages that it needs and does not have.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "programs": {
+          "description": "The programs that commands in the sandbox find by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "description": "What it runs or connects to outside the sandbox.",
+          "items": {
+            "$ref": "#/$defs/PackageRun"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/PackagePart"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "description": "What of it is not loaded.",
+          "items": {
+            "$ref": "#/$defs/PackageSkipped"
+          },
+          "type": "array"
+        },
+        "variables": {
+          "items": {
+            "$ref": "#/$defs/PackageVariable"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PackageDifference": {
+      "description": "What differs between the installed version and another one.",
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/PackageAbout",
+          "description": "The installed version. Its parts are missing when its files were changed."
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/PackageFile"
+          },
+          "type": "array"
+        },
+        "moved_from": {
+          "description": "Where the package was, when it is somewhere else now.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restores": {
+          "description": "Whether it is the approved version again, whose files were changed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "before"
+      ],
+      "type": "object"
+    },
+    "PackageFile": {
+      "description": "One file that another version has otherwise.",
+      "properties": {
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileDiff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when there are too many files to compare the lines of each."
+        },
+        "file": {
+          "$ref": "#/$defs/ChangedFile"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "PackageFinding": {
+      "description": "What a source led to.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SeenPackage",
+          "description": "One Agent Plugin, which can be approved.",
+          "properties": {
+            "kind": {
+              "const": "one",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A list. Each is found by its name, with the same source.",
+          "properties": {
+            "kind": {
+              "const": "several",
+              "type": "string"
+            },
+            "packages": {
+              "items": {
+                "$ref": "#/$defs/ListedPackage"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "packages"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PackageGrant": {
+      "description": "Where the value of a [`PackageVariable`] comes from.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "This variable of Servo's own environment.",
+          "properties": {
+            "environment": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "environment"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The secret stored under this name.",
+          "properties": {
+            "secret": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "settings",
+          "description": "Text in the settings, which is not shown.",
+          "type": "string"
+        }
+      ]
+    },
+    "PackageInside": {
+      "description": "How much of a [`ListedPackage`] is known.",
+      "oneOf": [
+        {
+          "const": "read",
+          "description": "Everything in it is in its [`PackageAbout`].",
+          "type": "string"
+        },
+        {
+          "const": "unread",
+          "description": "It has to be opened first: it is in another repository, or the list is long.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "It cannot be installed, and why.",
+          "properties": {
+            "refused": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PackageListing": {
+      "description": "An installed package.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/PackageAbout"
+        },
+        "follows": {
+          "description": "Whether it follows a branch, so that it can update by itself.",
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The variables that its servers need and were not given.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "saved": {
+          "description": "How many bytes its programs have saved.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PackageState"
+        },
+        "update": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackageNews"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version that it could have, when a look has found one."
+        },
+        "updates_by_itself": {
+          "type": "boolean"
+        },
+        "wait_days": {
+          "description": "For how many days a version has to have been known.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "about",
+        "state",
+        "saved",
+        "wait_days"
+      ],
+      "type": "object"
+    },
+    "PackageNews": {
+      "description": "A version that Servo knows of and that is not installed.",
+      "properties": {
+        "since": {
+          "description": "The day Servo first saw it, such as `2026-12-20`.",
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "waits": {
+          "description": "Whether it waits for the owner, because of what it changes.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "since"
+      ],
+      "type": "object"
+    },
+    "PackagePart": {
+      "description": "A command, a skill, or an agent.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its whole name, `<package>:<part>`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "PackageRun": {
+      "description": "Something that a package runs, or connects to, outside the sandbox.",
+      "properties": {
+        "command": {
+          "description": "The command that the model reaches it by, when it is a server.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "The command line, or the address.",
+          "type": "string"
+        },
+        "notes": {
+          "description": "When it runs and what it gets, a sentence each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "PackageSetting": {
+      "description": "A setting of one package.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "updates_by_itself": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "updates_by_itself"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "wait_days": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "wait_days"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Where the value of the variable `name` comes from, or nothing to keep it from the\npackage.",
+          "properties": {
+            "variable": {
+              "properties": {
+                "from": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PackageGrant"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "variable"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PackageSkipped": {
+      "description": "A part of a package that is not loaded.",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "why"
+      ],
+      "type": "object"
+    },
+    "PackageState": {
+      "description": "Whether an installed package loads.",
+      "oneOf": [
+        {
+          "enum": [
+            "on"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "The owner turned it off.",
+          "type": "string"
+        },
+        {
+          "const": "changed",
+          "description": "Its files are not the ones that were approved, so it is off.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "It is on, but for this many parts that were never shown.",
+          "properties": {
+            "partly_approved": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "partly_approved"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PackageUpdateFinding": {
+      "description": "What a look for another version came to.",
+      "oneOf": [
+        {
+          "description": "It has the version it would get.",
+          "properties": {
+            "kind": {
+              "const": "current",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "It is held to a tag or a commit.",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "held",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "There is a newer one, which it may have from this day on, such as `2026-12-20`.",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "too_young",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "from"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/SeenPackageUpdate",
+          "properties": {
+            "kind": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PackageVariable": {
+      "description": "A variable that the servers of a package name.",
+      "properties": {
+        "given": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackageGrant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the owner gave it."
+        },
+        "has_default": {
+          "description": "Whether the servers do without it.",
+          "type": "boolean"
+        },
+        "in_environment": {
+          "description": "Whether the environment of Servo has it.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -6539,6 +7885,492 @@
       ],
       "type": "object"
     },
+    "Pull": {
+      "description": "A pull request with all that its page shows.",
+      "properties": {
+        "added": {
+          "description": "Lines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "asked": {
+          "description": "Who was asked for a review and has not given it: a login, or the name of a team.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "checks": {
+          "description": "All of them, in the order that GitHub has.",
+          "items": {
+            "$ref": "#/$defs/PullCheck"
+          },
+          "type": "array"
+        },
+        "closed_at": {
+          "description": "When it was merged, or closed without that.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "closes": {
+          "description": "The issues that it closes once it is merged.",
+          "items": {
+            "$ref": "#/$defs/ClosedIssue"
+          },
+          "type": "array"
+        },
+        "comments": {
+          "description": "The oldest first.",
+          "items": {
+            "$ref": "#/$defs/PullComment"
+          },
+          "type": "array"
+        },
+        "commits": {
+          "description": "The oldest first.",
+          "items": {
+            "$ref": "#/$defs/PullCommit"
+          },
+          "type": "array"
+        },
+        "conflicts": {
+          "description": "Whether it conflicts with its base. GitHub does not always know yet.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/PullFile"
+          },
+          "type": "array"
+        },
+        "head": {
+          "description": "The newest commit of its branch.",
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "$ref": "#/$defs/PullLabel"
+          },
+          "type": "array"
+        },
+        "left_out": {
+          "$ref": "#/$defs/PullLeftOut",
+          "description": "How many of each GitHub has more."
+        },
+        "merged_by": {
+          "description": "The login of who merged it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the repository's rules still ask of its reviewers, or that they have it."
+        },
+        "reviews": {
+          "description": "The last one of each person.",
+          "items": {
+            "$ref": "#/$defs/PullReview"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/OpenPull",
+          "description": "What a list shows of it."
+        },
+        "text": {
+          "$ref": "#/$defs/PullText",
+          "description": "What its author wrote about it, as Markdown."
+        }
+      },
+      "required": [
+        "summary",
+        "head",
+        "text",
+        "labels",
+        "closes",
+        "added",
+        "removed",
+        "asked",
+        "checks",
+        "reviews",
+        "comments",
+        "commits",
+        "files",
+        "left_out"
+      ],
+      "type": "object"
+    },
+    "PullAnswer": {
+      "description": "One pull request, as it was at most a minute ago.",
+      "properties": {
+        "pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pull"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "description": "What went wrong, when `why` is `failed`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "description": "`owner/name`, once the project is known to have a repository on GitHub.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoPulls"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why there is no `pull`. A number that GitHub has no pull request for is `not_visible`."
+        }
+      },
+      "type": "object"
+    },
+    "PullCheck": {
+      "description": "A check, or a commit status.",
+      "properties": {
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/CheckState"
+        },
+        "url": {
+          "description": "The page that tells more. Whoever runs the check chose it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "PullChecks": {
+      "description": "How the checks of a pull request's newest commit stand.",
+      "properties": {
+        "failed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "open": {
+          "description": "Those that failed, and then those that run.",
+          "items": {
+            "$ref": "#/$defs/PullCheck"
+          },
+          "type": "array"
+        },
+        "passed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "running": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "passed",
+        "failed",
+        "running"
+      ],
+      "type": "object"
+    },
+    "PullComment": {
+      "description": "A comment on the pull request, or on its code.",
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommentPlace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is about, when that is code."
+        },
+        "review": {
+          "description": "The review that it came with, which `reviews` need not have.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/PullText"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "PullCommit": {
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "description": "The login of who wrote it, or the name in the commit where no account has its address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How its checks stand together, when it has some."
+        },
+        "id": {
+          "description": "The whole of its ID.",
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/PullText"
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "PullFile": {
+      "properties": {
+        "added": {
+          "description": "Lines.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "What it was called before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "patch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The hunks of a unified diff. GitHub gives none for a large file and for one that is not\ntext."
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/PullFileState"
+        }
+      },
+      "required": [
+        "path",
+        "state",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "PullFileState": {
+      "oneOf": [
+        {
+          "enum": [
+            "added",
+            "removed",
+            "modified",
+            "renamed",
+            "copied"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "PullLabel": {
+      "properties": {
+        "color": {
+          "description": "Six hexadecimal digits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "PullLeftOut": {
+      "description": "How many are not in the answer. The page on GitHub has them.",
+      "properties": {
+        "checks": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "comments": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "commits": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reviews": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "checks",
+        "reviews",
+        "comments",
+        "commits",
+        "files"
+      ],
+      "type": "object"
+    },
+    "PullReview": {
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "What [`PullComment::review`] names it by.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ReviewState",
+          "description": "That of the last one with which the person approved or asked for changes, if any did."
+        },
+        "text": {
+          "$ref": "#/$defs/PullText"
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "text"
+      ],
+      "type": "object"
+    },
     "PullState": {
       "oneOf": [
         {
@@ -6556,6 +8388,22 @@
           "type": "string"
         }
       ]
+    },
+    "PullText": {
+      "description": "A text of somebody on GitHub.",
+      "properties": {
+        "cut": {
+          "description": "Whether its end is missing.",
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
     },
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
@@ -6978,6 +8826,28 @@
       "description": "Ask whose login Servo reads GitHub with.",
       "type": "object"
     },
+    "ReadPull": {
+      "description": "Read one pull request of a project, whatever its state.",
+      "properties": {
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refresh": {
+          "description": "Ask GitHub now, and do not take what it said within the last minute.",
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "number"
+      ],
+      "type": "object"
+    },
     "ReadRecords": {
       "description": "Read what is behind a row.",
       "properties": {
@@ -7143,6 +9013,44 @@
       ],
       "type": "object"
     },
+    "RemoveMcpServer": {
+      "description": "Take an MCP server out of a config, and forget its sign-in unless another file defines it.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope",
+          "default": "user"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "RemovePackage": {
+      "description": "Remove an Agent Plugin and its settings.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "saved": {
+          "description": "Whether what its programs have saved goes too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "RemoveProvider": {
       "description": "Take a provider out of the owner's config, and its stored key with it. One that a model in\nthe config needs is refused.",
       "properties": {
@@ -7193,6 +9101,38 @@
         "markdown"
       ],
       "type": "object"
+    },
+    "ReviewState": {
+      "description": "What a review, or all of them together, came to.",
+      "oneOf": [
+        {
+          "enum": [
+            "approved",
+            "changes_requested"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "commented",
+          "description": "Only of one review.",
+          "type": "string"
+        },
+        {
+          "const": "dismissed",
+          "description": "Only of one review, which no longer counts.",
+          "type": "string"
+        },
+        {
+          "const": "required",
+          "description": "Only of all of them: one is needed.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "One that this build does not know.",
+          "type": "string"
+        }
+      ]
     },
     "Role": {
       "description": "A job a colour does on the surface.\n\nThe list is closed on purpose. A new hue means a new job, and a new job means\na decision, not a call site that wanted one more shade of grey.",
@@ -7499,6 +9439,36 @@
       ],
       "type": "object"
     },
+    "SaveMcpServer": {
+      "description": "Write an MCP server into the owner's config, or into that of a project that they trust. It\nruns outside the sandbox from the next session on, and one of a project is approved as it is.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "definition": {
+          "description": "As an entry of `mcp.servers` in the config. A variable, a header, or the client secret of\na sign-in is also taken as `{\"given\": value}`, which goes to the keychain. What was\nhidden in [`McpServerInfo::definition`] stays as it is when it is sent back."
+        },
+        "name": {
+          "type": "string"
+        },
+        "replace": {
+          "description": "Whether one of this name in this scope is written over. Without it that is refused.",
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/ConfigScope",
+          "default": "user"
+        }
+      },
+      "required": [
+        "name",
+        "definition"
+      ],
+      "type": "object"
+    },
     "SearchSessions": {
       "description": "Look for sessions by what was said in them. Another search ends this one, so an app can ask\nat each key.",
       "properties": {
@@ -7544,6 +9514,44 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "SeenPackage": {
+      "description": "A version of an Agent Plugin that Servo fetched and that waits for the owner's yes.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/PackageAbout"
+        },
+        "seen": {
+          "description": "Names exactly this version, for an [`ApprovePackage`]. It is good once, and only for the\nlast few that were found.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seen",
+        "about"
+      ],
+      "type": "object"
+    },
+    "SeenPackageUpdate": {
+      "description": "A newer version that waits for the owner's yes, and what is different in it.",
+      "properties": {
+        "about": {
+          "$ref": "#/$defs/PackageAbout"
+        },
+        "difference": {
+          "$ref": "#/$defs/PackageDifference"
+        },
+        "seen": {
+          "description": "As [`SeenPackage::seen`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "seen",
+        "about",
+        "difference"
       ],
       "type": "object"
     },
@@ -8197,8 +10205,44 @@
       "description": "Begin to sign in. [`GitHubSignedIn`] says how it went. One that is under way ends without it.",
       "type": "object"
     },
+    "SignInToMcp": {
+      "description": "Begin to sign in to an MCP server. [`McpSignedIn`] says how it went. One for the same server\nthat is under way ends without it.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "SignOutOfGitHub": {
       "description": "Forget Servo's sign-in on this computer. The owner withdraws it on GitHub.",
+      "type": "object"
+    },
+    "SignOutOfMcp": {
+      "description": "Forget the sign-in to an MCP server on this computer.",
+      "properties": {
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
       "type": "object"
     },
     "SkillBlock": {
@@ -9848,6 +11892,75 @@
         "$ref": "#/$defs/DetailText"
       }
     },
+    "mcp.cancel": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/CancelMcpSignIn"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "mcp.check": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/CheckMcpServer"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpChecked"
+      }
+    },
+    "mcp.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListMcpServers"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpServers"
+      }
+    },
+    "mcp.remove": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RemoveMcpServer"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpServerRemoved"
+      }
+    },
+    "mcp.save": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SaveMcpServer"
+      },
+      "reply": {
+        "$ref": "#/$defs/ConfigChange"
+      }
+    },
+    "mcp.sign_in": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SignInToMcp"
+      },
+      "reply": {
+        "$ref": "#/$defs/McpSignInPage"
+      }
+    },
+    "mcp.sign_out": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SignOutOfMcp"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "mcp.signed_in": {
+      "from": "servo",
+      "params": {
+        "$ref": "#/$defs/McpSignedIn"
+      }
+    },
     "models.list": {
       "from": "app",
       "params": {
@@ -9864,6 +11977,60 @@
       },
       "reply": {
         "$ref": "#/$defs/DefaultModelSet"
+      }
+    },
+    "packages.approve": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ApprovePackage"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "packages.find": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindPackage"
+      },
+      "reply": {
+        "$ref": "#/$defs/PackageFinding"
+      }
+    },
+    "packages.find_update": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindPackageUpdate"
+      },
+      "reply": {
+        "$ref": "#/$defs/PackageUpdateFinding"
+      }
+    },
+    "packages.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListPackages"
+      },
+      "reply": {
+        "$ref": "#/$defs/InstalledPackages"
+      }
+    },
+    "packages.remove": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/RemovePackage"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "packages.set": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ChangePackage"
+      },
+      "reply": {
+        "$ref": "#/$defs/EmptyResult"
       }
     },
     "piece": {
@@ -9942,6 +12109,24 @@
       },
       "reply": {
         "$ref": "#/$defs/ProviderTested"
+      }
+    },
+    "pulls.list": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListOpenPulls"
+      },
+      "reply": {
+        "$ref": "#/$defs/OpenPulls"
+      }
+    },
+    "pulls.read": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadPull"
+      },
+      "reply": {
+        "$ref": "#/$defs/PullAnswer"
       }
     },
     "session.*": {

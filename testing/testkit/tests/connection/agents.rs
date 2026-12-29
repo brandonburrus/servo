@@ -216,6 +216,7 @@ impl Tree {
             commands: Mutex::default(),
             adornments: Vec::new(),
             statuses: Vec::new(),
+            auto_merge: None,
         });
         let mut frontend = FrontendHost::new(Arc::clone(&owner) as Arc<dyn Sessions>);
         if let Some(config) = config {

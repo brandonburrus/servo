@@ -374,7 +374,8 @@ impl SessionRef for Stage {
     }
 
     fn read_denied(&self) -> Option<Vec<PathBuf>> {
-        Some(vec![self.path("project/secret")])
+        // As the program does: the folder of the session is among those of all sessions.
+        Some(vec![self.path("project/secret"), self.path("session")])
     }
 
     fn sandbox(&self) -> Option<SandboxPosture> {
