@@ -23,7 +23,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S323** — Show changes beside a tree of the files, in the panel or the whole window, with hunks, colors, and one or two columns, comment on lines or attach them, and undo ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [x] **S1017** — Run every slash command from the message field, with a list that completes them, their pages, forms, and questions as dialogs, and shell commands with `!` ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S1014** — Show the tree of agents and the background jobs in the panel, open an agent's conversation, and stop it.
-  - [ ] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change.
+  - [x] **S870** — Show a workspace's files in a tree and read one, also before a session starts, and attach lines of a file or a change. Switch and make branches, and work in a new worktree ([what comes first](../../tech/mac-app.md#what-comes-first)).
   - [ ] **S871** — Give a workspace a name, an icon, and a color, start a new project, start chats that belong to none, and make a chat a project.
   - [ ] **S872** — Find sessions, files, commands, and settings from one field with a shortcut.
   - [ ] **S873** — Dictate into the message field with the voice plugin.
