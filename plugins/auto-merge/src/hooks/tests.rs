@@ -58,6 +58,44 @@ async fn a_session_and_its_agents_say_which_branches_they_work_on() {
 }
 
 #[tokio::test]
+async fn a_command_of_a_fix_ends_with_what_failed_meanwhile() {
+    let world = World::new();
+    world.opened(312, "retry");
+    let checks = |how: [&'static str; 3]| {
+        world.on_github(312, |pull| {
+            let names = ["macOS", "lint", "e2e"].map(str::to_owned);
+            pull.checks = names.into_iter().zip(how).collect();
+        });
+    };
+    checks(["FAILURE", "", ""]);
+    let track = world.follow(312, Settings::default()).await;
+    world.step().await;
+    track.state().turn = Some(TurnId::from("own_1"));
+    checks(["FAILURE", "FAILURE", ""]);
+    world.step().await;
+    let own = Own {
+        hub: Arc::clone(&world.hub),
+        around: world.around.clone(),
+    };
+    let ctx = world.ctx();
+    let mut input = output();
+    input.output.text = "ok\n".to_owned();
+    let answer = ToolAfterHook::call(&own, input, &ctx).await.expect("fine");
+    let ToolAfterAnswer::Continue { patch: Some(patch) } = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        patch
+            .text
+            .starts_with("ok\n\n[Auto-Merge: Another check of #312 failed"),
+        "{}",
+        patch.text
+    );
+    let answer = ToolAfterHook::call(&own, output(), &ctx).await;
+    assert_eq!(answer.expect("fine"), ToolAfterAnswer::unchanged(), "once");
+}
+
+#[tokio::test]
 async fn the_owners_next_message_carries_what_they_were_told() {
     let world = World::new();
     world.opened(312, "retry");

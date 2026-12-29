@@ -123,6 +123,8 @@ pub(crate) struct View<'a> {
     pub(crate) nudge: &'static str,
     /// What an empty conversation says at its end.
     pub(crate) tip: Option<&'static str>,
+    /// The ticks that pose the mark behind an empty conversation, when it has one.
+    pub(crate) logo: Option<u64>,
     /// How many sessions that no terminal shows wait for the person.
     pub(crate) sessions_waiting: usize,
     /// Whether a call waits for the permission reviewer, and whether that has stopped
@@ -499,6 +501,13 @@ impl<'a> From<&'a App> for View<'a> {
             printed: &app.printed,
             nudge: app.nudge(),
             tip: app.tip(),
+            logo: app.shows_logo().then(|| {
+                if app.moves_logo() {
+                    app.adornment_ticks
+                } else {
+                    0
+                }
+            }),
             sessions_waiting: app.sessions_waiting,
             reviewing: app.mode == PermissionMode::Auto && app.reviews.waits(),
             reviewer_silent: app.mode == PermissionMode::Auto && app.reviews.is_silent(),
@@ -2745,6 +2754,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         draw_cursor(frame, area, view.palette, |row| {
             hits.rows.get(row).copied().flatten() == Some(Hit::Item(stood.item))
         });
+    }
+    if let Some(ticks) = view.logo
+        && view.blocks.start() == view.blocks.end()
+    {
+        crate::logo::draw(frame, area, ticks, view.palette);
     }
     if let Some(tip) = view.tip
         && view.blocks.start() == view.blocks.end()

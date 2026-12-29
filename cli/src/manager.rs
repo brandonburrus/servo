@@ -2495,6 +2495,7 @@ pub(crate) fn presentation_of(tui: &TuiConfig) -> Presentation {
         .with_tips(tui.tips)
         .with_max_completions(tui.max_completions)
         .with_key_names(tui.key_names)
+        .with_logo(tui.logo)
         .with_rows(tui.components.clone())
 }
 

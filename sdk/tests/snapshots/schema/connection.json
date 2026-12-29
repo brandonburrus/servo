@@ -7881,6 +7881,26 @@
       },
       "type": "object"
     },
+    "Logo": {
+      "description": "What an empty conversation has behind it.",
+      "oneOf": [
+        {
+          "const": "moving",
+          "description": "The mark, swaying and turning.",
+          "type": "string"
+        },
+        {
+          "const": "still",
+          "description": "The mark in one pose.",
+          "type": "string"
+        },
+        {
+          "const": "off",
+          "description": "Nothing.",
+          "type": "string"
+        }
+      ]
+    },
     "MemoryCounts": {
       "description": "How many memories were loaded, saved, changed, and removed. What is left out is 0.",
       "properties": {
@@ -10498,6 +10518,11 @@
           "$ref": "#/$defs/KeyNames",
           "default": "auto",
           "description": "How the keys that the surface teaches are named."
+        },
+        "logo": {
+          "$ref": "#/$defs/Logo",
+          "default": "moving",
+          "description": "What an empty conversation has behind it."
         },
         "max_completions": {
           "default": 8,

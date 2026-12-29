@@ -4098,6 +4098,16 @@ export interface LocalPortGrants {
   session?: number[];
 }
 
+/** What an empty conversation has behind it. */
+export type Logo =
+  /** The mark, swaying and turning. */
+  | "moving"
+  /** The mark in one pose. */
+  | "still"
+  /** Nothing. */
+  | "off"
+  | NewerWord;
+
 /**
  * Make a chat a project: a new folder with a copy of its files, where the session goes on.
  *
@@ -5456,6 +5466,8 @@ export interface Presentation {
   editing_mode: EditingMode;
   /** How the keys that the surface teaches are named. */
   key_names?: KeyNames;
+  /** What an empty conversation has behind it. */
+  logo?: Logo;
   /** The most options a completion list shows at once, or 0 for no list. */
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */

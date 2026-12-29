@@ -262,6 +262,13 @@ pub trait Command: Send + Sync {
         false
     }
 
+    /// Whether this command is only there in a run of an automation, where nobody may be
+    /// looking. It is absent from the index, shims, and dispatcher of every other session,
+    /// and of the agents of a run.
+    fn automation_only(&self) -> bool {
+        false
+    }
+
     /// Where the command that `argv` starts begins in it, when this one starts
     /// another: `Some(2)` for `start -- npm install`.
     ///

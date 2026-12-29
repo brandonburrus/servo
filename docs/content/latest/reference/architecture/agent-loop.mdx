@@ -107,7 +107,8 @@ More details follow:
   according to the surface's verbosity, and recorded in the session.
 - A command that declares `requires_owner` is offered only on a surface with a
   person who can answer, so headless and child sessions omit it from the prompt,
-  shims, and dispatcher.
+  shims, and dispatcher. One that declares `automation_only` is offered only in a
+  session that an automation started.
 
   While a live model call runs such a command, the command can ask the owner one
   question with `CommandIo::ask_question`; the call waits with its deadline

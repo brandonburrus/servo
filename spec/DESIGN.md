@@ -870,6 +870,19 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   that the person has used, or that this Servo does not have, is passed over.
 - `tui.tips` turns them off.
 
+### The mark
+
+- **An empty conversation has the Servo mark behind it**, in braille dots, in the middle of the transcript above the tip. The
+  first message takes it away with the tip.
+- **It has a little depth and it moves.** It sways about its upright axis, there and back in 16 seconds, which shows the depth
+  on one edge and then the other, and turns in its own plane once a minute. A pose holds for three ticks, about ten a second.
+- **It stays behind what is said.** The face is the page with 40% of `FAINT` in it, and the depth the page with 20%, on every
+  other dot. With 16 colours both are `FAINT`, and with no colour there is no mark.
+- **It is as tall as there is room for**, 24 rows at most and twice as many columns, and leaves the tip's row and one above it
+  clear. With room for fewer than 12 rows it is not drawn: smaller than that it is a smear.
+- **`tui.logo` holds it `still` or turns it `off`**, and `moving` is the default. Still, it keeps the pose that it starts in,
+  swayed to one side so that its depth shows.
+
 ### Warnings and failures
 
 - One problem that several items have is one warning, which names or counts them. Items with

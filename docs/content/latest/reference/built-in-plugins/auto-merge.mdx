@@ -8,8 +8,8 @@ order: 22
 pull requests under the prompt. For the ones you choose, it watches GitHub, starts a turn when something
 needs a fix, pushes the commits, and merges as you allowed.
 
-The model only fixes and commits. Servo itself pushes, replies, opens, and merges, and no command
-of the model's can turn Auto-Merge on, change its settings, or merge.
+The model only fixes and commits, and says when a fix that waited for checks is pushed. Servo itself
+pushes, replies, opens, and merges, and no command of the model's can turn Auto-Merge on, change its settings, or merge.
 
 ## Requirements
 
@@ -57,8 +57,15 @@ While none of the first six keys is set, the first `/auto-merge` asks you for th
 | Failed checks | Their names and the last 64 KiB of the log of each failed job. For a check outside GitHub Actions, its summary |
 | Open review comments | The file, the lines, and the thread |
 
-Servo waits until no check is running, so one fix covers every failed check. A fix waits for the turn that
-runs and for the messages you queued.
+A failed check or a comment starts a fix right away, also while other checks still run. Servo holds the
+commits until every check is done, because a push would start them all again. What fails or is commented
+in the meantime goes to the model too.
+
+Once all checks are done, Servo wakes the model to push everything as one fix. If the model ends that
+turn without pushing, Auto-Merge pauses and tells you.
+
+A fix waits for the turn that runs and for the messages you
+queued.
 
 Text from GitHub reaches the model marked as text from outside, which can't approve a command or change its
 instructions. The model works under the session's own [permissions](/docs/use/permissions/) and

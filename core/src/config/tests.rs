@@ -2976,6 +2976,27 @@ fn a_session_is_titled_unless_the_config_says_not_to() {
 }
 
 #[test]
+fn the_logo_is_set_only_under_experimental_and_by_the_user() {
+    let under = |logo: &str| format!(r#"{{"experimental": {{"tui": {{"logo": "{logo}"}}}}}}"#);
+    let read = |user: &str| {
+        let dir = tree(&[("home/config.json", user)]);
+        let user = dir.path().join("home/config.json");
+        load_tui_config(&Sources::new(dir.path()).with_user_config(user))
+    };
+    let logo = |user: &str| read(user).expect("a setting").logo;
+    assert_eq!(logo("{}"), Logo::Moving);
+    assert_eq!(logo(&under("still")), Logo::Still);
+    assert_eq!(logo(&under("off")), Logo::Off);
+    // A value that this build refuses is left out, as any under `experimental` is.
+    assert_eq!(logo(&under("spinning")), Logo::Moving);
+    let error = read(r#"{"tui": {"logo": "off"}}"#).expect_err("not released");
+    assert!(
+        error.to_string().contains("experimental.tui.logo"),
+        "{error}"
+    );
+}
+
+#[test]
 fn the_output_instructions_are_replaced_only_under_experimental() {
     let (dir, sources) = with_session(json!({}));
     let session = |sources: &Sources| load(sources, None).expect("loads").session;

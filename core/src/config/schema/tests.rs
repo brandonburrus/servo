@@ -1170,6 +1170,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.max_width", json!(80), UserOnly("tui.max_width"), Reload),
         ("tui.tips", json!(false), UserOnly("tui.tips"), Reload),
         ("tui.key_names", json!("x"), UserOnly("tui.key_names"), Reload),
+        ("tui.logo", json!("x"), UserOnly("tui.logo"), Reload),
         ("tui.max_completions", json!(0), UserOnly("tui.max_completions"), Reload),
         ("tui.components", json!({}), Project, Reload),
         ("tui.components.titleline", json!({}), Project, Reload),
