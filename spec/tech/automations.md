@@ -190,7 +190,7 @@ inputs: { url: "{{item.url}}" }
 ```
 
 - **Servo starts it, not a model**, so the [question at a start](workflows.md#when-the-model-starts-one) is not asked. The owner approved the automation, which names it.
-- **It is found as in a session in `cwd`**, and refused there when the project is not trusted or the workflow's files are not the trusted ones.
+- **It is found as in a session in `cwd`**, and refused there when the project is not trusted or was not trusted with a workflow of that name.
 - **What was approved is what runs.** The digest covers the workflow and every one that it uses, wherever they are, so a change turns the automation off as any other does. The
   page shows the steps as an outline, the limits, and `wake`.
 - **`{{item.url}}` is a field of the item**, as text. It counts as coming from outside, as a step's result does. It can fill a text, a number, a `yes/no`, or a fixed choice, and never a

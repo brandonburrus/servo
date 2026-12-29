@@ -37,6 +37,8 @@ pub(crate) enum Kind {
     #[default]
     Command,
     Skill,
+    /// A command that starts one workflow.
+    Workflow,
     File,
     /// An agent, by the name of its definition.
     Agent,
@@ -46,6 +48,10 @@ pub(crate) enum Kind {
     Number,
     /// What a command offers for the text after its name.
     Argument,
+    /// An input of the command, as its name with an `=`.
+    Input,
+    /// A file that is the value of one.
+    InputFile,
     /// What a misspelled word may have been meant to be.
     Word,
     /// Never to mark that word again.
@@ -127,6 +133,8 @@ pub(crate) struct Candidate {
     pub(crate) label: Option<String>,
     /// How an issue or a pull request stands, which is the color of its number.
     pub(crate) state: Option<GithubState>,
+    /// The names of the inputs a command takes as `name=value`.
+    pub(crate) inputs: Vec<String>,
 }
 
 /// What a command offered for the text after its name, the newest answer in.
@@ -375,7 +383,7 @@ impl Candidate {
     /// they are written, and a command in any case.
     fn is(&self, typed: &str) -> bool {
         self.names().any(|name| match self.kind {
-            Kind::Command | Kind::Skill => name.eq_ignore_ascii_case(typed),
+            Kind::Command | Kind::Skill | Kind::Workflow => name.eq_ignore_ascii_case(typed),
             _ => name == typed,
         })
     }
@@ -864,20 +872,25 @@ fn line(
     // than the box pushes the right edge off the screen, and a box whose edge is
     // missing stops reading as one object.
     let room = match row.kind {
-        Kind::Command | Kind::Skill => inner.saturating_sub(4).max(2),
+        Kind::Command | Kind::Skill | Kind::Workflow => inner.saturating_sub(4).max(2),
         Kind::File | Kind::Agent | Kind::Dir => inner.saturating_sub(2).max(2),
         // A long title leaves the room for what it is of.
         Kind::Number => inner
             .saturating_sub(2 + list::GAP + list::cells(&row.summary))
             .max(2),
         // A title can fill the row, and what it says about itself still shows.
-        Kind::Argument | Kind::Word | Kind::Learn => (inner * 2 / 3).max(2),
+        Kind::Argument | Kind::Input | Kind::InputFile | Kind::Word | Kind::Learn => {
+            (inner * 2 / 3).max(2)
+        }
     };
     let name = match row.kind {
-        Kind::Command | Kind::Skill => list::fit(&format!("/{}", row.name), room),
+        Kind::Command | Kind::Skill | Kind::Workflow => list::fit(&format!("/{}", row.name), room),
         Kind::File | Kind::Agent | Kind::Dir => list::mid(&format!("@{}", row.name), room),
+        Kind::Number | Kind::Argument | Kind::Input => {
+            list::fit(row.label.as_deref().unwrap_or(&row.name), room)
+        }
+        Kind::InputFile => list::mid(row.label.as_deref().unwrap_or(&row.name), room),
         Kind::Word | Kind::Learn => list::fit(&row.name, room),
-        Kind::Number | Kind::Argument => list::fit(row.label.as_deref().unwrap_or(&row.name), room),
     };
     // The marker came with the row, not from the list: only what was typed after
     // it is the part the row answered. A command was answered from its first
@@ -890,7 +903,7 @@ fn line(
             .to_ascii_lowercase()
             .find(typed)
             .map_or((1, 1), |at| (at, at + typed.len())),
-        Kind::Command | Kind::Skill | Kind::Agent | Kind::Number => {
+        Kind::Command | Kind::Skill | Kind::Workflow | Kind::Agent | Kind::Number => {
             let to = name
                 .char_indices()
                 .nth(typed.chars().count() + 1)
@@ -907,14 +920,15 @@ fn line(
             }
         }
         Kind::Word | Kind::Learn => (0, 0),
-        Kind::Argument => name
+        Kind::Argument | Kind::Input | Kind::InputFile => name
             .to_ascii_lowercase()
             .find(typed)
             .map_or((0, 0), |at| (at, at + typed.len())),
     };
     let tone = match row.kind {
         Kind::Command | Kind::Skill | Kind::Argument => Role::Accent,
-        Kind::File | Kind::Dir => Role::Steer,
+        Kind::Workflow | Kind::Input => Role::Workflow,
+        Kind::File | Kind::Dir | Kind::InputFile => Role::Steer,
         Kind::Number => number_role(row.state),
         Kind::Agent => Role::Agent,
         Kind::Word => Role::Prose,
@@ -935,7 +949,13 @@ fn line(
         Kind::Number => tail.split_at((row.name.len() + 1).saturating_sub(to).min(tail.len())),
         _ => (tail, ""),
     };
-    for (said, style) in [(tail, role), (title, palette.style(Role::Prose))] {
+    let (tail, equals) = match row.kind {
+        Kind::Input => tail.split_at(tail.len() - usize::from(tail.ends_with('='))),
+        _ => (tail, ""),
+    };
+    let dim = palette.style(Role::Dim);
+    let prose = palette.style(Role::Prose);
+    for (said, style) in [(tail, role), (equals, dim), (title, prose)] {
         if !said.is_empty() {
             left.push(Span::styled(said.to_owned(), style));
         }

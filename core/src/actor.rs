@@ -20,14 +20,17 @@ use std::task::{Context, Poll, Waker, ready};
 use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use servo_agent_sdk::BackgroundEntryState;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::protocol::connection::{OUTPUT_PART_MOST, OutputPart};
 use servo_agent_sdk::{
     Activity, AgentInfo, AgentLoad, AnswerResult, BackgroundProcesses, BackgroundWakeEvent,
     BlobRef, CallId, ChangeSet, ChangeView, ChildHandle, ChildSpec, ConfigApplied, ContentPart,
-    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, Input, ModelInfo,
-    Provider, QuestionId, QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms,
-    SessionDriver, SessionError, SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport,
-    Standing, TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
+    Delivery, EndReason, Error, EventPayload, EventStream, FileDiff, HistoryPage, HostedJob,
+    HostedWork, Input, JobPost, LineOutcome, ModelInfo, PluginLine, Provider, QuestionId,
+    QuestionReply, QueueId, ReasoningInfo, ReplyEnd, Result, RunTerms, SessionDriver, SessionError,
+    SessionHandle, SessionOps, SessionRef, Spawned, SpendingReport, Standing, StartRequest,
+    TurnOutcome, Viewed, WakeTrigger, WatchFrom, Watched, Withdrawal, display_safe,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -711,6 +714,17 @@ impl fmt::Debug for Driven {
     }
 }
 
+impl Driven {
+    /// The workflow that is running in it, or that waits for a decision, when one is.
+    fn running_workflow(&self) -> Option<RunningWorkflow> {
+        let entries = self.hosted.background()?.entries();
+        let run = entries.into_iter().find(|entry| {
+            matches!(&entry.state, BackgroundEntryState::Workflow(state) if !state.is_over())
+        })?;
+        Some(RunningWorkflow::new(run.label?, run.at))
+    }
+}
+
 #[async_trait]
 impl SessionRef for Driven {
     fn id(&self) -> SessionId {
@@ -752,6 +766,10 @@ impl SessionRef for Driven {
         self.hosted.background()
     }
 
+    fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        self.hosted.hosted_work(plugin)
+    }
+
     fn redact_text(&self, text: &str) -> String {
         self.hosted.redact_text(text)
     }
@@ -787,6 +805,7 @@ impl SessionRef for Driven {
             )
             .with_last(state.last.clone())
             .with_surfaces(state.shown_by.as_ref().map(|now| now.borrow().surfaces))
+            .with_workflow(self.running_workflow())
     }
 
     fn standing(&self) -> Standing {
@@ -1041,6 +1060,54 @@ impl SessionOps for Driven {
 
     async fn start_child(&self, spec: ChildSpec) -> Result<Arc<dyn ChildHandle>> {
         self.hosted.start_child(spec).await
+    }
+
+    async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        self.hosted.host_job(job).await
+    }
+
+    async fn start_turn(&self, turn: servo_agent_sdk::OwnTurn) -> Result<TurnId> {
+        self.hosted.start_turn(turn).await
+    }
+
+    async fn ask_owner(
+        &self,
+        question: servo_agent_sdk::QuestionRequest,
+    ) -> Result<Option<servo_agent_sdk::QuestionReply>> {
+        self.hosted.ask_owner(question).await
+    }
+
+    fn apply_config_later(&self) -> Result<()> {
+        self.hosted.apply_config_later()
+    }
+
+    fn log_event(&self, plugin: &str, kind: &str, data: serde_json::Value) -> Result<()> {
+        self.hosted.log_event(plugin, kind, data)
+    }
+
+    async fn stop_job(&self, id: &str) -> Result<bool> {
+        self.hosted.stop_job(id).await
+    }
+
+    fn leave_note(&self, line: &str) -> Result<()> {
+        self.hosted.leave_note(line)
+    }
+
+    async fn run_line(
+        &self,
+        line: PluginLine,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        self.hosted.run_line(line, cancel).await
+    }
+
+    async fn allow_start(
+        &self,
+        start: StartRequest,
+        call_id: Option<&servo_agent_sdk::CallId>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        self.hosted.allow_start(start, call_id, cancel).await
     }
 
     async fn agents(&self) -> Result<Vec<AgentInfo>> {

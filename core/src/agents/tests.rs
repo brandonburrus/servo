@@ -537,7 +537,11 @@ impl Top {
         &self.tree
     }
 
-    async fn new() -> Self {
+    pub(crate) fn agents(&self) -> AgentTable {
+        self.agents.clone()
+    }
+
+    pub(crate) async fn new() -> Self {
         Self::over(Arc::new(World::default())).await
     }
 
@@ -598,8 +602,8 @@ impl Top {
         }
     }
 
-    /// Ask for a wake as a command of the session does, and say what was selected.
-    async fn wake(&self, on: BackgroundWake) -> Vec<(String, bool)> {
+    /// Jobs beside the agents of the session.
+    pub(crate) fn background(&self) -> Arc<Background> {
         let background = Background::new(
             Arc::new(LocalExecutor::new()),
             Vec::new(),
@@ -607,6 +611,12 @@ impl Top {
             &self.world.cwd(),
         );
         background.set_agents(self.agents.clone());
+        background
+    }
+
+    /// Ask for a wake as a command of the session does, and say what was selected.
+    async fn wake(&self, on: BackgroundWake) -> Vec<(String, bool)> {
+        let background = self.background();
         background.set_wake_listener(Some(Arc::new(|event| {
             panic!("an answer needs no wake beside it: {event:?}")
         })));
@@ -677,7 +687,7 @@ impl Top {
     }
 
     /// The last report message this session was given.
-    fn report(&self) -> String {
+    pub(crate) fn report(&self) -> String {
         self.events()
             .into_iter()
             .rev()
@@ -688,7 +698,7 @@ impl Top {
             .expect("a report")
     }
 
-    fn notices(&self) -> Vec<(String, Option<WakeTrigger>, bool)> {
+    pub(crate) fn notices(&self) -> Vec<(String, Option<WakeTrigger>, bool)> {
         self.events()
             .into_iter()
             .filter_map(|event| match event.payload {

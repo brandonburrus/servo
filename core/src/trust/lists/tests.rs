@@ -249,6 +249,51 @@ fn a_changed_skill_that_is_trusted_by_name_needs_no_search() {
     assert_eq!(project.start(&main).outcome(), ((0, 0), true));
 }
 
+/// A new workflow leaves the project trusted, so the list may not hide that it is new: whoever
+/// starts it is asked.
+#[test]
+fn a_new_workflow_has_the_start_search_and_is_not_trusted_yet() {
+    let project = Project::new();
+    let main = project.main();
+    write(
+        &main.join(".servo/workflows/known/WORKFLOW.md"),
+        "a workflow",
+    );
+    project.grant();
+    project.list(&main);
+    write(
+        &main.join(".servo/workflows/known/WORKFLOW.md"),
+        "edited, and trusted by name",
+    );
+    write(&main.join(".servo/workflows/new/WORKFLOW.md"), "another");
+
+    let start = project.start(&main);
+
+    assert_eq!(start.outcome(), ((1, 0), true));
+    let review = start.sources.review().expect("a review");
+    let trusted: Vec<_> = review.workflows().iter().collect();
+    assert_eq!(trusted, ["known"]);
+}
+
+/// A start with a list says the same of the workflows as one that searches.
+#[test]
+fn a_start_with_a_list_knows_the_trusted_workflows() {
+    let project = Project::new();
+    let main = project.main();
+    write(
+        &main.join(".servo/workflows/known/WORKFLOW.md"),
+        "a workflow",
+    );
+    project.grant();
+    project.list(&main);
+
+    let start = project.start(&main);
+
+    assert_eq!(start.outcome(), ((0, 0), true));
+    let review = start.sources.review().expect("a review");
+    assert!(review.workflows().contains("known"));
+}
+
 #[test]
 fn a_new_file_elsewhere_is_asked_about_by_the_next_start() {
     let project = Project::new();

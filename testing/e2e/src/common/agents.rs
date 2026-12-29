@@ -246,6 +246,17 @@ impl Terminal {
         self.wait_until(wanted, |screen| screen.text().contains(wanted));
     }
 
+    /// Wait until nothing on the screen says `unwanted`.
+    ///
+    /// # Panics
+    ///
+    /// If it stays.
+    pub fn wait_until_gone(&self, unwanted: &str) {
+        self.wait_until(&format!("the screen without {unwanted}"), |screen| {
+            !screen.text().contains(unwanted)
+        });
+    }
+
     fn wait_until(&self, wanted: &str, shown: impl Fn(&Screen) -> bool) {
         let give_up = Instant::now() + Duration::from_secs(20);
         while !shown(&locked(&self.screen)) {
