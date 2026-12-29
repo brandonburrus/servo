@@ -49,9 +49,12 @@ impl SlashCommand for GitHubSlash {
     }
 
     fn details(&self) -> &str {
-        "Auto-Merge and `#123` need a login to GitHub. Servo uses its own sign-in where it \
-         reaches the repository, and the one of `gh` elsewhere. The page says which it is for \
-         this project, and what Servo may do there."
+        "Servo needs a login to GitHub for two things. One is mentioning an issue or a pull \
+         request by its number in a message, such as `fix the crash in #123`, which gives the \
+         model its title and text. The other is `/auto-merge`, which takes a pull request to a \
+         merge.\n\nServo uses its own sign-in where it reaches the repository, and the one of \
+         the GitHub CLI, `gh`, elsewhere. The page says which it is for this project, and what \
+         Servo may do there."
     }
 
     fn subcommands(&self) -> Vec<CommandDoc> {

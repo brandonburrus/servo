@@ -348,8 +348,8 @@ pub(crate) async fn overview(
 pub(crate) async fn signs_out(page: &dyn OpenPage) -> bool {
     let question = PageQuestion::new("Sign out of GitHub?")
         .with_text(vec![PagePart::text(
-            "Servo forgets the sign-in on this computer. Auto-Merge and # use gh after that, if \
-             it is signed in.",
+            "Servo forgets the sign-in on this computer. Auto-Merge and mentions of issues \
+             and pull requests use gh after that, if it is signed in.",
         )])
         .with_choices(vec![
             PageChoice::new("Stay signed in"),

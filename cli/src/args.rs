@@ -5162,8 +5162,9 @@ Arguments:
 pub(crate) const GITHUB_HELP: &str = "\
 Usage: servo github <cmd>
 
-Your sign-in to GitHub, which `#` and Auto-Merge use. Without a command, show who
-is signed in. In a session, `/github` does the same.
+Your sign-in to GitHub. Servo uses it when you mention an issue or a pull request by
+its number in a message, such as `fix the crash in #123`, and for `/auto-merge`.
+Without a command, show who is signed in. In a session, `/github` does the same.
 
 Sub-commands:
   sign-in               Sign in with a code that you enter on GitHub
