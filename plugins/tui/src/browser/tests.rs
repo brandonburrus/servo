@@ -217,7 +217,9 @@ impl Desk {
                     let rows = sheets.find(&text);
                     Got::Found(text, rows)
                 }
-                Ask::Preview(..) => panic!("nothing is typed in answer to a question"),
+                Ask::Preview(..) | Ask::Copy(_) | Ask::Open(_) => {
+                    panic!("nothing is asked on the page")
+                }
             };
             asks.extend(self.browser.got(got));
         }
@@ -340,6 +342,29 @@ fn a_faded_row_is_marked() {
     page.rows[TEST].faded = true;
     let desk = Desk::of(page, 120, 24);
     desk.shows(&["┊ · Test it", "  · Build it"]);
+}
+
+/// What stands at the end of a row is cut before it takes the name away or runs into what is
+/// beside the list.
+#[test]
+fn a_long_end_of_a_row_stays_in_the_list() {
+    let mut page = page();
+    page.rows[TEST].cells[0].text =
+        "Test (sdk and plugins) failed, 10 passed, 10 running, 4 skipped".to_owned();
+    page.rows[BUILD].text =
+        "Build all of it, for each system that there is a release of".to_owned();
+    page.rows[BUILD].cells[0].text = page.rows[TEST].cells[0].text.clone();
+    let desk = Desk::of(page, 110, 24);
+    let rows = desk.screen();
+    let screen = rows.join("\n");
+    let divider = |line: &str| line.char_indices().filter(|(_, ch)| *ch == '│').count();
+    for name in ["Test it", "Build all of it"] {
+        let line = rows.iter().find(|line| line.contains(name));
+        let line = line.unwrap_or_else(|| panic!("no {name}: {screen}"));
+        assert!(line.contains("Test (sdk"), "{screen}");
+        assert!(line.contains('…'), "{screen}");
+        assert_eq!(divider(line), 3, "{screen}");
+    }
 }
 
 /// Up and down go through the list and around its ends, and what was read is not asked
@@ -892,6 +917,10 @@ fn each_part_has_its_shape() {
         PagePart::Output {
             text: "\u{1b}[31mred\u{1b}[0m \u{1b}[2J".to_owned(),
         },
+        PagePart::Preview {
+            title: "Output".to_owned(),
+            text: "\u{1b}[31mred\u{1b}[0m\nand a line that has no room for all of it".to_owned(),
+        },
         PagePart::heading_with("Time", "4.0s", Role::Prose),
         bar("Model", vec![(0, 500)], "2.0s"),
         bar("Commands", vec![(500, 0)], "10ms"),
@@ -907,6 +936,10 @@ fn each_part_has_its_shape() {
             "$ make",
             "  test",
             "red \\u{1b}[2J",
+            "╭─ Output ───────────────────╮",
+            "│ red                        │",
+            "│ and a line that has no ro… │",
+            "╰────────────────────────────╯",
             "",
             "Time  4.0s ───────────────────",
             "Model        █████        2.0s",
@@ -1645,4 +1678,85 @@ fn a_row_without_entries_is_only_read() {
     desk.press(KeyCode::Down);
     assert_eq!(desk.browser.focus.get(), None);
     assert_eq!(desk.browser.scroll.get(), 1);
+}
+
+/// Answers with files, one for each row.
+struct Files;
+
+impl BrowserSource for Files {
+    fn read(&self, row: usize, _: Sheet) -> Vec<PagePart> {
+        let lines = (1..=100).map(|n| format!("line {n}\n"));
+        vec![PagePart::Source {
+            text: match row {
+                0 => lines.collect(),
+                _ => "plan b\n\tand more".to_owned(),
+            },
+            language: None,
+            line: (row == 0).then_some(60),
+        }]
+    }
+
+    fn find(&self, _: &str) -> Vec<usize> {
+        Vec::new()
+    }
+}
+
+fn files(names: &[&str]) -> Desk {
+    let rows = names.iter().map(|name| {
+        let row = BrowserRow::new(*name, BrowserCell::default(), vec![0]);
+        row.with_id((*name).to_owned())
+    });
+    let page = sdk::Browser::new(
+        vec![BrowserView::new("", vec![])],
+        Vec::new(),
+        rows.collect(),
+    )
+    .with_open(names.len() == 1)
+    .with_workflow(Some("Fix Tests".to_owned()));
+    let mut desk = Desk::of(page.clone(), 60, 16);
+    let sheets = BrowserSheets::new(Files);
+    desk.browser = Browser::new("Fix Tests workflow".to_owned(), page, sheets);
+    let asks = desk.browser.wants();
+    desk.answers(asks);
+    desk.screen();
+    desk
+}
+
+#[test]
+fn a_file_opens_at_its_line_with_numbers_and_is_copied_as_it_is() {
+    let mut desk = files(&["WORKFLOW.md"]);
+    let screen = desk.screen().join("\n");
+    assert!(screen.contains(" 60  line 60"), "{screen}");
+    assert!(desk.teaches("c", "Copy"));
+    let Control::Copy(text) = desk.chord(KeyModifiers::NONE, KeyCode::Char('c')) else {
+        panic!("nothing is copied");
+    };
+    assert!(text.starts_with("line 1\nline 2\n"));
+    // It is the only one, so there is no list to go back to.
+    let closed = desk.chord(KeyModifiers::NONE, KeyCode::Esc);
+    assert!(matches!(closed, Control::Close));
+
+    let mut desk = files(&["WORKFLOW.md", "scripts/list.py"]);
+    desk.press(KeyCode::Down);
+    desk.press(KeyCode::Enter);
+    let screen = desk.screen().join("\n");
+    assert!(screen.contains("1  plan b"), "{screen}");
+    assert!(screen.contains("2      and more"), "{screen}");
+    desk.press(KeyCode::Esc);
+    assert!(desk.screen().join("\n").contains("WORKFLOW.md"));
+}
+
+#[test]
+fn the_name_of_a_workflow_in_the_title_has_its_color() {
+    let desk = files(&["WORKFLOW.md"]);
+    let mut terminal = Terminal::new(TestBackend::new(60, 16)).expect("a buffer");
+    terminal
+        .draw(|frame| draw(frame, frame.area(), &desk.browser, palette()))
+        .expect("the frame renders");
+    let buffer = terminal.backend().buffer();
+    let color = |x, y| buffer[(x, y)].fg;
+    let workflow = palette().style(Role::Workflow).fg.expect("a color");
+    // On the edge and in the path.
+    assert_eq!((color(2, 0), color(2, 1)), (workflow, workflow));
+    assert_ne!(color(13, 0), workflow);
 }

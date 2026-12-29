@@ -4,11 +4,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 use servo_agent_sdk::{
-    Command, CommandIo, CommandSpec, ContextPolicy, Error, ExecChild, Executor, ExecutorContext,
-    ExecutorFactory, ExecutorInfo, Frontend, FrontendHost, FrontendStart, Invocation, Manifest,
-    Plugin, PluginConfig, Provider, ProviderEndpoint, ProviderFactory, Redaction, Redactor,
-    Registry, Result, SecretEntry, SecretStore, SecretValue, SessionCtx, SessionHandle,
-    SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
+    Command, CommandActivity, CommandIo, CommandSpec, ContextPolicy, Error, ExecChild, Executor,
+    ExecutorContext, ExecutorFactory, ExecutorInfo, Frontend, FrontendHost, FrontendStart,
+    Invocation, Manifest, Plugin, PluginConfig, Provider, ProviderEndpoint, ProviderFactory,
+    Redaction, Redactor, Registry, Result, SecretEntry, SecretStore, SecretValue, SessionCtx,
+    SessionHandle, SessionSnapshot, SlashCommand, SpawnSpec, Stdin,
 };
 use servo_agent_sdk::{ModelDelta, ModelRequest, WireRequest};
 
@@ -59,6 +59,10 @@ impl SlashCommand for SlashOne {
     }
     fn summary(&self) -> &str {
         "alpha slash"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
     async fn run(
         &self,

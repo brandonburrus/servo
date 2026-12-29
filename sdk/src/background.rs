@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::protocol::AgentState;
+use crate::protocol::{AgentState, WorkflowAt, WorkflowState};
 use crate::{ExitStatus, Result};
 
 /// The default largest log a background job keeps, in bytes.
@@ -222,6 +222,8 @@ pub enum BackgroundKind {
     Command,
     /// A child session that works for this one.
     Agent,
+    /// A run of a workflow.
+    Workflow,
 }
 
 impl BackgroundKind {
@@ -231,6 +233,7 @@ impl BackgroundKind {
         match self {
             Self::Command => "command",
             Self::Agent => "agent",
+            Self::Workflow => "workflow",
         }
     }
 }
@@ -241,6 +244,7 @@ impl BackgroundKind {
 pub enum BackgroundEntryState {
     Command(BackgroundStatus),
     Agent(AgentState),
+    Workflow(WorkflowState),
 }
 
 /// One thing the service holds.
@@ -265,6 +269,8 @@ pub struct BackgroundEntry {
     /// The line of the `bash` call that this was, redacted, when it became a job by
     /// reaching the default time limit. Nobody but the host has seen it start.
     pub line: Option<String>,
+    /// Where a workflow is.
+    pub at: Option<WorkflowAt>,
 }
 
 impl BackgroundEntry {
@@ -282,6 +288,7 @@ impl BackgroundEntry {
             wake_armed: false,
             excluded: false,
             line: None,
+            at: None,
         }
     }
 
@@ -305,6 +312,31 @@ impl BackgroundEntry {
             wake_armed: false,
             excluded: false,
             line: None,
+            at: None,
+        }
+    }
+
+    /// The run `id` of the workflow `name`.
+    #[must_use]
+    pub fn workflow(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        state: WorkflowState,
+        started_at_ms: u64,
+        ended_at_ms: Option<u64>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind: BackgroundKind::Workflow,
+            label: Some(name.into()),
+            state: BackgroundEntryState::Workflow(state),
+            started_at_ms,
+            ended_at_ms,
+            note: None,
+            wake_armed: false,
+            excluded: false,
+            line: None,
+            at: None,
         }
     }
 
@@ -333,6 +365,12 @@ impl BackgroundEntry {
     }
 
     #[must_use]
+    pub fn with_at(mut self, at: Option<WorkflowAt>) -> Self {
+        self.at = at;
+        self
+    }
+
+    #[must_use]
     pub fn with_wake_armed(mut self, wake_armed: bool) -> Self {
         self.wake_armed = wake_armed;
         self
@@ -344,6 +382,7 @@ impl BackgroundEntry {
         match &self.state {
             BackgroundEntryState::Command(status) => status.is_running(),
             BackgroundEntryState::Agent(state) => state.is_live(),
+            BackgroundEntryState::Workflow(state) => state.is_live(),
         }
     }
 }

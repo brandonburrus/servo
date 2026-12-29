@@ -98,6 +98,7 @@ fn read_of(block: &Block) -> Vec<String> {
             vec![line(&from, words)]
         }
         Block::Note { text, .. } => vec![line("note", text)],
+        Block::Workflow(news) => vec![line("note", &news.text())],
         Block::Warning { message, .. } => vec![line("warning", message)],
         Block::Failure { problem, .. } => vec![line("failure", problem)],
         Block::Output(_) | Block::Models(_) => panic!("only a slash command says this"),

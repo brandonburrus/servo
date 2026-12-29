@@ -74,15 +74,38 @@ fn texts(block: &Block) -> (Vec<&str>, Vec<&str>) {
         Block::Skill { name } => (vec![name], vec![]),
         Block::Report { title, words, .. } => (vec![title], vec![words]),
         Block::Models(note) => (vec![&note.said], vec![]),
+        // Its line is put together, so the search asks for that itself.
+        Block::Workflow(_) => (vec![], vec![]),
         Block::Warning { message, hint } => (vec![message, hint], vec![]),
         Block::Failure { problem, hint } => (vec![problem, hint], vec![]),
         Block::Turn(_) => (vec![], vec![]),
     }
 }
 
+/// Whether `block` has `words` in what it always shows, or also in what it folds away when
+/// `folded` is set.
+fn has_words(block: &Block, words: &Words, folded: bool) -> bool {
+    if let Block::Workflow(news) = block {
+        return words.are_in(&line_of(news));
+    }
+    let (shown, hidden) = texts(block);
+    let hidden = hidden.iter().filter(|_| folded);
+    shown.iter().chain(hidden).any(|text| words.are_in(text))
+}
+
+/// The line about a workflow, as the view shows it without its color.
+fn line_of(news: &WorkflowNews) -> String {
+    news.line().into_iter().map(|(_, text)| text).collect()
+}
+
 /// What `c` copies of `block`, and what that is called.
 fn copied(block: &Block) -> Option<(String, &'static str)> {
+    let line;
     let (text, what) = match block {
+        Block::Workflow(news) => {
+            line = line_of(news);
+            (&line, "the text")
+        }
         Block::User { text, .. } => (text, "the message"),
         Block::Reply { text, .. } if !text.trim().is_empty() => (text, "the reply"),
         Block::Reply { reasoning, .. } => (reasoning, "the thought"),
@@ -408,6 +431,7 @@ impl App {
             (KeyAction::BrowseClose, Some(item)) => self.steps_out(item),
             (KeyAction::BrowseCopy, Some(Spot::Block(at))) => {
                 if let Some((text, what)) = self.blocks.get(at).and_then(copied) {
+                    self.flashes(crate::flash::Lit::Item(Spot::Block(at)));
                     return Action::Copy(Copying { text, what });
                 }
             }
@@ -462,6 +486,8 @@ impl App {
                 self.reveals(Spot::Block(at), Reveal::Start);
                 true
             }
+            // It is copied before a click comes here.
+            Hit::Code { .. } => false,
             Hit::Newest if self.browse.is_some() => {
                 self.goes_to_end(false);
                 true
@@ -571,10 +597,7 @@ impl App {
         let words = &find.words;
         let has = |at: &usize| {
             let block = self.blocks.get(*at);
-            block.is_some_and(|block| {
-                let (shown, hidden) = texts(block);
-                shown.iter().chain(&hidden).any(|text| words.are_in(text))
-            })
+            block.is_some_and(|block| has_words(block, words, true))
         };
         let hits: Vec<usize> = match within {
             _ if words.is_empty() => Vec::new(),
@@ -603,10 +626,8 @@ impl App {
                 self.group_of(item)
                     .filter(|group| before.contains(group) || !self.items().contains(&item)),
             );
-            let shown = self.blocks.get(at).is_some_and(|block| {
-                let (shown, _) = texts(block);
-                shown.iter().any(|text| words.are_in(text))
-            });
+            let block = self.blocks.get(at);
+            let shown = block.is_some_and(|block| has_words(block, &words, false));
             wanted.extend((!shown).then_some(item));
         }
         for item in before.iter().filter(|item| !wanted.contains(item)) {
@@ -643,6 +664,7 @@ impl App {
         };
         let next = next.copied();
         self.goes_to_match(next);
+        self.flashes(crate::flash::Lit::Match);
     }
 
     /// End the search. What it opened to show the match that the cursor is on stays open.

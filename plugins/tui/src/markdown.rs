@@ -11,11 +11,13 @@
 //! line and the wrap adds it to every continuation.
 
 use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use servo_agent_sdk::Rgb;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
@@ -45,6 +47,7 @@ pub(crate) struct Chrome {
     pub warn: Style,
     pub agent: Style,
     pub alert: Style,
+    pub workflow: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -53,6 +56,9 @@ pub(crate) struct Chrome {
     /// which is what lets a transcript be measured without paying for the
     /// colours of rows nobody is looking at.
     pub unhighlighted: bool,
+    /// Mark the language over a snippet with which snippet it is, for a click on it. Who
+    /// draws the rows takes the mark off with [`take_tag`].
+    pub tags_code: bool,
 }
 
 impl Chrome {
@@ -70,8 +76,10 @@ impl Chrome {
             warn: palette.style(Role::Warn),
             agent: palette.style(Role::Agent),
             alert: palette.style(Role::Alert),
+            workflow: palette.style(Role::Workflow),
             code: Code::ALL.map(|group| palette.code_style(group)),
             unhighlighted: false,
+            tags_code: false,
         }
     }
 
@@ -93,8 +101,10 @@ impl Chrome {
             warn: Style::new(),
             agent: Style::new(),
             alert: Style::new(),
+            workflow: Style::new(),
             code: [Style::new(); 14],
             unhighlighted: self.unhighlighted,
+            tags_code: false,
         }
     }
 }
@@ -1310,6 +1320,17 @@ fn join_parts(parts: Vec<Vec<Logical>>, separate: bool) -> Vec<Logical> {
     out
 }
 
+/// The rows of a Mermaid diagram by itself, or `None` when it cannot be drawn in `width` cells.
+pub(crate) fn diagram(source: &str, width: usize, chrome: Chrome) -> Option<Vec<Line<'static>>> {
+    let ctx = RenderContext {
+        indent: 0,
+        italic_prose: false,
+        right_margin: 0,
+    };
+    let rows = render_diagram(source, width, chrome, ctx)?;
+    Some(rows.into_iter().map(|row| Line::from(row.spans)).collect())
+}
+
 /// A diagram's rows at the block's indent, or `None` for [`render_code`] to
 /// show its source instead.
 fn render_diagram(
@@ -1386,6 +1407,43 @@ fn darker(style: Style, step: u8) -> Style {
     style.fg(Color::Rgb(dim(red), dim(green), dim(blue)))
 }
 
+/// What a label that is marked has besides the tag, which nothing that is drawn has.
+const TAGGED: Modifier = Modifier::RAPID_BLINK;
+
+/// The name of the snippet `text` among those of one reply.
+fn code_tag(text: &str) -> Rgb {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    let [r, g, b, ..] = hasher.finish().to_be_bytes();
+    (r, g, b)
+}
+
+/// Take the mark off a label, and say which snippet it named.
+pub(crate) fn take_tag(span: &mut Span<'_>) -> Option<Rgb> {
+    if !span.style.add_modifier.contains(TAGGED) {
+        return None;
+    }
+    span.style.add_modifier.remove(TAGGED);
+    match span.style.underline_color.take() {
+        Some(Color::Rgb(r, g, b)) => Some((r, g, b)),
+        _ => None,
+    }
+}
+
+/// The snippet of the reply `text` that `tag` names.
+pub(crate) fn code_tagged(text: &str, tag: Rgb) -> Option<String> {
+    let mut cur = Cursor::new(text);
+    while let Some(event) = cur.next() {
+        if matches!(event, Event::Start(Tag::CodeBlock(_))) {
+            let code = parse_code_text(&mut cur);
+            if code_tag(&code) == tag {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
 fn render_code(
     lang: &str,
     text: &str,
@@ -1394,8 +1452,15 @@ fn render_code(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let source_lines = split_code_lines(text);
+    let known = (!chrome.unhighlighted).then(|| crate::snippets::read(text, &source_lines));
+    let known = known.flatten();
     let highlighted: Vec<Vec<Span<'static>>> = if chrome.unhighlighted {
         source_lines.iter().map(|line| plain_code(line)).collect()
+    } else if let Some(known) = &known {
+        let lines = known.lines.iter();
+        lines
+            .map(|line| crate::snippets::spans(line, known.tone, chrome))
+            .collect()
     } else {
         crate::highlight::lines(syntaxes(), lang, &source_lines)
             .into_iter()
@@ -1434,7 +1499,21 @@ fn render_code(
     };
 
     let mut lines = Vec::new();
-    lines.push(frame.top(lang, chrome));
+    let mut top = match &known {
+        Some(known) => frame.top(&known.kind, crate::snippets::named(known.tone, chrome)),
+        None => frame.top(lang, chrome.dim),
+    };
+    if chrome.tags_code
+        && top.spans.len() > 4
+        && let Some(label) = top.spans.iter_mut().rev().nth(3)
+    {
+        let (r, g, b) = code_tag(text);
+        label.style = label
+            .style
+            .underline_color(Color::Rgb(r, g, b))
+            .add_modifier(TAGGED);
+    }
+    lines.push(top);
     for spans in highlighted {
         lines.extend(frame.rows(&spans));
     }
@@ -1474,7 +1553,7 @@ impl CodeBox {
         Span::styled(text.to_owned(), self.border_style)
     }
 
-    fn top(&self, lang: &str, chrome: Chrome) -> Logical {
+    fn top(&self, lang: &str, style: Style) -> Logical {
         let mut top = Vec::new();
         if let Some(spaces) = spaces_span(self.box_left) {
             top.push(spaces);
@@ -1484,7 +1563,7 @@ impl CodeBox {
         let mut labeled = false;
         if !lang.is_empty() && inner >= 5 {
             let label = clip_spans(
-                &[Span::styled(lang.to_owned(), chrome.dim)],
+                &[Span::styled(lang.to_owned(), style)],
                 inner.saturating_sub(4),
             );
             let label_width = spans_width(&label);
@@ -2518,7 +2597,7 @@ impl MarkdownState {
             return;
         };
         let language = language_name(&info);
-        let header = to_line(frame.top(&language, self.chrome), self.base);
+        let header = to_line(frame.top(&language, self.chrome.dim), self.base);
         let footer = to_line(frame.bottom(), self.base);
         let mut open = OpenFence {
             marker,

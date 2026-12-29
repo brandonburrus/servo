@@ -18,6 +18,7 @@ pub trait Frontend: Send + Sync + 'static {
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {}
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {}
     fn install_dictations(&self, dictations: Vec<Arc<dyn Dictation>>) {}
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {}
     async fn run(&self, host: FrontendHost, start: FrontendStart) -> Result<u8>;
 }
 
@@ -26,6 +27,7 @@ pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn aliases(&self) -> Vec<&str> { Vec::new() }
     fn summary(&self) -> &str;
+    fn activity(&self) -> CommandActivity;
     fn usage(&self) -> &str { "" }
     fn details(&self) -> &str { "" }
     fn subcommands(&self) -> Vec<CommandDoc> { Vec::new() }
@@ -39,6 +41,21 @@ pub trait SlashCommand: Send + Sync + 'static {
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 ```
+
+`activity` says what the command does, for the line above the prompt while a person
+waits for it. Every command has to have one. Begin with a verb and name the thing, and
+leave out the command's name and the full stop. A build refuses a plugin whose words do
+not follow this.
+
+```rust
+CommandActivity::new("Opening background jobs")
+    .with_form("logs", "Reading the log")
+    .with_form("kill", "Stopping {}")
+```
+
+`with_form` is for arguments that begin with a certain word, and `with_argument` for
+any others. `{}` stands for what is typed there, up to the first option: `/jobs kill dev`
+shows `Stopping dev`.
 
 `echoed` says whether the line that ran the command is shown in the
 conversation, where a typed line goes. A command whose answer is kept out of the
@@ -102,8 +119,13 @@ the same place with the ordered live statuses; see
 [Live statuses](/reference/plugin-sdk/statuses/). `Frontend::install_dictations`
 follows with the source of spoken text, if a plugin contributed one; see
 [Dictation](/reference/plugin-sdk/dictation/).
+`Frontend::install_snippet_readers` hands over each `SnippetReader` that a plugin
+registered with `Registry::snippet_reader`. One looks at the text of a code block and,
+when it knows the text, returns a `Snippet` with its kind, a tone, and its lines in the inks of
+`SnippetInk`. Draw the block with those. It is asked while you draw, and a surface
+that shows no code can ignore it.
 
-All four hold what the user's own config gives. What the project changes comes
+All of them hold what the user's own config gives. What the project changes comes
 later, from [`SessionControl::startup`](#startup-and-presentation).
 
 `run` owns the process for the length of the call and returns the exit code
@@ -140,6 +162,8 @@ written to the shell.
 | `ask` | Prompt for one line of input. |
 | `pick` | Choose one `PickItem` (with optional detail and trailing text). |
 | `pick_model` | Shows a `ModelOffers` as a list of models to search, and answers the `ModelPick`: the model, its effort, and whether new sessions start on it too. `None` means the person backed out. The surface changes nothing itself. The default is an error, for a surface that draws no such list. |
+| `fill_in` | Fill in an `InputForm`, a list of named inputs shown at once. Returns `FilledInputs`, whose `sent` is false when the person backed out. The default refuses. |
+| `show_agent` | Open the conversation of an agent of this session over the page that is up, and return when the person goes back. The default refuses. |
 | `pick_previewing` | `pick` for a choice whose effect can be seen before it is made. See [A choice with a preview](#a-choice-with-a-preview). The default never calls `preview` and falls back to `pick`. |
 | `theme` | The `Theme` the frontend is drawn in now, which a command that offers a choice of themes opens on and puts back. The default is the default theme, for a surface with no colors of its own. |
 | `set_theme` | Draw in a `Theme` from now on and redraw what is on screen. It writes nothing to config; that is the command's job. The default refuses with an `Invalid` error, for a surface with no colors to change. |
@@ -195,10 +219,12 @@ command printed goes with it.
 | `Page::parts(title, parts)` | `PagePart` values drawn one under the other. |
 | `Page::table(title, columns, rows)` | A table whose `PageRow::new(cells)` rows open to a detail. |
 | `Page::browser(title, browser, source)` | A [page to look through](#a-page-to-look-through). |
+| `Page::diagram(title, diagram)` | A `Diagram` of boxes, groups, and arrows to move through, from left to right. |
 
 A `PagePart` is `Text { text, marker, language }` as given, its `marker` shown at the right and
-repeated while the part is scrolled through, `Note { text }` dimmed, or `Rule`, a line across the
-page. With a `language`, such as `python`, a text is code, and a [browser](#a-page-to-look-through)
+repeated while the part is scrolled through, `Note { text }` dimmed, `Rule`, a line across the
+page, or `Preview`, the last lines of something that is still going, in a dim box.
+With a `language`, such as `python`, a text is code, and a [browser](#a-page-to-look-through)
 colors it as code in a reply. `PagePart::text(text)` and `PagePart::code(text, language)` make one
 without a marker.
 
@@ -233,6 +259,8 @@ let page = Page::browser("Jobs", Browser::new(views, Vec::new(), rows), Jobs(job
 services.page(page).await
 ```
 
+- `Browser::with_open(true)` opens the page on what is behind the selected row. With a single
+  row there is no list to go back to.
 - A `BrowserView` names the columns it shows. A page with one view can leave its name empty,
   and the terminal then shows no line of views. `with_headings` gives them a heading line, and
   `with_within` also lists the rows that are within other rows.
@@ -254,6 +282,7 @@ What `read` returns are `PagePart` values. These are the ones a browser adds:
 |---|---|
 | `Heading { text, note, tone, counts }` | What the parts after it are about, with a dimmed note beside it. `counts` is a `LineCounts` of the lines added and removed under it. |
 | `Field { name, value, tone }` | A name and a value. Fields in a row share a column. |
+| `Source { text, language, line }` | A file with a number before each line, opened at `line`. A person can copy it. |
 | `Command { text }`, `Output { text }` | A command line, and what it printed. |
 | `Markdown { text }` | Markdown, drawn as a reply is. |
 | `Bar { name, fill, value, tone }` | Filled stretches, each a start and a length in thousandths of the width. |
@@ -306,8 +335,12 @@ alias. The default is empty.
 A command registered with `SlashCommandOptions::yielding` gives way when
 another plugin's command holds one of its names: it is dropped with a startup warning instead of
 stopping the build. Use it for names that come from files rather than from your
-code. `submit` queues the turn the way a typed line is queued, and a command
+code. `SlashCommandOptions::yielding_last` gives way to those commands too, so a skill
+keeps a name that a workflow also has. `submit` queues the turn the way a typed line is queued, and a command
 that returns an error sends nothing.
+
+`inputs` lists the names that the command takes as `name=value`. A surface colors them
+in the typed line and leaves the `=` dim. The default is empty.
 
 `CommandLevel` is `Description`, `Command`, or `Output`; it parses
 case-insensitively and has `as_str()` and `ALL`. The `--bash-verbosity` values
@@ -1512,7 +1545,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    FrontendServices, Result, SessionHandle, SlashCommand,
+    CommandActivity, FrontendServices, Result, SessionHandle, SlashCommand,
 };
 
 struct SessionIdCommand;
@@ -1525,6 +1558,10 @@ impl SlashCommand for SessionIdCommand {
 
     fn summary(&self) -> &str {
         "Show the current session ID"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Reading the session ID")
     }
 
     async fn run(

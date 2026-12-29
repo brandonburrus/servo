@@ -78,7 +78,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0064 | [In auto, a flagged command is refused before the owner is asked, and decision models are a second kind of model](0064-auto-refuses-first.md) | Accepted, amends 0034, 0054, 0063, amended by 0089, 0143 | 2026-12-22 |
 | 0065 | [The trust fingerprint leaves out the repository's own linked worktrees](0065-trust-walk-skips-linked-worktrees.md) | Accepted, amends 0043 | 2026-12-23 |
 | 0066 | [Compaction keeps the conversation and asks the summarizer directly](0066-compaction-keeps-the-conversation.md) | Accepted, amends 0019, 0029 | 2026-12-23 |
-| 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted, amended by 0137 | 2026-12-23 |
+| 0070 | [A mermaid diagram is drawn only when every label survives](0070-mermaid-drawn-or-shown-as-source.md) | Accepted, amended by 0137, 0148 | 2026-12-23 |
 | 0072 | [A linked worktree inherits its trusted checkout's trust](0072-linked-worktrees-inherit-trust.md) | Accepted, amends 0017, 0028, 0043, amended by 0097, 0131 | 2026-12-23 |
 | 0073 | [A confirmed worktree removal may discard uncommitted work, including the session's own worktree](0073-confirmed-forced-worktree-removal.md) | Accepted, amends 0028, amended by 0094 | 2026-12-23 |
 | 0074 | [A person's command carries no agent marker, and the session learns by name a secret the CLI prints](0074-person-commands-and-learned-secrets.md) | Accepted, amends 0030, amended by 0054, 0078 | 2026-12-23 |
@@ -111,7 +111,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023, amended by 0142 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Accepted, amends 0002 | 2026-12-26 |
-| 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Proposed, amends 0083 | 2026-12-26 |
+| 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Accepted, amends 0083 | 2026-12-26 |
 | 0105 | [Trust covers every file of a project's skills](0105-trust-covers-whole-skills.md) | Accepted, amends 0043, amended by 0131 | 2026-12-26 |
 | 0106 | [GitHub Copilot is asked through GitHub's own runtime](0106-github-copilot-through-its-own-runtime.md) | Accepted, amends 0089, amended by 0118 | 2026-12-26 |
 | 0107 | [The title line and the status line are made of templates](0107-lines-are-templates.md) | Accepted | 2026-12-26 |
@@ -154,3 +154,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
 | 0146 | [The model or the user acts, and Servo tells the model what it needs to know](0146-the-model-or-the-user-acts.md) | Accepted | 2026-12-29 |
 | 0147 | [In auto-merge the model looks after the pull request, and Servo watches, guards, and merges](0147-the-model-looks-after-its-pull-request.md) | Accepted, supersedes 0122, amends 0144 | 2026-12-29 |
+| 0148 | [A diagram's label with no room beside its line is listed under the drawing](0148-a-label-without-room-is-listed.md) | Accepted, amends 0070 | 2026-12-29 |

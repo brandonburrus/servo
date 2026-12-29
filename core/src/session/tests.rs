@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_sdk::{CommandActivity, ReasoningDelta, TextDelta};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10640,6 +10640,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         commands: Vec::new(),
+        run_commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),
@@ -11169,6 +11170,10 @@ impl servo_agent_sdk::SlashCommand for Reloaded {
     }
     fn summary(&self) -> &str {
         "rebuilt by a reload"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
     async fn run(
         &self,

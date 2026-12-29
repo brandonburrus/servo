@@ -778,6 +778,11 @@ pub enum WakeTrigger {
         /// How many ended.
         count: usize,
     },
+    /// Something happened in a run of a workflow that this session coordinates.
+    Workflow {
+        /// The name of the workflow.
+        name: String,
+    },
     /// The time a wake was given was up.
     WakeTime {
         /// How many jobs it waited for were still running.
@@ -827,6 +832,12 @@ impl Serialize for WakeTrigger {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("kind", "agents")?;
                 map.serialize_entry("count", count)?;
+                map.end()
+            }
+            Self::Workflow { name } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kind", "workflow")?;
+                map.serialize_entry("name", name)?;
                 map.end()
             }
             Self::WakeTime { count } => {
@@ -891,6 +902,13 @@ impl<'de> Deserialize<'de> for WakeTrigger {
                 "wake_time" => Self::WakeTime { count },
                 _ => Self::BackgroundJobs { count },
             });
+        }
+        if kind == "workflow" {
+            let name = map
+                .remove("name")
+                .ok_or_else(|| D::Error::missing_field("name"))?;
+            let name = serde_json::from_value::<String>(name).map_err(D::Error::custom)?;
+            return Ok(Self::Workflow { name });
         }
         if kind == "job_output" {
             let job = map
@@ -1061,7 +1079,7 @@ impl PromptLayout {
 /// A `session.created` carrying a higher version is a log this build cannot
 /// read: readers report it instead of guessing at fields they do not know.
 /// Older versions stay readable, through a migration where one is needed.
-pub const EVENT_SCHEMA_VERSION: u32 = 12;
+pub const EVENT_SCHEMA_VERSION: u32 = 13;
 
 /// The oldest event schema version this build still reads.
 pub const MIN_EVENT_SCHEMA_VERSION: u32 = 1;
@@ -2702,6 +2720,10 @@ pub struct ChildSpawnSpec {
     /// started this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_running: Option<usize>,
+    /// The step of a workflow that the agent does, as `Test#3`. Its endings go to the run,
+    /// also when this process no longer has that run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -2730,6 +2752,7 @@ impl ChildSpawnSpec {
             unenforced: false,
             limits: crate::protocol::SpendLimits::default(),
             worktree: None,
+            step: None,
             max_running: None,
         }
     }

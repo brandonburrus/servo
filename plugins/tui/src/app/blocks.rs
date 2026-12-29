@@ -105,6 +105,17 @@ impl Blocks {
     }
 }
 
+impl<'a> BlocksRef<'a> {
+    /// The blocks before the one numbered `end`.
+    pub(crate) fn until(self, end: usize) -> Self {
+        let kept = end.saturating_sub(self.start).min(self.list.len());
+        Self {
+            list: &self.list[..kept],
+            ..self
+        }
+    }
+}
+
 impl Extend<Block> for Blocks {
     fn extend<T: IntoIterator<Item = Block>>(&mut self, blocks: T) {
         self.list.extend(blocks);

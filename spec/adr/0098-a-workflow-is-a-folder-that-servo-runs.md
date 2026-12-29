@@ -1,7 +1,7 @@
 ---
 type: Architecture Decision Record
 title: "ADR-0098: A workflow is a folder that Servo runs, and its steps are agents of the session"
-description: A Markdown file says which agents, commands, and questions run and in what order, Servo carries it out, scripts can only add steps the file defines, and project trust covers the whole folder.
+description: A Markdown file says which agents, commands, and questions run and in what order, Servo carries it out, scripts can only add steps the file defines, and a trusted project's workflows are trusted by name.
 tags: [spec, adr, plugins, agents, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 **Status**: Proposed
 **Date**: 2026-12-25
 **Deciders**: @brandonburrus
-**Builds on**: [ADR-0056](0056-subagents-are-background-jobs.md)
+**Builds on**: [ADR-0056](0056-subagents-are-background-jobs.md) · [ADR-0131](0131-skills-are-trusted-by-name.md)
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md) · [ADR-0054](0054-command-permissions.md)
 
 ## Context
@@ -50,8 +50,11 @@ holds by itself, whatever the limit on levels is.
 **A group can ask a command what to run next.** The command reads the state as JSON and answers with steps to add, which the
 Markdown has to define. Tasks, models, and permissions are therefore always in the file that people read.
 
-**Project trust covers every file of a project's workflows**, because Servo runs their scripts by itself. This widens the
-content that ADR-0043 hashes.
+**A project's workflows are trusted by name**, as [its skills](0131-skills-are-trusted-by-name.md) are. Servo runs their scripts by itself, so a project has to be
+trusted, and a name that is new there asks once. Changing a trusted one does not ask, because the owner tunes a workflow by editing it.
+
+**While a run is going, each message of the owner brings the session its state**, in names, numbers, and states only. The session can then answer about the
+run without a request of its own for it.
 
 ## Alternatives Considered
 
@@ -82,7 +85,7 @@ content that ADR-0043 hashes.
 - **Easier**: a hostile text that reaches a step can spoil that step's result and not the plan.
 - **Harder**: a plugin needs to hold work that outlives a command, which the SDK does not offer.
 - **Harder**: Servo owns a small language, so each setting is a contract. A new one is added when a real workflow cannot be written without it.
-- **Harder**: a trusted project asks again whenever a file of a workflow changes.
+- **Risk**: a pull can change the scripts of a trusted workflow without a question. The sandbox and the owner's rules hold what they do.
 
 ## Related
 

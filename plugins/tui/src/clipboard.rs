@@ -132,6 +132,15 @@ pub(crate) async fn copy(text: &str) -> Result<Copied, String> {
     }
 }
 
+/// Copy `text` with this machine's own clipboard tool, which says whether it worked. `false`
+/// when there is none, or this is the far end of an `ssh` session.
+pub async fn copy_with_a_tool(text: &str) -> bool {
+    match route(&Surroundings::read(&on_path)) {
+        Route::Tool { program, args } => pipe(program, args, text, TOOL_PATIENCE).await.is_ok(),
+        Route::Terminal => false,
+    }
+}
+
 /// Pipe `text` to `program` and wait up to `patience` for it to finish.
 ///
 /// What the tool printed on its error output is not kept while it runs, and is read

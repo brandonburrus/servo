@@ -87,7 +87,7 @@ fn a_command_is_allowed_from_the_list_and_the_session_goes_on() {
 
     terminal.type_at(RIGHT);
     terminal.wait_for("Run this command?");
-    terminal.press_until(DOWN, "\u{203a} Once");
+    terminal.mark(DOWN, "Once");
     terminal.press_until_gone("\r", "Run this command?");
     terminal.wait_for("It is there now.");
     assert!(home.path().join("once").exists());
@@ -125,7 +125,7 @@ fn a_question_waits_for_what_is_written_and_goes_when_it_is_answered_elsewhere()
     assert!(!here.text().contains("Run this command?"));
     here.type_at(CTRL_Y);
     here.wait_for("Run this command?");
-    there.press_until(DOWN, "\u{203a} Once");
+    there.mark(DOWN, "Once");
     there.press_until_gone("\r", "Run this command?");
     here.wait_until_gone("Run this command?");
     here.wait_for("It is there now.");
@@ -160,7 +160,7 @@ fn a_project_is_asked_about_before_a_message_starts_its_session() {
 
     terminal.type_at("\r");
     terminal.wait_for("Trust this project?");
-    terminal.press_until(DOWN, "\u{203a} Trust");
+    terminal.mark(DOWN, "Trust");
     terminal.type_at("\r");
     terminal.wait_for("A second one.");
     drop(terminal);

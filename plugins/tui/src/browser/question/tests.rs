@@ -518,7 +518,7 @@ fn a_page_is_read_before_it_is_answered() {
     desk.place("Read to the end first");
     let hints = desk.question.hints();
     assert!(
-        hints.contains(&("Esc".to_owned(), "No".to_owned())),
+        hints.contains(&("Esc".to_owned(), "Decline".to_owned())),
         "{hints:?}"
     );
     let (x, y) = desk.place("Save and turn on");
@@ -577,4 +577,83 @@ fn a_click_in_the_list_only_marks_what_takes_its_key() {
     let mut desk = menu();
     let (x, y) = desk.place("Changes");
     assert!(matches!(desk.question.click(x, y), Said::Act(_)));
+}
+
+/// The code of a sign-in, with a way to the page and out.
+fn with_a_code() -> PageQuestion {
+    let url = "https://github.com/login/device".to_owned();
+    PageQuestion::new("Sign in")
+        .with_text(vec![PagePart::spans(vec![
+            PromptAdornmentSpan::new("Enter it on ", Role::Prose),
+            PromptAdornmentSpan::new("github.com", Role::Accent).with_link(Some(url.clone())),
+        ])])
+        .with_code(Some(
+            PageCode::new("WDJB-MJHT").with_under(vec![PagePart::note("Only this one.")]),
+        ))
+        .with_choices(vec![
+            PageChoice::new("Open the page").with_opens(Some(url)),
+            PageChoice::new("Cancel"),
+        ])
+        .with_waits(vec![
+            PromptAdornmentSpan::new("*", Role::Accent).with_turning(true),
+            PromptAdornmentSpan::new(" Waiting", Role::Dim),
+        ])
+}
+
+#[test]
+fn a_code_is_copied_as_it_is_shown_and_again_on_a_click() {
+    let copy = || Ask::Copy("WDJB-MJHT".to_owned());
+    let mut desk = Desk::of(with_a_code());
+    desk.place("Enter it on github.com");
+    assert!(!desk.screen().concat().contains("Copied"));
+    assert_eq!(desk.question.wants(), [copy()]);
+    assert_eq!(desk.question.wants(), [], "once");
+    desk.question.copied(Ok(Copied::Tool("pbcopy")));
+    desk.place("WDJB-MJHT   ✓ Copied to your clipboard");
+    desk.place("Only this one.");
+    desk.place("Waiting");
+    assert!(!desk.question.code.as_ref().expect("a code").is_lit());
+
+    let (x, y) = desk.place("WDJB");
+    let Said::Ask(asks) = desk.question.click(x, y) else {
+        panic!("a click copies");
+    };
+    assert_eq!(asks, [copy()]);
+    desk.question.copied(Ok(Copied::Tool("pbcopy")));
+    assert!(desk.question.code.as_ref().expect("a code").is_lit());
+    assert!(desk.question.turn(1), "its sign turns");
+    assert!(matches!(desk.question.click(x, y + 1), Said::Stay));
+
+    desk.question.copied(Ok(Copied::Terminal));
+    desk.place("if your terminal allows it");
+    desk.question.copied(Err("no".to_owned()));
+    desk.place("Type it in");
+}
+
+/// The page opens beside the question, which waits on.
+#[test]
+fn a_choice_that_opens_a_page_does_not_answer() {
+    let mut desk = Desk::of(with_a_code());
+    desk.question.wants();
+    let Said::Ask(asks) = desk.press(KeyCode::Enter) else {
+        panic!("it opens");
+    };
+    let url = "https://github.com/login/device".to_owned();
+    assert_eq!(asks, [Ask::Copy("WDJB-MJHT".to_owned()), Ask::Open(url)]);
+    assert!(!desk.question.is_answered());
+    desk.question.unopened("No browser here");
+    desk.place("No browser here");
+    desk.press(KeyCode::Down);
+    assert!(matches!(desk.press(KeyCode::Enter), Said::Done));
+    assert_eq!(desk.answer.try_recv(), Ok(PageAnswer::Chosen(1)));
+}
+
+#[test]
+fn what_a_question_waits_for_is_gone_with_its_answer() {
+    let mut desk = Desk::of(with_a_code());
+    assert!(desk.question.turn(1));
+    desk.press(KeyCode::Esc);
+    assert!(!desk.question.turn(2));
+    let mut still = Desk::of(PageQuestion::new("Sure?").with_choices(choices()));
+    assert!(!still.question.turn(1));
 }

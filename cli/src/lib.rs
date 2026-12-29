@@ -22,6 +22,7 @@ mod docs;
 mod doctor;
 mod driver;
 mod forks;
+mod github_cmd;
 mod hint;
 mod host;
 mod inspect;
@@ -63,6 +64,8 @@ mod verbs;
 mod version;
 mod voice_cmd;
 mod waits;
+mod workflow_cmd;
+mod workflows;
 mod worktree;
 mod worktree_cmd;
 
@@ -388,7 +391,15 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
+        Command::Workflow(args) => match workflow_cmd::run(&args, verb, &overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Memory(memory_args) => match memory_cmd::run(memory_args, verb, &overrides) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => usage(fail),
+        },
+        Command::GitHub(args) => match github_cmd::run(args, verb, &overrides) {
             Ok(()) => ExitCode::SUCCESS,
             Err(fail) => usage(fail),
         },
@@ -832,6 +843,9 @@ fn surface(
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    chosen
+        .frontend
+        .install_snippet_readers(chosen.snippet_readers);
     let own = host::Own::of(&chosen.commands, &chosen.statuses);
     chosen.frontend.install_statuses(chosen.statuses);
     chosen.frontend.install_dictations(chosen.dictations);

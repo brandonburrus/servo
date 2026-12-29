@@ -809,6 +809,10 @@
           },
           "type": "array"
         },
+        "bare": {
+          "description": "Whether it is there only to ask on, and shows nothing itself. What was on screen\nbefore stays around what is asked.",
+          "type": "boolean"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
@@ -829,6 +833,10 @@
             "$ref": "#/$defs/BrowserCell"
           },
           "type": "array"
+        },
+        "open": {
+          "description": "Whether it opens with what is behind that row on the whole page. When there is no other\nrow, there is no list to go back to either.",
+          "type": "boolean"
         },
         "rows": {
           "items": {
@@ -856,6 +864,13 @@
             "$ref": "#/$defs/BrowserView"
           },
           "type": "array"
+        },
+        "workflow": {
+          "description": "The workflow that the title of the page begins with, whose name is drawn in its color.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -966,6 +981,10 @@
             "null"
           ]
         },
+        "numbered": {
+          "description": "Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.",
+          "type": "boolean"
+        },
         "other": {
           "description": "What it says in a view with [`BrowserView::other`], when that is something else.",
           "type": [
@@ -994,6 +1013,17 @@
             "string",
             "null"
           ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Role"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tone of `text`, here and wherever it is a title, for a name that is known by its\ncolor."
         },
         "under": {
           "description": "The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it\nbelongs to.",
@@ -5279,6 +5309,39 @@
           "type": "object"
         },
         {
+          "description": "A file, with a number before each of its lines. The person can copy it.",
+          "properties": {
+            "language": {
+              "description": "The language that it is code in, such as `python`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "description": "The line, counted from 1, that it is opened at.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Words about what is being read, drawn dimmed so they are not taken for it.",
           "properties": {
             "text": {
@@ -5309,6 +5372,26 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of several colours, some of which can lead to an address.",
+          "properties": {
+            "spans": {
+              "items": {
+                "$ref": "#/$defs/PromptAdornmentSpan"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spans",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spans"
           ],
           "type": "object"
         },
@@ -5419,6 +5502,27 @@
           },
           "required": [
             "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The end of something that goes on elsewhere, in a dim box that has `title` in its edge.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "const": "preview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
             "text"
           ],
           "type": "object"
@@ -5854,6 +5958,32 @@
           "type": "object"
         },
         {
+          "description": "The command begins work of its own, such as a workflow, which the owner is asked\nabout in every mode.",
+          "properties": {
+            "about": {
+              "description": "What would begin, a line each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "description": "What they are asked.",
+              "type": "string"
+            },
+            "type": {
+              "const": "start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "question",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The mode is `auto`, and the reviewer did not let it run.",
           "properties": {
             "failed": {
@@ -6100,6 +6230,39 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "PromptAdornmentSpan": {
+      "description": "One styled span of a prompt adornment.\n\nText is a single line of printable characters. A surface may flatten control\ncharacters to spaces so an adornment cannot draw outside the row it was given.",
+      "properties": {
+        "item": {
+          "description": "Whether it begins one of several things that the adornment lists. A surface that\nlacks the room for all of them can leave out the last ones and say how many.",
+          "type": "boolean"
+        },
+        "link": {
+          "description": "The `https` address it leads to, for a surface that can open one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/Role",
+          "description": "The semantic palette role it is drawn in."
+        },
+        "text": {
+          "description": "What the span says.",
+          "type": "string"
+        },
+        "turning": {
+          "description": "Whether it is the sign of something that goes on. A surface that has one draws its\nown turning sign in place of the text.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "role"
       ],
       "type": "object"
     },
@@ -6359,6 +6522,13 @@
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
       "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "allow_blank": {
           "type": "boolean"
         },
@@ -6370,6 +6540,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
         "multiple": {
           "type": "boolean"
@@ -6418,6 +6594,13 @@
         },
         "warning": {
           "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
           "type": [
             "string",
             "null"
@@ -7009,6 +7192,11 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Everything that is a workflow: its name, and the mark of each line about it.",
           "type": "string"
         },
         {
@@ -8833,7 +9021,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Absent for the slash command that started a workflow, which the model does not read."
         },
         "queue_id": {
           "anyOf": [

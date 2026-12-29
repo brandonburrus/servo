@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CommandDoc, Error, FrontendServices, NoticeKind, PluginApply, PluginContributionsListing,
-    PluginListing, Result, SessionHandle, SlashCommand,
+    CommandActivity, CommandDoc, Error, FrontendServices, NoticeKind, PluginApply,
+    PluginContributionsListing, PluginListing, Result, SessionHandle, SlashCommand,
 };
 
 use packages::Flow;
@@ -29,6 +29,15 @@ impl SlashCommand for Plugin {
 
     fn summary(&self) -> &str {
         "See what each plugin does, and turn it on or off"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening plugins")
+            .with_form("add", "Installing the plugin")
+            .with_form("update", "Updating plugins")
+            .with_form("rm", "Removing {}")
+            .with_form("enable", "Turning on {}")
+            .with_form("disable", "Turning off {}")
     }
 
     fn opens(&self) -> bool {

@@ -65,16 +65,16 @@ use servo_agent_sdk::{
     AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
     BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
     BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow, BrowserSource,
-    BrowserView, ChildSpec, ConfigAdmin, ContextEntry, ContextInfo, CreateOpts, EndReason, Error,
-    Event, EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices, ListFilter, Listing,
-    ModelDelta, ModelOffers, ModelPick, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page,
-    PagePart, PageRow, PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv,
-    PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply,
-    QueueId, QueuedInput, ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture,
-    SessionCtx, SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId,
-    SessionOps, SessionRef, SessionSurfaces, Sessions, Sheet, SlashCommand, SlashCommandEntry,
-    Spawned, StatusContribution, StreamItem, SwitchTo, Switched, TextDelta, TransientPayload,
-    TurnReason, Warning, WatchFrom, WireRequest,
+    BrowserView, ChildSpec, CommandActivity, ConfigAdmin, ContextEntry, ContextInfo, CreateOpts,
+    EndReason, Error, Event, EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices,
+    ListFilter, Listing, ModelDelta, ModelOffers, ModelPick, ModelRequest, Moment, NewSession,
+    NoticeKind, Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation,
+    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
+    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningInfo, RegisteredHook,
+    Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
+    SessionEndInput, SessionHandle, SessionId, SessionOps, SessionRef, SessionSurfaces, Sessions,
+    Sheet, SlashCommand, SlashCommandEntry, Spawned, StatusContribution, StreamItem, SwitchTo,
+    Switched, TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
@@ -2122,6 +2122,10 @@ impl SlashCommand for Doing {
 
     fn summary(&self) -> &str {
         "Does it"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     fn cancellable(&self) -> bool {

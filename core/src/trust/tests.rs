@@ -2993,3 +2993,69 @@ fn a_file_that_misstates_its_length_is_hashed_whole() {
     assert_eq!(own, <[u8; 32]>::from(Sha256::digest(&bytes)));
     assert_eq!(project.finalize(), whole.finalize());
 }
+
+/// Write the workflow `name` of `project`, with `text` in it.
+fn plan(project: &std::path::Path, name: &str, text: &str) {
+    let folder = project.join(".servo/workflows").join(name);
+    fs::create_dir_all(&folder).expect("a workflow's folder");
+    fs::write(folder.join("WORKFLOW.md"), text).expect("a workflow");
+}
+
+fn trusted_workflows(store: &TrustStore, project: &std::path::Path) -> Vec<String> {
+    let review = store.review(content(project)).expect("a review");
+    review.workflows().iter().cloned().collect()
+}
+
+#[test]
+fn a_workflow_is_trusted_by_its_name() {
+    let (home, project) = (tempfile::tempdir().expect("temp dir"), repo());
+    let store = store(home.path());
+    plan(project.path(), "convert", "one");
+    assert!(trusted_workflows(&store, project.path()).is_empty());
+    store.grant(&content(project.path())).expect("grant");
+    assert_eq!(trusted_workflows(&store, project.path()), ["convert"]);
+
+    plan(project.path(), "convert", "another");
+    let skills = project.path().join(".servo/workflows/convert/skills/count");
+    fs::create_dir_all(&skills).expect("a folder");
+    fs::write(skills.join("SKILL.md"), "count").expect("a skill");
+    assert!(store.status(&content(project.path())).expect("status"));
+    assert_eq!(trusted_workflows(&store, project.path()), ["convert"]);
+}
+
+#[test]
+fn a_new_workflow_leaves_the_project_trusted_and_is_not_trusted_itself() {
+    let (home, project) = (tempfile::tempdir().expect("temp dir"), repo());
+    let store = store(home.path());
+    plan(project.path(), "convert", "one");
+    store.grant(&content(project.path())).expect("grant");
+    plan(project.path(), "release", "two");
+    let now = content(project.path());
+    assert!(store.status(&now).expect("status"));
+    assert_eq!(trusted_workflows(&store, project.path()), ["convert"]);
+
+    assert!(store.trust_workflow(&now, "release").expect("trust"));
+    assert_eq!(
+        trusted_workflows(&store, project.path()),
+        ["convert", "release"]
+    );
+    plan(project.path(), "release", "three");
+    assert_eq!(
+        trusted_workflows(&store, project.path()),
+        ["convert", "release"]
+    );
+    let none = store.trust_workflow(&now, "other").expect_err("no such");
+    assert!(none.to_string().contains("no workflow called other"));
+}
+
+#[test]
+fn a_workflow_is_only_what_is_in_the_folder_of_workflows() {
+    let project = repo();
+    let deeper = project.path().join("app/.servo/workflows/one");
+    let below = project.path().join(".servo/workflows/one/two");
+    for folder in [deeper, below] {
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join("WORKFLOW.md"), "text").expect("a file");
+    }
+    assert!(content(project.path()).files().is_empty());
+}

@@ -371,9 +371,17 @@ async fn the_setting_of_the_session_decides_the_fill() {
 async fn the_part_that_differs_is_marked_in_a_line_that_replaced_another() {
     let mut surface = Surface::over(&shop()).await;
     surface.press(KeyCode::Down).await;
-    let drawn = surface.buffer(120, 36);
     let marked = Modifier::BOLD | Modifier::UNDERLINED;
     // ROUND_HALF_UP became ROUND_HALF_EVEN.
+    let drawn = surface.buffer(120, 36);
+    for (differs, stays) in [("UP)", "ROUND_HALF_UP"), ("EVEN)", "ROUND_HALF_EVEN")] {
+        let (_, stronger, style) = cell_of(&drawn, differs);
+        assert_ne!(stronger, cell_of(&drawn, stays).1, "{differs}");
+        assert!(!style.intersects(marked), "the fill says it already");
+    }
+    // Where there are no fills it is underlined.
+    surface.app.diff.as_mut().unwrap().tint = false;
+    let drawn = surface.buffer(120, 36);
     assert!(cell_of(&drawn, "UP)").2.contains(marked));
     assert!(cell_of(&drawn, "EVEN)").2.contains(marked));
     assert!(!cell_of(&drawn, "ROUND_HALF_EVEN").2.intersects(marked));

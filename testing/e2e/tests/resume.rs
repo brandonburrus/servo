@@ -346,7 +346,7 @@ fn a_first_message_waits_for_the_trust_question() {
     // Nothing is marked at first, and a key sent before the question has stood a moment is
     // ignored, so the arrow is pressed until the mark is up.
     let give_up = Instant::now() + Duration::from_secs(20);
-    while !trusted.text().contains("\u{203a} Trust") {
+    while !trusted.selects("Trust") {
         assert!(Instant::now() < give_up, "{}", trusted.text());
         trusted.press("\x1b[B");
         std::thread::sleep(Duration::from_millis(700));

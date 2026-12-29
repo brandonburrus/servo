@@ -1,0 +1,15 @@
+stateDiagram-v2
+    [*] --> preparing
+    preparing --> running: setup succeeded
+    preparing --> failed: setup failed
+    running --> running: step finishes, next step starts
+    running --> blocked: needs a repair or an answer
+    blocked --> running: change, redo, or owner answers
+    running --> finished: last step ends
+    running --> limited: a limit or a restart cuts it off
+    limited --> running: workflow resume
+    running --> stopped: workflow stop or job kill
+    running --> failed: a step fails, or at most reached
+    finished --> [*]
+    failed --> [*]
+    stopped --> [*]

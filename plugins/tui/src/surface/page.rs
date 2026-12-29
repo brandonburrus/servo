@@ -4,9 +4,9 @@ use std::any::Any;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use futures::StreamExt as _;
 use futures::future::OptionFuture;
 use futures::stream::FuturesUnordered;
+use futures::{FutureExt as _, StreamExt as _};
 use servo_agent_sdk::{OpenPage, Page, PageAct, PageAnswer, PageContent, PageQuestion};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinError, spawn_blocking};
@@ -52,6 +52,8 @@ pub(super) async fn attend(
     let mut reading = OptionFuture::default();
     let mut asked = FuturesUnordered::new();
     let mut copying = OptionFuture::default();
+    // What reaches out of the terminal: the clipboard and the browser.
+    let mut hands = FuturesUnordered::new();
     loop {
         tokio::select! {
             key = readings.recv() => match key {
@@ -60,6 +62,17 @@ pub(super) async fn attend(
                     reading = Some(spawn_blocking(read)).into();
                 }
                 Some(Reading::Asked(sheets, asks)) => for ask in asks {
+                    match ask {
+                        Ask::Copy(code) => {
+                            hands.push(async move { Some(Got::Copied(hands::copy(&code).await)) }.boxed());
+                            continue;
+                        }
+                        Ask::Open(url) => {
+                            hands.push(async move { hands::open(&url).await.err().map(Got::Unopened) }.boxed());
+                            continue;
+                        }
+                        Ask::Sheet(..) | Ask::Find(_) | Ask::Preview(..) => {}
+                    }
                     let sheets = sheets.clone();
                     asked.push(spawn_blocking(move || {
                         let got = match (ask, &sheets) {
@@ -74,7 +87,9 @@ pub(super) async fn attend(
                                 let says = Read::of(preview.read(&text));
                                 Got::Previewed(text, says)
                             }
-                            (Ask::Sheet(..) | Ask::Find(_), None) => return None,
+                            (Ask::Sheet(..) | Ask::Find(_), None) | (Ask::Copy(_) | Ask::Open(_), _) => {
+                                return None;
+                            }
                         };
                         Some((sheets, got))
                     }));
@@ -99,6 +114,12 @@ pub(super) async fn attend(
                     Err(Err(_)) => return Ok(false),
                 }
                 board.ask_for_frame();
+            }
+            Some(got) = hands.next() => {
+                if let Some(got) = got {
+                    board.app().page_got(id, None, got);
+                    board.ask_for_frame();
+                }
             }
             Some((lines, copied)) = &mut copying => {
                 copying = OptionFuture::default();
@@ -125,17 +146,21 @@ pub(super) async fn attend(
 
 /// Whether anything can be done on `page`, beyond looking at it.
 pub(super) fn has_actions(page: &Page) -> bool {
-    let PageContent::Browser { browser, .. } = &page.content else {
-        return false;
-    };
-    !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+    match &page.content {
+        PageContent::Browser { browser, .. } => {
+            !browser.actions.is_empty() || browser.rows.iter().any(|row| !row.actions.is_empty())
+        }
+        PageContent::Diagram(diagram) => {
+            let boxes = &diagram.boxes;
+            !diagram.actions.is_empty() || boxes.iter().any(|each| !each.actions.is_empty())
+        }
+        _ => false,
+    }
 }
 
 fn say(board: &Board, id: PageId, text: String) {
     board.app().with_page(id, |pager| {
-        if let Some(browser) = pager.browser_mut() {
-            browser.tell(text);
-        }
+        pager.tell(text);
     });
     board.ask_for_frame();
 }
@@ -242,5 +267,25 @@ impl Drop for Up {
         self.attends.abort();
         self.board.app().close_page(self.id);
         self.board.ask_for_frame();
+    }
+}
+
+#[cfg(not(test))]
+mod hands {
+    pub(super) use crate::clipboard::copy;
+    pub(super) use crate::opener::open;
+}
+
+/// A test leaves the clipboard and the browser of the machine alone.
+#[cfg(test)]
+mod hands {
+    use crate::clipboard::Copied;
+
+    pub(super) async fn copy(_: &str) -> Result<Copied, String> {
+        Ok(Copied::Tool("a test"))
+    }
+
+    pub(super) async fn open(_: &str) -> Result<(), String> {
+        Err("a test opens nothing".to_owned())
     }
 }

@@ -11,6 +11,7 @@
 //! That log is the only account of a session's agents. What is kept here is the same
 //! account in memory, and a resume fills it in again from there.
 
+mod hosted;
 mod mail;
 mod record;
 
@@ -21,14 +22,16 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, BackgroundEntry, ChildHandle,
-    ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream, HistoryPage,
-    OwnTurn, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId, TurnReason, WatchFrom,
-    Watched, read_only_mark,
+    AgentInfo, AgentOutcome, AgentSent, AgentState, AskingAgent, Assignment, BackgroundEntry,
+    ChildHandle, ChildSpawnSpec, ChildSpec, CommittedPayload, EndReason, Error, Event, EventStream,
+    HistoryPage, HostedWork, OwnTurn, ReportedAgent, Result, SessionId, SpendCap, StopKind, TurnId,
+    TurnReason, WatchFrom, Watched, read_only_mark,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use hosted::Hosted;
+pub(crate) use hosted::host;
 pub(crate) use mail::{Directed, Doorbell, Mail, Report, directions};
 use record::{Owed, Recorded};
 
@@ -96,6 +99,8 @@ pub struct AgentTable(Arc<Table>);
 #[derive(Default)]
 struct Table {
     agents: Mutex<BTreeMap<u64, Arc<Agent>>>,
+    /// What plugins have the session hold beside them, under the same numbers.
+    hosted: Mutex<BTreeMap<u64, Arc<Hosted>>>,
     /// The highest number given out, to an agent or to a process.
     highest: AtomicU64,
     mail: Mail,
@@ -142,6 +147,10 @@ struct Cell {
     /// This process has had its session open. Until then `below` is only what its log
     /// says, with nothing in it settled or told.
     opened: bool,
+    /// What it works for, when that is not the session that started it.
+    assignment: Option<Assignment>,
+    /// The hosted job it works for, whose limits count its spending too.
+    job: Option<String>,
     /// Its last ending sent no answer that starts a turn.
     silent: bool,
     stop: CancellationToken,
@@ -268,13 +277,21 @@ impl AgentTable {
         self.0.highest.fetch_max(number, Ordering::SeqCst);
     }
 
-    /// How many are queued or working.
+    /// How many are queued or working, and how many hosted jobs go on.
     #[must_use]
     pub fn live(&self) -> usize {
-        self.all()
+        // The jobs first: one that ends has started the last of its agents by then.
+        let hosted = self
+            .hosted()
+            .values()
+            .filter(|hosted| hosted.is_live())
+            .count();
+        let agents = self
+            .all()
             .iter()
             .filter(|agent| agent.changed.borrow().is_live())
-            .count()
+            .count();
+        hosted + agents
     }
 
     /// Whether an answer waits that the session has not read.
@@ -300,8 +317,10 @@ impl AgentTable {
         })
     }
 
-    /// The agents as the background service lists them.
+    /// The agents and the hosted jobs as the background service lists them.
     pub(crate) fn entries(&self) -> Vec<BackgroundEntry> {
+        let hosted: Vec<_> = self.hosted().values().cloned().collect();
+        let hosted: Vec<BackgroundEntry> = hosted.iter().map(|job| job.entry()).collect();
         self.all()
             .iter()
             .map(|agent| {
@@ -317,6 +336,7 @@ impl AgentTable {
                     read_only_mark(cell.spec.read_only, !cell.spec.unenforced).map(str::to_owned),
                 )
             })
+            .chain(hosted)
             .collect()
     }
 
@@ -351,6 +371,8 @@ impl AgentTable {
     /// Stop every agent, wait until they have ended, and take down what they leave
     /// for a session that goes on.
     pub(crate) async fn stop_all(&self, why: Stop) {
+        // Before the agents, which they would otherwise start more of.
+        self.stop_hosted(why).await;
         let agents = self.all();
         for agent in &agents {
             agent.ask_to_stop(why);
@@ -372,6 +394,45 @@ impl AgentTable {
                 host.retire_agent(&spec).await;
             }
         }
+    }
+
+    /// Stop every hosted job, and let go of them when the session is over.
+    async fn stop_hosted(&self, why: Stop) {
+        let hosted: Vec<Arc<Hosted>> = self.hosted().values().cloned().collect();
+        futures::future::join_all(hosted.iter().map(|hosted| hosted.stop(why))).await;
+        if matches!(why, Stop::ParentEnded | Stop::Exiting) {
+            // Their work can hold a handle on this session.
+            self.hosted().clear();
+        }
+    }
+
+    /// Stop hosted job `id`. `false` when there is none by that number.
+    pub(crate) async fn stop_job(&self, id: &str) -> bool {
+        let hosted = id
+            .parse()
+            .ok()
+            .and_then(|number: u64| self.hosted().get(&number).cloned());
+        match hosted {
+            Some(hosted) => {
+                hosted.stop(Stop::Owner).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The work behind the newest job of `plugin`.
+    pub(crate) fn hosted_work(&self, plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        let hosted = self.hosted();
+        let mut newest = hosted.values().rev();
+        newest.find_map(|hosted| hosted.work_of(plugin))
+    }
+
+    /// What the work of each hosted job has to say beside a message of the owner.
+    pub(crate) fn beside_message(&self) -> Vec<String> {
+        let hosted: Vec<_> = self.hosted().values().cloned().collect();
+        let said = hosted.iter().filter_map(|job| job.beside_message());
+        said.collect()
     }
 
     /// Ask every agent that works or waits to stop, for a session that goes on.
@@ -396,6 +457,10 @@ impl AgentTable {
 
     fn agents(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Agent>>> {
         self.0.agents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hosted(&self) -> MutexGuard<'_, BTreeMap<u64, Arc<Hosted>>> {
+        self.0.hosted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The agents a stored log names, as it leaves them. Nothing is written: this is
@@ -429,6 +494,8 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
+                assignment: None,
+                job: None,
                 silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
@@ -463,6 +530,8 @@ impl Agent {
                 open: None,
                 below: None,
                 opened: false,
+                assignment: None,
+                job: None,
                 silent: false,
                 stop: CancellationToken::new(),
                 stopped: None,
@@ -529,6 +598,14 @@ impl Agent {
         let mut changed = self.changed.subscribe();
         // The sender is this agent, so the channel cannot close while it waits.
         let _ = changed.wait_for(|state| !state.is_live()).await;
+    }
+
+    /// What it left behind, with `info` as it stands.
+    fn outcome(&self, info: AgentInfo) -> AgentOutcome {
+        let cell = self.cell();
+        AgentOutcome::new(info, cell.answer.clone())
+            .with_notes(cell.notes.clone())
+            .with_files(cell.files.clone())
     }
 
     /// The agents this one started, read from its log when it is not open.
@@ -655,14 +732,7 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         .prepare_agent(&lineage.request(&lent, &spec, depth, in_tree))
         .await?;
 
-    let number = match hosting.background() {
-        Some(background) => background
-            .next_id(0)
-            .await?
-            .parse()
-            .map_err(|error| Error::Other(format!("the agent has no number: {error}")))?,
-        None => place.agents.next_number(0)?,
-    };
+    let number = number_for(lineage).await?;
     let label = spec.label.clone().unwrap_or_else(|| {
         spec.definition.as_ref().map_or_else(
             || DEFAULT_LABEL.to_owned(),
@@ -693,6 +763,8 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         spec.task.clone(),
         recorded,
     ));
+    agent.cell().assignment.clone_from(&spec.assignment);
+    agent.cell().job.clone_from(&spec.job);
     place.agents.insert(Arc::clone(&agent));
     drop(building);
     if lineage.by == By::Owner {
@@ -713,6 +785,18 @@ pub(crate) async fn start(lineage: &Lineage, mut spec: ChildSpec) -> Result<Agen
         by: lineage.by,
         start_notes: setup.notes,
     })
+}
+
+/// The next number among the jobs of `lineage`'s session.
+async fn number_for(lineage: &Lineage) -> Result<u64> {
+    match lineage.hosting.background() {
+        Some(background) => background
+            .next_id(0)
+            .await?
+            .parse()
+            .map_err(|error| Error::Other(format!("the job has no number: {error}"))),
+        None => lineage.hosting.place().agents.next_number(0),
+    }
 }
 
 /// Record that the owner started `agent` of `lineage`'s session or told it `text`, and
@@ -798,20 +882,25 @@ pub(crate) async fn resume(lineage: &Lineage, events: &[Event]) {
         };
         if cut_off {
             let turn = record::turn_since(&said, stored.turn.as_ref());
+            // A step answers to its run, which says itself what became of it.
+            let reported = stored.spec.step.is_some();
             stored.state = Some(AgentState::Interrupted);
             lineage.emitter.commit(CommittedPayload::AgentEnded {
                 id: number.to_string(),
                 state: AgentState::Interrupted,
                 child_id: session.clone(),
                 turn: turn.clone(),
-                reported: false,
+                reported,
             });
-            stored.owed.push(Owed {
-                state: AgentState::Interrupted,
-                turn: turn.clone(),
-                after: std::mem::replace(&mut stored.turn, turn),
-                continued: false,
-            });
+            let after = std::mem::replace(&mut stored.turn, turn.clone());
+            if !reported {
+                stored.owed.push(Owed {
+                    state: AgentState::Interrupted,
+                    turn,
+                    after,
+                    continued: false,
+                });
+            }
         }
         let owed = std::mem::take(&mut stored.owed);
         let agent = Arc::new(Agent::stored(&place.tree, stored));
@@ -1110,7 +1199,9 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         read_only: recorded.read_only,
         max_depth: Some(recorded.max_depth),
         agent: agent.named_below(lineage),
+        assignment: agent.cell().assignment.clone(),
         outside: Arc::default(),
+        automation: Arc::default(),
         own: OwnWork::default(),
     };
     let spec = spec_from(&recorded, task);
@@ -1135,9 +1226,11 @@ async fn open(lineage: &Lineage, agent: &Arc<Agent>) -> Result<Arc<Open>> {
         )
         .await?;
     }
+    let job = agent.cell().job.clone();
+    let payer = job.map(|job| hosted::account(lineage.hosting.id(), &job));
     parent.tree.join(
         session.id(),
-        Some(lineage.hosting.id()),
+        Some(payer.as_ref().unwrap_or(lineage.hosting.id())),
         SpendCap::from(recorded.limits),
     );
     let history = opened.fanout.committed();
@@ -1210,10 +1303,15 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     let place = hosting.place();
     // Nothing below asks the model, so the slot is somebody else's already.
     agent.seat.release();
-    let (spec, session, stopped) = {
+    let (spec, session, stopped, assignment) = {
         let mut cell = agent.cell();
         cell.open = None;
-        (cell.spec.clone(), cell.session.clone(), cell.stopped)
+        (
+            cell.spec.clone(),
+            cell.session.clone(),
+            cell.stopped,
+            cell.assignment.clone(),
+        )
     };
     let id = agent.number.to_string();
     let work = if spec.worktree.is_some() {
@@ -1222,7 +1320,8 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
         AgentWork::default()
     };
     // One that finished before the stop reached it has an answer nobody has heard.
-    let reported = stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped;
+    let reported = spec.step.is_some()
+        || (stopped == Some(Stop::Parent) && ending.state == AgentState::Stopped);
     lineage.emitter.commit(CommittedPayload::AgentEnded {
         id: id.clone(),
         state: ending.state,
@@ -1277,6 +1376,25 @@ async fn finish(lineage: &Lineage, agent: &Arc<Agent>, ending: Ending) {
     if reported {
         place.agents.mail().stir();
     }
+    if let Some(assignment) = assignment {
+        // Told last, so what it does next finds the agent ended.
+        let outcome = outcome(lineage, agent).await;
+        assignment.ended(outcome).await;
+    }
+}
+
+/// How `agent`, which has ended, left its work.
+async fn outcome(lineage: &Lineage, agent: &Agent) -> AgentOutcome {
+    let depth = lineage.hosting.depth().saturating_add(1);
+    let info = agent
+        .describe(
+            &lineage.host,
+            &lineage.hosting.place().tree,
+            agent.number.to_string(),
+            depth,
+        )
+        .await;
+    agent.outcome(info)
 }
 
 /// `label` as a name in Servo's own message, or above a command the owner is asked to
@@ -1631,10 +1749,7 @@ impl ChildHandle for AgentHandle {
         }
         self.agent.ended().await;
         let info = self.info().await;
-        let cell = self.agent.cell();
-        Ok(AgentOutcome::new(info, cell.answer.clone())
-            .with_notes(cell.notes.clone())
-            .with_files(cell.files.clone()))
+        Ok(self.agent.outcome(info))
     }
 
     async fn events(&self) -> Result<Vec<Event>> {

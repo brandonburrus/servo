@@ -128,7 +128,7 @@ fn a_session_that_asks_reads_a_message_after_its_turn_or_in_it() {
         home.host().state == HostState::NeedsYou
     });
 
-    terminal.press_until(DOWN, "\u{203a} Once");
+    terminal.mark(DOWN, "Once");
     terminal.press_until_gone("\r", "Run this command?");
     terminal.wait_for("From acme/app#7");
     terminal.wait_for("Then that.");

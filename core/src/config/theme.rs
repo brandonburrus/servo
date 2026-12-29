@@ -160,7 +160,7 @@ fn build(path: &Path, name: &str, file: &Map<String, Value>) -> Result<Theme, Co
 fn base(path: &Path, extends: Option<&Value>) -> Result<Theme, ConfigError> {
     let bases = Theme::BUILTIN
         .iter()
-        .filter(|name| **name != "ansi")
+        .filter(|name| !matches!(**name, "ansi" | "auto"))
         .copied()
         .collect::<Vec<_>>()
         .join(", ");
@@ -175,6 +175,13 @@ fn base(path: &Path, extends: Option<&Value>) -> Result<Theme, ConfigError> {
         ));
     };
     let name = extends.as_str();
+    if name == Some("auto") {
+        return Err(ConfigError::file(
+            path,
+            format!("sets extends to {extends}, which cannot be a base"),
+            format!("auto is one of two themes at a time; extend one of: {bases}"),
+        ));
+    }
     if name == Some("ansi") {
         return Err(ConfigError::file(
             path,

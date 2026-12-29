@@ -5,17 +5,20 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Span;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
-use servo_agent_sdk::palette::Role;
-use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet};
+use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{ChangeStatus, FileDiff, LineCounts, PageAct, PagePart, Sheet, SnippetSpan};
 
 use crate::changed::{Body, MOST_COLORED};
 use crate::highlight::{self, Styled};
 use crate::list::{cells, fit, mid};
 use crate::markdown::{self, Chrome};
 use crate::pager::{TAB, UNKNOWN, one_line, spell, wrap};
+use crate::palette_style::PaletteStyle;
+use crate::snippets;
 
 /// The least a name has beside what it names, so that a short list of them does not
 /// stand closer than a long one.
@@ -37,6 +40,26 @@ pub(super) struct Ink {
     pub(super) bold: bool,
     /// How Markdown has it, which takes the place of both.
     pub(super) drawn: Option<Style>,
+    /// The tag of the address it leads to.
+    pub(super) link: Option<Color>,
+}
+
+impl Ink {
+    pub(super) fn style(self, palette: &Palette) -> Style {
+        let mut style = match self.drawn {
+            Some(drawn) => return drawn,
+            None => palette.style(self.role),
+        };
+        if self.bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        match self.link {
+            Some(link) => style
+                .add_modifier(Modifier::UNDERLINED)
+                .underline_color(link),
+            None => style,
+        }
+    }
 }
 
 pub(super) const fn ink(role: Role) -> Ink {
@@ -44,6 +67,7 @@ pub(super) const fn ink(role: Role) -> Ink {
         role,
         bold: false,
         drawn: None,
+        link: None,
     }
 }
 
@@ -107,7 +131,16 @@ pub(crate) struct Read {
 }
 
 /// A line of code, and its colors where it has any.
-type Code = (String, Option<Vec<Styled>>);
+type Code = (String, Colors);
+
+/// The colors of a line of code.
+#[derive(Clone, Debug)]
+enum Colors {
+    None,
+    Known(Vec<Styled>),
+    /// Those of the plugin whose text it is, and the tone of its name.
+    Own(Vec<SnippetSpan>, Role),
+}
 
 impl Read {
     pub(crate) fn of(parts: Vec<PagePart>) -> Self {
@@ -164,6 +197,21 @@ fn ready(parts: Vec<PagePart>, path: &mut Vec<usize>, read: &mut Read) -> Vec<Pa
                     language: Some(language),
                 })
             }
+            PagePart::Source {
+                text,
+                language,
+                line,
+            } => {
+                let spelled = spell(&text);
+                let code = colored(&spelled, language.as_deref().unwrap_or_default());
+                read.code.insert(path.clone(), Arc::new(code));
+                // The text stays for whoever copies it.
+                PagePart::Source {
+                    text,
+                    language,
+                    line,
+                }
+            }
             other => spelled(other),
         });
         path.pop();
@@ -175,10 +223,18 @@ fn ready(parts: Vec<PagePart>, path: &mut Vec<usize>, read: &mut Read) -> Vec<Pa
 fn colored(text: &str, language: &str) -> Vec<Code> {
     let lines = text.lines().map(|line| line.replace('\t', TAB));
     let lines: Vec<_> = lines.collect();
-    let colors = match lines.len() <= MOST_COLORED {
-        true => highlight::lines(markdown::syntaxes(), language, &lines),
-        false => vec![None; lines.len()],
-    };
+    if lines.len() > MOST_COLORED {
+        return lines.into_iter().map(|line| (line, Colors::None)).collect();
+    }
+    let whole = lines.join("\n");
+    if let Some(known) = snippets::read(&whole, &lines) {
+        let own = known.lines.into_iter();
+        let own = own.map(|line| Colors::Own(line, known.tone));
+        return lines.into_iter().zip(own).collect();
+    }
+    let colors = highlight::lines(markdown::syntaxes(), language, &lines);
+    let colors = colors.into_iter();
+    let colors = colors.map(|line| line.map_or(Colors::None, Colors::Known));
     lines.into_iter().zip(colors).collect()
 }
 
@@ -197,6 +253,8 @@ pub(super) struct Layout {
     pub(super) lines: Vec<Strip>,
     pub(super) targets: Vec<Target>,
     pub(super) changed: Vec<Changed>,
+    /// The line that a file is opened at.
+    pub(super) start: Option<usize>,
 }
 
 /// How to lay parts out.
@@ -264,13 +322,30 @@ impl Layout {
                     }
                     path.push(at);
                     match way.read.code.get(path) {
-                        Some(code) => self.code(code, width, way.chrome),
+                        Some(code) => self.code(code, width, way.chrome, None),
                         None => self.prose(text, width, ink(Role::Prose)),
+                    }
+                    path.pop();
+                }
+                PagePart::Source { line, .. } => {
+                    path.push(at);
+                    if let Some(code) = way.read.code.get(path) {
+                        self.code(code, width, way.chrome, Some(line.unwrap_or(0)));
                     }
                     path.pop();
                 }
                 PagePart::Note { text } => self.prose(text, width, ink(Role::Faint)),
                 PagePart::Markdown { text } => self.markdown(text, width, way.chrome),
+                PagePart::Spans { spans } => {
+                    let strip = spans.iter().map(|span| {
+                        let ink = Ink {
+                            link: span.link.as_deref().and_then(crate::links::tag),
+                            ..ink(span.role)
+                        };
+                        (one_line(&span.text), ink)
+                    });
+                    self.flow(strip.collect(), width);
+                }
                 PagePart::Rule => self.push(vec![("─".repeat(width), ink(Role::Faint))]),
                 PagePart::Heading {
                     text,
@@ -304,6 +379,7 @@ impl Layout {
                 PagePart::Output { text } => {
                     self.prose(&spell(&uncoloured(text)), width, ink(Role::Dim));
                 }
+                PagePart::Preview { title, text } => self.preview(title, text, width),
                 PagePart::Bar {
                     name,
                     fill,
@@ -450,15 +526,59 @@ impl Layout {
         }
     }
 
-    /// Code, broken where other text is, each line of it in its colors.
-    fn code(&mut self, code: &[Code], width: usize, chrome: Chrome) {
-        for (line, colors) in code {
-            let Some(colors) = colors else {
-                self.prose(line, width, ink(Role::Prose));
-                continue;
+    /// A box as wide as the page, with the lines of `text` cut to what fits.
+    fn preview(&mut self, title: &str, text: &str, width: usize) {
+        let edge = ink(Role::Faint);
+        let room = width.saturating_sub(4);
+        if room < 4 {
+            return self.prose(&spell(&uncoloured(text)), width, ink(Role::Dim));
+        }
+        let title = fit(&one_line(title), room.saturating_sub(2));
+        let line = "─".repeat(width.saturating_sub(cells(&title) + 5));
+        self.push(vec![
+            ("╭─ ".to_owned(), edge),
+            (title, ink(Role::Dim)),
+            (format!(" {line}╮"), edge),
+        ]);
+        for line in spell(&uncoloured(text)).lines() {
+            self.push(vec![
+                ("│ ".to_owned(), edge),
+                (pad(&fit(line, room), room), ink(Role::Dim)),
+                (" │".to_owned(), edge),
+            ]);
+        }
+        self.push(vec![(
+            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+            edge,
+        )]);
+    }
+
+    /// Code, broken where other text is, each line of it in its colors. With `opened` there is a
+    /// number before each line, and the one with that number stands out.
+    fn code(&mut self, code: &[Code], width: usize, chrome: Chrome, opened: Option<usize>) {
+        let digits = opened.map(|_| code.len().to_string().len());
+        // There is no room for numbers where they would leave none for the code.
+        let digits = digits.filter(|digits| width >= digits + 2 + NAMES);
+        let width = width - digits.map_or(0, |digits| digits + 2);
+        for (at, (line, colors)) in code.iter().enumerate() {
+            let is_opened = opened == Some(at + 1);
+            if is_opened {
+                self.start = Some(self.lines.len());
+            }
+            let mut number = digits.map(|digits| {
+                let tone = if is_opened { Role::Steer } else { Role::Faint };
+                (format!("{:>digits$}  ", at + 1), ink(tone))
+            });
+            let mut numbered = |strip: Strip| -> Strip {
+                let blank = digits.map(|digits| (" ".repeat(digits + 2), ink(Role::Faint)));
+                number.take().or(blank).into_iter().chain(strip).collect()
             };
-            let spans = markdown::styled_spans(colors, chrome);
-            let mut spans = spans.into_iter().map(|span| {
+            let spans = match colors {
+                Colors::None => vec![Span::raw(line.clone())],
+                Colors::Known(colors) => markdown::styled_spans(colors, chrome),
+                Colors::Own(colors, tone) => snippets::spans(colors, *tone, chrome),
+            };
+            let strip = spans.into_iter().map(|span| {
                 let drawn = Some(chrome.prose.patch(span.style));
                 let ink = Ink {
                     drawn,
@@ -466,23 +586,35 @@ impl Layout {
                 };
                 (span.content.into_owned(), ink)
             });
-            let mut left = spans.next();
-            for piece in wrap(line, width) {
-                let mut strip = Strip::new();
-                let mut room = piece.len();
-                while room > 0 {
-                    let Some((mut text, ink)) = left.take() else {
-                        break;
-                    };
-                    match text.len() > room {
-                        true => left = Some((text.split_off(room), ink)),
-                        false => left = spans.next(),
-                    }
-                    room -= text.len();
-                    strip.push((text, ink));
+            self.flow_with(strip.collect(), width, &mut numbered);
+        }
+    }
+
+    /// One line, broken where other text is, with each stretch of it in its own ink.
+    fn flow(&mut self, strip: Strip, width: usize) {
+        self.flow_with(strip, width, &mut |row| row);
+    }
+
+    /// [`Layout::flow`], with what `begin` puts before each row.
+    fn flow_with(&mut self, strip: Strip, width: usize, begin: &mut dyn FnMut(Strip) -> Strip) {
+        let line: String = strip.iter().map(|(text, _)| text.as_str()).collect();
+        let mut stretches = strip.into_iter();
+        let mut left = stretches.next();
+        for piece in wrap(&line, width) {
+            let mut strip = Strip::new();
+            let mut room = piece.len();
+            while room > 0 {
+                let Some((mut text, ink)) = left.take() else {
+                    break;
+                };
+                match text.len() > room {
+                    true => left = Some((text.split_off(room), ink)),
+                    false => left = stretches.next(),
                 }
-                self.push(strip);
+                room -= text.len();
+                strip.push((text, ink));
             }
+            self.push(begin(strip));
         }
     }
 
@@ -878,7 +1010,9 @@ pub(super) fn copied(parts: &[PagePart]) -> String {
             PagePart::Record {
                 json: Some(json), ..
             } => lines.push(json.as_str()),
-            PagePart::Output { text } => lines.push(text),
+            PagePart::Output { text }
+            | PagePart::Preview { text, .. }
+            | PagePart::Source { text, .. } => lines.push(text),
             _ => {}
         }
     }

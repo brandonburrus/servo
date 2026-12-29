@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::{Config, Merge};
 use crate::testing::{Does, Screen, Shape, World};
-use servo_agent_sdk::{PageAnswer, PageFilled, TurnId, TurnReason};
+use servo_agent_sdk::{GitHubProblem, PageAnswer, PageContent, PageFilled, TurnId, TurnReason};
 
 fn filled(picked: &[usize], on: [bool; 5], level: usize) -> Does {
     let filled = PageFilled::new(picked.to_vec(), on.to_vec(), level);
@@ -438,4 +438,77 @@ async fn completion_shows_each_pull_request_with_its_state() {
     assert!(command.usage().contains("merge=none|ask|auto"));
     assert!(!command.summary().is_empty() && !command.details().is_empty());
     assert_eq!(command.subcommands().len(), 3);
+}
+
+fn row(at: usize) -> Does {
+    Does::Answer(Some(PageAnswer::Chosen(at)))
+}
+
+/// Nobody has to type the command again once they are signed in.
+#[tokio::test]
+async fn who_is_not_signed_in_is_asked_to_and_it_goes_on() {
+    let signs_in = || Some((GitHubNeed::SignIn, Some("you".to_owned())));
+    let world = World::new();
+    world.opened(312, "retry");
+    *world.hall.needs.lock().unwrap() = signs_in();
+    let nobody = GitHubProblem::NotSignedIn("github.com".to_owned());
+    *world.hall.down.lock().unwrap() = Some(nobody);
+    let screen = Screen::doing([row(0)]);
+    assert_eq!(
+        type_(&world, &screen, "").await,
+        "Signed in to GitHub as @you"
+    );
+    assert_eq!(on(&world), [(312, Settings::default())]);
+    assert!(matches!(&screen.pages.lock().unwrap()[0].content,
+            PageContent::Browser { browser, .. } if browser.bare));
+    let says = format!("{:?}", screen.questions.lock().unwrap()[0]);
+    assert!(says.contains("https://github.com/you/shop"), "{says}");
+    assert!(!says.contains("#312"), "nothing is known of it yet: {says}");
+
+    // A public one can be read by anybody, and only changing it needs somebody.
+    let world = World::new();
+    world.opened(312, "retry");
+    *world.hall.needs.lock().unwrap() = signs_in();
+    let screen = Screen::doing([row(0)]);
+    type_(&world, &screen, "").await;
+    assert_eq!(on(&world), [(312, Settings::default())]);
+    let says = format!("{:?}", screen.questions.lock().unwrap()[0]);
+    assert!(
+        says.contains("https://github.com/you/shop/pull/312"),
+        "{says}"
+    );
+}
+
+#[tokio::test]
+async fn who_does_not_sign_in_leaves_it_off() {
+    let off = "Auto-Merge is off: it needs a sign-in to GitHub";
+    let asked = |need, does: Vec<Does>, plain| async move {
+        let world = World::new();
+        world.opened(312, "retry");
+        *world.hall.needs.lock().unwrap() = Some((need, None));
+        let screen = Screen {
+            plain,
+            ..Screen::doing(does)
+        };
+        let said = type_(&world, &screen, "").await;
+        assert!(on(&world).is_empty());
+        let asked = screen.questions.lock().unwrap().len();
+        (said, asked)
+    };
+    let gh = "Run gh auth login in another terminal, then /auto-merge again";
+    for (does, says) in [
+        (row(1), gh),
+        (row(2), off),
+        (Does::Answer(None), off),
+        // They leave where the code is.
+        (row(0), off),
+    ] {
+        let (said, count) = asked(GitHubNeed::SignIn, vec![does], false).await;
+        assert_eq!((said.as_str(), count), (says, 1));
+    }
+    // Who is signed in only has to choose the repository, which is asked there.
+    let (said, count) = asked(GitHubNeed::Repository, Vec::new(), false).await;
+    assert_eq!((said.as_str(), count), (off, 0));
+    let (said, _) = asked(GitHubNeed::SignIn, Vec::new(), true).await;
+    assert!(said.contains("servo github sign-in"), "{said}");
 }

@@ -1,32 +1,54 @@
 ---
 title: Themes
-description: "The five built-in themes, how to choose one, how to write your own theme file, and what Servo draws on a terminal with 16 colors or none."
+description: "The built-in themes, how to choose one, how to write your own theme file, and what Servo draws on a terminal with 16 colors or none."
 order: 45
 ---
 
 A theme is the set of colors Servo draws with. The terminal interface and the
 `servo run` stream use the same one, and so do the code blocks in a reply. Five
-themes are built in, and you can write your own by extending one of them.
+themes are built in, `auto` picks one of two for you, and you can write your own by
+extending one of them.
 
 ## Built-in themes
 
 | Theme | Page | What it is |
 |---|---|---|
-| `dark` | `#17151c` | The default. |
+| `auto` | as `dark` or `light` | The default: `dark` on a terminal with a dark background and `light` on one with a light background. See [Follow the terminal](#follow-the-terminal). |
+| `dark` | `#17151c` | Dark, whatever the terminal is. |
 | `light` | `#fdf6e3` | The same roles re-derived for a light page, which `SERVO_THEME=light` selected before themes existed. |
 | `dark-high-contrast` | `#000000` | Pure black page. Text holds at least 7:1 contrast against the page, the band behind your turns, and the selected row. Faint metadata holds 4.5:1. |
 | `light-high-contrast` | `#ffffff` | Pure white page, with the same contrast floors. |
 | `ansi` | none | Never asks for an exact color. Every color is one of your terminal's 16, even on a 24-bit terminal, and ordinary text is the terminal's default color, so your terminal's own color scheme decides every hue. It never paints a page. |
 
 The built-in names are reserved. `ansi` is the choice for a terminal you have
-already set up the way you want it. The other four paint a page, so on a 24-bit
+already set up the way you want it. The others paint a page, so on a 24-bit
 terminal Servo fills the whole screen with the theme's page color instead of
 using your terminal's background.
+
+## Follow the terminal
+
+With `auto`, Servo asks the terminal for its background color when it starts, when
+you come back to the window, and every few seconds while it is in front. When your
+computer switches between light and dark and the terminal follows, Servo follows too.
+
+To use other themes for the two, name them in your user config. A side you leave out
+is the built-in theme of that name:
+
+```jsonc title="~/.servo/config.json"
+{
+  "theme": { "dark": "dark-high-contrast", "light": "light-high-contrast" }
+}
+```
+
+Ghostty, kitty, iTerm2, WezTerm, Alacritty, foot, Windows Terminal, Terminal and the
+terminal of VS Code are asked. In any other terminal, inside tmux or screen, and in
+`servo run`, `auto` is the dark one of the two.
 
 ## Choose a theme
 
 The `theme` key in your user config holds the name of a built-in theme or of a
-theme file of your own (see [Write a theme](#write-a-theme)):
+theme file of your own (see [Write a theme](#write-a-theme)), or two of them for
+[a dark and a light terminal](#follow-the-terminal):
 
 ```jsonc title="~/.servo/config.json"
 {
@@ -52,14 +74,14 @@ Three layers decide the theme, lowest first:
 
 | Order | Source | Notes |
 |---|---|---|
-| 1 | The `theme` key in `~/.servo/config.json` | Unset means `dark`. |
+| 1 | The `theme` key in `~/.servo/config.json` | Unset means `auto`. |
 | 2 | The `SERVO_THEME` environment variable | Takes any theme name. An empty value counts as unset. `SERVO_THEME=light` still works. |
 | 3 | `-c theme=<name>` before the command | For one run. |
 
 A name that is neither a built-in theme nor a file in the themes directory, and
 a theme file that cannot be read, is a configuration error that exits with
 status 2. The hint lists the themes that are available. Servo never falls back
-to `dark`.
+to another theme.
 
 ## Page and color support
 
@@ -164,7 +186,7 @@ servo config set theme dusk
 
 | Field | Required | Meaning |
 |---|---|---|
-| `extends` | Yes | A built-in theme other than `ansi`. A theme cannot extend another theme file. |
+| `extends` | Yes | A built-in theme other than `ansi` and `auto`. A theme cannot extend another theme file. |
 | `page` | No | `"#rrggbb"` paints that page, `null` paints none, and leaving it out keeps the base's. |
 | `roles` | No | An object of role names to `"#rrggbb"`. |
 | `code` | No | An object of code group names to `"#rrggbb"`. |
@@ -182,6 +204,7 @@ The roles you can set:
 | `steer` | The `→` that sends or steers, the `Steering Messages` dock, odd headings (H1, H3, H5), typed `@` mentions of files, and an `@` shortcut. |
 | `key` | Key caps on `/keybinds` and key chords in shortcuts. |
 | `agent` | The name of an agent, in the prompt, in lists, and in the transcript. |
+| `workflow` | The name of a workflow, `❯`, and a typed `/<workflow>` with its inputs. |
 | `github_open` | The number of an issue or pull request that is open on GitHub. |
 | `github_merged` | The number of a merged pull request, and of an issue closed as done. |
 | `github_closed` | The number of a pull request that was closed without a merge. |

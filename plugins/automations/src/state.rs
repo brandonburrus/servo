@@ -1,7 +1,7 @@
 //! What Servo keeps of the automations: which are on, what was approved, what waits, what
 //! runs, and what the day came to.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -10,10 +10,14 @@ use std::time::{Duration, Instant};
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use servo_agent_sdk::{AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunItem, SessionId, Sha256Hex};
+use servo_agent_sdk::{
+    AUTOMATIONS_DIR, LOCK_SUFFIX, LOCKS_DIR, RunCommit, RunItem, SessionId, Sha256Hex, TurnId,
+};
 
+use crate::check::Branches;
 use crate::check::script::Scripts;
 use crate::limits::Limits;
+use crate::log::Outcome;
 
 const STATE_FILE: &str = "state.json";
 
@@ -28,6 +32,18 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const NEXT_LOOK: Duration = Duration::from_millis(5);
 
 const VERSION: u32 = 1;
+
+/// How many sessions of an automation a model picks from.
+const RECENT_MAX: usize = 20;
+
+/// How many runs a branch gets whose checks go on failing.
+pub(crate) const TRIES: u32 = 3;
+
+/// How long the tries for a branch are known, and the commits that runs made.
+const FIXES_KNOWN: SignedDuration = SignedDuration::from_hours(30 * 24);
+
+/// How many of those commits are known.
+const MADE_MAX: usize = 1_000;
 
 /// How long after a run something still counts as its work.
 const AFTER: SignedDuration = SignedDuration::from_secs(60);
@@ -54,6 +70,95 @@ pub(crate) struct State {
     /// When runs worked, so that no check starts one for what another did.
     #[serde(default)]
     pub(crate) worked: Vec<Worked>,
+    /// The commits that runs made, the oldest first.
+    #[serde(default)]
+    pub(crate) made: Vec<Made>,
+}
+
+/// A commit that a run made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Made {
+    pub(crate) id: String,
+    pub(crate) at: Timestamp,
+}
+
+/// A branch on GitHub whose checks fail.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Fix {
+    /// What tells it from the branches of other repositories, and of forks.
+    pub(crate) key: String,
+    pub(crate) branch: String,
+    /// The number of its pull request.
+    pub(crate) pull: Option<u64>,
+    /// The names of the checks that failed.
+    pub(crate) checks: Vec<String>,
+    /// Whether the commit has the owner's login on it. A run's commits have that too.
+    pub(crate) own: bool,
+}
+
+impl Fix {
+    /// The branch as the owner is told of it, such as `fix-timer (#371)`.
+    pub(crate) fn name(&self) -> String {
+        match self.pull {
+            Some(number) => format!("{} (#{number})", self.branch),
+            None => self.branch.clone(),
+        }
+    }
+
+    /// What failed there, such as `#371 Lint failed`.
+    pub(crate) fn what(&self) -> String {
+        let failed = match self.checks.as_slice() {
+            [] => "a check failed".to_owned(),
+            [one] => format!("{one} failed"),
+            more => format!("{} checks failed", more.len()),
+        };
+        match self.pull {
+            Some(number) => format!("#{number} {failed}"),
+            None => format!("{}: {failed}", self.branch),
+        }
+    }
+}
+
+/// The runs that a branch got since its checks failed first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Tries {
+    pub(crate) fix: Fix,
+    pub(crate) runs: u32,
+    /// The session of the last one.
+    pub(crate) session: Option<SessionId>,
+    pub(crate) gave_up: bool,
+    pub(crate) at: Timestamp,
+}
+
+/// The one session in which each run goes on, with the settings that it was made with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Going {
+    pub(crate) session: SessionId,
+    pub(crate) settings: String,
+}
+
+/// A session that a run of the automation had, for the model that picks one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Recent {
+    pub(crate) session: SessionId,
+    /// What its last run was for.
+    pub(crate) title: String,
+    pub(crate) at: Timestamp,
+    /// Absent while that goes on.
+    #[serde(default)]
+    pub(crate) outcome: Option<Outcome>,
+    /// How its last answer begins.
+    #[serde(default)]
+    pub(crate) answer: Option<String>,
+}
+
+/// Where a run goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Place {
+    /// A session of its own.
+    New,
+    Session(SessionId),
 }
 
 /// A time in which a run worked, from its start or from the owner's answer up to its end or
@@ -93,6 +198,7 @@ impl Default for State {
             told: None,
             greeted: None,
             worked: Vec::new(),
+            made: Vec::new(),
         }
     }
 }
@@ -122,6 +228,12 @@ pub(crate) struct Entry {
     pub(crate) problem: Option<String>,
     /// What its last run answered.
     pub(crate) answer: Option<String>,
+    /// The session that `goes_to: continue` made.
+    pub(crate) going: Option<Going>,
+    /// The sessions of its last runs, the oldest first.
+    pub(crate) recent: Vec<Recent>,
+    /// The branches whose checks fail, by their [`Fix::key`].
+    pub(crate) tries: BTreeMap<String, Tries>,
 }
 
 /// What the owner agreed to: the file as it was, and what else it depends on.
@@ -134,10 +246,13 @@ pub(crate) struct Approved {
     /// The scripts of its checks.
     #[serde(default)]
     pub(crate) scripts: Scripts,
+    /// The program that has the login on GitHub, when a check needs that.
+    #[serde(default)]
+    pub(crate) gh: Option<PathBuf>,
 }
 
 /// A run that has yet to start.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Waiting {
     pub(crate) due: Timestamp,
     /// Whether the machine was off or asleep at that time.
@@ -146,6 +261,20 @@ pub(crate) struct Waiting {
     /// What a check found, when it is not for a time.
     #[serde(default)]
     pub(crate) item: Option<RunItem>,
+    /// What kind of thing that is, in words that go on from "because of".
+    #[serde(default)]
+    pub(crate) trigger: Option<String>,
+    /// The branch that it is to fix.
+    #[serde(default)]
+    pub(crate) fix: Option<Fix>,
+    /// Where it goes, once a model has picked that, and why.
+    #[serde(default)]
+    pub(crate) place: Option<Place>,
+    #[serde(default)]
+    pub(crate) note: Option<String>,
+    /// Since when the session that it goes to waits for the owner.
+    #[serde(default)]
+    pub(crate) held: Option<Timestamp>,
 }
 
 /// A run that has not ended.
@@ -159,6 +288,20 @@ pub(crate) struct Run {
     pub(crate) started: Timestamp,
     /// Absent until its session is there.
     pub(crate) session: Option<SessionId>,
+    /// The turn it began with, in a session that was there before.
+    #[serde(default)]
+    pub(crate) turn: Option<TurnId>,
+    /// What that session had cost before.
+    #[serde(default)]
+    pub(crate) base: Spent,
+    /// The branch that it is to fix, and which try that is.
+    #[serde(default)]
+    pub(crate) fix: Option<Fix>,
+    #[serde(default)]
+    pub(crate) nth: Option<u32>,
+    /// Why it went where it did, when there is something to say.
+    #[serde(default)]
+    pub(crate) note: Option<String>,
     /// What it may spend, and how much of that is counted already.
     pub(crate) most: Spent,
     pub(crate) counted: Spent,
@@ -182,7 +325,7 @@ impl Spent {
         self.tokens = self.tokens.saturating_add(more.tokens);
     }
 
-    fn less(self, other: Self) -> Self {
+    pub(crate) fn less(self, other: Self) -> Self {
         Self {
             cost_micros: self.cost_micros.saturating_sub(other.cost_micros),
             tokens: self.tokens.saturating_sub(other.tokens),
@@ -196,6 +339,9 @@ pub(crate) struct Day {
     pub(crate) date: Option<Date>,
     pub(crate) spent: Spent,
     pub(crate) runs: u64,
+    /// How often a model picked a session.
+    #[serde(default)]
+    pub(crate) asked: u64,
 }
 
 impl Day {
@@ -244,6 +390,30 @@ impl Entry {
 
     pub(crate) fn is_full_of_waiting(&self) -> bool {
         self.runs.len() >= WAITING_MAX
+    }
+
+    /// Take in that `session` had a run at `at` that was for `title`, or how that ended.
+    pub(crate) fn had(&mut self, recent: Recent) {
+        self.recent.retain(|old| old.session != recent.session);
+        self.recent.push(recent);
+        let more = self.recent.len().saturating_sub(RECENT_MAX);
+        self.recent.drain(..more);
+    }
+
+    /// Take in how the branches of a repository stand at `now`.
+    pub(crate) fn stand(&mut self, branches: &Branches, now: Timestamp) {
+        let of = format!("{} ", branches.repository);
+        self.tries.retain(|key, tries| {
+            let gone = branches.there.as_ref().is_some_and(|t| !t.contains(key));
+            let over = branches.passing.contains(key) || gone;
+            let old = now.duration_since(tries.at) > FIXES_KNOWN;
+            !(old || over && key.starts_with(&of))
+        });
+    }
+
+    /// The branches that get no more runs.
+    pub(crate) fn given_up(&self) -> impl Iterator<Item = &Tries> {
+        self.tries.values().filter(|tries| tries.gave_up)
     }
 }
 
@@ -335,6 +505,51 @@ impl State {
             let goes_on = |entry: &Entry| entry.runs.iter().any(|r| r.started == worked.started);
             recent || entry.is_some_and(goes_on)
         });
+    }
+
+    /// Take in the `commits` that a run made.
+    pub(crate) fn made(&mut self, commits: &[RunCommit], now: Timestamp) {
+        let known: BTreeSet<&str> = self.made.iter().map(|made| made.id.as_str()).collect();
+        let new = commits
+            .iter()
+            .filter(|new| !known.contains(new.id.as_str()));
+        let mut new: Vec<_> = new
+            .map(|new| Made {
+                id: new.id.clone(),
+                at: Timestamp::try_from(new.at).unwrap_or(now),
+            })
+            .collect();
+        new.sort_by_key(|made| made.at);
+        self.made.extend(new);
+        self.made
+            .retain(|made| now.duration_since(made.at) <= FIXES_KNOWN);
+        let more = self.made.len().saturating_sub(MADE_MAX);
+        self.made.drain(..more);
+    }
+
+    /// Whether a run made the commit `id`.
+    pub(crate) fn is_made(&self, id: &str) -> bool {
+        self.made.iter().any(|made| made.id == id)
+    }
+
+    /// The run of `name` that was `started` then did not begin, and is none of today's.
+    pub(crate) fn undo(&mut self, name: &str, started: Timestamp) {
+        let is = |worked: &Worked| worked.name == name && worked.started == started;
+        self.worked.retain(|worked| !is(worked));
+        self.day.runs = self.day.runs.saturating_sub(1);
+        if let Some(entry) = self.automations.get_mut(name) {
+            entry.day.runs = entry.day.runs.saturating_sub(1);
+            let begun = |run: &Run| run.session.is_none() && run.started == started;
+            entry.runs.retain(|run| !begun(run));
+        }
+    }
+
+    /// Count `spent` toward today, for `name` besides its runs.
+    pub(crate) fn pay(&mut self, name: &str, spent: Spent) {
+        if let Some(entry) = self.automations.get_mut(name) {
+            entry.day.spent.add(spent);
+        }
+        self.day.spent.add(spent);
     }
 
     /// Take in what the run of `name` that `is` the one has spent by now.

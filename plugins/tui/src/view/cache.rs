@@ -15,6 +15,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::scroll::UNLAID;
 use super::*;
+use crate::since::Since;
 
 mod front;
 pub(crate) use front::Moved;
@@ -54,6 +55,8 @@ pub(super) struct Settings {
     /// Whether turn and duration clocks are withheld for the visible question.
     pub(super) hide_timers: bool,
     pub(super) thinking: ThinkingVerbosity,
+    /// The unit that begins what came while the person was in another window.
+    pub(super) since: Option<Since>,
 }
 
 /// The blocks that changed since the rows were last built.
@@ -105,6 +108,8 @@ struct Key {
     /// Whether the thought above its answer is told by the group before it.
     suppress_thought: bool,
     group: Option<Group>,
+    /// What stands above it when it is the first of what is new.
+    since: Option<Since>,
 }
 
 /// What a group draws besides its members.
@@ -181,6 +186,7 @@ impl Key {
                 .is_some_and(|block| matches!(block, Block::Turn(_))),
             suppress_thought,
             group,
+            since: settings.since.filter(|since| since.block == unit.start()),
         }
     }
 }
@@ -365,17 +371,41 @@ fn build(blocks: BlocksRef<'_>, job: Job<'_>, changed: Changed<'_>, state: State
             arrived
         }
     };
-    if key.after_turn && !lines.is_empty() {
-        lines.insert(0, Line::default());
-        for stop in &mut stops {
-            stop.from += 1;
-            stop.to += 1;
+    let mut above = Vec::new();
+    if !lines.is_empty() {
+        if key.after_turn {
+            above.push(Line::default());
+        }
+        if let Some(since) = key.since {
+            above.push(Line::default());
+            above.push(since_row(since, settings.width, ink));
+            // A command in a list has no gap of its own.
+            if gap(&lines) == 0 {
+                above.push(Line::default());
+            }
         }
     }
+    for stop in &mut stops {
+        stop.from += above.len();
+        stop.to += above.len();
+    }
+    lines.splice(0..0, above);
     Built {
         rows: Laid { lines, stops },
         arrived,
     }
+}
+
+/// The label of what is new, in the middle of a rule.
+fn since_row(since: Since, width: usize, ink: Ink) -> Line<'static> {
+    let label = since.label();
+    let room = width.saturating_sub(label.len() + 2);
+    let rule = |cells| Span::styled("─".repeat(cells), ink.chrome.faint);
+    Line::from(vec![
+        rule(room / 2),
+        Span::styled(format!(" {label} "), ink.dim),
+        rule(room - room / 2),
+    ])
 }
 
 /// The rows from `from` on as an item, which the block at `at` drew. The line that ends a
@@ -611,9 +641,27 @@ pub(crate) struct Rendered {
     /// The first row the last draw settled on, to tell an explicit scroll from
     /// rows moving under the reader.
     pub(super) top: usize,
+    /// The rows of the terminal on the last draw, and none before the first.
+    pub(super) screen: u16,
+    /// The words of the newest reply that are fading in.
+    pub(super) fade: super::fade::Fade,
+    /// What the field and the dock have pushed up.
+    pub(super) lift: super::Lift,
+    /// Whether the last draw left a reader where the whole end was in view.
+    pub(super) beyond: bool,
 }
 
 impl Rendered {
+    /// Whether the next frame shows more of the reply, though nothing came.
+    pub(crate) fn fades(&self) -> bool {
+        self.fade.goes_on()
+    }
+
+    /// Keep the rows that the field pushed up where they are as it shrinks again.
+    pub(crate) fn stays_up(&mut self) {
+        self.lift.rose = 0;
+    }
+
     /// Where the last draw left the view, for [`Rendered::goes_back`].
     pub(crate) fn mark(&self) -> Mark {
         Mark(self.anchor)
@@ -695,6 +743,7 @@ impl Rendered {
             turn_start: 0,
             hide_timers: false,
             thinking: ThinkingVerbosity::Block,
+            since: None,
         };
         let changed = Changed {
             from: dirty,

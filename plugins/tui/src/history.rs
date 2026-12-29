@@ -66,6 +66,11 @@ impl History {
         Self::at(home().map(|home| home.join("history")))
     }
 
+    /// Where a file called `name` lies that every session has too, unless nothing is kept.
+    pub(crate) fn beside(&self, name: &str) -> Option<PathBuf> {
+        self.path.as_ref().map(|path| path.with_file_name(name))
+    }
+
     /// The history at `path`, read if it is readable.
     ///
     /// A history that cannot be read is empty rather than fatal: recall is a

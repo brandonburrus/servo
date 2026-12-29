@@ -9,10 +9,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use servo_agent_sdk::{GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter};
+use servo_agent_sdk::{
+    GitHubNeed, GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, OpenPage,
+};
 
 use crate::asker::Asker;
 use crate::repository::{Finder, Repository};
+use crate::signing;
 use crate::writer::Reach;
 
 /// How long one question may take.
@@ -40,6 +43,11 @@ impl Reader {
             known: tokio::sync::OnceCell::new(),
             reach: Reach::default(),
         }
+    }
+
+    /// The project's repository, and how far Servo's sign-in reaches there.
+    pub(crate) async fn project(&self) -> Option<(&Repository, &Reach)> {
+        Some((self.found().await?, &self.reach))
     }
 
     async fn found(&self) -> Option<&Repository> {
@@ -99,6 +107,32 @@ impl GitHubReader for Reader {
         };
         let writer = self.reach.writer(account, repository).await?;
         Ok(writer.map(|writer| Arc::new(writer) as Arc<dyn GitHubWriter>))
+    }
+
+    async fn need(&self) -> Option<GitHubNeed> {
+        let repository = self.found().await?;
+        let account = self.github.account_for(repository)?;
+        let need = match account.login().await {
+            None => GitHubNeed::SignIn,
+            // One that can't say now is not what is missing.
+            Some(_) => match self.reach.writer(account, repository).await {
+                Ok(None) => GitHubNeed::Repository,
+                _ => return None,
+            },
+        };
+        let gh = account.gh(&self.folder).await;
+        gh.is_none().then_some(need)
+    }
+
+    async fn sign_in(&self, page: &dyn OpenPage) -> Option<String> {
+        let repository = self.found().await?;
+        let account = self.github.account_for(repository)?;
+        let login = match account.login().await {
+            Some(login) => login,
+            None => signing::enter(account, page).await?,
+        };
+        let goes_on = signing::choose(account, &login, &self.reach, repository, page);
+        goes_on.await.then_some(login)
     }
 }
 

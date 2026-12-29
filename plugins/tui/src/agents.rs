@@ -35,7 +35,7 @@ use servo_agent_sdk::{
 use tokio::sync::oneshot;
 
 use crate::app::vim::Field;
-use crate::app::{Action, App, Standing, WHEEL, notch, plain};
+use crate::app::{Action, App, Modal, Standing, WHEEL, notch, plain};
 use crate::browser;
 use crate::clicks::Clicked;
 use crate::history::History;
@@ -117,6 +117,13 @@ struct Opened {
     settled: RefCell<Option<Settled>>,
 }
 
+/// What the screen covers for a command, until the agent that it shows is left.
+struct Over {
+    modal: Option<Modal>,
+    /// Dropped with the screen, which is how the command hears of it.
+    _up: oneshot::Sender<()>,
+}
+
 /// The `/agents` screen.
 pub(crate) struct Screen {
     /// Every agent below the session, each one's own right after it. `None` until the
@@ -143,6 +150,9 @@ pub(crate) struct Screen {
     /// What to show as soon as the agents are known: one of them, and a place in what it
     /// said if that is what was looked for.
     wants: Option<(SessionId, Option<(u64, Words)>)>,
+    /// What it stands over while a command has it up for one agent. It goes when that one is
+    /// left.
+    over: Option<Over>,
     notice: Option<Notice>,
     now_ms: u64,
     palette: Palette,
@@ -178,6 +188,7 @@ impl Screen {
             opening: 3,
             opened: None,
             wants: None,
+            over: None,
             notice: None,
             now_ms: now_ms(),
             palette: app.palette.clone(),
@@ -202,6 +213,31 @@ impl Screen {
             wants: Some((session, place)),
             ..Self::new(app, starts)
         }
+    }
+
+    /// The screen with the agent open whose session is `session`, in the place of `modal`.
+    /// It comes with what ends when the person goes back.
+    pub(crate) fn over(
+        app: &App,
+        modal: Option<Modal>,
+        session: SessionId,
+    ) -> (Self, oneshot::Receiver<()>) {
+        let (up, down) = oneshot::channel();
+        let screen = Self {
+            over: Some(Over { modal, _up: up }),
+            ..Self::at(app, Vec::new(), session, None)
+        };
+        (screen, down)
+    }
+
+    /// Whether a command has it up.
+    pub(crate) fn is_over(&self) -> bool {
+        self.over.is_some()
+    }
+
+    /// What was up before it, once it goes.
+    pub(crate) fn beneath(self) -> Option<Modal> {
+        self.over?.modal
     }
 
     /// Open the agent that is wanted, now that all are known.
@@ -357,7 +393,9 @@ impl Screen {
                     browser::Got::Found(text, rows)
                 }
                 // No field of this list has one.
-                browser::Ask::Preview(..) => continue,
+                browser::Ask::Preview(..) | browser::Ask::Copy(_) | browser::Ask::Open(_) => {
+                    continue;
+                }
             };
             asks.extend(self.list.got(got));
         }
@@ -571,6 +609,7 @@ impl Screen {
                 self.say(format!("Sending to {}", self.name(&id)));
                 return Outcome::Ask(Ask::Send { id, text });
             }
+            Some(KeyAction::Cancel) if self.over.is_some() => return Outcome::Close,
             Some(KeyAction::Cancel) => self.opened = None,
             Some(KeyAction::Interrupt) if input.is_empty() => return Outcome::Close,
             Some(KeyAction::Interrupt) => input.clear(),

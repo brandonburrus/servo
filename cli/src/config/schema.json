@@ -2111,9 +2111,25 @@
       "type": "object"
     },
     "theme": {
-      "default": "dark",
-      "description": "The theme Servo draws with.",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dark": {
+              "type": "string"
+            },
+            "light": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ],
+      "default": "auto",
+      "description": "The theme Servo draws with. `auto` is `dark` or `light`, whichever the terminal's background is, and an object with `dark` and `light` names two themes of your own for them."
     },
     "trust": {
       "additionalProperties": false,
@@ -2726,6 +2742,23 @@
             "string",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "workflows": {
+      "additionalProperties": false,
+      "description": "Runs workflows of agents and commands.",
+      "properties": {
+        "disabled": {
+          "default": false,
+          "description": "Turns the plugin off.",
+          "type": "boolean"
+        },
+        "hook_timeout_s": {
+          "description": "Seconds a hook may run before it is disabled for the session. Default: `5`, unless the plugin declares its own.",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "type": "object"

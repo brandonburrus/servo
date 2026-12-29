@@ -61,6 +61,9 @@ its label as its name, the kind `agent`, its state, and its age. `job kill` on a
 is the same as `agent stop`. An agent has a conversation and not a log, so `job logs`
 refuses one: read it with `agent transcript <id>`.
 
+A run of a workflow is a job too, with the kind `workflow`. `job kill` on it is the same
+as `workflow stop`, and `workflow show` says what it does.
+
 A job's status is `running`, `exited N`, or `killed`. An agent's is `queued`, `running`,
 `finished`, `failed`, `limited`, `stopped`, or `interrupted`.
 
@@ -232,7 +235,8 @@ impl Command for JobCommand {
             },
             Request::Logs { id, selection } => {
                 let instead = format!("read it with agent transcript {id}");
-                match agents::refuse_log(session.as_ref(), &id, &instead).await {
+                match agents::refuse_log(session.as_ref(), &id, &instead, "see workflow show").await
+                {
                     Ok(()) => manager::logs(&host, &id, selection, &redact).await,
                     Err(error) => Err(error),
                 }
@@ -246,6 +250,9 @@ impl Command for JobCommand {
                         said.push('\n');
                     }
                     Ok(said)
+                }
+                Ok(None) if session.stop_job(&id).await? => {
+                    Ok("stopped (the same as workflow stop)\n".to_owned())
                 }
                 Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {
                     Ok(record) => Ok(format!(

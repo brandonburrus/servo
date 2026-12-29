@@ -7,9 +7,9 @@ use super::*;
 use crate::frontend::panicked;
 use crate::history::History;
 use servo_agent_sdk::{
-    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, PageAct, PageAction, PageAnswer,
-    PageChoice, PageField, PageKey, PagePart, PageQuestion, PageRow, SessionSurfaces, Sessions,
-    Sheet, SlashCommand, SlashCommandOptions,
+    Browser, BrowserCell, BrowserRow, BrowserSource, BrowserView, CommandActivity, PageAct,
+    PageAction, PageAnswer, PageChoice, PageCode, PageField, PageKey, PagePart, PageQuestion,
+    PageRow, SessionSurfaces, Sessions, Sheet, SlashCommand, SlashCommandOptions,
 };
 
 struct Status(Option<&'static str>);
@@ -28,12 +28,14 @@ impl StatusContribution for Status {
 fn the_first_status_with_a_label_wins_and_reads_as_one_clean_line() {
     let statuses: Vec<Arc<dyn StatusContribution>> = vec![
         Arc::new(Status(None)),
-        Arc::new(Status(Some(" \n  Waiting for OS Keychain...\nmore\n"))),
+        Arc::new(Status(Some(
+            " \n  Waiting for you to unlock the keychain\nmore\n",
+        ))),
         Arc::new(Status(Some("Later"))),
     ];
     assert_eq!(
         first_status(&statuses).as_deref(),
-        Some("Waiting for OS Keychain...")
+        Some("Waiting for you to unlock the keychain")
     );
     assert_eq!(first_status(&[]), None);
     assert_eq!(first_status(&[Arc::new(Status(Some(" \n\t ")))]), None);
@@ -273,6 +275,10 @@ impl SlashCommand for Kinded {
         "a command"
     }
 
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
+    }
+
     async fn run(
         &self,
         _args: &str,
@@ -293,6 +299,10 @@ impl SlashCommand for Long {
 
     fn summary(&self) -> &str {
         "This skill should be used when analyzing, aggregating, summarizing, or plotting data in any format at all"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(
@@ -984,6 +994,38 @@ async fn a_command_acts_on_the_page_it_has_up() {
     assert_eq!(page.next().await, None);
     assert_eq!(page.ask(PageQuestion::new("Still?")).await, None);
     assert_eq!(written(&shared), "draf|t");
+}
+
+/// A page that is only there to ask on leaves the conversation on screen, and a code on it is
+/// copied without a key.
+#[tokio::test]
+async fn a_bare_page_shows_what_is_asked_over_the_conversation() {
+    let shared = writing("draft");
+    let page = shared
+        .open_page(Page::to_ask_on("GitHub"))
+        .await
+        .expect("it opens");
+    let url = "https://github.com/login/device".to_owned();
+    let question = PageQuestion::new("Sign in")
+        .with_code(Some(PageCode::new("WDJB-MJHT")))
+        .with_choices(vec![PageChoice::new("Open").with_opens(Some(url))]);
+    let mut asks = Box::pin(page.ask(question));
+    assert!(asks.as_mut().now_or_never().is_none());
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let seen = sees(&shared);
+    assert!(seen.contains("Copied to your clipboard"), "{seen}");
+    assert!(seen.contains("draft"), "the rest is there: {seen}");
+    press(&shared, KeyCode::Enter);
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let seen = sees(&shared);
+    assert!(seen.contains("a test opens nothing"), "{seen}");
+    assert!(asks.as_mut().now_or_never().is_none(), "it still waits");
+    press(&shared, KeyCode::Esc);
+    assert_eq!(asks.await, None);
 }
 
 /// A text of more than one line goes to the person's editor, which only the loop can open,

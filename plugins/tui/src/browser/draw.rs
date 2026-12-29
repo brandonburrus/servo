@@ -12,7 +12,7 @@ use servo_agent_sdk::{BrowserCell, BrowserRow, BrowserRowKind, Sheet};
 use super::lay::{self, Act, Changed, Ink, Layout, Strip, Way, pad};
 use super::{Browser, Raw, Sent, Shape, Spot, Zone};
 use crate::changed::draw::{Window, drawn_lines};
-use crate::list::{GAP, cells, fit, seam};
+use crate::list::{GAP, cells, fit, fit_spans, naming, seam};
 use crate::markdown::Chrome;
 use crate::palette_style::PaletteStyle;
 use crate::view::spinner;
@@ -28,6 +28,9 @@ const NAMED: usize = 22;
 
 /// The widest a cell is under a heading.
 const FIGURE: usize = 5;
+
+/// The most cells there are before the name of a row: its indent, its mark, and a space.
+const LEAD: usize = 4;
 
 /// Draw the page over `area`, which has room for it.
 pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, browser: &Browser, palette: &Palette) {
@@ -140,10 +143,6 @@ impl Pen<'_> {
         Span::styled(text, self.palette.style(role))
     }
 
-    fn bold(&self, text: String, role: Role) -> Span<'static> {
-        Span::styled(text, self.palette.style(role).add_modifier(Modifier::BOLD))
-    }
-
     /// `line` between the edges of the box, the left one marked when a row is on it.
     fn boxed(&self, line: Vec<Span<'static>>, inner: usize, on: bool) -> Line<'static> {
         let taken: usize = line.iter().map(Span::width).sum();
@@ -191,10 +190,9 @@ impl Pen<'_> {
             room -= taken;
             kept.push(fact);
         }
-        let mut ahead = vec![
-            Span::raw(" "),
-            self.span(fit(&browser.title, width.saturating_sub(6)), Role::Prose),
-        ];
+        let mut ahead = vec![Span::raw(" ")];
+        let title = fit(&browser.title, width.saturating_sub(6));
+        ahead.extend(self.titled(&title, self.palette.style(Role::Prose)));
         for fact in kept.into_iter().rev() {
             ahead.push(self.span(" · ".to_owned(), Role::Faint));
             ahead.push(self.span(fact.text.clone(), fact.tone));
@@ -212,6 +210,16 @@ impl Pen<'_> {
             said.push(Span::raw(" "));
         }
         seam('╭', '╮', ahead, said, width, self.palette)
+    }
+
+    /// The title of the page, or what is left of it, with the workflow in it in its color.
+    fn titled(&self, title: &str, style: Style) -> Vec<Span<'static>> {
+        naming(
+            title,
+            self.browser.page.workflow.as_deref(),
+            style,
+            self.palette,
+        )
     }
 
     /// The path from the top to where the person is.
@@ -300,10 +308,18 @@ impl Pen<'_> {
                 });
             }
             used += taken;
-            spans.push(match at == last {
-                true => self.bold(text, Role::Prose),
-                false => self.span(text, Role::Dim),
-            });
+            let tone = row.and_then(|row| browser.page.rows[row].tone);
+            let style = match at == last {
+                true => self
+                    .palette
+                    .style(tone.unwrap_or(Role::Prose))
+                    .add_modifier(Modifier::BOLD),
+                false => self.palette.style(tone.unwrap_or(Role::Dim)),
+            };
+            match row {
+                Some(_) => spans.push(Span::styled(text, style)),
+                None => spans.extend(self.titled(&text, style)),
+            }
             if used + 3 >= width {
                 break;
             }
@@ -382,7 +398,7 @@ impl Pen<'_> {
             true => self.widths(rows, &columns),
             false => Vec::new(),
         };
-        if view.table.is_some() {
+        if heads {
             self.make_room(&mut columns, &mut widths, width);
         }
         let mut drawn = Vec::new();
@@ -533,8 +549,9 @@ impl Pen<'_> {
                         after.push(self.span(format!("{}{text}", " ".repeat(GAP)), tone));
                         continue;
                     }
-                    let gap = GAP + wide.saturating_sub(cells(&cell.text));
-                    after.push(self.span(format!("{}{}", " ".repeat(gap), cell.text), tone));
+                    let text = fit(&cell.text, *wide);
+                    let gap = GAP + wide.saturating_sub(cells(&text));
+                    after.push(self.span(format!("{}{text}", " ".repeat(gap)), tone));
                 }
                 None if cell.text.is_empty() => {}
                 None => {
@@ -547,8 +564,16 @@ impl Pen<'_> {
                 }
             }
         }
+        // What the row says of itself keeps to its end, and leaves its name room to be read.
+        let label = row.kind == BrowserRowKind::Label;
+        let (named, ahead) = match label {
+            true => (&*row.text, 0),
+            false => (self.says(row, view.other), LEAD),
+        };
+        let room = width.saturating_sub(ahead + cells(named).min(NAMED));
+        let after = fit_spans(after, room);
         let taken: usize = after.iter().map(Span::width).sum();
-        if row.kind == BrowserRowKind::Label {
+        if label {
             let room = width.saturating_sub(taken);
             let text = fit(&row.text, room);
             let gap = room.saturating_sub(cells(&text));
@@ -585,13 +610,14 @@ impl Pen<'_> {
             let whose = &browser.page.rows[level];
             let whose = fit(&format!("{}: ", called(whose)), room / 2);
             room -= cells(&whose);
-            line.push(self.span(whose, whose_tone()));
+            let tone = browser.page.rows[level].tone;
+            line.push(self.span(whose, tone.unwrap_or_else(whose_tone)));
         }
         let text = self.says(row, view.other);
         let tone = if row.quiet || row.faded {
             Role::Dim
         } else {
-            Role::Prose
+            row.tone.unwrap_or(Role::Prose)
         };
         let mut style = self.palette.style(tone);
         if head {
@@ -599,7 +625,18 @@ impl Pen<'_> {
         }
         let text = fit(text, room);
         let gap = room.saturating_sub(cells(&text));
-        line.extend(self.lit(&text, style));
+        // One that was cut has lost its number.
+        let sign = text.rfind('#').filter(|at| {
+            row.numbered && text[at + 1..].bytes().all(|digit| digit.is_ascii_digit())
+        });
+        match sign {
+            Some(at) => {
+                line.extend(self.lit(&text[..at], style));
+                line.push(self.span("#".to_owned(), Role::Faint));
+                line.extend(self.lit(&text[at + 1..], style));
+            }
+            None => line.extend(self.lit(&text, style)),
+        }
         line.push(Span::raw(" ".repeat(gap)));
         line.extend(after);
         line
@@ -681,6 +718,12 @@ impl Pen<'_> {
                 browser.scroll.set(at.saturating_sub(4));
             }
         }
+        if browser.read().is_some()
+            && browser.begin.replace(false)
+            && let Some(start) = layout.start.filter(|start| start + 2 >= room)
+        {
+            browser.scroll.set(start.saturating_sub(4));
+        }
         let first = browser.scroll.get().min(furthest);
         let mut drawn = Vec::new();
         for (at, line) in layout.lines.iter().enumerate().skip(first).take(room) {
@@ -738,14 +781,7 @@ impl Pen<'_> {
     }
 
     fn inked(&self, ink: Ink) -> Style {
-        if let Some(drawn) = ink.drawn {
-            return drawn;
-        }
-        let style = self.palette.style(ink.role);
-        match ink.bold {
-            true => style.add_modifier(Modifier::BOLD),
-            false => style,
-        }
+        ink.style(self.palette)
     }
 
     /// What is behind the row the person is on, under what the row is called.
@@ -771,7 +807,11 @@ impl Pen<'_> {
             at => format!(" {at}"),
         };
         let line = lay::rule(cells(&title), width.saturating_sub(cells(&clock)));
-        layout.push(vec![(title, lay::bold(lay::HEADED)), line, (clock, faint)]);
+        layout.push(vec![
+            (title, lay::bold(row.tone.unwrap_or(lay::HEADED))),
+            line,
+            (clock, faint),
+        ]);
         if row.within != browser.within
             && let Some(level) = row.within
         {
@@ -796,6 +836,7 @@ impl Pen<'_> {
         // The title has the line over a heading that comes first.
         let from = layout.lines.len();
         layout.lines.append(&mut said.lines);
+        layout.start = said.start.map(|start| start + from);
         for mut changed in said.changed {
             changed.lines = changed.lines.start + from..changed.lines.end + from;
             layout.changed.push(changed);

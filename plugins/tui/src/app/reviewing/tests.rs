@@ -118,7 +118,7 @@ fn a_call_that_waits_for_the_reviewer_says_so() {
     let mut app = in_auto();
     let mut waits = |since: Option<Instant>| {
         app.reviews.waiting = since;
-        drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer...")
+        drawn(&mut app, 100, 24).contains("Reviewing the command")
     };
     let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
     assert!(waits(ago(1100)));
@@ -134,5 +134,5 @@ fn a_call_that_waits_for_the_reviewer_says_so() {
 
     app.reviews.waiting = ago(1100);
     app.permitted(&report(PermissionMode::Manual, None));
-    assert!(!drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer..."));
+    assert!(!drawn(&mut app, 100, 24).contains("Reviewing the command"));
 }

@@ -7,14 +7,14 @@ expression: "drawn_at(&View::from(&app), 40, 16)"
 
 
 
- ╭────────────────────────────────────╮
+
+ ╭─ Trust this project? ──────────────╮
  │ Project /Users/ada/src/servo is    │
  │ not trusted.                       │
- │ Trust this project?                │
  │                                    │
- │   Trust                            │
- │ › Decline and open without its     │
+ │ Trust                              │
+ │ Decline and open without its       │
  │ config                             │
  ╰────────────────────────────────────╯
 
- ↑/↓ Choose  Enter Confirm  Esc Decline
+     ↑↓ Move  Enter Choose  Esc Decline
