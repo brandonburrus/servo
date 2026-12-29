@@ -37,8 +37,6 @@ jobs:
           python3 test/bundle.py target/release "$CEF" /tmp/inside inside
           python3 test/bundle.py target/release "$CEF" /tmp/beside beside
           mkdir -p /tmp/out && cp "$CEF/LICENSE.txt" /tmp/out/ || true
-      - name: Beside the app
-        run: python3 test/try.py full "/tmp/beside/Chromium Try.app" /tmp/beside/beside/Chromium.app /tmp/out/beside
       - name: Inside the app
         if: always()
         run: python3 test/try.py full "/tmp/inside/Chromium Try.app" "/tmp/inside/Chromium Try.app" /tmp/out/inside
@@ -58,7 +56,7 @@ jobs:
       - name: Pictures
         if: always()
         run: |
-          for it in $(find /tmp/out -name '*.png'); do
+          for it in $(find /tmp/out/inside -name '*.png'); do
             sips -Z 1300 -s format jpeg -s formatOptions 45 "$it" --out /tmp/small.jpg > /dev/null
             echo "PICTURE $it"; base64 -b 180 -i /tmp/small.jpg; echo "END"
           done

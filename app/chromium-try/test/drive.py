@@ -152,4 +152,5 @@ def net_log(path: Path) -> dict:
     count: dict[str, int] = {}
     for it in asked:
         count[it] = count.get(it, 0) + 1
-    return {"asked": count, "names": sorted(set(names)), "bytes": len(text)}
+    google = r'"url":"(https?://[^/"]*(?:google|gstatic|gvt1|youtube|doubleclick)[^"]*)'
+    return {"asked": count, "at Google": sorted({it[:300] for it in re.findall(google, text)}), "names": sorted(set(names)), "looked up": text.count('HOST_RESOLVER_DNS_TASK'), "bytes": len(text)}

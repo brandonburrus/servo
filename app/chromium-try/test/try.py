@@ -64,9 +64,7 @@ def main() -> None:
     data = Path(tempfile.mkdtemp(prefix="chromium-try-")).resolve()
     site, udp, canary = Site(), Datagrams(), Site()
     here = f"127.0.0.1:{site.port}"
-    one = Proxy("one", {here, "example.com:443"})
-    two = Proxy("two", {here})
-    rest = Proxy("rest", set())
+    proxy = Proxy({"one": {here, "example.com:443"}, "two": {here}})
     started = time.time()
     seen: dict[str, object] = {"what": what, "beside": holder != app_path}
 
@@ -79,26 +77,26 @@ def main() -> None:
     watch = Connections(app)
     app.say(
         do="start", bundle=str(holder), as_main_bundle=what != "outside", data=str(data),
-        proxy=rest.address, quiet=quiet, net_log=str(net),
+        proxy=proxy.address, quiet=quiet, net_log=str(net),
     )
     seen["loaded"], seen["initialized"] = app.wait("loaded"), app.wait("initialized")
     seen["ready"] = bool(app.wait("ready", 20))
 
-    def tab(name: str, profile: str, proxy: Proxy, bounds: list[int], address: str = f"http://{here}/") -> None:
+    def tab(name: str, profile: str, bounds: list[int], address: str = f"http://{here}/") -> None:
         app.say(
-            do="open", tab=name, address=address, profile=profile, proxy=proxy.address,
-            password=proxy.password, quiet=quiet, data=str(data), bounds=bounds,
+            do="open", tab=name, address=address, profile=profile,
+            password=f"{profile}-password", quiet=quiet, data=str(data), bounds=bounds,
         )
 
     began = time.monotonic()
-    tab("a", "one", one, BOUNDS)
+    tab("a", "one", BOUNDS)
     page = app.wait("loaded_page", 30, tab="a")
     seen["first page"] = page
     seen["first page ms"] = round((time.monotonic() - began) * 1000)
     seen["title"] = app.script("a", "document.title")
 
     if what == "full" and app.process.poll() is None:
-        full(app, seen, out, site, udp, canary, one, two, tab, here)
+        full(app, seen, out, site, udp, canary, proxy, tab, here)
     elif what != "outside" and page:
         # What makes a browser ask: typing, a password, an address, a card, a page that fails, a
         # foreign language, and time.
@@ -110,8 +108,8 @@ def main() -> None:
             app.cdp("a", "Input.insertText", text="hunter2 example")
         app.script("a", "document.forms[0].requestSubmit()")
         time.sleep(2)
-        tab("c", "one", one, [600, 0, 600, 300], "http://no-such-name.example/some/path")
-        tab("d", "one", one, [600, 0, 600, 300], "https://example.com/")
+        tab("c", "one", [600, 0, 600, 300], "http://no-such-name.example/some/path")
+        tab("d", "one", [600, 0, 600, 300], "https://example.com/")
         seen["https page"] = app.wait("loaded_page", 20, tab="d")
         time.sleep(max(0, seconds - (time.monotonic() - began)))
 
@@ -119,10 +117,8 @@ def main() -> None:
     seen["processes"] = sorted(app.processes().values())
     seen["quit"] = app.quit()
     seen["connections"] = watch.stop()
-    seen["proxies"] = {
-        it.name: {f"{a} {b}": it.log.count((a, b)) for a, b in sorted(set(it.log))} for it in (one, two, rest)
-    }
-    through = one.ports | two.ports | rest.ports
+    seen["proxy"] = {f"{a}: {b}": proxy.log.count((a, b)) for a, b in sorted(set(proxy.log))}
+    through = proxy.ports
     seen["reached the site around a proxy"] = [path for path, port in site.seen if port not in through]
     seen["reached the port nobody may reach"] = canary.seen
     seen["datagrams"] = udp.seen
@@ -142,7 +138,7 @@ def main() -> None:
     print(json.dumps(seen, indent=1))
 
 
-def full(app, seen, out, site, udp, canary, one, two, tab, here) -> None:  # noqa: ANN001
+def full(app, seen, out, site, udp, canary, proxy, tab, here) -> None:  # noqa: ANN001
     spot = {}
 
     def sandbox() -> None:
@@ -165,13 +161,12 @@ def full(app, seen, out, site, udp, canary, one, two, tab, here) -> None:  # noq
     def profiles() -> None:
         # Two profiles at once: each with its own proxy and its own cookies.
         app.script("a", "document.cookie = 'mine=a; max-age=999'")
-        before = len(two.log)
-        tab("b", "two", two, [600, 0, 600, 260])
+        tab("b", "two", [600, 0, 600, 260])
         app.wait("loaded_page", 20, tab="b")
         seen["profiles"] = {
             "cookie in one": app.script("a", "document.cookie"),
             "cookie in two": app.script("b", "document.cookie"),
-            "requests through two's proxy": len(two.log) - before,
+            "requests through two's proxy": sum(it[0].startswith("two") for it in proxy.log),
         }
         subprocess.run(["screencapture", "-x", out / "two-tabs.png"])
         app.say(do="close", tab="b")

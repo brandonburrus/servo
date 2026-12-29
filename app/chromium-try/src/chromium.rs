@@ -48,7 +48,6 @@ fn quiet_preferences() -> Vec<(&'static str, Json)> {
     ];
     let mut all: Vec<_> = off.into_iter().map(|name| (name, json!(false))).collect();
     all.push(("net.network_prediction_options", json!(2)));
-    all.push(("dns_over_https.mode", json!("off")));
     all.push(("webrtc.ip_handling_policy", json!("disable_non_proxied_udp")));
     all
 }
@@ -109,9 +108,12 @@ wrap_app! {
             };
             // No question about the keychain in a prototype.
             line.append_switch(Some(&"use-mock-keychain".into()));
-            // What no profile has a proxy for, such as Chromium's own requests, goes here too.
+            // One proxy for everything, Chromium's own requests included, from the first moment on.
+            // It knows a profile by its password. A preference for each profile loses against this.
             set("proxy-server", &self.start.proxy);
             set("proxy-bypass-list", "<-loopback>");
+            // Or Chrome's own window asks for the proxy's password, and `auth_credentials` is not called.
+            line.append_switch(Some(&"disable-chrome-login-prompt".into()));
             if let Some(path) = &self.start.net_log {
                 set("log-net-log", &path.to_string_lossy());
             }
@@ -165,6 +167,9 @@ pub fn start(start: Start) {
         ..Default::default()
     };
     let ok = initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut());
+    if start.quiet && let Some(all) = preference_manager_get_global() {
+        prefer(&all, "dns_over_https.mode", &json!("off"));
+    }
     say(json!({
         "event": "initialized", "ok": ok == 1, "ms": began.elapsed().as_millis() as u64,
         "class": crate::nsapp::class_now(),
@@ -190,7 +195,7 @@ fn to_cef(value: &Json) -> Value {
     made
 }
 
-fn prefer(context: &RequestContext, name: &str, value: &Json) {
+fn prefer(context: &impl ImplPreferenceManager, name: &str, value: &Json) {
     let mut error = CefString::from("");
     let name_ = CefString::from(name);
     let can = context.can_set_preference(Some(&name_)) == 1;
@@ -207,7 +212,6 @@ pub struct Open {
     pub tab: String,
     pub address: String,
     pub profile: String,
-    pub proxy: String,
     pub password: String,
     pub quiet: bool,
     pub data: PathBuf,
@@ -221,9 +225,6 @@ wrap_request_context_handler! {
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
             let Some(context) = request_context else { return };
-            prefer(context, "proxy", &json!({
-                "mode": "fixed_servers", "server": self.open.proxy, "bypass_list": "<-loopback>",
-            }));
             if self.open.quiet {
                 for (name, value) in quiet_preferences() {
                     prefer(context, name, &value);
@@ -349,6 +350,13 @@ wrap_client! {
 wrap_life_span_handler! {
     struct Life { tab: String }
     impl LifeSpanHandler {
+        /// Without this, Chromium closes the window that its view is in, which is the whole app.
+        fn do_close(&self, browser: Option<&mut Browser>) -> std::os::raw::c_int {
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                crate::remove(host.window_handle() as usize);
+            }
+            1
+        }
         fn on_before_close(&self, _u2: Option<&mut Browser>) {
             say(json!({ "event": "closed", "tab": self.tab }));
         }

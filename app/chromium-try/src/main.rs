@@ -24,6 +24,13 @@ fn text(line: &Value, name: &str) -> String {
     line[name].as_str().unwrap_or_default().to_owned()
 }
 
+/// Takes a view out of its window, which ends it when nothing else holds it.
+pub fn remove(view: usize) {
+    if let Some(view) = unsafe { Retained::retain(view as *mut NSView) } {
+        view.removeFromSuperview();
+    }
+}
+
 fn act(app: &AppHandle, line: &Value) {
     match line["do"].as_str().unwrap_or_default() {
         "start" => chromium::start(chromium::Start {
@@ -41,7 +48,6 @@ fn act(app: &AppHandle, line: &Value) {
                 tab: text(line, "tab"),
                 address: text(line, "address"),
                 profile: text(line, "profile"),
-                proxy: text(line, "proxy"),
                 password: text(line, "password"),
                 quiet: line["quiet"].as_bool().unwrap_or(true),
                 data: text(line, "data").into(),

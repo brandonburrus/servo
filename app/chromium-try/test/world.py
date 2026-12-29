@@ -151,11 +151,9 @@ class Datagrams:
 
 
 class Proxy:
-    """Answers only to its own password, and lets through only what is on its list."""
+    """One for the whole app. It knows a profile by its password, and lets through what is on its list."""
 
-    def __init__(self, name: str, allow: set[str]) -> None:
-        self.name = name
-        self.password = f"{name}-password"
+    def __init__(self, allow: dict[str, set[str]]) -> None:
         self.allow = allow
         self.log: list[tuple[str, str]] = []
         self.ports: set[int] = set()
@@ -186,20 +184,21 @@ class Proxy:
         else:
             parts = urlsplit(target)
             where = f"{parts.hostname}:{parts.port or 80}"
-        want = base64.b64encode(f"servo:{self.password}".encode())
         given = [it.split(b"Basic ")[-1].strip() for it in headers if it.lower().startswith(b"proxy-authorization")]
-        if given != [want]:
+        said = base64.b64decode(given[0]).decode() if given else ""
+        who = said.removeprefix("servo:").removesuffix("-password")
+        if who not in self.allow:
             self.log.append(("wrong password" if given else "no password", where))
             client.sendall(
                 b"HTTP/1.1 407 Who are you\r\nProxy-Authenticate: Basic realm=\"servo\"\r\n"
                 b"Content-Length: 0\r\nConnection: close\r\n\r\n"
             )
             return
-        if where not in self.allow:
-            self.log.append(("refused", where))
+        if where not in self.allow[who]:
+            self.log.append((f"{who} refused", where))
             client.sendall(b"HTTP/1.1 403 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return
-        self.log.append(("passed", where))
+        self.log.append((f"{who} passed", where))
         host, _, port = where.rpartition(":")
         try:
             up = socket.create_connection((host, int(port)), timeout=10)
