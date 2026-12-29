@@ -278,7 +278,7 @@ export class Conversation extends Store {
 
   private warn(warnings: Servo.Warning[] | undefined) {
     const first = warnings?.[0];
-    if (first) this.say(new Problem(first.message, first.hint || undefined));
+    if (first) this.say(new Problem(first.message, first.hint || undefined, "warning"));
   }
 
   /** Ask where a new session works, which can move it into a worktree. */
@@ -416,7 +416,7 @@ export class Conversation extends Store {
       case "state": return this.standsAs(params as Servo.State);
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
-        return this.say(new Problem(it.message, it.hint || undefined));
+        return this.say(new Problem(it.message, it.hint || undefined, "warning"));
       }
       default:
     }
@@ -683,8 +683,8 @@ const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
 export function refusal(text: string): Problem | null {
   const hint = "or begin with another word to send it as a message.";
   if (text.startsWith("!") && text.length > 1)
-    return new Problem("The app can't run `!` lines yet", `Run it in a terminal, ${hint}`);
+    return new Problem("The app can't run `!` lines yet", `Run it in a terminal, ${hint}`, "warning");
   // The path of a file has another slash or a dot.
   const word = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u.exec(text)?.[0];
-  return word ? new Problem(`The app can't run ${word} yet`, `Use it in a terminal, ${hint}`) : null;
+  return word ? new Problem(`The app can't run ${word} yet`, `Use it in a terminal, ${hint}`, "warning") : null;
 }

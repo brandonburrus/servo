@@ -4,13 +4,13 @@
  */
 const LEAST = 56;
 const HEAD = 64;
+/** How long most of the way to the end takes, in milliseconds. */
+const GLIDE = 90;
 
 export interface Reader {
   /** Fit the room again. What the owner reads stays where it is when something above it changed. */
   fit(): void;
-  toEnd(isSmooth: boolean): void;
-  /** Follow the end again, unless the owner reads further up. */
-  sent(): void;
+  toEnd(): void;
   /** Hold `row` where it is while it opens or closes, also at the end. */
   keep(row: Element): void;
   readonly isAway: boolean;
@@ -27,7 +27,12 @@ export function reader(
   let end = 0;
   let most = 0;
   let follows = true;
-  let isMine = false;
+  /** Where this put the scrolling last. Anywhere else, the owner did. */
+  let mine = 0;
+  let frame = 0;
+  let width = 0;
+  let view = 0;
+  let first: Element | null = null;
   let isOver = false;
   let isAway = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -41,13 +46,36 @@ export function reader(
     knob.style.height = `${length}px`;
     knob.style.transform = `translateY(${y}px)`;
     knob.toggleAttribute("data-none", !most);
-    const now = end - box.scrollTop > 60;
+    const now = !follows && end - box.scrollTop > 60;
     if (now !== isAway) heard.away((isAway = now));
   };
   const to = (y: number) => {
-    if (Math.abs(box.scrollTop - y) < 0.5) return;
-    isMine = true;
-    box.scrollTop = y;
+    if (Math.abs(box.scrollTop - y) >= 0.5) box.scrollTop = y;
+    mine = box.scrollTop;
+  };
+  const halt = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  /** Go to the end over some frames. What comes meanwhile only moves the end. */
+  const glide = () => {
+    if (frame) return;
+    if (matchMedia("(prefers-reduced-motion:reduce)").matches) return to(end);
+    let y = box.scrollTop;
+    let last = performance.now();
+    const step = (now: number) => {
+      frame = 0;
+      if (!follows) return;
+      // The browser moves it when what is above gets shorter.
+      if (Math.abs(box.scrollTop - y) > 1.5) y = box.scrollTop;
+      y += (end - y) * (1 - Math.exp(-Math.max(0, now - last) / GLIDE));
+      last = now;
+      if (Math.abs(end - y) < 0.5) return to(end);
+      box.scrollTop = y;
+      mine = box.scrollTop;
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
   };
   /** WebKit does not keep what is in view in place, so the first row that is in view is held here. */
   const hold = () => {
@@ -70,12 +98,20 @@ export function reader(
     const under = foot();
     const rows = column.offsetHeight - under;
     const was = box.scrollTop;
+    const old = end;
+    // Only what comes at the end glides. Another width or an older page moves everything at once.
+    const isSame = width === column.offsetWidth && view === height && first === column.firstElementChild;
+    first = column.firstElementChild;
+    width = column.offsetWidth;
+    view = height;
     end = Math.max(0, rows + under - height);
     most = Math.max(rows - LEAST - HEAD, end);
     past.style.height = `${Math.max(0, most + height - column.offsetHeight)}px`;
-    if (follows || (was > end - 0.5 && was < end + 4)) {
+    // In the room past the end it stays, until what is said reaches the end of the window.
+    if (follows || (was > end - 0.5 && was < end + 4) || (was > old && was <= end)) {
       follows = true;
-      to(end);
+      if (isSame) glide();
+      else to(end);
     } else {
       if (anchor?.row.isConnected) to(was + anchor.row.getBoundingClientRect().top - anchor.top);
       if (box.scrollTop > most) to(most);
@@ -91,8 +127,8 @@ export function reader(
     }, 1400);
   };
   const scrolled = () => {
-    if (isMine) isMine = false;
-    else {
+    if (Math.abs(box.scrollTop - mine) > 1) {
+      mine = box.scrollTop;
       follows = Math.abs(box.scrollTop - end) < 4;
       wake();
     }
@@ -102,6 +138,8 @@ export function reader(
   };
   const grab = (event: PointerEvent) => {
     event.preventDefault();
+    follows = false;
+    halt();
     knob.setPointerCapture(event.pointerId);
     const from = event.clientY;
     const was = box.scrollTop;
@@ -112,6 +150,14 @@ export function reader(
     knob.addEventListener("pointermove", move);
     knob.addEventListener("lostpointercapture", () => knob.removeEventListener("pointermove", move), { once: true });
   };
+  /** The owner goes up, also while it glides. */
+  const turned = (event: WheelEvent) => {
+    if (event.deltaY >= 0 || box.scrollTop <= 0) return;
+    const inner = (event.target as Element).closest(".scroll");
+    if (inner !== box && inner && inner.scrollTop > 0) return;
+    follows = false;
+    halt();
+  };
   const over = (is: boolean) => () => {
     isOver = is;
     wake();
@@ -119,6 +165,7 @@ export function reader(
   const enter = over(true);
   const leave = over(false);
   box.addEventListener("scroll", scrolled, { passive: true });
+  box.addEventListener("wheel", turned, { passive: true });
   knob.addEventListener("pointerdown", grab);
   knob.addEventListener("pointerenter", enter);
   knob.addEventListener("pointerleave", leave);
@@ -131,27 +178,21 @@ export function reader(
     get isAway() {
       return isAway;
     },
-    toEnd(isSmooth) {
+    toEnd() {
       follows = true;
-      if (isSmooth && !matchMedia("(prefers-reduced-motion:reduce)").matches) {
-        anchor = null;
-        box.scrollTo({ top: end, behavior: "smooth" });
-      } else fit();
-    },
-    sent() {
-      if (box.scrollTop <= end + 4 && !isAway) {
-        follows = true;
-        fit();
-      }
+      fit();
     },
     keep(row) {
       follows = false;
+      halt();
       anchor = { row, top: row.getBoundingClientRect().top };
     },
     stop() {
       eye.disconnect();
       clearTimeout(rest);
+      halt();
       box.removeEventListener("scroll", scrolled);
+      box.removeEventListener("wheel", turned);
       knob.removeEventListener("pointerdown", grab);
       knob.removeEventListener("pointerenter", enter);
       knob.removeEventListener("pointerleave", leave);

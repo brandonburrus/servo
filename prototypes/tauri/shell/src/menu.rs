@@ -7,6 +7,12 @@ use tauri::{
     menu::{CheckMenuItem, MenuBuilder, MenuItem, SubmenuBuilder},
 };
 
+/// How much of what is behind the window is seen through the glass.
+const BLURS: [(&str, &str); 3] = [
+    ("blur-light", "Light"),
+    ("blur-medium", "Medium"),
+    ("blur-strong", "Strong"),
+];
 const LIGHTS: [(&str, &str); 3] = [
     ("lights-none", "None"),
     ("lights-monotone", "Monotone"),
@@ -24,6 +30,14 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .iter()
         .map(|(id, name)| check(id, name, id.ends_with(&look.lights)))
         .collect::<tauri::Result<Vec<_>>>()?;
+    let blurs = BLURS
+        .iter()
+        .map(|(id, name)| check(id, name, id.ends_with(&look.blur)))
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let mut blurred = SubmenuBuilder::new(app, "Background Blur");
+    for it in &blurs {
+        blurred = blurred.item(it);
+    }
     let mut lit = SubmenuBuilder::new(app, "Message Field Lights");
     for it in &lights {
         lit = lit.item(it);
@@ -61,9 +75,15 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             "Show or Hide the Sidebar",
             Some("Ctrl+Cmd+S"),
         )?)
+        .item(&item(
+            "panel",
+            "Show or Hide the Side Panel",
+            Some("Alt+Cmd+B"),
+        )?)
         .item(&item("terminal", "Show or Hide Terminal Sessions", None)?)
         .separator()
         .item(&glass)
+        .item(&blurred.build()?)
         .item(&lit.build()?)
         .separator()
         .fullscreen()
@@ -87,11 +107,19 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             .build()?,
     )?;
 
-    app.on_menu_event(move |app, event| picked(app, event.id().as_ref(), &glass, &lights));
+    app.on_menu_event(move |app, event| {
+        picked(app, event.id().as_ref(), &glass, &blurs, &lights);
+    });
     Ok(())
 }
 
-fn picked(app: &AppHandle, id: &str, glass: &CheckMenuItem<Wry>, lights: &[CheckMenuItem<Wry>]) {
+fn picked(
+    app: &AppHandle,
+    id: &str,
+    glass: &CheckMenuItem<Wry>,
+    blurs: &[CheckMenuItem<Wry>],
+    lights: &[CheckMenuItem<Wry>],
+) {
     let state = app.state::<Mutex<Look>>();
     let Ok(mut look) = state.lock() else { return };
     let mut name = id;
@@ -99,6 +127,15 @@ fn picked(app: &AppHandle, id: &str, glass: &CheckMenuItem<Wry>, lights: &[Check
         look.glass = !look.glass;
         name = if look.glass { "glass-on" } else { "glass-off" };
         let _ = glass.set_checked(look.glass);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = look.show(&window);
+        }
+        look.save(app);
+    } else if let Some(kind) = id.strip_prefix("blur-") {
+        look.blur = kind.into();
+        for it in blurs {
+            let _ = it.set_checked(it.id().as_ref() == id);
+        }
         if let Some(window) = app.get_webview_window("main") {
             let _ = look.show(&window);
         }

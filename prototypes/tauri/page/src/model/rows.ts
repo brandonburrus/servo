@@ -7,6 +7,8 @@ export type Row = {
   id: string;
   /** Where the block stands, or the first block of a fold. */
   order: number;
+  /** Where the newest block in it stands. */
+  last: number;
   /** Whether it stands for finished work, which can be a single block. */
   isFold: boolean;
   /** Changes with everything that is drawn. */
@@ -146,7 +148,7 @@ export function rowOf(held: Held, open: Set<string>, detail: Detail, isInside: b
 
 function single(held: Held, isOpen: boolean, isInside: boolean, isFold: boolean): Row {
   return {
-    id: idOf(held.order, isFold), order: held.order, isFold,
+    id: idOf(held.order, isFold), order: held.order, last: held.order, isFold,
     revision: `${held.revision}${isOpen ? "o" : ""}${isInside ? "i" : ""}`,
     kind: "block", block: shownOf(held), isOpen, isInside, line: held.line,
   };
@@ -173,7 +175,7 @@ export function rowsOf(
     const counts = done.reduce<Servo.Counts>((all, it) => sum(all, it.block.counts ?? {}), {});
     const times = done.map((it) => tookOf(it.block)).filter((it) => it !== null);
     rows.push({
-      id: idOf(first.order, true), order: first.order, isFold: true,
+      id: idOf(first.order, true), order: first.order, last: done.at(-1)!.order, isFold: true,
       revision: `${isOpen ? "o" : ""}${done.map((it) => it.revision).join()}`,
       kind: "fold",
       fold: {
@@ -199,4 +201,15 @@ export function rowsOf(
   }
   close();
   return rows;
+}
+
+/**
+ * The first of `rows` with anything newer than `newest`, or -1. Work that goes on right after a fold
+ * goes into it when it is done, so the fold counts already, and the place stays the same.
+ */
+export function firstNewer(rows: Row[], newest: number): number {
+  const at = rows.findIndex((it) => it.last > newest);
+  const row = rows[at];
+  const joins = !!row && (row.isFold || (row.kind === "block" && !!row.block.folds));
+  return joins && rows[at - 1]?.isFold ? at - 1 : at;
 }

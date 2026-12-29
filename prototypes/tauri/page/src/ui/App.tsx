@@ -5,6 +5,7 @@ import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import { Icon, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
+import { Panel } from "./Panel";
 import { flash } from "./Parts";
 import { OpenLink } from "./Rich";
 import { Session } from "./Session";
@@ -33,10 +34,15 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     before.current = places();
     setShut(next);
   };
+  const [hasPanel, setPanel] = useState(false);
+  const flipPanel = () => {
+    before.current = places();
+    setPanel((it) => !it);
+  };
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
-  }, [isShut]);
+  }, [isShut, hasPanel]);
   const hasBegun = useRef(false);
 
   useEffect(() => {
@@ -49,7 +55,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     else if (root) place.new(root);
     if (!shellAnswered())
       place.conversation?.say(
-        new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again."),
+        new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning"),
       );
   });
 
@@ -59,7 +65,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it),
+      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
       terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
       quit: () => {
         const { working } = desk;
@@ -116,7 +122,8 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
                   <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
                 </div>
               )}
-              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} />
+              <Main desk={desk} place={place} hasSide={hasSide} canShow={!isEmpty} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
+              <Panel isOpen={hasPanel} hide={flipPanel} />
             </div>
           )}
         </div>
@@ -126,8 +133,8 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   );
 }
 
-function Main({ desk, place, hasSide, canShow, show }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void;
+function Main({ desk, place, hasSide, canShow, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
@@ -146,7 +153,7 @@ function Main({ desk, place, hasSide, canShow, show }: {
           text="Servo reads and changes files there, and asks before it does what you didn't allow."
         />
       )}
-      <Header {...{ desk, place, hasSide, canShow, show }} />
+      <Header {...{ desk, place, hasSide, canShow, show, ...(showPanel ? { showPanel } : {}) }} />
     </main>
   );
 }
@@ -159,8 +166,8 @@ const keyOf = (it: object) => {
   return keys.get(it)!;
 };
 
-function Header({ desk, place, hasSide, canShow, show }: {
-  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void;
+function Header({ desk, place, hasSide, canShow, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; canShow: boolean; show: () => void; showPanel?: () => void;
 }) {
   const at = place.conversation;
   return (
@@ -184,6 +191,14 @@ function Header({ desk, place, hasSide, canShow, show }: {
             <button type="button" className="ib" aria-label="Forward" title="Forward  ⌘]" disabled={!place.canGoForward} onClick={() => place.move(1)}><Icon of="NEXT" /></button>
           </span>
           <Trail desk={desk} at={at} place={place} />
+        </>
+      )}
+      {showPanel && (
+        <>
+          <span style={{ flex: 1 }} data-tauri-drag-region />
+          <span className="glass cap topanel">
+            <button type="button" className="ib" aria-label="Show the side panel" title="Show the side panel" onClick={showPanel}><Icon of="PANEL" /></button>
+          </span>
         </>
       )}
     </header>

@@ -17,6 +17,8 @@ const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 32.0 };
 #[serde(default)]
 pub struct Look {
     pub glass: bool,
+    /// `light`, `medium`, or `strong`. Without glass it is always the strong one.
+    pub blur: String,
     pub lights: String,
 }
 
@@ -24,6 +26,7 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             glass: true,
+            blur: "medium".into(),
             lights: "monotone".into(),
         }
     }
@@ -42,9 +45,19 @@ impl Look {
     }
 
     pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
-        let blur = EffectsBuilder::new()
-            .effect(Effect::UnderWindowBackground)
-            .state(EffectState::FollowsWindowActiveState);
+        // All of these blur alike. In dark mode the first hides 40 % of what is behind the window
+        // with its own gray, and the second 80 %.
+        let effect = match self.blur.as_str() {
+            "light" if self.glass => None,
+            "medium" if self.glass => Some(Effect::HudWindow),
+            _ => Some(Effect::UnderWindowBackground),
+        };
+        let blur = effect.map(|it| {
+            EffectsBuilder::new()
+                .effect(it)
+                .state(EffectState::FollowsWindowActiveState)
+                .build()
+        });
         window.liquid_glass().set_effect(
             window,
             LiquidGlassConfig {
@@ -54,7 +67,7 @@ impl Look {
         )?;
         // Each layer goes under all that are there, so this one is under the glass, which blurs too
         // little by itself.
-        window.set_effects(blur.build())?;
+        window.set_effects(blur)?;
         Ok(())
     }
 }

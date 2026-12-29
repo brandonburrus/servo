@@ -14,8 +14,10 @@ export function slip(from: Map<Element, number>) {
   if (matchMedia("(prefers-reduced-motion:reduce)").matches) return;
   for (const [part, was] of from) {
     for (const it of part.getAnimations()) if (it.id === "slip") it.cancel();
+    // The button that opened the panel is gone with it.
+    if (!part.isConnected) continue;
     const way = was - placeOf(part);
-    if (!part.isConnected || Math.abs(way) < 0.5) continue;
+    if (Math.abs(way) < 0.5) continue;
     part.animate([{ transform: `translateX(${way}px)` }, { transform: "none" }], {
       id: "slip", duration: 280, easing: "cubic-bezier(.32,.72,0,1)",
     });

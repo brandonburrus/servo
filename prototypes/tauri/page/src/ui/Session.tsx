@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
+import { firstNewer } from "../model/rows";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import * as Words from "../model/words";
@@ -12,7 +13,7 @@ import { Field, type FieldHandle } from "./Field";
 import { Icon } from "./icons";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
-import { Message, RowView, wholes } from "./Rows";
+import { Message, RowView, Told, wholes } from "./Rows";
 import { Under } from "./Under";
 
 const NONE: never[] = [];
@@ -43,7 +44,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
         <div ref={setDock} className="col" style={{ margin: "0 auto", position: "relative", pointerEvents: "auto" }}>
           <button
             type="button" className="glass toend" aria-label="Go to the end" title="Go to the end"
-            {...(isAway && !at.isNew ? { "data-on": "" } : {})} onClick={() => read.current?.toEnd(true)}
+            {...(isAway && !at.isNew ? { "data-on": "" } : {})} onClick={() => read.current?.toEnd()}
           >
             <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
@@ -69,7 +70,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               </h2>
             </div>
           )}
-          <Box at={at} place={place} isAsking={!!(need || ask)} isAway={isAway} read={read} />
+          <Box at={at} place={place} isAsking={!!(need || ask)} />
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
@@ -79,11 +80,8 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
 
 const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => (
   <div className="notice in" role="status">
-    <i className="dot" style={{ margin: "6px 0 0" }} />
-    <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-      {problem.message}
-      {problem.hint && <span className="ds" style={{ fontSize: 13, lineHeight: "20px" }}>{problem.hint}</span>}
-    </span>
+    <i className="dot" style={{ margin: "6px 0 0", ...(problem.code === "warning" ? {} : { background: "var(--bad)" }) }} />
+    <Told isError={problem.code !== "warning"} text={problem.message} hint={problem.hint} />
     <button type="button" className="tx" onClick={press}>{act}</button>
   </div>
 );
@@ -133,12 +131,12 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [all]);
   const ends = useRef(end);
   useEffect(() => {
-    if (end !== ends.current) read.current?.toEnd(true);
+    if (end !== ends.current) read.current?.toEnd();
     ends.current = end;
   }, [end]);
 
   const { spending, failed } = at;
-  const firstNew = since ? all.findIndex((it) => it.row.order > since.newest) : -1;
+  const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
   return (
     <>
       <div ref={box} className="scroll read" style={{ position: "absolute", inset: 0, overflow: "auto" }}>
@@ -146,7 +144,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
           className="col" role="log" aria-label="Conversation"
           style={{ margin: "0 auto", paddingTop: 80, paddingBottom: foot, display: "flex", flexDirection: "column", gap: 22 }}
           onClickCapture={(event) => {
-            const button = (event.target as Element).closest("button[aria-expanded]");
+            const button = (event.target as Element).closest("button[aria-expanded],summary");
             if (button) read.current?.keep(button);
           }}
         >
@@ -202,9 +200,7 @@ function useSince(at: Conversation): { newest: number; time: string } | null {
   return since;
 }
 
-function Box({ at, place, isAsking, isAway, read }: {
-  at: Conversation; place: Place; isAsking: boolean; isAway: boolean; read: React.RefObject<Reader | null>;
-}) {
+function Box({ at, place, isAsking }: { at: Conversation; place: Place; isAsking: boolean }) {
   const field = useRef<FieldHandle>(null);
   const lit = useRef<HTMLSpanElement>(null);
   const lamp = useRef<ReturnType<typeof twins> | null>(null);
@@ -247,8 +243,6 @@ function Box({ at, place, isAsking, isAway, read }: {
   const send = (way?: "steer" | "queue") => {
     if (isEmpty) return;
     if (answers) return at.replyWith(answers, draft);
-    // What is said into a turn that runs doesn't end what the owner reads further up.
-    if (!isWorking || !isAway) read.current?.toEnd(false);
     at.send(way);
   };
   const help =

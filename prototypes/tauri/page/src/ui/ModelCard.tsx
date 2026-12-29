@@ -17,7 +17,7 @@ export function price(micros: number): string {
 }
 
 /** What Servo knows of a model, beside the menu that lists it. */
-export function ModelCard({ model, isSwitch }: { model: Servo.OfferedModel; isSwitch: boolean }) {
+export function ModelCard({ model, isSwitch, isBelow }: { model: Servo.OfferedModel; isSwitch: boolean; isBelow: boolean }) {
   const { context_window: window, efforts, inputs, price: cost } = model;
   const isFree = cost != null && !cost.input_micros && !cost.output_micros;
   const rows: [string, string][] = [];
@@ -30,7 +30,7 @@ export function ModelCard({ model, isSwitch }: { model: Servo.OfferedModel; isSw
   if (inputs?.includes("pdf")) can.push("PDFs");
   if (!rows.length && !can.length && !cost) return null;
   return (
-    <span className="mcard up" role="tooltip">
+    <span className={`mcard up ${isBelow ? "down" : ""}`} role="tooltip">
       <span className="mct"><b>{model.display_name ?? model.id}</b></span>
       {rows.length > 0 && (
         <span className="mcr">{rows.map(([name, it]) => <span key={name}><i>{name}</i><span>{it}</span></span>)}</span>

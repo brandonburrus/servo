@@ -179,8 +179,8 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
   return (
     <div className="in" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
       {opens(block) ? (
-        <button type="button" className="now" aria-expanded={row.isOpen} onClick={() => at.transcript.toggle(row.id)} style={{ display: "flex" }}>{line}</button>
-      ) : <div className="now">{line}</div>}
+        <button type="button" className={`now ${isThought ? "thinks" : ""}`} aria-expanded={row.isOpen} onClick={() => at.transcript.toggle(row.id)} style={{ display: "flex" }}>{line}</button>
+      ) : <div className={`now ${isThought ? "thinks" : ""}`}>{line}</div>}
       {command && !row.isOpen && level !== "description" && <code className="cmd cut">{command}</code>}
       {opens(block) && <Grow show={row.isOpen}><div style={{ padding: "5px 0 0 24px" }}><Inside block={block} level={level} /></div></Grow>}
     </div>
@@ -220,11 +220,19 @@ function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null;
 }
 
 const Note = ({ text, hint, isWarning = false }: { text: string; hint?: string | null | undefined; isWarning?: boolean }) => (
-  <div style={{ fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
-    {isWarning && <i className="dot" style={{ display: "inline-block", margin: "0 9px 1px 0" }} />}
-    {spelled(text)}
-    {hint && <span className="ds" style={{ fontSize: 13, lineHeight: "20px" }}>{spelled(hint)}</span>}
+  <div style={{ display: "flex", gap: 9, fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
+    {isWarning && <i className="dot" style={{ marginTop: 6 }} />}
+    {isWarning ? <Told text={text} hint={hint} /> : spelled(text)}
   </div>
+);
+
+/** What is wrong and what helps, labeled as in the terminal, with both texts in one column. */
+export const Told = ({ text, hint, isError = false }: { text: string; hint?: string | null | undefined; isError?: boolean }) => (
+  <span className="told">
+    <b style={{ color: isError ? "var(--bad)" : "var(--need)" }}>{isError ? "Error:" : "Warning:"}</b>
+    <span>{spelled(text)}</span>
+    {hint && <><span className="hint">Hint:</span><span className="hint">{spelled(hint)}</span></>}
+  </span>
 );
 
 export const RowView = memo(
@@ -249,10 +257,7 @@ export const RowView = memo(
         return (
           <section className="fail" aria-label="The turn failed">
             <span className="fi"><Icon of="CROSS" /></span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: "block", fontWeight: 600 }}>{spelled(block.text)}</span>
-              {block.hint && <span className="ds">{spelled(block.hint)}</span>}
-            </span>
+            <Told isError text={block.text} hint={block.hint} />
             {remedies.length > 0 && (
               <span className="fb">
                 {remedies.map((it) => <button key={it} type="button" className="ch sml" onClick={() => void at.take(it)}>{remedyName(it)}</button>)}

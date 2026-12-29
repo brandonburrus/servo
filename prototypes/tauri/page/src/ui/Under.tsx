@@ -1,5 +1,5 @@
 import type * as Servo from "servo-protocol";
-import { type ReactNode, useState } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
@@ -45,15 +45,22 @@ export function heat(part: number): string {
   return `color-mix(in oklab,var(${to}) ${Math.round(((part - low) / (high - low)) * 100)}%,var(${from}))`;
 }
 
+/** What stays free between a menu, its button, and the edge of the window. */
+const AWAY = 4;
+const EDGE = 10;
+
 export function Under({ at, desk, place, offers, load }: {
   at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
 }) {
-  const [open, setOpen] = useState<{ kind: Kind; x: number } | null>(null);
+  const [open, setOpen] = useState<Kind | null>(null);
   // It keeps what it showed while it closes.
-  const [last, setLast] = useState<{ kind: Kind; x: number }>({ kind: "Model", x: 0 });
+  const [last, setLast] = useState<Kind>("Model");
+  const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: {} });
+  const menu = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<string | null>(null);
-  const toggle = (kind: Kind) => (event: React.MouseEvent<HTMLElement>) => {
-    const next = open?.kind === kind ? null : { kind, x: Math.min(event.currentTarget.offsetLeft, 468) };
+  const toggle = (kind: Kind) => () => {
+    const next = open === kind ? null : kind;
     setOpen(next);
     setPointed(null);
     if (next) setLast(next);
@@ -112,21 +119,49 @@ export function Under({ at, desk, place, offers, load }: {
   const room = at.context?.window;
   const part = used != null && room ? Math.round(Math.min(used / room, 1) * 100) : null;
   const button = (kind: Kind, className: string, children: ReactNode) => (
-    <button type="button" className={`tx ${className}`} aria-label={kind} aria-expanded={open?.kind === kind} title={kind} onClick={toggle(kind)}>
+    <button type="button" className={`tx ${className}`} aria-label={kind} aria-expanded={open === kind} title={kind} onClick={toggle(kind)}>
       {children}<Icon of="DOWN" />
     </button>
   );
-  const width = WIDTHS[last.kind];
-  const all = options(last.kind);
-  const seen = open?.kind === "Model" ? all.find((it) => it.id === pointed) : undefined;
+  const width = WIDTHS[last];
+  const all = options(last);
+  // Below its button when it has room there, and otherwise where there is more.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const button = bar.current!.querySelector<HTMLElement>(`[aria-label="${open}"]`);
+    if (!button) return;
+    const place = () => {
+      const it = button.getBoundingClientRect();
+      const col = menu.current!.offsetParent!.getBoundingClientRect();
+      const below = innerHeight - it.bottom - AWAY - EDGE;
+      const above = it.top - AWAY - EDGE;
+      const list = menu.current!.querySelector(".opts")!;
+      const isBelow = Math.min(list.scrollHeight, 0.6 * innerHeight, 520) <= below || below > above;
+      const isRight = open === "Project";
+      setSpot({
+        isBelow,
+        style: {
+          ["--room" as string]: `${isBelow ? below : above}px`,
+          ...(isBelow ? { top: it.bottom - col.top + AWAY } : { bottom: col.bottom - it.top + AWAY }),
+          ...(isRight ? { right: col.right - it.right } : { left: Math.max(0, Math.min(it.left - col.left, col.width - width)) }),
+        },
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open, all.length, width]);
+  const seen = open === "Model" ? all.find((it) => it.id === pointed) : undefined;
   return (
     <>
       {open && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(null)} />}
       <div
-        className={`glass pop bl ${open ? "on" : ""}`} role="group" aria-label={last.kind} inert={!open}
+        ref={menu}
+        className={`glass pop ${last === "Project" ? (spot.isBelow ? "tr" : "brt") : spot.isBelow ? "tl2" : "bl"} ${open ? "on" : ""}`}
+        role="group" aria-label={last} inert={!open}
         onMouseLeave={() => setPointed(null)}
         style={{
-          position: "absolute", bottom: 38, left: `min(${last.x}px,calc(100% - ${width}px - 34px))`, width,
+          position: "absolute", width, ...spot.style,
           boxSizing: "border-box", borderRadius: 16, zIndex: 3,
         }}
       >
@@ -152,9 +187,9 @@ export function Under({ at, desk, place, offers, load }: {
             </button>
           </div>
         ))}</div>
-        {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} />}
+        {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}
       </div>
-      <div className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28 }}>
+      <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28 }}>
         {button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
         {efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
         {button("Permission mode", "", mode?.[1] ?? "Mode")}

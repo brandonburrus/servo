@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { expect, test } from "vitest";
+import { firstNewer } from "../src/model/rows";
 import { Transcript } from "../src/model/transcript";
 
 const block = (order: number, content: object, more: object = {}): Servo.Block =>
@@ -167,4 +168,37 @@ test("any changes in any order leave each row once", () => {
       expect(new Set(it.rows.map((row) => row.id)).size).toBe(it.rows.length);
     }
   }
+});
+
+test("a page that goes on from what is there keeps the older pages", () => {
+  const it = new Transcript(false);
+  it.show([reply(5), reply(6)], true);
+  it.putOlder([reply(3), reply(4)], true);
+  it.show([reply(5), reply(6, "More"), reply(7)], true);
+  expect([said(it), it.hasOlder]).toEqual([["3", "4", "5", "6", "7"], true]);
+  // All there is, and a page that has nothing in common with it, stand in its place.
+  it.show([reply(1), reply(5)], false);
+  expect([said(it), it.hasOlder]).toEqual([["1", "5"], false]);
+  it.show([reply(8), reply(9)], true);
+  expect([said(it), it.hasOlder]).toEqual([["8", "9"], true]);
+});
+
+test("what is new begins at the same row while commands come and go into their fold", () => {
+  const it = new Transcript(false);
+  it.show([reply(1), command(2), command(3)], false);
+  const at = () => firstNewer(it.rows, 3);
+  expect(at()).toBe(-1);
+  const seen: number[] = [];
+  for (const order of [4, 5, 6]) {
+    for (const state of ["live", "done"]) {
+      it.put(command(order, state));
+      seen.push(at());
+    }
+  }
+  it.put(reply(7));
+  expect([...seen, at()]).toEqual([1, 1, 1, 1, 1, 1, 1]);
+  // Without work before it, it begins at what is new itself.
+  it.show([reply(1), reply(2)], false);
+  it.put(command(4, "live"));
+  expect(at()).toBe(2);
 });

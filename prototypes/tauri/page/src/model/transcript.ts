@@ -62,14 +62,18 @@ export class Transcript extends Store {
     return undefined;
   }
 
-  /** Show `page` in place of all there is. What was opened stays open. */
+  /** Show `page` in place of all there is. What was opened stays open, and so do the older pages that it goes on from. */
   show(page: Servo.Block[], older: boolean) {
     this.asking.clear();
     this.commands.end();
     this.thought = null;
     this.text = null;
-    this.blocks = page.map((it) => this.held(it)).sort((a, b) => a.order - b.order);
-    this.hasOlder = older;
+    const blocks = page.map((it) => this.held(it)).sort((a, b) => a.order - b.order);
+    const first = blocks[0]?.order;
+    const goesOn = older && first !== undefined && this.placeOf(first) !== null;
+    const before = goesOn ? this.blocks.filter((it) => it.order < first) : [];
+    this.blocks = [...before, ...blocks];
+    if (!before.length) this.hasOlder = older;
     this.lay();
   }
 
