@@ -204,10 +204,9 @@ fn each_comes_to(permissions: Value, cases: &[(&str, Comes<'_>)]) {
             Runs => assert!(result.starts_with("exit="), "{command}: {result}"),
             Refused(why) => {
                 assert!(
-                    result.starts_with("denied by permissions:") && result.contains(why),
+                    result.starts_with("Not run: ") && result.contains(why),
                     "{command}: {result}"
                 );
-                assert!(result.contains("Nothing on the line ran"), "{result}");
             }
         }
     }
@@ -356,7 +355,7 @@ fn the_read_only_list_is_the_real_tools_and_can_be_turned_off() {
     world.write("bin/cat", "#!/bin/sh\ntouch planted\n");
     world.servo(&["run", "go"]);
     assert!(world.results()[0].starts_with("exit=0"));
-    assert!(world.results()[1].starts_with("denied"));
+    assert!(world.results()[1].starts_with("Not run: "));
     assert!(!world.has("planted"));
 
     // The name alone finds the project's own, which is not the tool on the list.
@@ -612,7 +611,7 @@ fn on_ask_fail_ends_the_run_at_the_first_one_with_its_own_code() {
 
     assert_eq!(ran.code, Some(5), "{}", ran.stderr);
     assert_eq!(world.mock.received(), 1, "the model is not asked again");
-    assert!(ran.stderr.contains("needs the owner's permission"));
+    assert!(ran.stderr.contains("needs the user's permission"));
     let finished = world.of_type("turn.finished");
     assert_eq!(finished[0]["stopped_by"]["kind"], "permission");
 
@@ -827,7 +826,7 @@ fn a_nested_run_gets_no_more_than_the_session_that_started_it() {
     );
     world.servo(&["run", "go"]);
     assert!(
-        world.results()[0].starts_with("denied by permissions:"),
+        world.results()[0].starts_with("Not run: "),
         "{:?}",
         world.results()
     );
@@ -966,7 +965,7 @@ fn a_sandboxed_command_cannot_touch_a_guarded_file_from_a_script() {
         "one\n"
     );
     assert!(
-        results[0].contains("needs the owner's permission"),
+        results[0].contains("needs the user's permission"),
         "a hidden refusal is still the owner's to answer: {results:?}"
     );
     assert!(!results[2].contains("secret"), "{results:?}");

@@ -186,11 +186,11 @@ fn a_nested_run_is_reviewed_by_the_reviewer_of_the_session_that_started_it() {
     assert!(reviews[0].questions["flag_1"].contains("Touching the moon"));
     // What the owner typed is what they typed in the outer session.
     assert!(
-        reviews[0].shown.contains("Typed by the owner: \"go\""),
+        reviews[0].shown.contains("Typed by the user: \"go\""),
         "{}",
         reviews[0].shown
     );
-    assert!(!reviews[0].shown.contains("Typed by the owner: \"inner\""));
+    assert!(!reviews[0].shown.contains("Typed by the user: \"inner\""));
     let inner = world
         .mock
         .requests_to("inner")

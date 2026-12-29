@@ -71,6 +71,9 @@ pub(super) async fn keep(
     loop {
         tokio::select! {
             item = next_of(&mut events) => {
+                if let Some(StreamItem::Event { event, .. }) = &item {
+                    telling.follow(&event.payload);
+                }
                 match item {
                     Some(item) if surfaces() == 0 => hear(&mut telling, &mut over, &*session, &item),
                     Some(_) => {}
@@ -138,6 +141,9 @@ pub(super) async fn keep(
         if activity.ended {
             // What it ended with may have come after the last look.
             while let Some(Some(item)) = next_of(&mut events).now_or_never() {
+                if let StreamItem::Event { event, .. } = &item {
+                    telling.follow(&event.payload);
+                }
                 if shown == 0 {
                     hear(&mut telling, &mut over, &*session, &item);
                 }

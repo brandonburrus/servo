@@ -73,7 +73,7 @@ pub(crate) enum Came {
         taken: Result<Delivery>,
     },
     /// The session answered about messages that wait.
-    Queue(queue::Answer),
+    Queue(Box<queue::Answer>),
     /// Something there is only word of when it fails, and then with `hint`.
     Done {
         done: Result<()>,
@@ -230,10 +230,11 @@ impl Calls {
         });
     }
 
-    /// Since when a session is being closed, when one is.
-    pub(crate) fn closing(&self) -> Option<Instant> {
+    /// Since when a session is being closed, when one is, and what it is called.
+    pub(crate) fn closing(&self) -> Option<(Instant, Option<String>)> {
         let closing = self.out.iter().filter(|call| call.kind == Kind::Close);
-        closing.map(|call| call.made).min()
+        let first = closing.min_by_key(|call| call.made)?;
+        Some((first.made, first.session.title()))
     }
 
     /// What waits until no session is being closed any more.

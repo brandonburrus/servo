@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import PromptArrow from './PromptArrow.astro';
 import { tokenizePromptText, type TokenKind } from '../lib/code-tokens.ts';
 import { splitShortcutKeys } from '../lib/kbd.ts';
 
@@ -102,12 +103,18 @@ function enhancePromptHtml(html: string): string {
 }
 
 const enhanced = enhancePromptHtml(rendered);
+// Archived editions show the prompt of their time.
+const archived = Astro.url.pathname.startsWith('/v/');
 const isShell = /^\s*!/.test(copyText);
 ---
 
 <figure class:list={['prompt-block', className]}>
   <figcaption class="sr-only">{label}</figcaption>
-  <div class="prompt-block-field" data-mode={isShell ? 'shell' : undefined}>
+  <div
+    class="prompt-block-field"
+    data-mode={isShell ? 'shell' : undefined}
+    data-archived={archived ? 'true' : undefined}
+  >
     <div class="prompt-block-body"><Fragment set:html={enhanced} /><span class="prompt-block-caret" aria-hidden="true"></span></div>
     <button
       type="button"
@@ -119,6 +126,6 @@ const isShell = /^\s*!/.test(copyText);
       <Icon name="check" size={14} class="check-icon" />
       <span class="copy-label sr-only">Copy</span>
     </button>
-    <span class="prompt-block-arrow" aria-hidden="true">→</span>
+    <span class="prompt-block-arrow" aria-hidden="true">{archived ? '→' : <PromptArrow />}</span>
   </div>
 </figure>

@@ -183,7 +183,7 @@ impl Recall {
         if !self.any() {
             let said = match self.prompts.is_empty() {
                 true => "You have not sent a prompt yet",
-                false => "No prompt matches",
+                false => "Nothing matches",
             };
             let left = vec![Span::styled(
                 list::fit(said, room),

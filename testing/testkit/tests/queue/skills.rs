@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CreateOpts, Error, EventPayload, FrontendServices, Input, QueueId, RegisteredHook, Result,
-    SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions, TurnReason,
-    UserMessageAnswer, UserMessageHook, UserMessageInput,
+    CommandActivity, CreateOpts, Error, EventPayload, FrontendServices, Input, QueueId,
+    RegisteredHook, Result, SessionHandle, SlashCommand, SlashCommandEntry, SlashCommandOptions,
+    TurnReason, UserMessageAnswer, UserMessageHook, UserMessageInput,
 };
 use tokio::sync::Notify;
 
@@ -51,6 +51,10 @@ impl SlashCommand for Skill {
 
     fn summary(&self) -> &str {
         "Does one thing well"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
 
     async fn run(

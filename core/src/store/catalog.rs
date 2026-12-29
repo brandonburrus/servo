@@ -136,7 +136,11 @@ impl SessionStore {
     }
 
     /// What a listing says of session `id`, which reads its log when it has no index.
-    pub(crate) fn listed(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
+    ///
+    /// # Errors
+    ///
+    /// When its log cannot be read.
+    pub fn listed(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError> {
         listed_meta(&self.dir(id)?, id)
     }
 

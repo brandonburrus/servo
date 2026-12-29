@@ -23,11 +23,7 @@ pub(crate) const AUTO: &str = "auto";
 pub(crate) const TIERS: [&str; 3] = ["standard", "high", "max"];
 
 /// Bumped with any change to the bytes [`encode`] makes.
-pub(crate) const ENCODER_VERSION: u32 = 2;
-
-/// What leads a developer message, which the runtime has no role for.
-const DEVELOPER_PREFIX: &str =
-    "The following message comes from Servo, the program running this session, not from the user.";
+pub(crate) const ENCODER_VERSION: u32 = 3;
 
 /// One request.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +159,8 @@ pub(crate) fn encode(model: &str, req: &ModelRequest) -> Result<Vec<u8>> {
     if let Some(effort) = &req.reasoning_effort {
         check_effort(model, effort)?;
     }
+    // The runtime has no role for Servo's own messages.
+    let req = &req.with_harness_tags();
     let body = Body {
         model: model.to_owned(),
         effort: req
@@ -225,8 +223,7 @@ fn turn(message: &Message, req: &ModelRequest) -> Result<Turn> {
         Message::User { content, .. } => user(content, "\n\n", req),
         // The lines Servo puts around the words are one text with them.
         Message::Outside { content, .. } => user(content, "", req),
-        Message::Developer { content } => Ok(said(format!("{DEVELOPER_PREFIX}\n\n{content}"))),
-        Message::Report { content } => Ok(said(content.clone())),
+        Message::Developer { content } | Message::Report { content } => Ok(said(content.clone())),
         Message::Assistant { .. } => Ok(Turn::Assistant {
             text: message.text(),
             calls: message

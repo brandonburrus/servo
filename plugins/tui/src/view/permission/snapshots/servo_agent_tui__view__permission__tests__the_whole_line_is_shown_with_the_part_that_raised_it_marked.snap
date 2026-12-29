@@ -7,9 +7,9 @@ expression: boxed(&screen)
 │                                                                            │
 │ Asked by the entry "git push" in /work/.servo.json                         │
 │                                                                            │
-│ › No                                                                       │
-│   Once                                                                     │
-│   This session                                                             │
+│ No                                                                         │
+│ Once                                                                       │
+│ This session                                                               │
 │                                                                            │
 │ Tab to give the model a reason.                                            │
 ╰────────────────────────────────────────────────────────────────────────────╯

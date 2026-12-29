@@ -596,7 +596,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    Now summarise.
 
  ↓ 5 new rows · Ctrl+End to follow
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -617,7 +617,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
 
  $ running step-1-3                                              ✓ 1.5s
  ↓ 5 new rows · Ctrl+End to follow
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -638,7 +638,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    • second item
 
  ↓ 5 new rows · Ctrl+End to follow
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -659,7 +659,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │ fn live() {                                                      │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -680,7 +680,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │     two();                                                       │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -697,7 +697,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │     two();                                           │
    ╰──────────────────────────────────────────────────────╯
 
-  ◜ Working                                            0ms
+  ◜ Writing                                            0ms
  ╭────────────────────────────────────────────────────────╮
  │ Anything to add?                                     → │
  ╰────────────────────────────────────────────────────────╯
@@ -718,7 +718,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │     two();                                                       │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -739,7 +739,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
    │ }                                                                │
    ╰──────────────────────────────────────────────────────────────────╯
 
-  ◜ Working                                                        0ms
+  ◜ Writing                                                        0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯
@@ -760,7 +760,7 @@ expression: "journey_frames(TranscriptVerbosity::Full)"
  $ writing it                                                         ◜
  ↳ cargo
 
-  ◜ Executing                                                      0ms
+  ◜ Preparing                                                      0ms
  ╭────────────────────────────────────────────────────────────────────╮
  │ Anything to add?                                                 → │
  ╰────────────────────────────────────────────────────────────────────╯

@@ -25,18 +25,19 @@ mod testing;
 mod transcript;
 mod writing;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use servo_agent_sdk::{
     ChildSpec, HelpTopic, Manifest, NarrowRule, Plugin, PluginConfig, Registry, Result,
-    SlashCommandOptions, grouped, joined,
+    SlashCommandOptions, StepAgent, grouped, joined,
 };
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, discover};
 use crate::command::AgentCommand;
 use crate::mention::Mentions;
 use crate::prompt::DefinitionIndex;
-use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING};
+use crate::settings::{DEFAULT_CAUTION_AT, DEFAULT_MAX_DEPTH, DEFAULT_MAX_RUNNING, Dirs, Settings};
 use crate::slash::AgentsSlash;
 use crate::start::Agents;
 
@@ -79,6 +80,40 @@ pub fn plugin() -> Arc<dyn Plugin> {
 /// ones there are), and a short model name `agents.models` does not have.
 pub fn definition(config: &PluginConfig, name: &str, model: Option<String>) -> Result<ChildSpec> {
     Agents::load(config)?.defined(name, model)
+}
+
+/// The setup of an agent that does a `step` of a workflow, which works directly below the top
+/// session. The task is empty, and its skills are the step's own and the definition's.
+///
+/// # Errors
+///
+/// Those of [`definition`], and a definition that wants a worktree, which a step has none of.
+pub fn step(config: &PluginConfig, step: &StepAgent) -> Result<ChildSpec> {
+    Agents::load(config)?.for_step(step)
+}
+
+/// The file that the definition of [`step`] is in, and the skills that it names. `None` when the
+/// step has no definition, or one that is nowhere.
+#[must_use]
+pub fn definition_file(config: &PluginConfig, step: &StepAgent) -> Option<(PathBuf, Vec<String>)> {
+    let name = step.definition.as_deref()?;
+    let own = step.folder.as_ref();
+    let own = own.map(|folder| discover(&Dirs::only(folder.join("agents"))));
+    let catalog = match own.filter(|own| own.find(name).is_some() || own.ignored(name).is_some()) {
+        Some(own) => own,
+        None => Agents::load(config).ok()?.catalog,
+    };
+    let definition = catalog.find(name)?;
+    Some((definition.path.clone(), definition.skills.clone()))
+}
+
+/// How many agents work at once.
+///
+/// # Errors
+///
+/// Settings that cannot be read.
+pub fn at_once(config: &PluginConfig) -> Result<usize> {
+    Ok(Settings::read(config)?.max_running)
 }
 
 /// The name and description of every definition [`definition`] takes, sorted by name.

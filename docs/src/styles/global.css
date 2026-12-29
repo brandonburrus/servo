@@ -3011,6 +3011,10 @@ details[open] > summary .ft-icon--open {
   border-color: color-mix(in srgb, var(--queued) 74%, var(--rule-strong));
 }
 
+.prompt-block-field:not([data-archived]) .prompt-block-arrow {
+  color: var(--accent);
+}
+
 .prompt-block-field[data-mode='shell'] .prompt-block-arrow {
   color: var(--queued);
 }
@@ -3694,6 +3698,153 @@ details[open] > summary .ft-icon--open {
   color: var(--queued);
 }
 
+/* The prompt of 0.24.0 and later. Archived editions keep the one above. */
+.tui-mock-field--lit {
+  position: relative;
+  border-color: color-mix(in srgb, var(--dim) 84%, var(--tui-bg));
+}
+
+.tui-mock-field--lit[data-action='send'] :is(.tui-mock-action, .tui-mock-arrow) {
+  color: var(--accent);
+}
+
+.prompt-arrow {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.86em;
+  vertical-align: -0.06em;
+}
+
+/* The mark behind an empty conversation, above the row of the tip. */
+.tui-mock-transcript:has(> .tui-mark) {
+  position: relative;
+}
+
+.tui-mark {
+  position: absolute;
+  top: calc(50% - 1lh);
+  left: 50%;
+  height: min(100% - 2lh, 24lh);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: 0.68;
+}
+
+.tui-mark-face {
+  stroke: color-mix(in srgb, var(--faint) 40%, var(--tui-bg));
+}
+
+.tui-mark-side {
+  stroke: color-mix(in srgb, var(--faint) 20%, var(--tui-bg));
+}
+
+/* The lights go by `transform` under this ring, which stays still, so nothing is painted
+   again while they move. */
+.prompt-lights {
+  --corner: 12px;
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  overflow: hidden;
+  border-radius: var(--corner);
+  container-type: size;
+  pointer-events: none;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.prompt-lights-edge {
+  --side: calc(100cqh + 2px - 2 * var(--corner));
+  --reach: max(12cqw, 5ch);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  /* A little over the next strip, so that no gap shows between them. */
+  height: calc(var(--corner) + 0.5px);
+  overflow: hidden;
+}
+
+.prompt-lights-edge--bottom {
+  top: auto;
+  bottom: 0;
+  transform: rotate(180deg);
+}
+
+.prompt-lights-edge--right,
+.prompt-lights-edge--left {
+  top: 50%;
+  left: calc(100% - var(--corner) / 2);
+  width: var(--side);
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.prompt-lights-edge--left {
+  left: calc(var(--corner) / 2);
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+/* One light and its trail, repeated each half of the way round. */
+.prompt-lights-track {
+  --half-round: calc(100cqw + 2px + var(--side));
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: calc(3 * var(--half-round));
+  margin-left: calc(-1.5 * var(--half-round));
+  transform: translateX(calc(var(--lights-at, 0) * var(--half-round)));
+}
+
+:is(.prompt-lights-edge--right, .prompt-lights-edge--left) .prompt-lights-track {
+  transform: translateX(calc(var(--lights-side-at, 0.5) * var(--half-round)));
+}
+
+.prompt-lights[data-moving='true'] .prompt-lights-track {
+  will-change: transform;
+}
+
+.prompt-lights-track > span {
+  position: absolute;
+  inset: 0;
+  background-size: var(--half-round) 100%;
+}
+
+.prompt-lights-rest {
+  --lit: calc(2 * var(--reach));
+  opacity: var(--lights-rest, 0.74);
+}
+
+.prompt-lights-work {
+  --lit: var(--reach);
+  opacity: var(--lights-work, 0);
+}
+
+.prompt-lights-rest,
+.prompt-lights-work {
+  background-image: linear-gradient(
+    90deg,
+    transparent calc(50% - var(--lit)),
+    #a5ecf2 calc(50% - 0.3 * var(--lit)) calc(50% + 0.3 * var(--lit)),
+    transparent calc(50% + var(--lit))
+  );
+}
+
+.prompt-lights-trail {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    rgb(165 236 242 / 0.2) 6%,
+    rgb(165 236 242 / 0.5) 23%,
+    rgb(165 236 242 / 0.9) 46% 50%,
+    transparent 58%
+  );
+  opacity: var(--lights-trail, 0);
+}
+
 .tui-mock-status {
   display: flex;
   flex-wrap: wrap;
@@ -3792,6 +3943,35 @@ details[open] > summary .ft-icon--open {
   flex-direction: column;
   justify-content: flex-end;
   min-width: 0;
+}
+
+.tui-demo-empty {
+  position: relative;
+  grid-area: stack;
+  min-width: 0;
+  color: var(--code-dim);
+}
+
+.tui-demo-empty[hidden] {
+  display: none;
+}
+
+.tui-demo-tip {
+  position: absolute;
+  bottom: 0;
+  left: calc(18px + 1ch);
+  display: flex;
+  gap: 1ch;
+}
+
+.tui-demo-new {
+  animation: tui-new 250ms linear;
+}
+
+@keyframes tui-new {
+  from {
+    opacity: 0;
+  }
 }
 
 .tui-demo-sizer {

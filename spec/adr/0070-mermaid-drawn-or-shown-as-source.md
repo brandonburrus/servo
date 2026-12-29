@@ -12,7 +12,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-23T00:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-23
 **Deciders**: @brandonburrus
-**Amended by**: [ADR-0137](0137-servo-draws-the-kinds-the-renderer-does-not.md)
+**Amended by**: [ADR-0137](0137-servo-draws-the-kinds-the-renderer-does-not.md), [ADR-0148](0148-a-label-without-room-is-listed.md)
 
 ## Context
 

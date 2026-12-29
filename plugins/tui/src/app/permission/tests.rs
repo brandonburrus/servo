@@ -814,7 +814,7 @@ fn this_session_asks_for_a_glob_that_starts_as_the_suggestion() {
     assert_eq!(choose(&mut app, 2), Action::None);
     let screen = drawn(&mut app, 80, 24);
     assert!(screen.contains("Allow for this session"), "{screen}");
-    assert!(screen.contains("› git push"), "{screen}");
+    assert!(screen.contains("│ git push "), "{screen}");
     assert!(screen.contains("covers git push origin main"), "{screen}");
     assert!(!screen.contains("permissions.commands"), "{screen}");
     assert_eq!(
@@ -870,7 +870,7 @@ fn an_edited_glob_that_stops_covering_the_command_says_so() {
     press(&mut app, KeyCode::Delete);
     app.paste("*\n");
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("› * it push"), "{screen}");
+    assert!(screen.contains("│ * it push"), "{screen}");
     assert!(screen.contains("does not cover"), "{screen}");
     assert_eq!(
         press(&mut app, KeyCode::Enter),
@@ -985,7 +985,7 @@ fn a_glob_can_be_left_for_the_answers_and_come_back_to() {
     type_in(&mut app, " origin");
     press(&mut app, KeyCode::Tab);
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("› This session"), "{screen}");
+    assert!(screen.contains("│ This session"), "{screen}");
     press(&mut app, KeyCode::Enter);
     settle(&mut app);
     assert_eq!(
@@ -1244,12 +1244,12 @@ fn a_refusal_nothing_else_records_leaves_a_line() {
     inside.apply(Asking::push().event());
     inside.apply(refused(
         ApprovalBy::Policy,
-        Some("servo ended before the owner answered"),
+        Some("servo ended before the user answered"),
     ));
     assert_eq!(
         notes(&inside),
         [format!(
-            "Servo refused this: {line} (servo ended before the owner answered)"
+            "Servo refused this: {line} (servo ended before the user answered)"
         )]
     );
 }
@@ -1326,11 +1326,13 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
         PermissionDecision::Deny,
         ApprovalBy::User,
     ));
-    let reason = "the owner refused `git push origin main`: use the fork. Nothing on the line ran";
+    let reason = "the user refused `git push origin main`: use the fork";
+    let told = "Not run: the user refused `git push origin main`: use the fork.";
     app.apply(event(CommittedPayload::ToolVetoed {
         call_id: "call_1".into(),
         plugin: servo_agent_sdk::PERMISSIONS_ID.to_owned(),
         reason: reason.to_owned(),
+        content: Some(told.to_owned()),
     }));
     let said = app.blocks.iter().find_map(|block| match block {
         Block::Failure { problem, hint } => Some((problem.clone(), hint.clone())),
@@ -1339,7 +1341,7 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     assert_eq!(
         said,
         Some((
-            reason.to_owned(),
+            told.to_owned(),
             "/permissions shows what decides each command".to_owned()
         ))
     );
@@ -1503,7 +1505,7 @@ fn a_guarded_rerun_with_no_grant_leaves_only_deny() {
     }));
     app.apply(refused_by_the_sandbox(true, None));
     let screen = drawn(&mut app, 80, 24);
-    assert!(screen.contains("› Deny"), "{screen}");
+    assert!(screen.contains("│ Deny"), "{screen}");
     app.approval.as_mut().expect("a box").standing.stand();
     press(&mut app, KeyCode::Down);
     assert_eq!(

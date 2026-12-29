@@ -184,6 +184,7 @@ fn history() -> Vec<Event> {
         call_id: CallId::new("vetoed"),
         plugin: "sandbox".to_owned(),
         reason: "not allowed".to_owned(),
+        content: None,
     }));
     app
 }

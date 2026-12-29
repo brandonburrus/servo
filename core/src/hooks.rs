@@ -39,7 +39,7 @@ mod text;
 
 use handlers::{Answer, allowed};
 pub use handlers::{HandlerFault, HandlersRun, run_handlers};
-pub(crate) use text::HookText;
+pub(crate) use text::{AfterMessage, HookText};
 
 /// How long a hook may run before the chain gives up on it.
 ///
@@ -114,7 +114,7 @@ pub(crate) trait ElicitationHandler: Send + Sync {
 /// Writes down what a session's log opens with, unless that is there.
 type Begins = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
 
-fn lock_all(said: &Mutex<Vec<HookText>>) -> std::sync::MutexGuard<'_, Vec<HookText>> {
+fn lock_all<T>(said: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     said.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -818,8 +818,8 @@ impl HookChain {
         &self,
         input: UserMessageInput,
         cancel: Option<&CancellationToken>,
-    ) -> (UserMessageInput, Verdict, Vec<HookText>) {
-        let said: Arc<Mutex<Vec<HookText>>> = Arc::default();
+    ) -> (UserMessageInput, Verdict, AfterMessage) {
+        let said: Arc<Mutex<AfterMessage>> = Arc::default();
         let hears = Arc::clone(&said);
         let asked = self.drive(
             HookPoint::UserMessage,
@@ -832,13 +832,16 @@ impl HookChain {
                 let hears = Arc::clone(&hears);
                 Box::pin(async move {
                     let answer = hook.call(input, &ctx).await?;
-                    if let UserMessageAnswer::Continue { patch: Some(patch) } = &answer
-                        && let Some(text) = &patch.context
-                    {
-                        let text = ctx.redact(text);
-                        let (point, plugin) = (HookPoint::UserMessage, ctx.plugin());
-                        let text = HookText::of_plugin(point, plugin, &text, patch.quiet);
-                        lock_all(&hears).extend(text);
+                    if let UserMessageAnswer::Continue { patch: Some(patch) } = &answer {
+                        let text = patch.context.as_ref().and_then(|text| {
+                            let text = ctx.redact(text);
+                            let (point, plugin) = (HookPoint::UserMessage, ctx.plugin());
+                            HookText::of_plugin(point, plugin, &text, patch.quiet)
+                        });
+                        let mut hears = lock_all(&hears);
+                        hears.notes.extend(patch.note.clone());
+                        hears.reminders.extend(patch.reminder.clone());
+                        hears.texts.extend(text);
                     }
                     Ok(answer)
                 })

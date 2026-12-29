@@ -27,7 +27,8 @@ fn vetoed() -> CommittedPayload {
     CommittedPayload::ToolVetoed {
         call_id: "call_1".into(),
         plugin: PERMISSIONS_ID.to_owned(),
-        reason: "Not run. The rest is for the model".to_owned(),
+        reason: "the rest is for the model".to_owned(),
+        content: Some("Not run: the rest is for the model.".to_owned()),
     }
 }
 
@@ -92,7 +93,7 @@ fn a_flagged_command_the_person_refused_is_theirs() {
     assert!(
         app.blocks.iter().any(|block| matches!(
             block,
-            Block::Failure { problem, .. } if problem.starts_with("Not run.")
+            Block::Failure { problem, .. } if problem.starts_with("Not run:")
         )),
         "the session's words are shown"
     );
@@ -117,7 +118,7 @@ fn a_call_that_waits_for_the_reviewer_says_so() {
     let mut app = in_auto();
     let mut waits = |since: Option<Instant>| {
         app.reviews.waiting = since;
-        drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer...")
+        drawn(&mut app, 100, 24).contains("Reviewing the command")
     };
     let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
     assert!(waits(ago(1100)));
@@ -133,5 +134,5 @@ fn a_call_that_waits_for_the_reviewer_says_so() {
 
     app.reviews.waiting = ago(1100);
     app.permitted(&report(PermissionMode::Manual, None));
-    assert!(!drawn(&mut app, 100, 24).contains("Waiting for the permission reviewer..."));
+    assert!(!drawn(&mut app, 100, 24).contains("Reviewing the command"));
 }

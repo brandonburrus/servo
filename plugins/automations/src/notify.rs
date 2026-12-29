@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use crate::desk::title;
 
-const SUMMARY: &str = "Show the owner a notification.";
+const SUMMARY: &str = "Show the user a notification.";
 
 const USAGE: &str = "usage: notify <text>";
 

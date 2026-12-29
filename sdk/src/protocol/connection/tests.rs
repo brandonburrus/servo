@@ -946,10 +946,10 @@ fn an_adornment_is_sent_as_it_was_drawn() {
 fn a_command_says_what_a_surface_needs_to_know_first() {
     let doc = CommandDoc::new("compact", "Summarize").with_usage("[focus]");
     shaped(
-        &SlashState::new(doc, true, true),
+        &SlashState::new(doc, crate::CommandActivity::new("Asking"), true, true),
         json!({
             "name": "compact", "usage": "[focus]", "summary": "Summarize",
-            "cancellable": true, "echoed": true,
+            "activity": { "text": "Asking" }, "cancellable": true, "echoed": true,
         }),
     );
 }

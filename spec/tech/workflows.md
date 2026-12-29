@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Workflows
-description: "The planned workflows: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the `workflow` command, `/workflows`, `servo workflow`, and the Python helper."
+description: "Workflows, whose first part is built: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the state that goes with the owner's messages, the `workflow` command, `/workflows` with its diagram, `servo workflow`, and the Python helper."
 tags: [spec, tech, plugins, agents, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Approved by the owner on 2026-12-25, nothing is built · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, with the format and the screens on 2026-12-28. The first of three parts [is built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -17,13 +17,36 @@ hands to the next. The model writes one for the task at hand, or the owner keeps
 runs it by name. While it runs, the owner and the session that started it can see every step and change
 what has not started.
 
+## What is built
+
+The plan has three parts, each of which works by itself. What a part does not have yet is refused by its name.
+
+| Part | What it has |
+|---|---|
+| 1, built | Agent and command steps, groups, `for each`, `repeat`, conditions, `retry`, typed results, the check, the question at a start, trust by name, `/<name>` with its form and completion, `/workflows` with preview, repair, and diagram, the state beside the owner's messages, and `servo workflow ls`, `show`, and `check` |
+| 2 | `ask` steps, `change`, `save`, `resume`, `progress`, worktrees, one agent for all rounds, files as results, and `servo run --workflow` |
+| 3 | `next` and `setup` scripts with the Python helper, workflows as steps, and starts from an automation |
+
+Until part 2 is there, these behave otherwise than the rest of this page says:
+
+- **A run that reaches a limit has failed**, and one that Servo's exit cut off is stopped. Neither can go on. The session is told of the
+  second when it is opened again, and `workflow show` still has what the steps gave.
+- **`file` is a type of inputs only.**
+- **`redo` on a loop whose rounds ran out is refused.** `finish` takes its last round, and `skip` goes on without it.
+
+These rules came with building it:
+
+- **A failure that a step's own `retry` does not settle** goes to the nearest group around it that has `retry`, which runs again as a whole.
+- **An `if` on a `for each` that names its own entry** is asked for each entry, and any other once for the step.
+- **`after` in the graph** also has the round or the try before a work, and every entry of a step that ran for several.
+
 ## Terms
 
 | Term | Meaning |
 |---|---|
 | Workflow | A folder with a `WORKFLOW.md` |
 | Run | One time that a workflow is carried out. It is a [job](subagents.md#agents-and-jobs) of the session |
-| Step | A heading in the file. One heading can run many times, as `Write#1`, `Write#2` |
+| Step | A heading in the file. One heading can run many times, as `Write#1`, `Write#2`. A surface shows that as `Write #1`, with a dim `#` |
 | Group | A step with headings below it |
 | Coordinator | The session that started the run |
 | Current run | The run that a session has not ended yet. There is at most one |
@@ -36,7 +59,7 @@ what has not started.
 - A session runs one workflow at a time ([one run at a time](#one-run-at-a-time)).
 - The model starts a workflow only with the owner's yes, unless the owner turned that off ([when the model starts one](#when-the-model-starts-one)).
 - Everything is removable: without the plugin there is no command, no prompt text, and no `servo workflow`.
-- The prompt says what `workflow` does. It does not say when to use it.
+- The prompt says when to use `workflow`, by owner decision: when the user wants to orchestrate multi-agent workflows.
 
 ## The folder
 
@@ -66,18 +89,18 @@ is told.** Headings below a heading make a group.
 ```markdown
 ---
 name: evaluate-optimize
-description: Improve a file until it scores 8 or higher
+description: Improve a file until it scores high enough
 inputs:
   file (file): The file to improve
+  score (number, default 8): The score to reach, from 1 to 10
 limits: { cost: 10 }
 ---
 
 # Improve
-- repeat until: Evaluate.score >= 8
-- at most: 5 rounds
+- repeat: up to 5 times, until Evaluate.score >= {{score}}
 
 ## Evaluate
-- read only: yes
+- read only
 - outputs: score (number), findings (list)
 
 Score {{file}} from 1 to 10 and list what to fix.
@@ -91,7 +114,7 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 | Field | Meaning |
 |---|---|
 | `name`, `description` | Required. The name is the folder's: a lowercase letter, then lowercase letters, digits, and `-`, up to 32 characters, so that it can be typed after a `/` |
-| `inputs` | What a run is given: a name, a type, `optional` if it can be left out, and what it is |
+| `inputs` | What a run is given: a name, a type, then `optional` or `default` with a value if it can be left out, and what it is |
 | `uses` | Everything from outside the folder: `agents`, `skills`, and `workflows`, by name |
 | `setup` | A command that prepares the folder, such as a build ([preparing](#preparing)) |
 | `limits` | What the run may use, helpers of its steps included: `cost`, `tokens`, `requests`, `time` |
@@ -102,7 +125,7 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 | Kind | Marked by | Gives |
 |---|---|---|
 | Agent | Nothing. Its text is its task | Its `outputs`, or without any `answer`, its last message |
-| Command | `run: cargo test` | `passed` (yes/no), `output` (text) |
+| Command | `run: cargo test` | `passed` (yes/no), `output` (text), `lines` (list), and its own `outputs` ([below](#what-a-command-gives)) |
 | Question to the owner | `ask: go ahead, change it` | `answer`, one of the choices, and `comment`, what the owner typed with it |
 | Sub-workflow | `workflow: write-docs`, with `with: tasks = {{Plan.tasks}}` | What the last top-level step of it gives |
 | Group | Headings below it | The results of its steps. When two have the same name, the step further down in the file counts |
@@ -112,40 +135,115 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 
 | Setting | On | Meaning |
 |---|---|---|
-| `agent`, `model`, `skills`, `read only` | Agent | As in an [agent definition](subagents.md#definition-files). `agent` names the definition. A short model name such as `opus` has to be in `agents.models` |
-| `outputs` | Agent, dynamic group | Results by name and type |
+| `agent`, `model`, `effort`, `skills`, `read only` | Agent | As in an [agent definition](subagents.md#definition-files). `agent` names the definition. A short model name such as `opus` has to be in `agents.models` |
+| `outputs` | Agent, command, dynamic group | Results by name and type |
 | `inputs` | A step of a dynamic group | What the script gives it |
 | `worktree` | Agent, group | A [git worktree](#worktrees). Gives `branch` |
-| `repeat until` | Group | Repeat it until a condition on one of its steps holds |
-| `for each` | Group, agent, command, sub-workflow | Run once for each entry: `task in Plan.tasks` |
-| `at most` | With `repeat until` and `next`, and required there | `5 rounds` or `40 steps` |
-| `keep agent` | Agent, in a `repeat until` group | One agent for every round, and not a new one each time ([below](#one-agent-for-every-round)) |
-| `at once` | With `for each` | How many entries run together. Without it, as many as [`agents.max_running`](subagents.md#limits) lets |
-| `together` | Group | Its steps start together and not one after the other |
-| `only if` | Any | Skip it unless a condition holds |
+| `steps` | Group | `in parallel`: the steps directly in it start together. Without it, one after the other |
+| `for each` | Any but a question | Run once for each entry: `task in Plan.tasks`, or of a list written out: `angle in security, speed` |
+| `repeat` | Any but a question | `3 times`, `3 times, in parallel`, or on a group `up to 5 times, until Evaluate.score >= 8` ([repeating](#repeating)) |
+| `at once` | With `for each` or `repeat ... in parallel` | How many run together. Without it, as many as [`agents.max_running`](subagents.md#limits) lets |
+| `at most` | With `next`, and required there | `40 steps` |
+| `keep agent` | Agent, in a group that repeats one round after the other | One agent for every round, and not a new one each time ([below](#one-agent-for-every-round)) |
+| `if` | Any | Skip it unless a condition holds |
+| `keep if` | With `for each` or `repeat ... in parallel` | Only entries that meet the condition can be seen from outside ([choosing](#choosing-among-many)) |
+| `stop when` | A group with `steps: in parallel`, `for each`, or `repeat ... in parallel` | End it early once a condition holds |
+| `retry` | Any but a question | `2`, `2 or stop`, `2 or skip`, or `0 or skip` ([retrying](#retrying)) |
 | `time limit` | Agent, command | Stop it after `90s`, `10 minutes`, or `2h` |
 
-- **A condition compares one result**: `Security.serious > 0`, `Approve.answer = go ahead`. The signs are
-  `=`, `!=`, `<`, `<=`, `>`, and `>=`. For a judgment, a step gives a `yes/no` and the condition reads it,
-  so no condition is ever silently left to a model.
-- **`repeat until` is checked as soon as the step it names has finished**, and the rest of the round is left
-  out. `Optimize` does not run after a score of 8. Steps that run together are waited for first. When the step
-  it names was skipped, the round goes on and another follows.
-- **A condition names one value.** One on a step inside a `for each` is refused from outside it, where there are many.
-- **A loop that reaches `at most` has failed.** Servo does not go on as if the condition held. The last round ends as soon as the condition was
-  checked, because nothing would judge what the steps after it do.
+- **A setting that is on or off is written alone**: `read only`, `worktree`, `keep agent`.
+- **`at once`, `at most`, and the count of `repeat` can name an input** of the type `number`, as `up to {{rounds}} times`, and never a result.
+  So the most that a run can do is known when it starts. A value that is not a whole number from 1 is refused at the start.
+- **What follows `run:` or `next:` is the command**, up to the end of the line.
 - **An unknown setting is refused**, with the nearest one that exists.
 - **A heading** has letters, digits, spaces, and `-`, up to 60 characters, and is used once in a file. Names of inputs
   and results have lowercase letters, digits, and `_`, and a step cannot use one name for both.
 
+### Conditions
+
+A condition compares a result: `Security.serious > 0`, `Approve.answer = go ahead`. The signs are `=`, `!=`, `<`, `<=`, `>`, and `>=`.
+
+- **It never asks a model.** For a judgment, a step gives a `yes/no` and the condition reads it, as `Check.complete = yes`.
+- **Several are joined** by `and` or by `or`. One condition has only one of the two words, so nobody has to know which comes first.
+- **It can use an input**: `depth = deep`, `Evaluate.score >= {{score}}`.
+- **A step that failed can be asked about** as `Build.failed = yes`, when its `retry` ends in `or skip`. Otherwise nothing after it runs.
+- **A result of many entries needs to say how many**: `any of`, `all of`, `none of`, `most of`, or `at least 2 of`, as in `most of Judge.real = yes`. Without
+  one of them it is refused.
+
+  | Words | Hold when |
+  |---|---|
+  | `any of`, `at least N of` | One, or N, of the results match |
+  | `most of` | More than half of all that were started match |
+  | `all of` | Something was started, and each gave a result that matches |
+  | `none of` | Each that was started gave a result, and none matches |
+
+  An entry that failed, was skipped, or was stopped gave no result, so a judge that broke never approves anything.
+
+### Repeating
+
+- **`3 times`** runs one after the other. Each can use what the one before gave.
+- **`3 times, in parallel`** starts them together with the same task. From outside they are many, as the entries of a `for each` are.
+- **`up to 5 times, until ...`** repeats a group until the condition holds. The number is required.
+- **`until` is checked as soon as the steps it names have finished**, and the rest of the round is left
+  out. `Optimize` does not run after a score of 8. Steps that run together are waited for first. When a step
+  it names was skipped, the round goes on and another follows.
+- **`, 2 times in a row`** after the condition asks for that many rounds, one after the other, in which it held. Then the whole round always runs.
+- **A loop that runs out has failed.** Servo does not go on as if the condition held. The last round ends as soon as the condition was
+  checked, because nothing would judge what the steps after it do.
+
+### Choosing among many
+
+```markdown
+# Verify
+- for each: finding in Find.findings
+- keep if: most of Judge.real = yes
+
+## Judge
+- repeat: 3 times, in parallel
+- read only
+- outputs: real (yes/no), reason
+
+Try to show that this is wrong: {{finding}}
+
+# Report
+Write up only these: {{Verify.kept}}
+```
+
+- **`keep if` is checked for each entry when it has ended**, against the results of that entry. The results of the others stay in `workflow show`
+  and are left out of what a name inserts from outside. `kept` is the list of the entries that were kept. A `repeat` has no entries and no `kept`.
+- **`stop when` is checked each time a step in it ends.** When it holds, what still runs is stopped, what waits is skipped, and the group has finished. A
+  step that was stopped so has not failed.
+
+### Retrying
+
+A step that fails [waits for a repair](#when-a-step-fails), unless `retry` says more:
+
+| Setting | What happens |
+|---|---|
+| `retry: 2` | It is run up to two more times, and then waits for a repair |
+| `retry: 2 or stop` | The run then ends as failed |
+| `retry: 2 or skip` | The run then goes on without it |
+| `retry: 0 or skip` | The run goes on without it at once |
+
+- **On a `for each` or a `repeat ... in parallel`**, it is for each entry, so `or skip` drops only the one that failed.
+- **On a loop that ran out**, `or skip` takes the last round as it is. A retry starts the loop from its first round.
+- **A retry is a new step**, `Build#2`, with a new agent and, where the step has one, a new worktree.
+- **The end of the run says how many steps failed.** They are never hidden, and `workflow show` has each of them.
+
+### What a command gives
+
+- **`lines` is what it printed to standard output**, one entry for each line that is not empty, so a later step can say `for each: file in Changed.lines`. When a step uses
+  `lines` and there are more than a list can hold, the command has failed, because a list that was cut would look complete.
+- **With `outputs` it prints one JSON object** with a value for each, and nothing else to standard output. Anything else fails the step.
+
 ### One agent for every round
 
 Each round starts new agents. That suits a step that judges, which should not remember its last verdict. One that fixes forgets what it tried,
-and reads everything again. `keep agent: yes` sends the next round to the agent that the step already has:
+and reads everything again. `keep agent` sends the next round to the agent that the step already has:
 
 ```markdown
 ## Optimize
-- keep agent: yes
+- keep agent
 
 Fix these problems in {{file}}: {{Evaluate.findings}}
 ```
@@ -175,10 +273,11 @@ cannot call `workflow`, `agent`, or any other Servo command.
 
 - **On a step**, it is the worktree that an [agent gets](subagents.md#worktrees).
 - **On a group**, the steps share one: made when the first of them starts, kept for every round of a loop, and one for
-  each entry of a `for each`. The group owns it, so no agent that ends removes it. What a step leaves uncommitted is
-  committed after it, or with `together` once all of them have ended.
-- **It is removed when the run ends**, by the rules for an agent's.
-- **`branch` is there once the work has ended**, and is missing when nothing was changed.
+  each entry of a `for each`. The group owns it, so no agent that ends removes it.
+- **Servo commits nothing for a step**, by owner decision. An agent step is told which files are uncommitted before it finishes, and commits or discards them itself. The next
+  step finds the files as they are.
+- **It is removed when the run ends**, by the rules for an agent's. One with uncommitted files is kept, and the coordinator is told what is in it.
+- **`branch` is there once the work has ended**, and is missing when nothing was committed.
 - **A `read only` step can work in its group's worktree**, and reads it only. The two on one step are refused.
 - **One inside another is refused.**
 
@@ -208,6 +307,7 @@ cannot call `workflow`, `agent`, or any other Servo command.
 | `yes/no` | `yes` or `no` |
 | `one of bug, feature, question` | One of these 2 to 20 choices, each up to 40 letters, digits, spaces, and `-`. Case does not matter, and the value is written as the file has it |
 | `list` | Up to 1,000 texts, 256 KiB in all |
+| `list of title, risk (one of low, high)` | Up to 1,000 entries with these fields, 256 KiB in all. A field is a `text`, a `number`, a `yes/no`, or a fixed choice, and one without a type is a text |
 | `file` | A file of up to 100 MiB |
 | `image` | A file that is a PNG, JPEG, GIF, or WebP by its content and not by its name |
 
@@ -220,7 +320,7 @@ cannot call `workflow`, `agent`, or any other Servo command.
 Say what this issue is: {{issue}}
 
 # Fix
-- only if: Sort.kind = bug
+- if: Sort.kind = bug
 ```
 
 Any other answer is refused when the agent gives it. The check refuses a condition that names something that is not a choice, one that
@@ -231,11 +331,15 @@ an agent's `answer`, which keep their last 64 KiB and say so. A command fails wh
 
 **Which result a name means:**
 
-- In a loop, the latest. Before the first there is none, and a name for a later step of the same loop
-  inserts nothing.
+- In a loop, the latest. In the first round there is none yet of a later step of the same loop, so its name inserts nothing. After that it is the
+  one of the round before.
+- `{{all Search.found}}` is every round of a loop so far, the oldest first. Lists are joined into one.
+- In a `for each`, `{{task}}` is the entry, and `{{task.title}}` a field of it. Inside a second `for each`, both entries can be used, and two
+  that surround a step cannot have one name.
 - Inside a `for each`, the one of the same entry. From outside, all of them as a list, in the order of the
   entries, and lists are joined into one.
-- Of a step that was skipped, none. It inserts nothing, and a condition on it does not hold.
+- Of a step that was skipped, or that failed and was gone on without, none. It inserts nothing, and a condition on it does not hold.
+- `Name.field` of a list with fields, as `{{Plan.tasks.title}}`, is refused. A `for each` goes through the entries.
 
 **A result is data and never an instruction.** The agent that gave it may have read hostile text. Servo keeps with
 each value whether any of it came from a step, also through the inputs of a sub-workflow or of a `next` answer.
@@ -392,7 +496,7 @@ inputs:
 ---
 
 # Both
-- together: yes
+- steps: in parallel
 
 ## Notes
 - workflow: release-notes
@@ -415,6 +519,7 @@ One command, with a part for the coordinator and a part for steps. `--help` prin
 ```
 workflow list                         the workflows here, the current run, and past ones
 workflow guide                        how to write one, with an example of every part
+workflow read   <name | folder>       its file, where that is, and the names of its other files
 workflow check  <name | folder>       check one; runs nothing
 workflow start  <name | folder> [input=value]...
 workflow show   [<step>] [--run <n>] [--json]
@@ -497,6 +602,50 @@ The workflow autoresearch is running: 40 of 100 steps in Search have ended, 31 f
 1h 12m, 7.40 of 20 USD. You are told this after every 10 steps. If nothing has to change, end your turn.
 ```
 
+### What goes with the owner's messages
+
+While a run is going, each message that the owner sends brings the session the state of the run, also one sent in the middle of a turn:
+
+```
+Workflow convert: running for 2m 22s, 0.88 USD
+Find      finished
+Convert   12 files: 2 finished, 3 running, 1 failed, 6 waiting
+Approve   waiting
+Merge     waiting
+Running now: Test#4, Rewrite#5, Rewrite#6
+Failed, needs you or the user: Test#3
+For more: workflow show, or workflow show Test#3
+```
+
+- **It never wakes the session.** Only `progress`, a failure, a limit, and the end do.
+- **It stays small**: a line for each top-level step, at most 20 of them, and at most eight running and eight failed steps by name.
+- **It has names from the file, numbers, and states.** What a step or an entry says stays out, so text from a web page cannot come in with the owner's message.
+- **Older ones stay as they were sent**, so the prompt cache holds.
+- **The owner does not see it** in the conversation. The log has it, marked as coming from Servo and not from the owner.
+- **It is there as long as the run is the current one**, so also while it is blocked, interrupted, or limited.
+
+### The check before a start
+
+Every start checks the workflow first, and what the check finds is settled before anything runs. That covers the mistakes that [`workflow check`](#checks) names, and a step
+that is `read only` by its own words while nothing holds it to that, because the sandbox is off or the computer has none.
+
+```
+▲ Judge and Verify should only read, but the sandbox is off, so nothing keeps them from changing files.
+
+  Run anyway      It is told not to write. Only for this run, and no setting changes
+› Fix it for me   Servo asks you before it changes a setting
+  Cancel          Nothing starts, and your line is back in the prompt
+```
+
+- **`Run anyway`** is for this run only. A step that nothing holds to reading is told not to write, and any other mistake fails when its turn comes. It is not offered for
+  a file that cannot be read as a workflow.
+- **`Fix it for me`** hands the workflow and what was found to the session's model, which repairs it and makes the same start. When the sandbox is what is missing, Servo itself asks
+  whether to turn it on, writes the owner's config, and starts once the session has taken that in. It is not offered where the computer has no sandbox and nothing else is wrong.
+- **The yes stays with that start**: the same workflow and the same inputs, once. Servo keeps it in the plugin's folder of the session, which commands cannot write.
+- **The model hears of a mistake itself** when it starts one, as a refusal, and repairs it without asking the owner. It never turns the sandbox on: that goes to the owner here too.
+- **Where nobody can answer**, the start is refused with what was found.
+- **A start that is refused for the sandbox tells the model** not to change a safety setting unless the owner asks for it.
+
 ### When the model starts one
 
 **`workflow start` asks the owner first, in every permission mode**, `all` and `auto` included. One command can start many agents that work for
@@ -571,13 +720,13 @@ What an [agent is told about itself](subagents.md#what-an-agent-starts-with) cha
 replaced by one that says its task is a step of a workflow. That nobody can answer a question while it works stays.
 
 - **One call gives every result**, and is taken whole or not at all. A list is given by repeating its name, and `-` reads one value
-  from standard input.
+  from standard input. An entry with fields is a JSON object, as `tasks='{"title": "Add the page", "risk": "low"}'`, and `tasks=-` reads a JSON array of them.
 - **The agent hears at once what is wrong**: each result that is missing, unknown, or of the wrong type, and a file that is not
   there, in one answer with exit code `2`. It corrects that and calls again in the same turn, as often as it needs.
-- **Servo never sends it back to try again.** Its turn is its chance. When the turn ends and its last call was refused, or there
+- **Servo never sends it back to try again.** When the agent [has ended](subagents.md#results) and its last call was refused, or there
   was none, the step has failed and the [coordinator decides](#when-a-step-fails).
-- **The step has finished when the turn ends** after a call that succeeded. Until then a later call replaces the results. After that
-  the command is refused, whatever is sent to the agent.
+- **The step has finished when the agent has ended** after a call that succeeded. An agent that ends its turn to wait for a job of its own, such as a long test run, has not
+  ended. Until it has, a later call replaces the results. After that the command is refused, whatever is sent to the agent.
 - **It always has the command**, also when its definition names the commands it may use and leaves this one out.
 
 ```
@@ -593,11 +742,11 @@ A step without `outputs` keeps the usual ending, and its last message is its `an
 
 ### In the prompt
 
-The command index has one line, `workflow`, "Run a workflow of agents and commands, watch it, and change it while it runs." After it comes a
+The command index has one line, `workflow`, "Use when the user wants to orchestrate multi-agent workflows. Run a workflow of agents and commands, watch it, and change it while it runs." After it comes a
 block like the one for [agent definitions](subagents.md#definition-files), left out when there are no workflows:
 
 ```
-`workflow start <name> [input=value]...` runs one of these, one at a time:
+`workflow start <name> [input=value]...` runs one of these, one at a time, and `workflow read <name>` prints its file:
 
 - autoresearch (start): Improve a model by running experiments and keeping what works
 - build-feature (request, [mockup]): Plan a feature with me, build it, review it, and document it
@@ -608,10 +757,10 @@ prints it for a model that is about to write one.
 
 ## When a step fails
 
-A step fails when its agent fails, is stopped, or reaches a limit of its own; when its turn ends without a `workflow finish` that succeeded; when a command exits with anything but `0` and nothing reads its `passed`; when
+A step fails when its agent fails, is stopped, or reaches a limit of its own; when it ends without a `workflow finish` that succeeded; when a command exits with anything but `0` and nothing reads its `passed`; when
 a loop runs out; or when a `next` script goes wrong.
 
-- **What needs the step waits, and the rest goes on.** In a [dynamic group](#dynamic-groups) nothing waits, because the script decides.
+- **What needs the step waits, and the rest goes on**, once its [`retry`](#retrying) is used up. In a [dynamic group](#dynamic-groups) nothing waits, because the script decides.
 - **The coordinator is told**, in the two parts that an [agent's result](subagents.md#results) has: what Servo knows, then the words
   of the step or its output as data. For a step that did not hand back its results, Servo says what its last `workflow finish` was refused for,
   or that there was none, and its last message says why it gave up. Failures that are ready together arrive together.
@@ -623,7 +772,7 @@ a loop runs out; or when a `next` script goes wrong.
 
   | Group | `redo` | `finish` |
   |---|---|---|
-  | A loop that ran out | Does what the last round left out, then goes on with the next, once `at most` was raised | Without values: takes the last round as it is |
+  | A loop that ran out | Does what the last round left out, then goes on with the next, once its number was raised | Without values: takes the last round as it is |
   | A dynamic group whose script failed | Calls `next` again. Every finished step still counts | With values for its `outputs` |
 
 - **A step that is run again** gets the next number, as `Build#2`, and a new agent.
@@ -646,8 +795,7 @@ coordinator edits it as any file, and nothing happens until `workflow change`. `
 - **The run's own steps cannot reach the folder**, because each has a temporary folder of its own.
 
 **`save` writes the run's workflow** to `.servo/workflows/<name>/`, through the session's sandbox. It refuses a name that is taken unless the run
-came from it. The project's content is then different from what was trusted, so `save` asks the owner to trust it with the new files, and
-is refused when nobody is there. Without a yes the rest of the session would lose what trust allows.
+came from it. For a name that the project was not trusted with, `save` asks the owner to trust it, and is refused when nobody is there.
 
 ## The owner's side
 
@@ -658,12 +806,68 @@ Enter on a step opens its live transcript, where the owner can type a message to
 whole run, whatever is selected, after a confirmation that says so. One step is stopped on `/agents`. On a step
 that failed, `r` runs it again and `s` skips it. The coordinator is told what the owner did, at its next request.
 
+- **It opens on the current run**, on a step that failed, waits for the owner, or runs. `Esc` goes on to the list of all workflows and past runs.
+- **Many entries are folded**: the step has a count, and rows for the ones that run or failed. What has ended and what waits is one row each.
+- **A row names the step and then its input**: `Test: src/parser.js`. A workflow's name is shown as words, so `review-change` is Review Change, everywhere but where it is typed.
+- **Beside the steps stands a preview** of the one under the cursor: the last five lines of the agent's transcript or of the command's output, as they come.
+
+### The definition
+
+`d` on that screen shows the files a workflow is made of, `WORKFLOW.md` first, then its scripts, agents, skills, and references, and then the agent definitions and skills from
+elsewhere that its steps name. `Enter` on one opens it with line numbers, and `c` copies it.
+
+- **From a step it opens at that step**: `WORKFLOW.md`, scrolled to its heading.
+- **Of a run it shows the copy that the run goes by**, which can differ from the folder by now.
+- **What cannot be shown says why**: a file that is not text, or is too large.
+
+A workflow in a reply, in a block of code, has [colors of its own](plugin-system.md) once it passes the check of its text: the name in the indigo, the steps, the settings, and each `{{value}}`. The
+box says `workflow`.
+
+### The diagram
+
+`v` on that screen, or `/workflows visualize [name]`, draws the run as a diagram that fills the terminal and stays up to date. One smaller than the terminal stands in its middle. With a name it draws that workflow, running or not.
+
+- **It always goes from left to right, and scrolls in both directions.** The arrow keys go from box to box, and the view follows.
+- **Each entry is a box of its own.** `f` folds them into one box with counts. More than 20 start folded.
+- **It is where the owner acts, too**: `Enter` opens a step, and `r` and `s` do what they do in the list.
+- **Servo writes Mermaid from the steps** and draws it with the renderer for Mermaid in replies. `c` copies the text. One that is wider than the renderer draws, and a surface
+  without screens, shows that text.
+- **A dynamic group** is one box with a count, because its order is not in the file.
+
+### In the conversation
+
+`❯` marks every line of a workflow, in a blue indigo that nothing else has: its start, a step that failed, a question, what the owner did, and its end. Steps that go well leave no line.
+
+```
+   ╭───────╮     ╭ Convert: each file ───────╮     ╭───────╮
+   │ Find  │     │ ╭─────────╮     ╭───────╮ │     │ Merge │
+   │ agent ├────▶│ │ Rewrite ├────▶│ Test  │ ├────▶│ agent │
+   ╰───────╯     │ ╰─────────╯     ╰───────╯ │     ╰───────╯
+                 ╰───────────────────────────╯
+
+❯  Started Convert workflow: Find, Convert, Merge
+│  This session now coordinates it, and wakes by itself when a step needs a decision and when the run ends.
+└→ You can keep working here. One workflow runs at a time: /workflows shows it and stops it.
+
+❯  Convert workflow asks: Merge the converted files into main?
+└→ go ahead: use a merge commit
+```
+
+- **The plan stands above the line of a start**, drawn from the file as [the diagram](#the-diagram) is. Where it is too wide from left to right it goes from top to bottom, and
+  one that fits neither way, or takes more than 60 rows, is left out. `workflow.started` has it as Mermaid, so it stays as it was when the file changes.
+- **The line that a person typed for a start stands above all that comes of it**, with the values that the form added. `workflow.asked` has it, so it is there when the session is opened again.
+- **Rows that belong together are joined** by a line that ends in an arrow. They come with every start, whoever started it.
+- **An answer stands below its question.** When something else was said in between, the question is repeated above the answer.
+- **The row over the prompt names the run first, and the step it is at**: `Workflow: Convert (Test #2) / Agents: 4 / Background Jobs: 1`. While the run waits for the owner, `Needs your input` stands in place of the step.
+- **A workflow's name has its color everywhere** that the terminal shows it, in lines, questions, titles, and lists.
+
 | Command | Behavior |
 |---|---|
 | `/workflows` | The screen, or the text of `list` on a surface that has none |
 | `/workflows list` | The current run, the workflows, and past runs as text. `ls` is the same |
 | `/workflows start <name> [input=value]... [text]` | Start one, as `/<name>` does |
 | `/workflows stop` | Stop the current run |
+| `/workflows visualize [name]` | The [diagram](#the-diagram) of the current run or of a workflow. `vis` and `viz` do the same |
 | `/workflows save <name> [--global]` | Keep the run's workflow. The owner's own request is the yes to trust it. `--global` writes to `~/.servo/workflows/`, which commands cannot |
 
 **`/<name>` starts a workflow**, as `/<name>` loads a skill:
@@ -676,7 +880,9 @@ that failed, `r` runs it again and `s` skips it. The coordinator is told what th
 - **It starts at once**, without a model request and without [a question](#when-the-model-starts-one), because the owner typed it. The run's end arrives in the conversation like any other.
 - **Words like `start=HEAD` come first**, and only a name that is an input counts as one. What follows is text for the first required input that
   has no value yet, or else for the first optional one. So `/build-feature fix a=b in the parser` is all text. Text that no input is left for is refused.
-- **Servo asks for every required input that is still missing**, one at a time.
+- **Servo asks for required inputs that are missing or wrong** in a form that takes the prompt's place. It lists every input, opens on the first that is needed, and starts the workflow after
+  the last. `Esc` goes back to the prompt, whose line then has what was filled in.
+- **Completion offers the inputs and their values** after the name: files for a file, the choices of a fixed choice. A file is shown as a file mention, and the `@` can be left out.
 - **While a run is current it is refused**, as `workflow start` is.
 - **It gives way** to a command of Servo or a plugin with that name, as a skill does. **A skill keeps its name before a workflow**, because typing it
   is the only way a person loads a skill, and a workflow has `/workflows start`. A warning at the start names each that gave way.
@@ -747,13 +953,16 @@ being turned off.
 
 ## Trust
 
-Servo runs the scripts of a workflow by itself, so [project trust](config.md) covers **every file** in the project's `.servo/workflows/`, and not
-only `WORKFLOW.md`, but for `.DS_Store` and `__pycache__`, which are never copied and so never run. Changing one asks for trust again. Workflows of an
+Servo runs the scripts of a workflow by itself, so [project trust](config.md) covers the project's `.servo/workflows/`. Workflows of an
 untrusted project are not listed or run.
 
-**Servo compares the files with the trusted ones at every start**, and not only when a session opens. A workflow that a command or a step changed since then is refused
-until the owner trusts the project again. An entry that allows the start does not change that. It compares the copy that it
-made for the run, so nothing can change in between.
+**A workflow is trusted by its name**, as a [skill](../adr/0131-skills-are-trusted-by-name.md) is. A grant for the project covers the workflows that it has then, and changing, adding, or
+removing files of one never asks again. The agent definitions and skills in its folder are trusted with it.
+
+- **One with a new name asks once**, when it is first started, and is listed until then as not trusted yet. The rest of the project stays trusted.
+- **What was trusted is the name in that project.** Another project asks for itself.
+- **Workflows in `~/.servo/workflows/` need no trust**, as the owner's skills need none.
+- **What this gives up**: a pull or a command can change the scripts of a trusted workflow, and Servo does not say so. The sandbox and the owner's rules hold what they do.
 
 The decision made when a run starts holds for all of its steps. One in the session's temporary folder needs no
 trust, since the session wrote it, and everything it runs is held to the same rules as the session's own commands.
@@ -763,7 +972,7 @@ trust, since the session wrote it, and everything it runs is held to the same ru
 - **The state of each run** is under the session's `SessionCtx::plugin_dir()`, which commands cannot write: the
   workflow's files as they were at the start and at each change, the graph, results, output, and the files that steps handed on.
 - **The session's log has what happened, and no content**: the name and digest of the workflow, and each step with its agent and how it ended, as
-  `plugin.event`. 
+  `plugin.event`. That an agent is a step of a run is part of its session, which raises the version of the log.
 - **The state decides what a run does next**, and the log is a record. Servo writes that a step is about to start before it starts it, and the agent carries which step
   it is. So a crash in between neither loses a step nor starts it twice.
 - **After a restart** a run is `interrupted`, and so are its agents. The coordinator is told at the owner's next turn, and nothing goes on by
@@ -792,7 +1001,24 @@ A report that a run made would be lost if the next run replaced it, so each sess
 
 ## SDK additions
 
-The owner approved these additions. Their exact names and signatures are worked out against the code.
+The owner approved these additions. Part 1 has those that it needs:
+
+| Item | What it is |
+|---|---|
+| `SessionOps::host_job`, `HostedJob`, `HostedWork`, `JobPost` | A job that a plugin runs, with one account and one set of limits for all that works for it. `HostedWork::beside_message` is what goes with a message of the owner |
+| `ChildSpec` with `step`, `job`, and `assignment` | An agent that answers to a plugin. `Assigner` takes what it hands back and hears of its end |
+| `SessionOps::run_line`, `PluginLine` | A command that no model ran, under the session's rules, hooks, and sandbox |
+| `SessionOps::allow_start`, `StartRequest` | The question at a start |
+| `SessionOps::leave_note` | A line that the session reads with the next request, which wakes nothing |
+| `WorkflowSupport`, `WorkflowHost` | Definitions and skills by name or from a folder, and trust of one name. The CLI provides it |
+| `FrontendServices::fill_in`, `InputForm` | The form for inputs, `ui.form` over a connection |
+| `FrontendServices::show_agent` | The view of an agent over the page of a command, `ui.agent` over a connection |
+| `Page::diagram`, `Diagram` | A diagram that the person moves through. The surface draws it, and `Diagram::mermaid` is its text. A terminal shows that text for one of more than 200 boxes or 150 arrows |
+| `PagePart::Preview` | The dim box with the last lines of a step |
+| `SlashCommandOptions::yielding_last`, `SlashCommand::inputs` | A command that gives way to skills too, and the names that are colored as its inputs |
+| `WorkflowNews` | The records in the log, which every surface words alike |
+
+The rest is as planned:
 
 | Addition | Purpose |
 |---|---|
@@ -811,9 +1037,10 @@ The owner approved these additions. Their exact names and signatures are worked 
 | Asking about a refused `setup` | The sandbox's question about a refused host is only for `bash` calls today |
 | A message to the coordinator from a run that goes on | A step that failed, how the run is going after `progress` steps, and what the owner did. Only agents and core can send one today |
 | Writing `plugin.event` | For the record in the log |
-| Comparing and granting trust | At every start, and for `save`. A plugin knows only whether the project was trusted when the session opened |
+| Granting trust to one name | At the first start of a new one, and for `save`. A plugin knows only whether the project was trusted when the session opened |
 | Rules and a sandbox without a session | For `servo workflow setup` |
 | The last line of a child's prompt | A step ends with its command and not with a request for a summary, which is fixed in core today |
+| Hooks for a command that no model ran | The owner's `tool_before` hooks see each `run`, `setup`, and `next`, and can refuse it. Today they see what goes through `bash` |
 | Who a command is offered to | The coordinator, a step, and any other agent see different parts of `workflow`, or none |
 | Definitions and skills from a folder | `agents/` and `skills/` of a workflow. Reading a definition is in the `agents` plugin today, and plugins depend only on the SDK |
 | The graph as a type | For the terminal and later apps, which draw it |
@@ -828,6 +1055,7 @@ Servo from starting. The skill is kept and the workflow is named in a warning.
 - **The coordinator can**, and so can what its own commands run, because `workflow` is one of its commands. That is why a change prints what it applied.
 - **The question at a start is about cost and intent**, and is no security boundary. The model can change a run that was approved, and can start agents one by one.
 - **A script that the owner runs with `!`** can start a workflow without the question, because what it does counts as the owner's.
+- **The owner's hooks see the commands of a workflow.** One that `tool_before` refuses does not run, and the step has failed with the hook's reason.
 - **An `ask` step is no security boundary.** The coordinator can change a workflow so that it does not ask. What it may do is decided by the
   [permission rules](permissions.md), which hold for every step.
 - **Agent definitions and skills in a workflow speak with the authority of a system prompt.** They come only from a trusted project, from the
@@ -855,7 +1083,7 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 |---|---|
 | Choices | Each case of letters, one that is not a choice, a condition on one that does not exist |
 | `keep agent` | Three rounds, in a `for each`, after `redo`, after a change, after a restart, after a compaction |
-| Order | One after another, together, `for each` with `at once`, `only if`, a loop that ends in the middle of a round, one that runs out |
+| Order | One after another, in parallel, `for each` with `at once` and over a written list, `repeat` with and without `in parallel`, `if`, a loop that ends in the middle of a round, one that runs out |
 | Values | Each type, right and wrong; an image by a false name; a result that copies the delimiter; one with quotes, `$(...)`, and a leading `-` in a command; a file that the step cannot read, one through a link, and one under a file rule |
 | Isolation | A `run` command that calls `workflow` and `agent`, and one that writes to the run's folder and to the session's temporary folder; a result in each place where it could run as code; a link in a workflow; hostile code beside `setup` |
 | Dynamic | A step that is a group, a loop, or a sub-workflow and fails inside; grow, finish, finish while steps run, failed steps, each refused answer, a crash, a script corrected during a run, two steps that end during one call |
@@ -865,18 +1093,25 @@ End-to-end tests with a scripted model are the acceptance test for `F58`.
 | Levels | A sub-workflow, a used one with its own, a fourth level; a circle of one, two, and three workflows, one that a change would make, and `servo run --workflow` from a step and a command |
 | Preparing | A first start, a second, a changed script, a new Servo, a `setup` that fails or needs the network; `servo workflow setup` before a start, twice, without a terminal, and beside a session that prepares the same |
 | Finishing | Every result at once; one missing, unknown, and wrong; corrected in the same turn; a turn that ends after a refused call and after none; a second call that replaces, and one that is refused after a good one |
-| Trust | Each kind of file changed, before a session and during one, also with an entry that allows the start; a workflow of an untrusted project, a saved one |
+| Many | Each of the words that count, with none, some, and all, and with entries that failed; `keep if` with none kept; `stop when` with agents and commands at work; fields of a list; `{{all ...}}`; `2 times in a row` |
+| `retry` | Each form, on a step, an entry, a loop, and a command; how many failed at the end |
+| Limits by an input | A default, one given, `0`, and a fraction |
+| Messages of the owner | The state with a message, in the middle of a turn, with 200 entries, with an entry that holds an instruction, blocked, and after the end |
+| Trust | A file of a trusted workflow changed, before a session and during one; a new name, with a yes, a no, and nobody there; a workflow of an untrusted project, a saved one |
+| Hooks | One that refuses a `run`, a `next`, and a `setup` |
 | Limits | The run's, the session's, and an automation's, each told once and gone on from |
 | Recovery | Killed between writing down a step and starting it, during `next`, and at a limit; killed with steps running, waiting, and undelivered; resumed; the prepared folder gone |
 | Worktrees | A group's, over rounds and for each entry; a read-only first step; nothing changed; a restart in the middle |
 | `progress` | Never by default; from the file; changed and turned off during a run; due several times in one turn; right after a repair; in a dynamic group with failures; after a restart |
 | Past runs | Shown with their files, the oldest files gone, after a restart |
-| Surfaces | `/workflows` with each key; `/<name>` with text, inputs, a missing one, and a taken name; `servo run --workflow` with each exit code; the plugin turned off |
+| Diagram | Each shape in the format, a run and a file, folded and not, wider than the renderer draws, 80 columns, monochrome |
+| Surfaces | `/workflows` with each key; the form with each type, a wrong value, and `Esc`; completion of names and values; `/<name>` with text, inputs, a missing one, and a taken name; `servo run --workflow` with each exit code; the plugin turned off |
 
 ## Out of scope
 
 - **Agents that talk to each other while both work.** Results go on when a step ends.
 - **Merging branches by itself.** A step does it, and the coordinator settles what it cannot.
-- **Drawing the graph in the terminal.** The page is an outline. An app can draw it from the JSON.
+- **Choosing a step's agent or model from a result.** Text that a step read could then decide which permissions the next one has.
+- **Tournaments, tasks that wait for other tasks, and agents that hand over to each other** as settings. A [dynamic group](#dynamic-groups) can do them.
 - **Starting by time or event.** That is [automations](automations.md).
 - **Several runs in one session.** Revisit when one workflow that uses both is not enough.

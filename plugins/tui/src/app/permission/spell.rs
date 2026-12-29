@@ -75,6 +75,12 @@ pub(in crate::app) fn spell_question(
             PermissionCause::Guard { reason, .. } | PermissionCause::Reviewer { reason, .. } => {
                 spell(reason);
             }
+            PermissionCause::Start {
+                question, about, ..
+            } => {
+                spell(question);
+                about.iter_mut().for_each(spell);
+            }
             _ => {}
         }
     }

@@ -2227,7 +2227,7 @@ fn the_started_call_takes_over_the_row_it_was_written_on() {
 /// to draw as nothing at all, so the status says which of the two silences it
 /// is in and the clock keeps time on whichever one.
 #[test]
-fn the_status_says_whether_the_model_is_thinking_or_working() {
+fn the_status_has_a_word_for_each_thing_the_model_does() {
     let mut app = app();
     app.apply(event(CommittedPayload::TurnStarted {
         turn_id: servo_agent_sdk::TurnId::new("t1"),
@@ -2237,8 +2237,10 @@ fn the_status_says_whether_the_model_is_thinking_or_working() {
     app.apply(thought("Let me look."));
     assert_eq!(app.status.activity().as_deref(), Some("Thinking"));
     app.apply(delta("Looking."));
-    assert_eq!(app.status.activity().as_deref(), Some("Working"));
+    assert_eq!(app.status.activity().as_deref(), Some("Writing"));
     app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+    assert_eq!(app.status.activity().as_deref(), Some("Preparing"));
+    app.apply(started("c1"));
     assert_eq!(app.status.activity().as_deref(), Some("Executing"));
 }
 
@@ -2413,7 +2415,7 @@ fn a_turn_sent_by_a_command_is_docked_as_its_line_and_not_recalled_twice() {
     app.sent_by_command("/review the diff", &"/review the diff".into());
     assert_eq!(app.queue.queued(), ["/review the diff"]);
     assert!(
-        matches!(app.status, Status::Thinking),
+        matches!(app.status, Status::Working),
         "the session owes a turn from the moment it is sent"
     );
     assert_eq!(
@@ -3863,6 +3865,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
         Candidate {
             needs_more: false,
@@ -3872,6 +3875,7 @@ fn a_skill_completes_mid_prompt_and_a_pasted_slash_does_not() {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
     ];
     app.input.replace("please /rev");
@@ -4336,6 +4340,7 @@ fn skills() -> App {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
         Candidate {
             needs_more: false,
@@ -4345,6 +4350,7 @@ fn skills() -> App {
             kind: crate::menu::Kind::Skill,
             label: None,
             state: None,
+            inputs: Vec::new(),
         },
     ];
     app
@@ -4625,6 +4631,7 @@ fn skill(name: &str) -> Candidate {
         kind: crate::menu::Kind::Skill,
         label: None,
         state: None,
+        inputs: Vec::new(),
     }
 }
 
@@ -5235,7 +5242,7 @@ fn a_line_typed_over_a_running_command_keeps_the_surface_busy_when_it_ends() {
     app.apply(shell_started("shell_1", "sleep 1"));
     app.sent(&"then fix it".into());
     app.apply(shell_finished("shell_1", "sleep 1", 0, ""));
-    assert_eq!(app.status, Status::Thinking);
+    assert_eq!(app.status, Status::Working);
 
     let mut failed = super::tests::app();
     failed.apply(shell_started("shell_2", "false"));
@@ -7548,7 +7555,7 @@ fn an_idle_spinner_turns_while_the_keychain_waits_only() {
     app.spin();
     assert_eq!(app.ticks, before, "an idle surface is still");
 
-    app.plugin_status = Some("Waiting for OS Keychain...".to_owned());
+    app.plugin_status = Some("Waiting for you to unlock the keychain".to_owned());
     app.spin();
     assert_eq!(
         app.ticks,
@@ -8819,6 +8826,7 @@ fn ctrl_c_asks_to_leave_only_from_an_idle_empty_prompt() {
 
     app.leaving = Some(Leaving::new(crate::leaving::Going {
         jobs: 1,
+        workflows: 0,
         ..Default::default()
     }));
     assert_eq!(app.key(ctrl_c), Action::None);
@@ -8837,6 +8845,7 @@ fn the_question_about_leaving_takes_the_keys_and_answers_with_enter() {
             turns: 1,
             agents: 2,
             jobs: 1,
+            workflows: 0,
             commands: 0,
         }));
         drawn(app, 80, 24);
@@ -9250,6 +9259,7 @@ fn the_wheel_over_the_question_about_leaving_moves_its_row() {
         commands: 0,
         agents: 0,
         jobs: 0,
+        workflows: 0,
     }));
     answering(&mut app);
     let pick = |app: &App| app.leaving.as_ref().expect("the question").pick;
@@ -9288,7 +9298,7 @@ fn newest_marks(app: &App) -> Vec<std::ops::Range<usize>> {
         .iter()
         .rev()
         .find_map(|block| match block {
-            Block::User { marks, .. } => Some(marks.clone()),
+            Block::User { marks, .. } => Some(marks.iter().map(|(at, _)| at.clone()).collect()),
             _ => None,
         })
         .expect("a turn")
@@ -10268,6 +10278,27 @@ fn the_notice_of_a_start_is_drawn_for_every_session_shown() {
     assert!(drawn(&mut next, 80, 24).contains("Simple start: hooks are off"));
 }
 
+/// What needs nothing from the person fades out of the attention line, and what waits for them
+/// stays there.
+#[test]
+fn what_is_only_news_leaves_the_attention_line() {
+    let mut app = asking();
+    key(&mut app, KeyCode::Esc);
+    app.landed(Ok("because".to_owned()));
+    app.notice = Some("Simple start: hooks are off".to_owned());
+    app.say("Copied the answer".to_owned());
+    app.news_passes();
+    app.passing.pass();
+    app.aside_note = None;
+    let screen = drawn(&mut app, 100, 24);
+    assert!(screen.contains("/btw has your answer"), "{screen}");
+    assert!(!screen.contains("Simple start"), "{screen}");
+    app.aside_note = Some("Copied the answer".to_owned());
+    assert!(!drawn(&mut app, 100, 24).contains("Copied"));
+    app.say("Copied the answer".to_owned());
+    assert!(drawn(&mut app, 100, 24).contains("Copied the answer"));
+}
+
 fn backup_switch(to: (&str, &str), from: (&str, &str), kind: &str) -> CommittedPayload {
     CommittedPayload::ModelChanged {
         provider: to.0.to_owned(),
@@ -10620,7 +10651,7 @@ fn a_command_and_the_message_that_it_is_are_one_line() {
         };
         assert_eq!(text, "/goal be good");
         assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0], 0..5, "the name of the command");
+        assert_eq!(marks[0].0, 0..5, "the name of the command");
     }
 }
 
@@ -10843,6 +10874,131 @@ fn the_wedge_of_the_issue_list_can_be_an_arc() {
         assert_eq!(cells[at + 1].symbol(), " ", "{typed:?}");
         assert!(matches!(cells[at].fg, Color::Rgb(..)), "{:?}", cells[at]);
     }
+}
+
+/// News of a workflow comes whenever it happens, also in the middle of a reply. The reply goes
+/// on where it began, and is over when the model is done with it.
+#[test]
+fn news_of_a_workflow_does_not_cut_a_reply_in_two() {
+    use servo_agent_sdk::protocol::WorkflowNews;
+    let mut app = app();
+    app.apply(delta("Fixed the "));
+    let (kind, data) =
+        WorkflowNews::step_failed("improve", 1, "Judge#2", None, "It timed out").event();
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "workflows".into(),
+        kind,
+        data,
+    }));
+    app.apply(delta("blocked step."));
+    app.apply(reply_event_with_tokens(
+        None,
+        "Fixed the blocked step.",
+        None,
+        None,
+    ));
+    let replies: Vec<_> = app
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Reply { text, running, .. } => Some((text.as_str(), *running)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, [("Fixed the blocked step.", false)]);
+}
+
+/// The line that asked for a run stands above its start, live and in a session that is opened
+/// again. A command that has shown its line by then does not show it twice.
+#[test]
+fn the_line_that_asked_for_a_workflow_is_shown_once() {
+    use servo_agent_sdk::protocol::WorkflowNews;
+    let line = "/improve file=src/a.rs";
+    let asked = || {
+        let (kind, data) = WorkflowNews::asked("improve", line).event();
+        event(CommittedPayload::PluginEvent {
+            plugin: "workflows".into(),
+            kind,
+            data,
+        })
+    };
+    let lines = |app: &App| {
+        let blocks = app.blocks.iter();
+        blocks
+            .filter(|block| matches!(block, Block::User { .. }))
+            .count()
+    };
+    // From the log.
+    let mut app = app();
+    app.apply(asked());
+    let shown = drawn(&mut app, 80, 24);
+    assert!(shown.contains(&format!("◆ {line}")), "{shown}");
+    let Some(Block::User { marks, .. }) = app.blocks.get(app.blocks.end() - 1) else {
+        panic!("the line is a message of the person's");
+    };
+    let marks: Vec<_> = marks
+        .iter()
+        .map(|(at, role)| (&line[at.clone()], *role))
+        .collect();
+    let expected = [
+        ("/improve", Role::Workflow),
+        ("file", Role::Workflow),
+        ("=", Role::Dim),
+    ];
+    assert_eq!(marks, expected);
+
+    // While the command runs, which has said nothing itself.
+    app.begin_command(Some(line.to_owned()));
+    app.apply(asked());
+    assert_eq!(lines(&app), 2);
+    app.said("done");
+    assert_eq!(lines(&app), 2);
+
+    // The command has said something, so its line is there.
+    app.begin_command(Some(line.to_owned()));
+    app.said("hello");
+    app.apply(asked());
+    assert_eq!(lines(&app), 3);
+}
+
+/// The line of the run says what happened, so neither the report the model reads nor the
+/// turn it starts says it again.
+#[test]
+fn news_of_a_workflow_is_said_once() {
+    use servo_agent_sdk::protocol::{WorkflowNews, WorkflowState};
+    let mut app = app();
+    let news = WorkflowNews::ended("convert", 1, WorkflowState::Finished, 120_000);
+    let (kind, data) = news.event();
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "workflows".into(),
+        kind,
+        data,
+    }));
+    let shown = drawn(&mut app, 80, 24);
+    assert!(
+        shown.contains("❯  Convert workflow finished in 2m"),
+        "{shown}"
+    );
+    app.apply(event(CommittedPayload::PluginEvent {
+        plugin: "somebody".into(),
+        kind: "else".into(),
+        data: serde_json::Value::Null,
+    }));
+    assert_eq!(drawn(&mut app, 80, 24), shown);
+
+    // The cursor finds the line by its words and copies it.
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    drawn(&mut app, 80, 24);
+    chars(&mut app, "/finished in");
+    let found = drawn(&mut app, 80, 24);
+    assert!(found.contains("1 of 1"), "{found}");
+    pressed(&mut app, KeyCode::Enter);
+    drawn(&mut app, 80, 24);
+    let copied = app.key(KeyEvent::from(KeyCode::Char('c')));
+    let Action::Copy(copying) = copied else {
+        panic!("nothing was copied");
+    };
+    assert_eq!(copying.text, "Convert workflow finished in 2m");
 }
 
 /// A page can come up with a question already on it, and only the question is then seen.

@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor Owner
+    participant Coord as Coordinator session
+    participant Servo as Servo workflow engine
+    participant Eval as Evaluate agent
+    participant Opt as Optimize agent
+
+    Owner->>Coord: run the evaluate-optimize workflow
+    Coord->>Owner: may I start this workflow? (asked in every permission mode)
+    Owner-->>Coord: yes
+    Coord->>Servo: workflow start evaluate-optimize file=app.py
+    Servo->>Servo: check, prepare, copy plan to temp folder
+    Servo-->>Coord: started — end your turn, the result will arrive by itself
+    loop until score is at least 8, at most 5 rounds
+        Servo->>Eval: agent start (read only, asks for score and findings)
+        Eval-->>Servo: workflow finish score=6, findings list
+        Servo->>Servo: condition false, so start the next step
+        Servo->>Opt: agent start (model opus) with the findings
+        Opt-->>Servo: workflow finish
+    end
+    Servo-->>Coord: run finished, with the last top-level result
+    Coord-->>Owner: answer

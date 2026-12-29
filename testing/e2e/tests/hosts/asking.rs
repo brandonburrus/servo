@@ -35,13 +35,13 @@ fn a_question_is_refused_once_nobody_has_been_there_for_the_time_the_user_set() 
     terminal.signal("KILL");
     terminal.wait_for_exit();
     eventually("it went on", || home.host().state == HostState::Idle);
-    let why = "and nobody is there to give it. Nothing on the line ran";
+    let why = "and nobody is there to give it.";
     let told = mock.requests()[1].to_string();
     assert!(told.contains(why), "{told}");
 
     let id = home.host().session.to_string();
     let mut back = Terminal::open(home.path(), &mock, &["session", "resume", &id]);
-    back.wait_for("needs the owner's permission");
+    back.wait_for("needs the user's permission");
     back.wait_for("I went on without you.");
     back.wait_until_idle();
     assert!(!home.path().join("never").exists());
@@ -63,7 +63,7 @@ fn a_question_waits_for_whoever_comes_back() {
 
     let mut back = Terminal::open(home.path(), &mock, &["session", "resume", &id]);
     back.wait_for("Command: touch once");
-    back.press_until(DOWN, "\u{203a} Once");
+    back.mark(DOWN, "Once");
     back.press_until_gone("\r", "Run this command?");
     back.wait_for("It is done.");
     back.wait_until_idle();
@@ -107,7 +107,7 @@ fn a_detached_run_asks_whoever_comes_as_long_as_it_was_told_to() {
     eventually("it asks", || needs_you(&home));
     let mut terminal = Terminal::open(home.path(), &mock, &["session", "resume", &waits]);
     terminal.wait_for("Command: touch once");
-    terminal.press_until(DOWN, "\u{203a} Once");
+    terminal.mark(DOWN, "Once");
     terminal.press_until_gone("\r", "Run this command?");
     terminal.wait_for("It is done.");
     let (code, said, heard) = told.end();

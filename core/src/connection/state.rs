@@ -171,7 +171,8 @@ impl Surfaces {
             .with_busy(activity.busy)
             .with_turn_ms(activity.turn_ms)
             .with_background_jobs(jobs.len())
-            .with_agents(load.running + load.queued);
+            .with_agents(load.running + load.queued)
+            .with_workflow(activity.workflow.as_ref());
         let adornments = adornments
             .iter()
             .filter_map(|adornment| {
@@ -196,6 +197,7 @@ impl Surfaces {
             .with_activity(Some(
                 ActivityState::new(phase, activity.last.as_deref().map(TurnEnd::from))
                     .with_turn_started_at_ms(activity.turn_started_at_ms)
+                    .with_workflow(activity.workflow)
                     .with_standing(Some(session.standing())),
             ))
             .with_guard(Some(GuardState::new(sandbox, session.approval_report())))
@@ -209,7 +211,8 @@ impl Surfaces {
                 commands
                     .iter()
                     .map(|command| {
-                        SlashState::new(command.doc(), command.cancellable(), command.echoed())
+                        let (stops, echoed) = (command.cancellable(), command.echoed());
+                        SlashState::new(command.doc(), command.activity(), stops, echoed)
                             .with_opens(command.opens())
                     })
                     .collect()

@@ -54,6 +54,8 @@ export interface ActivityState {
   standing?: Standing | null;
   /** When the turn that is running started, in milliseconds since the Unix epoch. */
   turn_started_at_ms?: number | null;
+  /** The workflow that is running in it, when one is. */
+  workflow?: RunningWorkflow | null;
 }
 
 /** Keep a prompt that the owner sent, so that every surface can bring it back. */
@@ -519,6 +521,11 @@ export interface AutomationRun {
   /** The `id` of the item that started it. Absent for one that a time or a person started. */
   item?: string | null;
   name: string;
+  /**
+   * What kind of thing started it, in words that go on from "it was started by", such as
+   * `a failed check on GitHub`.
+   */
+  trigger?: string | null;
 }
 
 /** A stretch of a file. */
@@ -732,6 +739,11 @@ export interface Browser {
   empty?: PagePart[];
   /** What the top edge says at its right while no row is open. */
   facts?: BrowserCell[];
+  /**
+   * Whether it opens with what is behind that row on the whole page. When there is no other
+   * row, there is no list to go back to either.
+   */
+  open?: boolean;
   rows: BrowserRow[];
   /** The row the page opens on. */
   start?: number;
@@ -742,6 +754,8 @@ export interface Browser {
    * `view`.
    */
   views: BrowserView[];
+  /** The workflow that the title of the page begins with, whose name is drawn in its color. */
+  workflow?: string | null;
 }
 
 /** A few words in one colour. */
@@ -796,6 +810,8 @@ export interface BrowserRow {
   mark: BrowserCell;
   /** What it is called in the path to where the person is, when `text` is not it. */
   name?: string | null;
+  /** Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim. */
+  numbered?: boolean;
   /** What it says in a view with `BrowserView::other`, when that is something else. */
   other?: string | null;
   /** Whether what it says is in the background. */
@@ -806,6 +822,11 @@ export interface BrowserRow {
   text: string;
   /** What stands over the row's details, when `text` is not it. */
   title?: string | null;
+  /**
+   * The tone of `text`, here and wherever it is a title, for a name that is known by its
+   * color.
+   */
+  tone?: Role | null;
   /**
    * The `Head` or `Label` row it
    * belongs to.
@@ -1140,6 +1161,11 @@ export interface ChildSpawnSpec {
   read_only?: boolean;
   /** The skills it has read when it starts, by name. */
   skills?: string[];
+  /**
+   * The step of a workflow that the agent does, as `Test#3`. Its endings go to the run,
+   * also when this process no longer has that run.
+   */
+  step?: string | null;
   system_prompt?: string | null;
   task?: string;
   /** Whether nothing held it to `read_only`: the owner allowed that. */
@@ -1175,6 +1201,31 @@ export interface CloseSession {
    */
   end?: boolean;
   handle: string;
+}
+
+/**
+ * What a `SlashCommand` does, in the words a surface shows while it runs.
+ *
+ * It is data rather than a function, so that a surface in another process has the words
+ * before the command begins. Each begins with a verb in its `-ing` form and names the thing:
+ *
+ * ```
+ * # use servo_agent_sdk::CommandActivity;
+ * let jobs = CommandActivity::new("Opening background jobs")
+ *     .with_form("logs", "Reading the log")
+ *     .with_form("kill", "Stopping {}");
+ * assert_eq!(jobs.of(""), "Opening background jobs");
+ * assert_eq!(jobs.of("logs dev --tail 5"), "Reading the log");
+ * assert_eq!(jobs.of("kill dev"), "Stopping dev");
+ * ```
+ */
+export interface CommandActivity {
+  /** What it does with words after its name that begin no form. `{}` stands for them. */
+  argument?: string | null;
+  /** What each of its forms does. */
+  forms?: FormActivity[];
+  /** What it does with nothing after its name. */
+  text: string;
 }
 
 /** A `BlockKind::Command` or a `BlockKind::Shell`. */
@@ -1220,6 +1271,8 @@ export interface CommandDoc {
   aliases?: string[];
   /** What it does in full, for `/help <name>`. */
   details?: string;
+  /** The names of the inputs it takes as `name=value`. */
+  inputs?: string[];
   /** What kind of command it is, when it is not an ordinary one. */
   kind?: string | null;
   /** The name, without the slash. */
@@ -1382,6 +1435,10 @@ export interface Completion {
 export type CompletionKind =
   /** An agent the session can start, by the name of its definition. */
   | "agent"
+  /** An input that the command takes as `name=value`. The row shows the name with its `=`. */
+  | "input"
+  /** A file that is the value of an input. The row shows it with an `@`. */
+  | "file"
   | NewerWord;
 
 /** The ways to finish what a person types, best first. */
@@ -1749,6 +1806,68 @@ export interface DetailText {
   parts?: PagePart[];
   /** What is behind a row of a table. */
   text?: string;
+}
+
+/** What a `PageContent::Diagram` draws. */
+export interface Diagram {
+  /** What can be done whatever box the person is on. */
+  actions?: PageAction[];
+  boxes: DiagramBox[];
+  groups?: DiagramGroup[];
+  links?: DiagramLink[];
+  /**
+   * The box the page opens on, by its place. When the page is shown anew, one other than
+   * the first takes the person there.
+   */
+  start?: number;
+  /** The workflow that the title of its page begins with, as it is written there. */
+  workflow?: string | null;
+}
+
+/** One box. */
+export interface DiagramBox {
+  /** What is said of it under the diagram while the person is on it. */
+  about?: BrowserCell;
+  /** What can be done to it, the most likely first. */
+  actions?: PageAction[];
+  /**
+   * What stays the same when the page is shown anew, and what
+   * `PageAct::rows` calls it.
+   */
+  id: string;
+  /** The group that it is in, by its place. */
+  inside?: number | null;
+  /** The line at its top. */
+  name: string;
+  /** The line under that, such as how it stands. A space goes between two cells. */
+  state?: BrowserCell[];
+}
+
+export interface DiagramEndBox {
+  box: number;
+}
+
+export interface DiagramEndGroup {
+  group: number;
+}
+
+/** What an arrow begins or ends at, by its place. */
+export type DiagramEnd =
+  | DiagramEndBox
+  | DiagramEndGroup;
+
+/** A frame around boxes that belong together. */
+export interface DiagramGroup {
+  /** The group that it is in, by its place, which is before its own. */
+  inside?: number | null;
+  /** What stands in its edge. */
+  title: string;
+}
+
+/** An arrow. */
+export interface DiagramLink {
+  from: DiagramEnd;
+  to: DiagramEnd;
 }
 
 /**
@@ -2561,6 +2680,12 @@ export interface EventToolFinished {
 export interface EventToolVetoed {
   type: "tool.vetoed";
   call_id: CallId;
+  /**
+   * What the model reads of it, which starts with `Not run:`. A log from before this
+   * was written down has none, and there the model read
+   * `denied by <plugin>: <reason>`.
+   */
+  content?: string | null;
   /** The plugin that refused it, by id. */
   plugin: string;
   /** Why, in the plugin's own words. */
@@ -2857,10 +2982,14 @@ export interface EventGrantForgotten {
 /** What a surface shows of a question beside its words. */
 export interface EventQuestionRequested {
   type: "question.requested";
+  /** What each choice does, in the order of the choices. Empty when they say it themselves. */
+  about?: string[];
   /** Whether a free-form answer may be empty or whitespace-only. */
   allow_blank?: boolean;
   call_id: CallId;
   choices?: string[];
+  /** The choice that is selected first, counted from 0. */
+  first?: number;
   multiple?: boolean;
   /** Whether the choices are all there is to answer, so that no field offers more. */
   only_choices?: boolean;
@@ -2872,6 +3001,8 @@ export interface EventQuestionRequested {
   title?: string | null;
   /** One line on what is not as usual about it, which stands out. */
   warning?: string | null;
+  /** The workflow that the title begins with, as it is written there. */
+  workflow?: string | null;
 }
 
 export interface EventQuestionResolved {
@@ -2928,6 +3059,8 @@ export interface EventRunStarted {
   approve?: ApprovalPolicy | null;
   /** How long a question waits before it is refused, also while somebody is there. */
   ask_timeout_ms?: number | null;
+  /** The automation whose run it is, when one started it. */
+  automation?: AutomationRun | null;
   /** What started the run, in the words of whoever did. */
   from?: string | null;
   /** What the session and everything below it may spend. */
@@ -2943,6 +3076,14 @@ export interface EventRunStarted {
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */
   output_schema?: { [key: string]: JsonValue } | null;
+  /**
+   * The mode of the run, in a session that has one of its own: the stricter of the two
+   * holds. What the owner allowed in the session before the run does not count in it, and
+   * neither does what they said there.
+   */
+  permissions?: PermissionMode | null;
+  /** Which ends the owner is told of. Absent for what their config says. */
+  tells?: RunTells | null;
 }
 
 export interface EventRunEnded {
@@ -3268,11 +3409,27 @@ export interface FilesChanged {
 }
 
 /**
+ * Show a form that a slash command needs filled in, and answer with what the person made
+ * of it.
+ */
+export interface FillIn {
+  form: InputForm;
+}
+
+/**
  * Put `text` in the field the person types in, as if they had typed it, unless something is
  * in it. It comes once the command has succeeded.
  */
 export interface FillPrompt {
   text: string;
+}
+
+/** What the person made of an `InputForm`. */
+export interface FilledInputs {
+  /** Whether they sent it. They backed out otherwise, and `values` is how far they were. */
+  sent: boolean;
+  /** The values of each input that has any, by its name. */
+  values?: { [key: string]: string[] };
 }
 
 /** Find files and folders of a project by their names. */
@@ -3426,6 +3583,11 @@ export interface ForkTaken {
 
 /** Where a fork works, and what its files started as. */
 export interface ForkWorkspace {
+  /**
+   * The source's `HEAD`, when `start` is a commit Servo made of the changes that were not
+   * committed there. Absent when the branch started at `HEAD`.
+   */
+  base?: string | null;
   /** The branch of that worktree. */
   branch?: string | null;
   /** Which files it started with. */
@@ -3472,6 +3634,14 @@ export interface ForkedFrom {
   workspace?: ForkWorkspace | null;
 }
 
+/** What one form of a slash command does. See `CommandActivity`. */
+export interface FormActivity {
+  /** The first word of its arguments: `kill`. */
+  form: string;
+  /** What it does. `{}` stands for the words after the form. */
+  text: string;
+}
+
 /** One of several lines to type in. */
 export interface FormField {
   /** What could be typed, shown while it is empty. */
@@ -3484,6 +3654,58 @@ export interface FormField {
   /** What it holds to begin with. */
   text?: string;
 }
+
+export interface FormInputText {
+  takes: "text";
+}
+
+export interface FormInputNumber {
+  takes: "number";
+}
+
+/** The path of a file, which may have an `@` before it. */
+export interface FormInputFile {
+  takes: "file";
+}
+
+/** One of these words. */
+export interface FormInputChoice {
+  takes: "choice";
+  choices: string[];
+}
+
+/** Any number of texts. */
+export interface FormInputSeveral {
+  takes: "several";
+}
+
+/** What every form of FormInput has. */
+export interface FormInputCommon {
+  /** One line on what it is. */
+  about?: string;
+  /** What it is when it is left empty, for the person to see. */
+  default?: string | null;
+  name: string;
+  /** Whether it can be left empty. */
+  optional?: boolean;
+  /** What it has already. Only one of [several](InputTakes::Several) has more than one. */
+  values?: string[];
+  /** What is wrong with `values`. */
+  wrong?: string | null;
+}
+
+/**
+ * One input of an `InputForm`.
+ *
+ * Every text of it may come from a file, so a frontend makes it safe to show.
+ */
+export type FormInput = FormInputCommon & (
+  | FormInputText
+  | FormInputNumber
+  | FormInputFile
+  | FormInputChoice
+  | FormInputSeveral
+);
 
 /** One thing to pick. */
 export interface FormItem {
@@ -3914,6 +4136,15 @@ export interface Hunk {
    * none.
    */
   under?: string;
+}
+
+/** What the person is asked to fill in, all of it at once. */
+export interface InputForm {
+  inputs: FormInput[];
+  /** What kind of thing takes the inputs, capitalised and plural: `Workflows`. */
+  kind: string;
+  /** Which of them it is, as a person reads it. */
+  title: string;
 }
 
 /**
@@ -4712,6 +4943,16 @@ export interface OutsideBlock {
 }
 
 /**
+ * Text that goes along with a message and is not its sender's: an issue, say, or what a
+ * check found.
+ */
+export interface OutsideText {
+  /** Where it came from, as in `Input::from`. */
+  from: string;
+  text: string;
+}
+
+/**
  * One thing that can be done to a row, or on a page.
  *
  * Those of a page are in `Browser::actions` and those of a row
@@ -4872,6 +5113,16 @@ export interface PagePartText {
   text: string;
 }
 
+/** A file, with a number before each of its lines. The person can copy it. */
+export interface PagePartSource {
+  type: "source";
+  /** The language that it is code in, such as `python`. */
+  language?: string | null;
+  /** The line, counted from 1, that it is opened at. */
+  line?: number | null;
+  text: string;
+}
+
 /** Words about what is being read, drawn dimmed so they are not taken for it. */
 export interface PagePartNote {
   type: "note";
@@ -4924,6 +5175,13 @@ export interface PagePartCommand {
 export interface PagePartOutput {
   type: "output";
   text: string;
+}
+
+/** The end of something that goes on elsewhere, in a dim box that has `title` in its edge. */
+export interface PagePartPreview {
+  type: "preview";
+  text: string;
+  title: string;
 }
 
 /** How much of a whole something is, or when it was. */
@@ -5022,6 +5280,7 @@ export interface PagePartDiff {
  */
 export type PagePart =
   | PagePartText
+  | PagePartSource
   | PagePartNote
   | PagePartMarkdown
   | PagePartSpans
@@ -5030,6 +5289,7 @@ export type PagePart =
   | PagePartField
   | PagePartCommand
   | PagePartOutput
+  | PagePartPreview
   | PagePartBar
   | PagePartLink
   | PagePartEntry
@@ -5154,6 +5414,18 @@ export interface PermissionCauseGuard {
   reason: string;
 }
 
+/**
+ * The command begins work of its own, such as a workflow, which the owner is asked
+ * about in every mode.
+ */
+export interface PermissionCauseStart {
+  type: "start";
+  /** What would begin, a line each. */
+  about: string[];
+  /** What they are asked. */
+  question: string;
+}
+
 /** The mode is `auto`, and the reviewer did not let it run. */
 export interface PermissionCauseReviewer {
   type: "reviewer";
@@ -5173,6 +5445,7 @@ export type PermissionCause =
   | PermissionCauseEntry
   | PermissionCauseMode
   | PermissionCauseGuard
+  | PermissionCauseStart
   | PermissionCauseReviewer;
 
 /** What a session would make of a line, which it is told without running it. */
@@ -5505,13 +5778,21 @@ export interface Presentation {
   max_completions?: number;
   /** The most columns the conversation takes, or `None` for all there are. */
   max_width?: number | null;
+  /** Whether new text fades in, and what is only news fades out. */
+  motion?: boolean;
   /**
    * What the person is told while they look elsewhere, and how. A host from before it
    * had this says nothing of it.
    */
   notifications?: Notifications;
+  /** The lights around the prompt. */
+  prompt_lights?: PromptLights;
+  /** Whether misspelled words of a message are marked. */
+  spelling?: boolean;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
+  /** Whether the terminal's tab says how the session stands. */
+  tab_status?: boolean;
   /** How much of a thought the surface shows while the model has it. */
   thinking?: ThinkingVerbosity;
   /** Whether an empty conversation shows a tip. */
@@ -5613,6 +5894,16 @@ export interface PromptLayout {
   /** Where each contribution's block stands in the text. */
   sections: PromptSection[];
 }
+
+/** The lights that go around the border of the terminal's prompt. */
+export type PromptLights =
+  /** A plain border. */
+  | "none"
+  /** Two lights of one color, with a trail of the same while a turn runs. */
+  | "monotone"
+  /** The same lights, with a trail in the colors of the rainbow. */
+  | "rainbow"
+  | NewerWord;
 
 /** One thing a system prompt says, by the hash of how it says it. */
 export interface PromptPart {
@@ -5839,9 +6130,13 @@ export type PullState =
 
 /** What a `BlockKind::Question` asks the owner. What they answered is not in the log. */
 export interface QuestionBlock {
+  /** What each choice does, in the order of the choices. Empty when they say it themselves. */
+  about?: string[];
   allow_blank?: boolean;
   call_id: CallId;
   choices?: string[];
+  /** The choice that is selected first, counted from 0. */
+  first?: number;
   multiple?: boolean;
   /** Whether the choices are all there is to answer, so that no field offers more. */
   only_choices?: boolean;
@@ -5859,6 +6154,8 @@ export interface QuestionBlock {
   title?: string | null;
   /** One line on what is not as usual about it, which stands out. */
   warning?: string | null;
+  /** The workflow that the title begins with, as it is written there. */
+  workflow?: string | null;
 }
 
 /** Identifies one question from the model, separate from an approval. */
@@ -6409,6 +6706,11 @@ export interface ReportedAgent {
   id: string;
   /** The turn that ended. Absent when none ran. */
   turn?: TurnId | null;
+  /**
+   * The name of the workflow, when this is a run of one and not an agent. Then `id` is
+   * the number of the run among the session's jobs.
+   */
+  workflow?: string | null;
 }
 
 /** Identifies one attempt to call the model. A retry gets a new `req_id`. */
@@ -6525,6 +6827,8 @@ export type Role =
    * the reviewer, and on a page what another level sets.
    */
   | "agent"
+  /** Everything that is a workflow: its name, and the mark of each line about it. */
+  | "workflow"
   /** What is open on GitHub: the number of an issue or a pull request. */
   | "github_open"
   /** What is merged on GitHub, or closed because it is done. */
@@ -6591,6 +6895,54 @@ export type RunState =
   | "needs_you"
   | NewerWord;
 
+/** Which ends of a run the owner is told of. */
+export type RunTells =
+  | "never"
+  /** Each of them. */
+  | "always"
+  /** The ones that did not go well. */
+  | "problems"
+  | NewerWord;
+
+/**
+ * What a run holds its session to until it ends. After that the session has what its
+ * config says again.
+ */
+export interface RunTerms {
+  /**
+   * How requests to go past the sandbox are answered, when whoever started the run
+   * said so.
+   */
+  approve?: ApprovalPolicy | null;
+  /** How long a question waits before it is refused, also while somebody is there. */
+  ask_timeout_ms?: number | null;
+  /** The automation whose run it is, when one started it. */
+  automation?: AutomationRun | null;
+  /** What started the run, in the words of whoever did. */
+  from?: string | null;
+  /** What the session and everything below it may spend. */
+  limits?: SpendLimits;
+  /**
+   * How long the run may work, without the time in which a question of it
+   * waits for the owner. After a crash it starts over with the session.
+   */
+  max_active_ms?: number | null;
+  /** How long the run may take, counted from when it began. */
+  max_time_ms?: number | null;
+  /** What becomes of a question. Absent when whoever started the run did not say. */
+  on_ask?: OnAsk | null;
+  /** The JSON Schema the answer has to fit. */
+  output_schema?: { [key: string]: JsonValue } | null;
+  /**
+   * The mode of the run, in a session that has one of its own: the stricter of the two
+   * holds. What the owner allowed in the session before the run does not count in it, and
+   * neither does what they said there.
+   */
+  permissions?: PermissionMode | null;
+  /** Which ends the owner is told of. Absent for what their config says. */
+  tells?: RunTells | null;
+}
+
 /** The work a host has under way. */
 export interface Running {
   /** How many agents work or wait for a slot. */
@@ -6623,6 +6975,13 @@ export interface RunningSessions {
   sessions: RunningRow[];
 }
 
+/** The run that a session has going. */
+export interface RunningWorkflow {
+  /** Absent before the first step. */
+  at?: WorkflowAt | null;
+  name: string;
+}
+
 /** What a `BlockKind::Sandbox` asks about. */
 export interface SandboxBlock {
   /** Absent while it waits, and when it was dropped with its turn. */
@@ -6645,6 +7004,8 @@ export interface SandboxPosture {
   executor: string;
   /** Hosted plugin commands run outside this executor's containment. */
   hosted_boundary_outside_containment?: boolean;
+  /** Whether it can keep a session, or an agent, from writing to the project. */
+  keeps_read_only?: boolean;
   /** The effective network policy. */
   network: NetworkPolicy;
   /** Read-denied paths, as shown to a person. */
@@ -6696,6 +7057,11 @@ export interface SendInput {
    */
   attachments?: AttachmentId[];
   /**
+   * What is read right after it, as words that are not its sender's: see
+   * `Input::beside`.
+   */
+  beside?: OutsideText[];
+  /**
    * Lines of files that the person selected: see
    * `Input::excerpts`. An agent takes none.
    */
@@ -6724,6 +7090,11 @@ export interface SendInput {
    * same message again with the same name, and it is sent once.
    */
   send_id?: QueueId | null;
+  /**
+   * What the session is held to for a run that begins with this message: see
+   * `Input::terms`. Refused as `busy` while anything is at work.
+   */
+  terms?: RunTerms | null;
   text: string;
   /**
    * The line as the person typed it, when `text` is not that: see
@@ -7096,6 +7467,12 @@ export interface ShellStarted {
   shell_id: CallId;
 }
 
+/** Show the conversation of an agent, and answer once the person has gone back. */
+export interface ShowAgent {
+  /** The agent's own session. */
+  agent: SessionId;
+}
+
 /** Show a page, and answer once the person has closed it. */
 export interface ShowPage {
   content: ShownContent;
@@ -7135,12 +7512,18 @@ export interface ShownContentBrowser {
   browser: Browser;
 }
 
+export interface ShownContentDiagram {
+  type: "diagram";
+  diagram: Diagram;
+}
+
 /** What a page holds, as `PageContent` does. */
 export type ShownContent =
   | ShownContentText
   | ShownContentParts
   | ShownContentTable
-  | ShownContentBrowser;
+  | ShownContentBrowser
+  | ShownContentDiagram;
 
 /** One row of a table page. */
 export interface ShownRow {
@@ -7186,6 +7569,11 @@ export type SlashOutcome =
 
 /** One slash command, with what a surface needs before it runs it. */
 export interface SlashState {
+  /**
+   * What it does, for the line that says so while it runs. A host from before there was
+   * one says nothing.
+   */
+  activity?: CommandActivity;
   /** The other spellings it answers to. */
   aliases?: string[];
   /** Whether `CancelSlash` stops it. */
@@ -7194,6 +7582,8 @@ export interface SlashState {
   details?: string;
   /** Whether the typed line is shown in the conversation. */
   echoed: boolean;
+  /** The names of the inputs it takes as `name=value`. */
+  inputs?: string[];
   /** What kind of command it is, when it is not an ordinary one. */
   kind?: string | null;
   /** The name, without the slash. */
@@ -8021,6 +8411,7 @@ export interface UserBlock {
   files?: NamedFile[];
   /** What they wrote, without what the session added to it. */
   message: string;
+  /** Absent for the slash command that started a workflow, which the model does not read. */
   msg_id?: MsgId | null;
   /** What it was called while it waited. */
   queue_id?: QueueId | null;
@@ -8255,6 +8646,17 @@ export type Withdrawal =
   /** Its turn was interrupted before the message was sent. */
   | "interrupted"
   | NewerWord;
+
+/** Where a run is, for a line that is always in view. */
+export interface WorkflowAt {
+  /**
+   * The step, as a person reads it: `Judge #2`. Where many run at once it is their group and
+   * how far that is: `Convert 3 of 12`.
+   */
+  step: string;
+  /** Whether a step waits for a decision. */
+  waits?: boolean;
+}
 
 /** A repository or a folder with what its owner calls it. */
 export interface Workspace {
@@ -8497,7 +8899,9 @@ export interface AgentNotifications {
 
 /** What a session asks an app. Sent as `session.<method>` with {@link InSession}. */
 export interface SessionQuestions {
+  "ui.agent": { params: ShowAgent; reply: EmptyResult };
   "ui.ask": { params: AskParams; reply: AskResult };
+  "ui.form": { params: FillIn; reply: FilledInputs };
   "ui.model": { params: PickModel; reply: ModelPicked };
   "ui.page": { params: ShowPage; reply: EmptyResult };
   "ui.page.ask": { params: AskOnPage; reply: PageAnswered };

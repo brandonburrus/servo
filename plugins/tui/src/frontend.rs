@@ -24,12 +24,13 @@ use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
     FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
     ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    StatusContribution, StreamItem, TurnOutcome, Warning,
+    SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -37,6 +38,7 @@ use tokio::time::Instant;
 use crate::app::{Action, App};
 use crate::calls::{Calls, Came, Kind, Landed};
 use crate::commands;
+use crate::daylight;
 use crate::editor::Edited;
 use crate::elsewhere::Elsewhere;
 use crate::files::Asking;
@@ -132,6 +134,10 @@ impl Frontend for Interactive {
         let _ = self.adornments.set(adornments);
     }
 
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {
+        crate::snippets::install(readers);
+    }
+
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
         let _ = self.statuses.set(statuses);
     }
@@ -186,6 +192,9 @@ impl Interactive {
             host,
         ));
         shared.is_in(Known::here());
+        if daylight::tells(|name| std::env::var(name).unwrap_or_default()) {
+            shared.follow_page();
+        }
         pictures::is_in(Known::here(), |name| std::env::var(name).ok());
         shared.set_statuses(self.statuses.get().cloned().unwrap_or_default());
         shared.replace_dictations(self.dictations.get().cloned().unwrap_or_default());
@@ -533,12 +542,13 @@ impl Attended<'_> {
                     None => break,
                     // Nobody reports a key that is let go in another window.
                     Some(Input::FocusLost) => {
-                        self.shared.app().dictation_focus_lost();
+                        let mut app = self.shared.app();
+                        app.dictation_focus_lost();
+                        app.looks_away();
+                        drop(app);
                         self.dirty = true;
                     }
-                    // Focus changes and other terminal-only reports are
-                    // dropped by the surface; they draw nothing.
-                    Some(_) => {}
+                    Some(Input::FocusGained) => self.shared.app().looks_back(),
                 },
                 // The answer to a box a command floated. The turn behind it is
                 // still being read and drawn by the arms around this one.
@@ -865,6 +875,7 @@ impl Attended<'_> {
         self.numbers.again();
         self.elsewhere.follow(self.caps.control.as_ref());
         self.follow_notices();
+        self.follow_tab();
         let background =
             refresh_background(&self.shared, &**self.session) | self.recount_before_leaving();
         let noted = self.say_what_is_going_on();
@@ -1037,7 +1048,7 @@ impl Attended<'_> {
                     self.refuse(ticket, &error, STEER_AGAIN);
                 }
             }
-            Came::Queue(answer) => self.decided(answer, shown),
+            Came::Queue(answer) => self.decided(*answer, shown),
             Came::Done {
                 done: Err(error),
                 hint,
@@ -1068,7 +1079,7 @@ impl Attended<'_> {
                 refresh_background(&self.shared, &**self.session);
             }
             Came::Permitted(taken) => self.permitted(taken),
-            Came::Copied(said) => self.shared.app().aside_note = Some(said),
+            Came::Copied(said) => self.shared.app().say(said),
             Came::Saved(warnings) => {
                 // Not through the services, which speak for the command that is running.
                 let mut app = self.shared.app();
@@ -1311,6 +1322,7 @@ impl Attended<'_> {
             commands: usize::from(shell) + usize::from(slash),
             agents: app.live_agents,
             jobs: app.background_jobs,
+            workflows: usize::from(app.workflow.is_some()),
         }
     }
 
@@ -1956,23 +1968,28 @@ pub(crate) struct Beside {
     /// The ones waiting for a slot included.
     agents: usize,
     surfaces: Option<usize>,
+    workflow: Option<RunningWorkflow>,
 }
 
 impl Beside {
     pub(crate) fn of(session: &dyn SessionHandle) -> Self {
         let background = session.background();
         let load = session.agent_load();
+        let activity = session.activity();
         Self {
             jobs: background.map_or(0, |background| background.active_ids().len()),
             agents: load.running + load.queued,
-            surfaces: session.activity().surfaces,
+            surfaces: activity.surfaces,
+            workflow: activity.workflow,
         }
     }
 
     /// Have `app` show it. Says whether a count on screen changed.
     pub(crate) fn show(&self, app: &mut App) -> bool {
         app.surfaces = self.surfaces;
-        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents)
+        let workflow = app.workflow != self.workflow;
+        app.workflow.clone_from(&self.workflow);
+        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents) | workflow
     }
 }
 

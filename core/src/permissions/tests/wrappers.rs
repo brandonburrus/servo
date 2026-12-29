@@ -571,3 +571,88 @@ fn every_value_of_a_find_word_is_passed_over() {
         "GNU find runs it"
     );
 }
+
+/// The refusal has to say which word to write out, since the model and the owner see
+/// nothing else of how a line is read.
+#[test]
+fn a_reason_names_the_word_that_leaves_open_what_runs() {
+    let long = format!("find \"$A{}\" -name x", "a".repeat(60));
+    let wrong: Vec<String> = [
+        (
+            "find $DIR -name x",
+            "`$DIR` after `find` is only known when it runs",
+        ),
+        (
+            "find . -name *.md",
+            "`*.md` after `find` is only known when it runs",
+        ),
+        (
+            "find . -maxdepth 1 -exec rm $F \\;",
+            "`$F` after `find` is only known when it runs",
+        ),
+        ("find . -exec rm {}", "`find` ends too early"),
+        (
+            "ls; x=$(find \"$D\" -name x)",
+            "`\"$D\"` after `find` is only known when it runs",
+        ),
+        (
+            "timeout -s $S $T ls",
+            "`$S` after `timeout` is only known when it runs",
+        ),
+        (
+            "timeout -s \"$S\" $T ls",
+            "`$T` after `timeout` is only known when it runs",
+        ),
+        (
+            "timeout --what 5 ls",
+            "`--what` is an option of `timeout` that Servo does not know",
+        ),
+        ("nice -n", "`nice` ends too early"),
+        (
+            "env $VARS ls",
+            "`$VARS` after `env` is only known when it runs",
+        ),
+        (
+            "$RUN push",
+            "the command name `$RUN` is only known when it runs",
+        ),
+        (
+            "eval ls \"$X\"",
+            "`\"$X\"` after `eval` is only known when it runs",
+        ),
+        (
+            "trap \"$X\" EXIT",
+            "`\"$X\"` after `trap` is only known when it runs",
+        ),
+        (
+            "bash -c \"$X\"",
+            "`\"$X\"` after `bash` is only known when it runs",
+        ),
+        (
+            "bash --what x",
+            "`--what` is an option of `bash` that Servo does not know",
+        ),
+        (
+            "source $X",
+            "`$X` after `source` is only known when it runs",
+        ),
+        // What the line does not hold as written, or not in a few plain words.
+        (
+            "bash -c 'find $D -name x'",
+            "a word after `find` is only known when it runs",
+        ),
+        (
+            "find `pwd` -name x",
+            "a word after `find` is only known when it runs",
+        ),
+        (&long, "a word after `find` is only known when it runs"),
+    ]
+    .into_iter()
+    .filter_map(|(line, wanted)| {
+        let found = super::commands(line);
+        (found.as_ref().err().map(String::as_str) != Some(wanted))
+            .then(|| format!("{line:?}\n  found {found:?}\n  wanted {wanted:?}"))
+    })
+    .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

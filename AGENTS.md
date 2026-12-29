@@ -25,6 +25,9 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
   reachable through it, never a second tool definition.
 - **The loop is fixed.** Plugins contribute commands, hooks, providers, executors,
   and frontends. They do not run their own loop or mutate conversation directly.
+- **The model or the user acts.** Servo carries out what one of them started and tells
+  the model what it needs to know. By itself it only guards (sandbox, permissions,
+  secrets) and keeps books nobody has to think about (the snapshots behind `/undo`).
 - **Providers are thin encoders.** The canonical transcript is Servo's own; a
   provider only encodes it for the wire (`encode` must be deterministic).
 - **Frontends are plugins.** `servo-agent-core` must compile and pass its tests
@@ -33,8 +36,8 @@ Breaking one of these is a design change, not a refactor, and needs an ADR in
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
 - **Plugins depend only on the SDK** (`task deps:rule`), which is MIT. Everything
-  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0), which stays
-  unmodified.
+  else is FSL-1.1-MIT, except the vendored `scripts/okf/` (Apache-2.0) and the
+  dictionary in `plugins/tui/src/proof/` (`en_US.LICENSE`), which stay unmodified.
 - **Names are prefixed `servo-agent`**, because `servo` is Mozilla's on crates.io.
   The CLI crate is `servo-agent` and its `[[bin]]` is still `servo`.
 - **Releases go through `/release`**, never by hand: no `cargo publish`, release

@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    BackgroundKind, CommandDoc, FrontendServices, NoticeKind, Result, SessionHandle, SlashCommand,
+    BackgroundKind, CommandActivity, CommandDoc, FrontendServices, NoticeKind, Result,
+    SessionHandle, SlashCommand,
 };
 
 use crate::agents;
@@ -39,6 +40,12 @@ impl SlashCommand for JobsSlash {
 
     fn summary(&self) -> &str {
         SUMMARY
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Opening background jobs")
+            .with_form("logs", "Reading the log")
+            .with_form("kill", "Stopping {}")
     }
 
     fn opens(&self) -> bool {
@@ -131,11 +138,17 @@ impl SlashCommand for JobsSlash {
                 }
             }
             SlashRequest::Logs { id, selection } => {
-                let read =
-                    match agents::refuse_log(session.as_ref(), &id, "open it with /agents").await {
-                        Ok(()) => manager::logs(&host, &id, selection, &redact).await,
-                        Err(error) => Err(error),
-                    };
+                let read = match agents::refuse_log(
+                    session.as_ref(),
+                    &id,
+                    "open it with /agents",
+                    "open it with /workflows",
+                )
+                .await
+                {
+                    Ok(()) => manager::logs(&host, &id, selection, &redact).await,
+                    Err(error) => Err(error),
+                };
                 match read {
                     Ok(text) => services.print(&text),
                     Err(error) => services.notice(
@@ -158,7 +171,8 @@ impl SlashCommand for JobsSlash {
             }
             SlashRequest::Kill { id } => {
                 let stopped = match agents::stop(session.as_ref(), &id).await {
-                    Ok(Some(agent)) => Ok(agent.state.to_string()),
+                    Ok(Some((agent, _))) => Ok(agent.state.to_string()),
+                    Ok(None) if session.stop_job(&id).await? => Ok("stopped".to_owned()),
                     Ok(None) => manager::kill(&host, &id, None)
                         .await
                         .map(|record| status_label_with(&record, &redact)),

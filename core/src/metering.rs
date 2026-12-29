@@ -6,15 +6,19 @@
 //! `spec/tech/usage-records.md`.
 
 use std::collections::HashMap;
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use servo_agent_sdk::kept::{KeptRequest, KeptUsage};
 use servo_agent_sdk::{
-    CacheTtl, CommittedPayload, Error, Event, EventPayload, FinishReason, ModelDelta, ModelRef,
-    ReqId, SessionId, Usage, calibration, counts_as_request, estimate_tokens, scaled,
+    CacheTtl, CommittedPayload, Error, Event, EventPayload, EventSink, FinishReason, ModelDelta,
+    ModelRef, ReqId, SessionId, Usage, calibration, counts_as_request, estimate_tokens, scaled,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
+use crate::store::{keep, requests_of, today};
 use crate::tree::{Bill, Tree};
 
 /// Where what a session's requests used is recorded and counted.
@@ -23,6 +27,34 @@ pub(crate) struct Meter {
     emitter: Emitter,
     tree: Tree,
     session: SessionId,
+}
+
+/// What requests used that no session made, for a [`Meter::alone`].
+#[derive(Default)]
+pub(crate) struct Used(Mutex<Vec<Event>>);
+
+impl EventSink for Used {
+    fn write(&self, event: Event) -> io::Result<()> {
+        let mut events = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        events.push(event);
+        Ok(())
+    }
+}
+
+impl Used {
+    /// One record for each request.
+    pub(crate) fn requests(&self) -> Vec<KeptRequest> {
+        requests_of(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Write them down under the Servo home `home`, for the reports of what was used.
+    pub(crate) fn keep(&self, home: Option<&Path>) -> io::Result<()> {
+        let requests = self.requests();
+        match home {
+            Some(home) if !requests.is_empty() => keep(home, &KeptUsage::new(today(), requests)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A request that is about to go out.

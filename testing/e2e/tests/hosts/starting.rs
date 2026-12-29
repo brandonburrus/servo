@@ -82,7 +82,7 @@ fn a_task_starts_in_another_project_once_that_is_trusted() {
 
     terminal.type_at("\r");
     terminal.wait_for("Trust this project?");
-    terminal.press_until(DOWN, "\u{203a} Trust");
+    terminal.mark(DOWN, "Trust");
     terminal.type_at("\r");
     terminal.wait_for("Started over there");
     terminal.wait_for("Done over there.");

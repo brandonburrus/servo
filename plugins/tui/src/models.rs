@@ -716,7 +716,7 @@ impl Models {
         let (provider, model) = match on {
             None | Some(Row::Group(..) | Row::Blank) => {
                 return vec![said(
-                    "No model matches. Check the spelling, or press Esc to end the search.",
+                    "Nothing matches. Check the spelling, or press Esc to end the search.",
                     dim,
                 )];
             }

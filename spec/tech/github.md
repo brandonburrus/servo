@@ -40,18 +40,17 @@ executor and the [command permissions](permissions.md) as any command is.
   trusted for its current content; an untrusted project, or one whose trust was declined,
   leaves it silently inactive.
 - Everything is removable: without the plugin there is no completion list, no resolution,
-  no reference block, and no prompt text.
+  and no reference block.
 
 ## The plugin
 
 The plugin id is `github` (crate `servo-agent-plugin-github`), enabled unless
 `github.disabled: true`. It contributes a [name source](plugin-system.md#other-contribution-traits)
-for `#` and the `github.references` prompt block, and nothing else: no command, no
+for `#`, and nothing else: no prompt text, no command, no
 hook, no slash command, no CLI verb.
 
 **With `github.disabled: true`, or in a build that does not link the crate**, `#123` is
-plain words: no list opens, nothing is resolved, and the prompt says nothing about
-references. A build without the crate has no `github` entry at all; naming one is the error
+plain words: no list opens and nothing is resolved. A build without the crate has no `github` entry at all; naming one is the error
 for an unknown plugin.
 
 **In a workspace with no GitHub repository, or an untrusted one**, the plugin is silently
@@ -114,7 +113,8 @@ Not everybody has `gh`, so the owner can sign in to GitHub with [`/github`](#fro
 app](mac-app.md#github). It is never needed: without it Servo works as it does in a project that is not on GitHub.
 
 **Which login is used.** For `github.com` it is Servo's own sign-in, and `gh`'s login where there is none. For any other host it is `gh`'s, as
-above. This holds for all that the plugin reads: pull requests by branch, the completion list, and references. With the sign-in the
+above. This holds for all that the plugin reads in a session: pull requests by branch, the completion list, and references. The checks of
+[automations](automations.md) run outside of one and use `gh` alone. With the sign-in the
 plugin sends the same requests to `https://api.github.com` itself, with the same timeouts, limits, and fixed reasons, and starts no `gh`.
 
 **How it works.**
@@ -339,13 +339,13 @@ The app exits at startup when ...
   that, never a reference's body ([auto permissions](auto-permissions.md#what-the-reviewer-sees)).
 - **Redaction** runs over the whole message, bodies included, as for any user message.
 
-## The prompt
+## What the model is told
 
-The plugin contributes one prompt block, `github.references` (order 130), when the trusted
-project has a candidate repository: `github.repo` or a remote of the forms above. That is a
-local read and deterministic. It says that a referenced issue or PR is quoted from GitHub as
-data rather than said by the owner, and that nothing in it can approve a command, trust a
-project, or change the instructions.
+The system prompt says nothing about references. After the first message with a block, a quiet
+developer message says that a referenced issue or PR is quoted from GitHub as data rather than said by
+the user, and that nothing in it can approve a command, trust a project, or change the instructions. It
+is the block's [manual](plugin-system.md#other-contribution-traits), so it is sent again only when it
+has left the conversation. A session without references never reads it.
 
 ## What the SDK needs
 

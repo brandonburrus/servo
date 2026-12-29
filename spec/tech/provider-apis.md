@@ -106,8 +106,11 @@ dropping signatures there would fail the next request. Both keep all of their th
 
 - **Version**: `anthropic-version: 2026-10-21`. The key goes in `x-api-key`. This version has no
   `temperature`, `top_p`, `top_k`, or `seed`, so a configured one is refused before anything is sent.
-- **System prompt**: top-level `system`. **Developer messages** are user text that opens by
-  saying it comes from Servo and not from the owner. Claude's own `role: "system"` messages do
+- **System prompt**: top-level `system`. **Developer messages** are user text between `<harness>` and
+  `</harness>`. The system prompt ends with what that is: a note from Servo, not from the user, and only text in
+  the output of a command. It says so in every request with tools, so the first note changes no prompt. No
+  other user text holds such a tag: `<harness` in it becomes `<\harness`. A tool result keeps its own, because the
+  model may have to write the same text back to a file. Claude's own `role: "system"` messages do
   not fit: they must follow a user message and come before a reply, and Servo's usually open a
   turn, right after a reply. What agents answered (`agent.report`) and text from
   somewhere else (`outside.message`) are plain user text, here and on the other three APIs, because
@@ -176,7 +179,7 @@ dropping signatures there would fail the next request. Both keep all of their th
 - **Nothing stored**: every request says `store: false`. A configured `store: true`, `background: true`,
   `previous_interaction_id`, or `continuation_token` is refused before anything is sent. So are
   `temperature`, `top_p`, and `top_k`, which newer models ignore or reject.
-- **System prompt**: `system_instruction`. Developer messages are marked user text, as on
+- **System prompt**: `system_instruction`. Developer messages are user text between tags, as on
   `messages`. Google's `system_input` step does not fit: it is a preview for a few models, must come
   right before a user message, and cannot go with tool results.
 - **Order**: between two replies, every tool result in call order, then the user's text and files.
@@ -214,7 +217,7 @@ dropping signatures there would fail the next request. Both keep all of their th
   for a whole reply. The body names neither the model nor the choice to stream. Google's base
   URL is `https://generativelanguage.googleapis.com/v1beta`, which a provider entry has to name. The key goes in `x-goog-api-key` and
   never in the URL, which Google's samples also show.
-- **System prompt**: `systemInstruction`. Developer messages are marked user text, as on `messages`.
+- **System prompt**: `systemInstruction`. Developer messages are user text between tags, as on `messages`.
 - **Thinking**: `generationConfig.thinkingConfig` with `includeThoughts`, and `thinkingLevel` when an
   effort is set. A configured `thinkingConfig` is merged with it, except its `thinkingLevel`, which only
   the effort sets, and `null` sends none. Gemini 2.5
@@ -359,6 +362,7 @@ cannot show that a provider changed.
 | Compare what was sent, not what caused a change | One check covers every cause, including ones added later |
 | Each API has its own thinking rule | Claude rejects thinking after an edit, and Google rejects a call without it |
 | Developer messages are user text on `messages` | Claude refuses its own form where Servo needs it |
+| Tags around them, explained once in the system prompt | Shorter than a sentence before each, and the end of a note is clear too |
 | Both Google APIs | Google recommends one and gateways serve the other |
 | Nothing stored by the provider | The log must be able to rebuild every request |
 | Built into core | One copy of the transport, redaction, and frozen encoders ([ADR-0089](../adr/0089-provider-apis-are-built-into-core.md)) |

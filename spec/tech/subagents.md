@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 # Subagents
 
 **Status**: Built · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F54`) · **Decisions**: [ADR-0056](../adr/0056-subagents-are-background-jobs.md), [ADR-0146](../adr/0146-the-model-or-the-user-acts.md), [ADR-0036](../adr/0036-session-owned-background-jobs.md), [ADR-0028](../adr/0028-worktree-plugin.md), [ADR-0029](../adr/0029-publish-the-budgeting-plugin.md)
 
 A session can start other sessions to work for it. Each one, an **agent**, has its own
 conversation, its own log, and one task. The model starts agents with the `agent` command,
@@ -117,9 +117,11 @@ failure.
 - **`agent start` returns at once**, also when the agent has to queue.
 - **Waiting is [`wake`](wakes.md)**, a command of core, so it works without the `jobs` plugin. `agent wake` is refused
   with exit `2` and names the line to run.
-- **The command's summary and help say what agents do and never when to use one.** How to wait
-  for one is the exception: both say to wait with `wake` and not `sleep`, as `job` does, because a
-  session that sleeps holds its turn open for nothing.
+- **The command's summary opens with what agents are for**, "Use to delegate work", so that a
+  model that reads only the [command index](agent-loop.md) knows it. Neither the summary nor
+  the help says when work is worth an agent. How to wait for one is the exception: both say to
+  wait with `wake` and not `sleep`, as `job` does, because a session that sleeps holds its turn
+  open for nothing.
 - **An ID reaches only the caller's own agents** and those below them. Any other ID is
   unknown.
 - **In the permission mode `manual`**, `list`, `transcript`, and `stop` only touch the
@@ -193,9 +195,9 @@ locked, and `agent send` says so.
 
 When an agent leaves `running` for any other state, its parent is told, once per ending:
 
-- **What it carries:** the ID, label, state, requests, cost, the branch if there is one,
-  and the agent's last message in full up to the inline limit for command output. A longer
-  answer is shortened and the whole text saved under the parent's `outputs/`.
+- **What it carries:** the ID, label, state, the branch if there is one, and the agent's last
+  message in full up to the inline limit for command output. A longer answer is shortened and
+  the whole text saved under the parent's `outputs/`. What the agent used is in `agent list`.
 - **When:** at the parent's next model request if a turn is running, otherwise as a new
   turn. Results that are ready together arrive in one message. After a [wake](wakes.md#when-it-fires), no answer
   starts a turn before the agents it named have ended: all that were live, or the one with
@@ -203,7 +205,7 @@ When an agent leaves `running` for any other state, its parent is told, once per
   ended. The last call decides, `any` lifts the wait, and a turn that is running reads what
   is there in any case. The wait is not stored, so a restart lifts it as well.
 - **How:** as two things with different authority. A developer message, written by Servo,
-  holds only facts it knows: IDs, states, counts, branches. The answers follow in their own
+  holds only facts it knows: IDs, states, branches. The answers follow in their own
   message kind, sent in the `user` role, each between delimiters with a random token the
   agent never saw. An agent may have read hostile text, so its words must not arrive with
   developer authority or be able to close their own block.
@@ -313,19 +315,34 @@ a missing object, because what fetches it can be a program that the project name
 **Filters stay on, inside the sandbox.** Git also runs the repository's filters, such as Git LFS's,
 when it records files or writes them. Without them, files would be recorded or written wrong. A
 filter can be a script in the project that the model has changed, so recording the parent's
-changes, filling the worktree, and the last commit run in the session's sandbox, and can write no
-more than a command of the agent could. The owner's [file entries](permissions.md#questions-from-agents)
+changes, filling the worktree, and looking for what is not committed run in the session's sandbox, and
+can write no more than a command of the agent could. The owner's [file entries](permissions.md#questions-from-agents)
 hold for them as well.
 
 **It starts from what the owner has now.** If the parent's checkout has uncommitted
 changes, Servo records them as one commit on the agent's branch and starts there. It
 includes staged, unstaged, and untracked files, and leaves out ignored ones. It is built
-with a separate index, so the parent's checkout, index, and stash are not touched. With
-nothing uncommitted, the agent starts at `HEAD`.
+with a separate index, so the parent's checkout, index, and stash are not touched. The agent is
+told that its branch starts with a commit of changes that were not committed, and that a push or a
+pull request would include them. With nothing uncommitted, the agent starts at `HEAD`.
+
+**The agent commits its own work** ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)). Servo commits nothing for it:
+
+- **One that is about to end with files it has not committed is told once**, in a turn that Servo starts: how
+  many there are and that nobody commits them for it, with the first twenty names as text from
+  `git-status`. It commits or discards them and gives its answer again, because its last message is
+  the one that is delivered. An agent that is cut short in that turn keeps the answer it had given.
+- **What is not committed when it ends stays in its worktree**, which is then kept, also at the end of
+  the session. That is how a stopped, limited, failed, or interrupted agent leaves its work, and one that
+  chose to leave a file. The result says where the worktree is, how many files are not committed and
+  their names, and that `agent send` can have the agent commit or discard them. An agent that the parent
+  stopped sends no result, so `agent stop` and `job kill` print this.
+- **Looking writes nothing to the repository.** Git compares a copy of the index with the last commit, in the
+  sandbox, and its new objects go to the session's temporary folder. Each of its commands has 120 seconds. When git
+  cannot tell, the worktree stays and the result says so.
 
 **When the agent ends,** in any state, `interrupted` included:
 
-- Uncommitted work is committed on its branch. Each git command of that commit has 120 seconds.
 - The result names the branch, the commits, and the changed files, and the command that
   takes only the agent's work. It depends on where the agent started and what it committed:
 
@@ -349,8 +366,8 @@ nothing uncommitted, the agent starts at `HEAD`.
   used because the owner's `diff` settings can break what `git diff` prints, and
   `--whitespace=nowarn` because `apply.whitespace` can change the work or refuse it.
 - With no changes, the worktree and branch are removed.
-- Otherwise both stay for follow-ups. At session end the worktree is removed and the branch
-  kept. `agent send` makes the worktree again when it needs one.
+- Otherwise both stay for follow-ups. At session end a worktree with everything committed is removed and the
+  branch kept. `agent send` makes the worktree again when it needs one.
 - **A worktree with an ignored file in it, such as `.env`, is never removed by itself**, and is
   named instead. No commit holds that file, and the owner may have put it there. A folder
   that is ignored as a whole, such as `target/` or `node_modules/`, counts as build output
@@ -366,8 +383,7 @@ nothing uncommitted, the agent starts at `HEAD`.
   puts it in the same `agents/` folder. Its branch is marked in git config, where no sandboxed
   command can write, so the agent's session leaves it alone when it ends, and a message to the
   agent is refused while that branch exists.
-- After a crash, the same steps run when the parent is resumed. A worktree is removed only
-  once its work is committed. If that fails, it stays and is named.
+- After a crash, the same steps run when the parent is resumed.
 
 Servo never merges. Starting is refused outside a git checkout, in a repository with no
 commits, during a merge or rebase, and together with `--read-only`.
@@ -597,7 +613,7 @@ Each is additive. A plugin built against today's contract still compiles.
 | A shared limit runs out | Every agent stops at its next request, and the parent's next request is stopped too |
 | The snapshot cannot be made | The start is refused with git's reason, and nothing is left behind |
 | The worktree cannot be made once a slot opens | The agent is `failed` with git's reason, and the snapshot stays on its branch |
-| Leftover work cannot be committed | The agent still ends. The worktree is kept and the result says where it is |
+| Files are not committed when the agent ends | The worktree is kept. The result says where it is and names them |
 | The agent's directory is gone when it is continued | A shared directory: refused. A worktree: made again from the branch |
 | The parent's log cannot be written | No child starts, as today |
 | The agent is open somewhere else | `agent send` is refused and names the process that holds it |
@@ -616,7 +632,7 @@ test for `F54`.
 | Delivery | During a turn, while idle, several at once, a long answer, a headless run that waits, and an agent that must read its last child's result before it finishes |
 | Limits | The caution at five; the ninth queues; depth refused and the command hidden; agents waiting on agents at a full cap still finish |
 | Budgets | A shared limit stops the tree; `requests` exact with eight in parallel; an agent's own limit; totals after a restart; `budgeting` disabled |
-| Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty, from a subfolder, and with the owner's `diff` settings; no repository hook runs; a filter in the project runs in the sandbox, and a filtered file is recorded and written as Git would; no changes cleans up; an ignored file keeps the worktree and an ignored folder does not; the starting point survives cleanup and `git gc --prune=now`; each refusal |
+| Worktrees | Dirty, staged, and untracked files arrive; the parent's checkout and index are unchanged; each printed command takes only the agent's work, including an edit to a file that was already dirty, from a subfolder, and with the owner's `diff` settings; no repository hook runs; a filter in the project runs in the sandbox, and a filtered file is recorded and written as Git would; an agent about to end is told once what it has not committed, and commits it or leaves it; work of a stopped, a limited, and a killed agent stays and is named, and nothing is committed; no changes cleans up; an ignored file keeps the worktree and an ignored folder does not; the starting point survives cleanup and `git gc --prune=now`; each refusal |
 | Read-only | A write is refused, and so is `git update-ref` from a linked worktree; a grant cannot allow it; it passes down; refused under `none`; an MCP tool for each row of the tag table, and a tag that changes while the agent runs; a command that does not honor read-only is not offered |
 | Definitions | Precedence, untrusted project, a bad file, each translated field, unused fields reported |
 | Recovery | Kill Servo with one queued, one running with uncommitted work, and one undelivered; resume; each result arrives once; continue each; a continued agent keeps its depth and restrictions |
@@ -634,9 +650,10 @@ new crate stay above their coverage floors.
 | An agent is a kind of job | One system for IDs, waking, stopping, and cleanup ([ADR-0056](../adr/0056-subagents-are-background-jobs.md)) |
 | Results are delivered without asking | An answer nobody reads is wasted work |
 | Fresh context by default | The parent writes a clear task, and the agent starts cheap |
-| Neutral prompt | The model decides when an agent is worth it |
+| The prompt says what agents are for, not when to use one | The model decides when an agent is worth it |
 | No `agent run` | One way to start an agent; the answer arrives as a message ([ADR-0128](../adr/0128-no-agent-run.md)) |
 | The parent merges | Changes are reviewed before they land |
+| The agent commits | It knows what belongs to its work ([ADR-0146](../adr/0146-the-model-or-the-user-acts.md)) |
 | Read-only is enforced by the sandbox | `bash` is the only tool, so a tool list enforces nothing |
 | Other tools' tool lists are not translated | They name tools Servo does not have. The owner's command permissions apply instead |
 

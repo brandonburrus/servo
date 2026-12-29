@@ -1,4 +1,7 @@
 ---
+import PromptArrow from './PromptArrow.astro';
+import PromptLights from './PromptLights.astro';
+import ServoMark from './ServoMark.astro';
 import TuiDemoBlocks from './TuiDemoBlocks.astro';
 import { tuiDemoTurns } from '../lib/tui-demo';
 
@@ -52,6 +55,13 @@ const caption =
       <div class="tui-demo-sizer" aria-hidden="true">
         <TuiDemoBlocks turns={tuiDemoTurns} />
       </div>
+      <div class="tui-demo-empty" data-demo-empty aria-hidden="true" hidden>
+        <ServoMark />
+        <div class="tui-demo-tip">
+          <span>⟡</span>
+          <span>Tip: <span class="tui-mock-accent">/help</span> explains everything by topic</span>
+        </div>
+      </div>
     </div>
 
     <div
@@ -69,14 +79,15 @@ const caption =
       <span class="tui-mock-clock" data-demo-clock></span>
     </div>
 
-    <div class="tui-mock-field" data-action="idle" data-demo-field>
+    <div class="tui-mock-field tui-mock-field--lit" data-action="idle" data-demo-field>
+      <PromptLights />
       <span class="tui-mock-prompt"
         ><span data-demo-typed></span><span class="tui-mock-caret" aria-hidden="true"></span
         ><span class="tui-mock-placeholder" data-demo-placeholder>What's next?</span></span
       >
       <span class="tui-mock-action">
         <span class="tui-mock-queue-word" data-demo-word>Steer</span>
-        <span class="tui-mock-arrow" aria-hidden="true">→</span>
+        <span class="tui-mock-arrow" aria-hidden="true"><PromptArrow /></span>
       </span>
     </div>
 
@@ -91,7 +102,7 @@ const caption =
         </span>
         <span class="tui-mock-hint tui-mock-hint--expand">
           <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>O</kbd>
-          <span class="tui-mock-verb">Expand</span>
+          <span class="tui-mock-verb">Browse</span>
         </span>
         <span class="tui-mock-hint tui-mock-hint--queue">
           <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
@@ -104,6 +115,8 @@ const caption =
 </figure>
 
 <script>
+  import { moveLights } from '../lib/prompt-lights';
+  import { markPaths, POSE_MS, SHORTEST, TALLEST } from '../lib/servo-mark';
   import { elapsed } from '../lib/tui-demo';
 
   const SPINNER = ['◜', '◝', '◞', '◟'];
@@ -111,12 +124,15 @@ const caption =
   const OPENER = 'What do you want to build today?';
   const MEANWHILE = 'Anything to add?';
   const BETWEEN = "What's next?";
-  const OPENER_HOLD_MS = 900;
+  const OPENER_HOLD_MS = 2600;
   const TYPE_MS = 42;
   const SUBMIT_HOLD_MS = 520;
   const WORK_MS = 650;
-  const TOOL_GAP_MS = 360;
+  const PREPARE_MS = 450;
+  // The command stays in sight after it ends, until the reply starts.
+  const TOOL_GAP_MS = 700;
   const REPLY_TOKEN_MS = 70;
+  const FADE_MS = 250;
   const TURN_HOLD_MS = 900;
   const FINAL_HOLD_MS = 3200;
   const RESET_FADE_MS = 240;
@@ -146,8 +162,7 @@ const caption =
     el: HTMLElement;
     body: HTMLElement;
     duration: number;
-    originalNodes: Node[];
-    tokens: Node[];
+    lines: string[];
   }
 
   interface CommandPlan {
@@ -184,6 +199,14 @@ const caption =
     return tokens;
   }
 
+  /** What has just come in, which fades in where it already stands. */
+  function faded(...nodes: (Node | string)[]): HTMLElement {
+    const span = document.createElement('span');
+    span.className = 'tui-demo-new';
+    span.append(...nodes);
+    return span;
+  }
+
   let cleanup: (() => void) | null = null;
 
   function initTuiDemo(): void {
@@ -203,6 +226,9 @@ const caption =
     const activitySpinner = root.querySelector<HTMLElement>('[data-demo-activity-spinner]');
     const activityClock = root.querySelector<HTMLElement>('[data-demo-clock]');
     const placeholder = root.querySelector<HTMLElement>('[data-demo-placeholder]');
+    const lightsEl = root.querySelector<HTMLElement>('[data-prompt-lights]');
+    const empty = root.querySelector<HTMLElement>('[data-demo-empty]');
+    const logo = root.querySelector<SVGElement>('[data-servo-mark]');
     const usage = root.querySelector<HTMLElement>('[data-demo-usage]');
     const context = root.querySelector<HTMLElement>('[data-demo-context]');
     const cost = root.querySelector<HTMLElement>('[data-demo-cost]');
@@ -216,6 +242,9 @@ const caption =
       !activitySpinner ||
       !activityClock ||
       !placeholder ||
+      !lightsEl ||
+      !empty ||
+      !logo ||
       !usage ||
       !context ||
       !cost
@@ -253,14 +282,7 @@ const caption =
       const body = el?.querySelector<HTMLElement>('[data-demo-reasoning]');
       const duration = Number(el?.dataset.duration ?? '0');
       if (!el || !body || !duration) return null;
-      const originalNodes = Array.from(body.childNodes, (node) => node.cloneNode(true));
-      return {
-        el,
-        body,
-        duration,
-        originalNodes,
-        tokens: tokenize(originalNodes),
-      };
+      return { el, body, duration, lines: JSON.parse(body.dataset.lines ?? '[]') };
     };
 
     const buildCommand = (id: string): CommandPlan | null => {
@@ -345,6 +367,32 @@ const caption =
       }
     }, SPINNER_MS);
 
+    const lights = moveLights(lightsEl);
+
+    // The mark is as tall as the empty transcript has room for, above the row of the tip.
+    let logoTimer: number | undefined;
+    const showEmpty = () => {
+      empty.hidden = false;
+      const row = parseFloat(getComputedStyle(empty).lineHeight);
+      const rows = Math.min(TALLEST, Math.floor(empty.clientHeight / row) - 2);
+      logo.style.display = rows < SHORTEST ? 'none' : '';
+      if (rows < SHORTEST) return;
+      logo.setAttribute('viewBox', `0 0 ${rows * 4} ${rows * 4}`);
+      const [face, side] = logo.querySelectorAll('path');
+      const started = performance.now();
+      const draw = () => {
+        const paths = markPaths(rows, performance.now() - started);
+        face?.setAttribute('d', paths.face);
+        side?.setAttribute('d', paths.side);
+      };
+      draw();
+      logoTimer = window.setInterval(draw, POSE_MS);
+    };
+    const hideEmpty = () => {
+      window.clearInterval(logoTimer);
+      empty.hidden = true;
+    };
+
     let clockTimer: number | undefined;
 
     const stopActivity = () => {
@@ -395,9 +443,6 @@ const caption =
       for (const plan of [summary1, summary2]) {
         plan.text.textContent = plan.full;
       }
-      for (const plan of [thought1, thought2]) {
-        plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
-      }
       for (const plan of [command1, command2]) {
         plan.el.classList.remove('tui-command--running');
         plan.el.classList.add('tui-command--ok');
@@ -417,22 +462,18 @@ const caption =
       screen.dataset.busy = 'false';
       usage.hidden = true;
       stopActivity();
+      lights.set('idle');
+      hideEmpty();
+      showEmpty();
       root.dataset.demoResetting = 'false';
     };
 
     const runThinking = async (plan: ThoughtPlan): Promise<void> => {
       plan.el.dataset.demoVisible = 'true';
-      plan.body.replaceChildren();
-      const tokenDelay = Math.max(
-        40,
-        Math.floor((plan.duration - 160) / Math.max(plan.tokens.length, 1)),
-      );
-      for (const token of plan.tokens) {
-        plan.body.append(token.cloneNode(true));
-        await hold(tokenDelay);
+      for (const line of plan.lines) {
+        plan.body.replaceChildren(faded(line));
+        await hold(plan.duration / plan.lines.length);
       }
-      const remaining = plan.duration - tokenDelay * plan.tokens.length;
-      if (remaining > 0) await hold(remaining);
       plan.el.dataset.demoVisible = 'false';
     };
 
@@ -475,9 +516,10 @@ const caption =
       plan.mark.dataset.demoSpinning = 'true';
       plan.body.replaceChildren();
       for (const token of plan.tokens) {
-        plan.body.append(token.cloneNode(true));
+        plan.body.append(faded(token.cloneNode(true)));
         await hold(REPLY_TOKEN_MS);
       }
+      await hold(FADE_MS);
       delete plan.mark.dataset.demoSpinning;
       plan.mark.textContent = '●';
       plan.body.replaceChildren(...plan.originalNodes.map((node) => node.cloneNode(true)));
@@ -492,12 +534,16 @@ const caption =
       end: EndPlan,
     ): Promise<void> => {
       placeholder.textContent = '';
+      lights.set('types');
       for (const character of turn.text) {
         typed.textContent += character;
         field.dataset.action = 'send';
         await hold(TYPE_MS);
       }
+      lights.set('waits');
       await hold(SUBMIT_HOLD_MS);
+      hideEmpty();
+      lights.set('works');
       typed.textContent = '';
       placeholder.textContent = MEANWHILE;
       field.dataset.action = 'idle';
@@ -507,12 +553,15 @@ const caption =
       await hold(WORK_MS);
       activityWord.textContent = 'Thinking';
       await runThinking(thought);
-      activityWord.textContent = 'Executing';
       summary.el.dataset.demoVisible = 'true';
       summary.text.textContent = summary.base;
+      activityWord.textContent = 'Preparing';
+      await hold(PREPARE_MS);
+      activityWord.textContent = 'Executing';
       await runCommand(command);
-      await hold(TOOL_GAP_MS);
       activityWord.textContent = 'Working';
+      await hold(TOOL_GAP_MS);
+      activityWord.textContent = 'Writing';
       summary.text.textContent = summary.full;
       command.el.dataset.demoVisible = 'false';
       await streamReply(reply);
@@ -522,6 +571,7 @@ const caption =
       usage.hidden = false;
       stopActivity();
       screen.dataset.busy = 'false';
+      lights.set('idle');
       placeholder.textContent = BETWEEN;
     };
 
@@ -542,6 +592,8 @@ const caption =
     cleanup = () => {
       controller.abort();
       window.clearInterval(spinnerTimer);
+      window.clearInterval(logoTimer);
+      lights.stop();
       if (clockTimer !== undefined) {
         window.clearInterval(clockTimer);
         clockTimer = undefined;

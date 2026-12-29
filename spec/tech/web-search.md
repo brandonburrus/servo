@@ -188,7 +188,7 @@ They use the [owner question box](../DESIGN.md#owner-question-box), without its 
 │   Set up a search service                                            │
 │   Not in this session                                                │
 ╰──────────────────────────────────────────────────────────────────────╯
-  j+k Move   Enter Choose   Esc Not in this session
+  ↑↓ Move   Enter Choose   Esc Not in this session
 ```
 
 #### The limit is reached
@@ -206,7 +206,7 @@ They use the [owner question box](../DESIGN.md#owner-question-box), without its 
 │ › Set up a search service                                            │
 │   Continue without web search in this session                        │
 ╰──────────────────────────────────────────────────────────────────────╯
-  j+k Move   Enter Choose   Esc Continue without search
+  ↑↓ Move   Enter Choose   Esc Continue without search
 ```
 
 The query of the first box takes two rows at most and is then cut, so it cannot push the rest away.
@@ -225,7 +225,7 @@ limit of a service they do not know would explain nothing, and they could not te
 │   Exa         With your key: $10 of credit a month. May need a card  │
 │   SearXNG     Your own server                                        │
 ╰──────────────────────────────────────────────────────────────────────╯
-  j+k Move   Enter Choose   Esc Back
+  ↑↓ Move   Enter Choose   Esc Back
 ```
 
 #### Key

@@ -433,7 +433,7 @@ impl Form {
 }
 
 /// `text` in lines of at most `width` cells, broken between words where that is possible.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let line = lines.last_mut().expect("there is always one");
@@ -613,7 +613,7 @@ pub(crate) fn draw(
         ));
     }
     if shown.is_empty() && !form.rows.is_empty() && room > 0 {
-        let none = Span::styled(list::fit("Nothing matches that", inner), dim);
+        let none = Span::styled(list::fit("Nothing matches", inner), dim);
         lines.push(list::row(width, vec![none], Vec::new(), false, palette));
     }
     if let Some(&on) = shown.get(window.picked).filter(|_| shows_details) {

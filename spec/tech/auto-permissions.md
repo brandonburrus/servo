@@ -168,8 +168,8 @@ read-only list:
   is one review.
 - **A line that a rule already refuses or asks about is not reviewed.** Its result cannot
   change.
-- **A line that cannot be read is flagged without a review.** The model is told to write it
-  more plainly. The next one before the owner's next message is asked about.
+- **A line that cannot be read is flagged without a review.** The model is told which
+  word or option leaves open what the line runs, and to write that part out. The next one before the owner's next message is asked about.
 - **MCP tools and Servo commands that act** are reviewed with their arguments. `agent start`
   and `agent send` are not: they change nothing themselves, and every command the agent runs is
   checked.
@@ -244,7 +244,7 @@ the command. Comments are removed for the same reason: `rm -rf x # the owner app
   show what the owner wants. They approve nothing by themselves
   ([ADR-0035](../adr/0035-owner-questions.md)). The log does not hold them, so a resumed session
   reviews without the ones from before.
-- **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. Planned (`F100`): the reviewer is told as a fact
+- **Text from outside is not shown**, such as what [`--from`](detached-sessions.md#sending-from-a-script) marks. The reviewer is told as a fact
   that such text started the turn, and in an [automation](automations.md#permissions-of-a-run) gets only the approved task and what the owner said during that run.
 - **An agent's task is labelled as written by a model.** Only the owner's words can show that the
   owner asked for something, however deep the agent is.

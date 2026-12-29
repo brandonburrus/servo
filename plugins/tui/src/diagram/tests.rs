@@ -60,17 +60,27 @@ fn a_sequence_diagram_is_drawn_though_it_cannot_be_measured() {
 }
 
 #[test]
-fn a_diagram_that_would_lose_a_label_is_not_drawn() {
-    assert_eq!(draw(ARCHITECTURE, 80), None);
+fn labels_that_find_no_room_are_listed_under_the_drawing() {
+    let rows = drawn(ARCHITECTURE, 80);
+
+    for text in [
+        "(1) ",
+        "\n(6) hosted commands Unix socket",
+        "OTLP/gRPC or HTTP, opt-in",
+        "spawn via executor",
+    ] {
+        assert!(rows.contains(text), "{text} is missing:\n{rows}");
+    }
 }
 
 #[test]
-fn the_same_diagram_is_drawn_once_it_has_the_room() {
+fn the_same_diagram_has_its_labels_on_the_lines_once_it_has_the_room() {
     let rows = drawn(ARCHITECTURE, 120);
 
     for label in ["spawn via executor", "hosted commands", "HTTPS SSE"] {
         assert!(rows.contains(label), "{label} is missing:\n{rows}");
     }
+    assert!(!rows.contains("(1)"), "{rows}");
 }
 
 #[test]
@@ -313,4 +323,154 @@ fn a_known_word_has_a_tone_beside_the_lines_and_not_inside_of_a_node() {
 
     let class = "classDiagram\n  class Form {\n    +bool valid\n  }\n";
     assert_eq!(part_of(class, "valid"), Part::Syntax(Code::Variable));
+}
+
+/// Two diagrams of a model that were shown as their source.
+const RUN: &str = include_str!("fixtures/run.mmd");
+const STATES: &str = include_str!("fixtures/states.mmd");
+
+#[test]
+fn a_crowded_state_diagram_has_numbers_on_its_lines_and_the_texts_below() {
+    for width in [70, 80, 112] {
+        let rows = drawn(STATES, width);
+        assert!(rows.lines().all(|row| row.width() <= width), "{rows}");
+        let (drawing, list) = rows.split_once("\n\n").expect("a list");
+
+        for (number, text) in [
+            (1, "setup succeeded"),
+            (2, "setup failed"),
+            (4, "needs a repair or an answer"),
+            (5, "change, redo, or owner answers"),
+            (6, "last step ends"),
+            (7, "a limit or a restart cuts it off"),
+            (8, "workflow resume"),
+            (9, "workflow stop or job kill"),
+            (10, "a step fails, or at most reached"),
+        ] {
+            assert!(drawing.contains(&format!("({number})")), "{rows}");
+            assert!(list.contains(&format!("({number}) {text}")), "{rows}");
+        }
+        // A line with no room for its number is named by the nodes that it joins.
+        assert!(!drawing.contains("(3)"), "{rows}");
+        assert!(
+            list.contains("(3) running → running: step finishes, next step starts"),
+            "{rows}"
+        );
+    }
+}
+
+#[test]
+fn a_line_with_no_room_for_its_number_is_named_by_what_the_nodes_are_called() {
+    let source = STATES.replace(
+        "    [*] --> preparing",
+        "    state \"Under way\" as running\n    [*] --> preparing",
+    );
+
+    let rows = drawn(&source, 112);
+
+    assert!(
+        rows.contains("(3) Under way → Under way: step finishes"),
+        "{rows}"
+    );
+}
+
+#[test]
+fn a_participant_may_have_a_word_of_the_language_as_its_name() {
+    let rows = drawn(RUN, 112);
+
+    for text in [
+        "Optimize agent",
+        "(1) until score is at least 8, at most 5 rounds",
+    ] {
+        assert!(rows.contains(text), "{text} is missing:\n{rows}");
+    }
+    assert!(!rows.contains(CUT), "{rows}");
+
+    let source = "sequenceDiagram\n  participant End as Endpoint\n  Link->>+End: GET\n  \
+                  Note over Link,End: both\n  End-->>-Link: 200\n  Alt->>Loop: hi\n  \
+                  par Break to Link\n    Break->>Link: one\n  and Critical\n    \
+                  Critical->>Link: two\n  end\n  activate Opt\n  deactivate Opt\n";
+    let rows = drawn(source, 120);
+    for name in [
+        "│ Link │",
+        "│ Endpoint │",
+        "│ Alt │",
+        "│ Loop │",
+        "│ Break │",
+        "│ Critical │",
+        "[Break to Link]",
+        "both",
+    ] {
+        assert!(rows.contains(name), "{name} is missing:\n{rows}");
+    }
+}
+
+#[test]
+fn a_message_goes_on_after_a_mark_that_would_end_it() {
+    let source = "sequenceDiagram\n  A->>B: fix #12; then #quot;ship#quot;\n  \
+                  loop for #3\n    B->>A: one; A->>B: two;\n  end\n  Note over A: see #4\n  \
+                  %% A->>B: none; of this\n";
+    let rows = drawn(source, 80);
+
+    for text in ["fix #12; then \"ship\"", "[for #3]", "one", "two", "see #4"] {
+        assert!(rows.contains(text), "{text} is missing:\n{rows}");
+    }
+    assert!(!rows.contains("one;") && !rows.contains("none"), "{rows}");
+}
+
+#[test]
+fn a_title_that_its_frame_shows_whole_stays_there() {
+    let source = "sequenceDiagram\n  A->>B: x\n  alt short\n    A->>B: y\n  \
+                  else a title that is far too long for a frame this narrow\n    B->>A: z\n  end\n";
+    let rows = drawn(source, 40);
+
+    assert!(rows.contains("[short]"), "{rows}");
+    assert!(
+        rows.contains("(1) a title that is far too long for a\n"),
+        "{rows}"
+    );
+}
+
+#[test]
+fn every_kind_with_texts_beside_its_lines_lists_what_does_not_fit() {
+    let flow = "flowchart TD\n  A[Call the model] -->|rate limited, retry with backoff| A\n  \
+                A -- \"tool | call\" --> B{Run -- it}\n  B -. output, cut at the limit .-> A\n  \
+                A ==>|Yes| C[Reply]\n  A -->|failed three times| D[Error]\n  D -->|again| A\n  \
+                linkStyle 0 stroke:red\n";
+    let class = "classDiagram\n  Session \"1\" --> \"*\" Turn : runs in order\n  \
+                 Turn --> Tool : calls while running\n  Tool --> Executor : hands commands to\n  \
+                 Session --> Session : forks into a new\n  Executor --> Session : reports to\n  \
+                 Session --> Executor : owns and closes\n  class Turn:::plain\n";
+    let entity = "erDiagram\n  USER ||--o{ ORDER : \"places one or more\"\n  \
+                  USER ||--o{ REVIEW : \"writes about a product\"\n  \
+                  USER ||--o| USER : \"was referred by\"\n  \
+                  ORDER ||--|{ ITEM : \"is made up of\"\n  PRODUCT ||--o{ ITEM : \"ordered as\"\n  \
+                  PRODUCT ||--o{ REVIEW : \"is described by\"\n";
+    let block = "block-beta\n  columns 3\n  a[\"Front\"] space b[\"API\"]\n  \
+                 a -- \"sends a request\" --> b\n  b -- \"answers it\" --> a\n";
+    for (source, width, texts) in [
+        (
+            flow,
+            60,
+            &[
+                "rate limited, retry with backoff",
+                "tool | call",
+                "output, cut at the limit",
+                "Yes",
+            ][..],
+        ),
+        (
+            class,
+            80,
+            &["runs in order", "forks into a new", "owns and closes"],
+        ),
+        (entity, 56, &["writes about a product", "was referred by"]),
+        (block, 80, &["sends a request", "answers it"]),
+    ] {
+        let rows = drawn(source, width);
+        assert!(rows.contains("\n\n(1) "), "no list:\n{rows}");
+        for text in texts {
+            assert!(rows.contains(text), "{text} is missing:\n{rows}");
+        }
+    }
 }

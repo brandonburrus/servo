@@ -749,3 +749,17 @@ async fn no_more_are_armed_after_fifty_until_the_owner_says_something() {
     running.background.heard_owner();
     assert_eq!(running.wake("--in 1m").await.0, 0);
 }
+
+#[test]
+fn a_workflow_that_is_named_needs_no_wake() {
+    let state = servo_agent_sdk::WorkflowState::Running;
+    let entry = BackgroundEntry::workflow("3", "sort-issues", state, 0, None);
+    let said = super::report(std::slice::from_ref(&entry), true).expect("an answer");
+    let why = "workflow 3 tells you by itself when it needs you and when it ends; no wake armed";
+    assert_eq!(said, [why]);
+    assert!(
+        super::report(&[entry], false)
+            .expect("an answer")
+            .is_empty()
+    );
+}

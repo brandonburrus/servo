@@ -1,4 +1,4 @@
-use servo_agent_sdk::{ReasoningDelta, TextDelta};
+use servo_agent_sdk::{CommandActivity, ReasoningDelta, TextDelta};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6301,6 +6301,7 @@ async fn a_tool_before_hook_that_denies_a_call_leaves_it_unrun() {
             call_id,
             plugin,
             reason,
+            ..
         },
     ] = &vetoed[..]
     else {
@@ -6320,7 +6321,9 @@ async fn a_tool_before_hook_that_denies_a_call_leaves_it_unrun() {
     let second = asked.last().expect("two requests");
     assert_eq!(
         results_in(second),
-        vec![String::from("denied by gate: writes are off today")],
+        vec![String::from(
+            "Not run: the hook gate refused it: writes are off today"
+        )],
         "the model is told who refused its call and why"
     );
 }
@@ -10637,6 +10640,7 @@ fn refresh(cwd: &Path, prompt: crate::prompt::Prompt) -> super::SessionRefresh {
         api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         commands: Vec::new(),
+        run_commands: Vec::new(),
         dispatcher: None,
         slash_commands: Vec::new(),
         name_sources: Vec::new(),
@@ -11166,6 +11170,10 @@ impl servo_agent_sdk::SlashCommand for Reloaded {
     }
     fn summary(&self) -> &str {
         "rebuilt by a reload"
+    }
+
+    fn activity(&self) -> CommandActivity {
+        CommandActivity::new("Testing")
     }
     async fn run(
         &self,
@@ -14601,6 +14609,7 @@ async fn configured_tool_hooks_see_the_call_and_final_output_and_can_block() {
             call_id,
             plugin,
             reason,
+            ..
         },
     ] = &vetoed[..]
     else {
@@ -14620,7 +14629,7 @@ async fn configured_tool_hooks_see_the_call_and_final_output_and_can_block() {
     assert!(
         results_in(asked.last().expect("a second request"))
             .iter()
-            .any(|result| result.contains("denied by command#2: blocked by handler"))
+            .any(|result| result == "Not run: the hook command#2 refused it: blocked by handler")
     );
 }
 
@@ -15039,7 +15048,10 @@ async fn a_secret_in_the_reason_of_a_refused_call_is_kept_from_the_model() {
 
     let asked = provider.asked();
     let told = results_in(asked.last().expect("two requests"));
-    assert_eq!(told, ["denied by gate: it holds [redacted]"]);
+    assert_eq!(
+        told,
+        ["Not run: the hook gate refused it: it holds [redacted]"]
+    );
     let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
     assert!(!events.contains("session-secret"), "{events}");
 }

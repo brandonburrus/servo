@@ -397,7 +397,7 @@ fn accepts(accepts: &Accepts, arguments: &[Word]) -> bool {
                 .is_some_and(|text| !text.starts_with('-') && !sets_a_variable(text))
         }),
         Accepts::Find => read_find(arguments)
-            .is_some_and(|words| words.iter().all(|word| matches!(word, FindWord::Looks))),
+            .is_ok_and(|words| words.iter().all(|word| matches!(word, FindWord::Looks))),
         Accepts::Options(grammar, Operands::One) => {
             // Options are read up to the first operand, as BSD tools read them.
             leading(arguments, grammar).is_some_and(|(_, at)| {

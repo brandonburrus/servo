@@ -8,13 +8,13 @@ expression: "drawn_at(&View::from(&trusting(Some(0))), 40, 16)"
 
 
 
- ╭────────────────────────────────────╮
+
+ ╭─ Trust this project? ──────────────╮
  │ Project /Users/ada/src/servo is    │
  │ not trusted.                       │
- │ Trust this project?                │
  │                                    │
- │ › Trust                            │
- │   Decline and quit                 │
+ │ Trust                              │
+ │ Decline and quit                   │
  ╰────────────────────────────────────╯
 
- ↑/↓ Choose  Enter Confirm  Esc Decline
+     ↑↓ Move  Enter Choose  Esc Decline

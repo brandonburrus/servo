@@ -134,7 +134,7 @@ pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgott
     let world = World::manual(vec![
         runs("if true; then touch refused; fi"),
         after(
-            "(?s)the owner refused .touch refused.: not here",
+            "(?s)the user refused .touch refused.: not here",
             "first done",
         ),
         runs("touch once"),
@@ -146,13 +146,13 @@ pub(super) fn an_answer_for_the_session_outlives_the_process_until_it_is_forgott
         runs("touch kept"),
         after("^exit=0", "fifth done"),
         runs("touch kept"),
-        after("the owner refused", "sixth done"),
+        after("the user refused", "sixth done"),
     ]);
     let mut surface = world.open(&[]);
 
     surface.type_at("one\r");
     surface.wait_for(ASKED);
-    surface.wait_for("› No");
+    surface.wait_for_selected("No");
     surface.wait_for("Command: if true; then touch refused; fi");
     // A mark that moved says the box takes keys; `Tab` goes to the reason from any mark.
     surface.mark(DOWN, "Once");
@@ -219,9 +219,9 @@ fn an_edited_answer_covers_more_until_an_entry_denies_it_and_a_fork_has_none() {
         runs("mkdir ac"),
         after("^exit=0", "second done"),
         runs("mkdir ba"),
-        after("the owner refused", "third done"),
+        after("the user refused", "third done"),
         runs("mkdir ad"),
-        after("the owner refused", "fork done"),
+        after("the user refused", "fork done"),
         runs("mkdir ae"),
         after("refused by the entry", "fourth done"),
     ]);
@@ -237,7 +237,7 @@ fn an_edited_answer_covers_more_until_an_entry_denies_it_and_a_fork_has_none() {
     surface.type_at(" b");
     surface.wait_for("does not cover mkdir ab");
     surface.type_at("\u{7f}a*");
-    surface.wait_for("› mkdir a*");
+    surface.wait_for("│ mkdir a*");
     surface.wait_until_gone("does not cover");
     surface.press_until_gone("\r", "Allow for this session");
     surface.wait_for("first done");
@@ -292,7 +292,7 @@ fn an_answer_and_a_mode_survive_a_killed_servo() {
             after("^exit=0", "first done"),
             runs("touch kept"),
             runs("mkdir other"),
-            after("the owner refused", "second done"),
+            after("the user refused", "second done"),
         ],
     );
     let mut surface = world.open(&["--permissions", "manual"]);
@@ -362,7 +362,7 @@ pub(super) fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
         vec![
             runs("touch started; sleep 3"),
             runs("touch made"),
-            after("the owner refused", "first done"),
+            after("the user refused", "first done"),
             runs("touch made"),
             after("^exit=0", "second done"),
         ],
@@ -407,7 +407,7 @@ pub(super) fn a_mode_chosen_before_the_first_prompt_holds_in_the_worktree() {
         &config.to_string(),
         vec![
             runs("touch made"),
-            after("the owner refused", "answered in the worktree"),
+            after("the user refused", "answered in the worktree"),
         ],
     );
     let repo = world.path().join("proj");

@@ -141,7 +141,8 @@ impl ChildHandle for StubAgent {
     }
 
     async fn wait(&self) -> Result<AgentOutcome> {
-        Err(Error::Invalid("not here".to_owned()))
+        let left = vec!["Its worktree stays.".to_owned()];
+        Ok(AgentOutcome::new(self.info().await, None).with_notes(left))
     }
 
     async fn events(&self) -> Result<Vec<Event>> {
