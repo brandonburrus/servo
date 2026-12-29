@@ -244,7 +244,12 @@ fn no_walk_is_given_where_config_names_directories_of_its_own() {
         async |place| {
             for (id, dirs, given) in [
                 ("skills", r#"{"project_dirs": ["tools/skills"]}"#, false),
-                ("agents", r#"{"project_dirs": [".github/agents"]}"#, false),
+                (
+                    "agents",
+                    r#"{"project_dirs": ["tools/.github/agents"]}"#,
+                    false,
+                ),
+                ("agents", r#"{"project_dirs": [".github/agents"]}"#, true),
                 ("skills", r#"{"global_dirs": []}"#, true),
             ] {
                 place.project("project", &format!(r#"{{"{id}": {dirs}}}"#));

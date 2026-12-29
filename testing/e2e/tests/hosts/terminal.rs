@@ -287,6 +287,23 @@ impl Terminal {
         super::signal(self.child.process_id().expect("it runs"), name);
     }
 
+    /// The hosts that the program in the window started and that still run.
+    pub(crate) fn hosts_it_started(&self) -> usize {
+        let own = self.child.process_id().expect("it runs").to_string();
+        let listed = std::process::Command::new("ps")
+            .args(["-A", "-o", "ppid=,stat=,args="])
+            .output()
+            .expect("ps runs");
+        let listed = String::from_utf8_lossy(&listed.stdout);
+        let hosts = listed.lines().filter(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some(own.as_str())
+                && words.next().is_some_and(|state| !state.starts_with('Z'))
+                && words.next() == Some("servo-host")
+        });
+        hosts.count()
+    }
+
     /// Close the window, as its close button does.
     pub(crate) fn close(&mut self) {
         let window = self.window.take().expect("the window is open");

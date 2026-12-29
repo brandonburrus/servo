@@ -58,6 +58,8 @@ impl Shared {
             self.surfaces.list_agents(agents);
         }
         *listed = Some(Instant::now());
+        self.has_listed
+            .send_if_modified(|has| !std::mem::replace(has, true));
     }
 
     /// List the agents as they are now, for a call that changed them or whose client reads

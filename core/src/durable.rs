@@ -89,9 +89,28 @@ pub(crate) fn sync_dir(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
+/// Make a directory's entries durable once the next full sync of any file is, such as that of
+/// the log at the end of a turn.
+///
+/// A full sync also empties the drive's own cache, which on macOS takes several milliseconds.
+/// Nothing needs what goes before the log to outlast a power cut that the log does not, and
+/// the sync of the log empties that cache for both.
+pub(crate) fn sync_dir_before_log(path: &Path) -> io::Result<()> {
+    Ok(nix::unistd::fsync(File::open(path)?)?)
+}
+
+/// How far a file is on its way to the drive before it gets its name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sync {
+    Full,
+    /// As for [`sync_dir_before_log`].
+    BeforeLog,
+    Not,
+}
+
 /// Create a unique sibling temporary file beside `path`, retrying on a name
 /// collision so an old temp file can never be adopted or overwritten.
-fn create_temp_beside(path: &Path, bytes: &[u8], sync: bool) -> io::Result<PathBuf> {
+fn create_temp_beside(path: &Path, bytes: &[u8], sync: Sync) -> io::Result<PathBuf> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -105,8 +124,10 @@ fn create_temp_beside(path: &Path, bytes: &[u8], sync: bool) -> io::Result<PathB
             Err(error) => return Err(error),
         };
         let result = file.write_all(bytes).and_then(|()| {
-            if sync {
-                file.sync_all()?;
+            match sync {
+                Sync::Full => file.sync_all()?,
+                Sync::BeforeLog => nix::unistd::fsync(&file)?,
+                Sync::Not => {}
             }
             drop(file);
             fs::rename(&temp, path)
@@ -126,15 +147,23 @@ fn create_temp_beside(path: &Path, bytes: &[u8], sync: bool) -> io::Result<PathB
 /// rename it into place, then sync the parent directory.
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    create_temp_beside(path, bytes, true)?;
+    create_temp_beside(path, bytes, Sync::Full)?;
     sync_dir(parent)
+}
+
+/// [`atomic_write`] of what the log will name, durable once the log is
+/// ([`sync_dir_before_log`]), or of what may be lost with the power.
+pub(crate) fn atomic_write_before_log(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    create_temp_beside(path, bytes, Sync::BeforeLog)?;
+    sync_dir_before_log(parent)
 }
 
 /// Atomically replace a rebuildable cache without a sync: the rename keeps a
 /// crash from seeing a half-written file, and the next turn boundary or close
 /// makes the contents durable.
 pub(crate) fn atomic_write_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_temp_beside(path, bytes, false)?;
+    create_temp_beside(path, bytes, Sync::Not)?;
     Ok(())
 }
 
