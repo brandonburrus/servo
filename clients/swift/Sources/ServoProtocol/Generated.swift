@@ -218,8 +218,8 @@ extension Servo {
         }
     }
 
-    /// The session of an agent this client has open closed, and no more of its events
-    /// follow. An agent that is put back to work is opened again.
+    /// The session of an agent this client has open closed, and no more of its events or of the
+    /// changes to its blocks follow. An agent that is put back to work is opened again.
     public struct AgentClosed: Codable, Hashable, Sendable {
         public var agent: Swift.String
 
@@ -498,6 +498,28 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case delivery
+        }
+    }
+
+    /// A change to the blocks of an agent that this client has [open](ViewOpen).
+    ///
+    /// It is not `ForAgent`: a block can say something of another agent itself.
+    public struct AgentViewed: Codable, Hashable, Sendable {
+        /// As the session names it, which is `AgentInfo::id`.
+        public var agent: Swift.String
+        public var change: Servo.ViewChange
+
+        public init(
+            agent: Swift.String,
+            change: Servo.ViewChange
+        ) {
+            self.agent = agent
+            self.change = change
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agent
+            case change
         }
     }
 
@@ -1054,6 +1076,46 @@ extension Servo {
         }
     }
 
+    /// Install exactly what the owner has just seen and said yes to. Its servers and hooks run
+    /// outside the sandbox from the next session on.
+    public struct ApprovePackage: Codable, Hashable, Sendable {
+        /// Whether npm or Bun may fetch the packages in `PackageAbout::npm`.
+        public var installPackages: Swift.Bool
+        public var seen: Swift.String
+        /// The variables of Servo's environment that it may read, of those it names.
+        public var variables: [Swift.String]
+
+        public init(
+            installPackages: Swift.Bool = false,
+            seen: Swift.String,
+            variables: [Swift.String] = []
+        ) {
+            self.installPackages = installPackages
+            self.seen = seen
+            self.variables = variables
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case installPackages = "install_packages"
+            case seen
+            case variables
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            installPackages = try box.decodeIfPresent(Swift.Bool.self, forKey: .installPackages) ?? false
+            seen = try box.decode(Swift.String.self, forKey: .seen)
+            variables = try box.decodeIfPresent([Swift.String].self, forKey: .variables) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if installPackages != false { try box.encode(installPackages, forKey: .installPackages) }
+            try box.encode(seen, forKey: .seen)
+            if variables != [] { try box.encode(variables, forKey: .variables) }
+        }
+    }
+
     /// Archive a session with its agents, or bring it back. One that runs cannot be archived, and
     /// going on in one brings it back.
     public struct ArchiveSession: Codable, Hashable, Sendable {
@@ -1340,6 +1402,258 @@ extension Servo {
 
         public init(rawValue: Swift.String) {
             self.rawValue = rawValue
+        }
+    }
+
+    /// What auto-merge does for a pull request, and has done.
+    public struct AutoMergeOn: Codable, Hashable, Sendable {
+        /// What its turns have cost since then, in millionths of a US dollar, and what they may.
+        public var costMicros: Swift.UInt64
+        public var costMicrosMost: Swift.UInt64
+        /// Whether GitHub has it to merge.
+        public var merging: Swift.Bool
+        /// Why it waits for the owner to have it go on.
+        public var paused: Swift.String?
+        /// How many pushes came of it since the owner last looked, and how many may.
+        public var pushes: Swift.Int
+        public var pushesMost: Swift.Int
+        public var settings: Servo.AutoMergeSettings
+        /// Whether a turn runs that Servo started for it.
+        public var working: Swift.Bool
+
+        public init(
+            costMicros: Swift.UInt64,
+            costMicrosMost: Swift.UInt64,
+            merging: Swift.Bool = false,
+            paused: Swift.String? = nil,
+            pushes: Swift.Int,
+            pushesMost: Swift.Int,
+            settings: Servo.AutoMergeSettings,
+            working: Swift.Bool = false
+        ) {
+            self.costMicros = costMicros
+            self.costMicrosMost = costMicrosMost
+            self.merging = merging
+            self.paused = paused
+            self.pushes = pushes
+            self.pushesMost = pushesMost
+            self.settings = settings
+            self.working = working
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case costMicros = "cost_micros"
+            case costMicrosMost = "cost_micros_most"
+            case merging
+            case paused
+            case pushes
+            case pushesMost = "pushes_most"
+            case settings
+            case working
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            costMicros = try box.decode(Swift.UInt64.self, forKey: .costMicros)
+            costMicrosMost = try box.decode(Swift.UInt64.self, forKey: .costMicrosMost)
+            merging = try box.decodeIfPresent(Swift.Bool.self, forKey: .merging) ?? false
+            paused = try box.decodeIfPresent(Swift.String.self, forKey: .paused)
+            pushes = try box.decode(Swift.Int.self, forKey: .pushes)
+            pushesMost = try box.decode(Swift.Int.self, forKey: .pushesMost)
+            settings = try box.decode(Servo.AutoMergeSettings.self, forKey: .settings)
+            working = try box.decodeIfPresent(Swift.Bool.self, forKey: .working) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(costMicros, forKey: .costMicros)
+            try box.encode(costMicrosMost, forKey: .costMicrosMost)
+            if merging != false { try box.encode(merging, forKey: .merging) }
+            try box.encodeIfPresent(paused, forKey: .paused)
+            try box.encode(pushes, forKey: .pushes)
+            try box.encode(pushesMost, forKey: .pushesMost)
+            try box.encode(settings, forKey: .settings)
+            if working != false { try box.encode(working, forKey: .working) }
+        }
+    }
+
+    /// A pull request whose branch the session worked on.
+    public struct AutoMergePull: Codable, Hashable, Sendable {
+        public var base: Swift.String
+        public var branch: Swift.String
+        public var checks: Servo.PullChecks
+        /// How many threads of review comments are open.
+        public var comments: Swift.UInt64
+        /// Its newest commit, for `MergePull::head`.
+        public var head: Swift.String
+        public var number: Swift.UInt64
+        /// What there is to it when auto-merge is on.
+        public var on: Servo.AutoMergeOn?
+        /// Whether nothing is in the way of a merge.
+        public var ready: Swift.Bool
+        /// What it waits for, or what Servo does about it, in a few words.
+        public var says: Swift.String
+        public var state: Servo.PullState
+        /// On one line. Whoever opened the pull request wrote it.
+        public var title: Swift.String
+        /// The page of it at the host of the repository.
+        public var url: Swift.String?
+
+        public init(
+            base: Swift.String,
+            branch: Swift.String,
+            checks: Servo.PullChecks,
+            comments: Swift.UInt64,
+            head: Swift.String,
+            number: Swift.UInt64,
+            on: Servo.AutoMergeOn? = nil,
+            ready: Swift.Bool,
+            says: Swift.String,
+            state: Servo.PullState,
+            title: Swift.String,
+            url: Swift.String? = nil
+        ) {
+            self.base = base
+            self.branch = branch
+            self.checks = checks
+            self.comments = comments
+            self.head = head
+            self.number = number
+            self.on = on
+            self.ready = ready
+            self.says = says
+            self.state = state
+            self.title = title
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case base
+            case branch
+            case checks
+            case comments
+            case head
+            case number
+            case on
+            case ready
+            case says
+            case state
+            case title
+            case url
+        }
+    }
+
+    /// What auto-merge does about a pull request.
+    public struct AutoMergeSettings: Codable, Hashable, Sendable {
+        /// Whether it is woken for failed checks.
+        public var ci: Swift.Bool
+        /// Whether it is woken for review comments.
+        public var comments: Swift.Bool
+        /// Whether the model is woken for conflicts, and for a branch that is out of date.
+        public var conflicts: Swift.Bool
+        public var merge: Servo.WhoMerges
+        /// Whether it may answer them there, under the owner's name.
+        public var reply: Swift.Bool
+        /// Whether it may resolve those, in a turn that Servo started.
+        public var resolve: Swift.Bool
+
+        public init(
+            ci: Swift.Bool,
+            comments: Swift.Bool,
+            conflicts: Swift.Bool,
+            merge: Servo.WhoMerges,
+            reply: Swift.Bool,
+            resolve: Swift.Bool
+        ) {
+            self.ci = ci
+            self.comments = comments
+            self.conflicts = conflicts
+            self.merge = merge
+            self.reply = reply
+            self.resolve = resolve
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case ci
+            case comments
+            case conflicts
+            case merge
+            case reply
+            case resolve
+        }
+    }
+
+    /// Whether auto-merge is on now.
+    public struct AutoMergeStarted: Codable, Hashable, Sendable {
+        /// What the owner has to agree to first, one sentence each. When there are some, nothing was
+        /// turned on.
+        public var asks: [Swift.String]
+
+        public init(
+            asks: [Swift.String] = []
+        ) {
+            self.asks = asks
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case asks
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            asks = try box.decodeIfPresent([Swift.String].self, forKey: .asks) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if asks != [] { try box.encode(asks, forKey: .asks) }
+        }
+    }
+
+    /// How the session's pull requests stand.
+    public struct AutoMergeStatus: Codable, Hashable, Sendable {
+        /// What a pull request starts with, once the owner has chosen it.
+        public var defaults: Servo.AutoMergeSettings?
+        /// Whether the model is opening a pull request, which auto-merge is on for then.
+        public var opening: Swift.Bool
+        /// Why GitHub can't be asked now. The rest is as it was before.
+        public var problem: Swift.String?
+        /// Drafts, then other open ones, then those that are merged or closed.
+        public var pulls: [Servo.AutoMergePull]
+
+        public init(
+            defaults: Servo.AutoMergeSettings? = nil,
+            opening: Swift.Bool = false,
+            problem: Swift.String? = nil,
+            pulls: [Servo.AutoMergePull]
+        ) {
+            self.defaults = defaults
+            self.opening = opening
+            self.problem = problem
+            self.pulls = pulls
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case defaults
+            case opening
+            case problem
+            case pulls
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            defaults = try box.decodeIfPresent(Servo.AutoMergeSettings.self, forKey: .defaults)
+            opening = try box.decodeIfPresent(Swift.Bool.self, forKey: .opening) ?? false
+            problem = try box.decodeIfPresent(Swift.String.self, forKey: .problem)
+            pulls = try box.decode([Servo.AutoMergePull].self, forKey: .pulls)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(defaults, forKey: .defaults)
+            if opening != false { try box.encode(opening, forKey: .opening) }
+            try box.encodeIfPresent(problem, forKey: .problem)
+            try box.encode(pulls, forKey: .pulls)
         }
     }
 
@@ -2287,6 +2601,21 @@ extension Servo {
         public init() {}
     }
 
+    /// Wait for the sign-in to an MCP server no longer, if there is one.
+    public struct CancelMcpSignIn: Codable, Hashable, Sendable {
+        public var name: Swift.String
+
+        public init(
+            name: Swift.String
+        ) {
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+        }
+    }
+
     /// Cancel the slash command this client is running. One that does not allow it is
     /// refused and goes on.
     public struct CancelSlash: Codable, Hashable, Sendable {
@@ -2426,6 +2755,25 @@ extension Servo {
             case atMs = "at_ms"
             case call
             case label
+        }
+    }
+
+    /// Change one setting of an installed Agent Plugin.
+    public struct ChangePackage: Codable, Hashable, Sendable {
+        public var name: Swift.String
+        public var setting: Servo.PackageSetting
+
+        public init(
+            name: Swift.String,
+            setting: Servo.PackageSetting
+        ) {
+            self.name = name
+            self.setting = setting
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+            case setting
         }
     }
 
@@ -2798,6 +3146,32 @@ extension Servo {
         }
     }
 
+    /// Start an MCP server, ask what it offers, and stop it again. Its program runs outside the
+    /// sandbox, so an app asks this only for what the owner has just seen and clicked.
+    public struct CheckMcpServer: Codable, Hashable, Sendable {
+        public var cwd: Swift.String?
+        /// One that is not saved, as `SaveMcpServer::definition`. Nothing of it is kept.
+        public var definition: JSONValue?
+        /// A server that is defined, or the name that `definition` would have.
+        public var name: Swift.String
+
+        public init(
+            cwd: Swift.String? = nil,
+            definition: JSONValue? = nil,
+            name: Swift.String
+        ) {
+            self.cwd = cwd
+            self.definition = definition
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case definition
+            case name
+        }
+    }
+
     /// Ask what would happen to a line if the model ran it now. Nothing of it is run.
     public struct CheckPermissions: Codable, Hashable, Sendable {
         public var line: Swift.String
@@ -2865,6 +3239,38 @@ extension Servo {
             case permissions
             case preset
             case reviewer
+        }
+    }
+
+    public enum CheckState: RawRepresentable, Codable, Hashable, Sendable {
+        case failed
+        /// Also one that was skipped, or that does not say either way.
+        case passed
+        /// It runs, or has yet to begin.
+        case running
+        /// One that this build does not know.
+        case other
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "failed": self = .failed
+            case "passed": self = .passed
+            case "running": self = .running
+            case "other": self = .other
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .failed: "failed"
+            case .passed: "passed"
+            case .running: "running"
+            case .other: "other"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -3161,6 +3567,33 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if end != false { try box.encode(end, forKey: .end) }
             try box.encode(handle, forKey: .handle)
+        }
+    }
+
+    public struct ClosedIssue: Codable, Hashable, Sendable {
+        public var number: Swift.UInt64
+        /// `owner/name`, when it is in another repository.
+        public var repository: Swift.String?
+        public var title: Swift.String
+        public var url: Swift.String
+
+        public init(
+            number: Swift.UInt64,
+            repository: Swift.String? = nil,
+            title: Swift.String,
+            url: Swift.String
+        ) {
+            self.number = number
+            self.repository = repository
+            self.title = title
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case number
+            case repository
+            case title
+            case url
         }
     }
 
@@ -3643,6 +4076,72 @@ extension Servo {
             case .job: "job"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// The lines that a thread of comments is about.
+    public struct CommentPlace: Codable, Hashable, Sendable {
+        /// The last lines of the change above the comment, each after a space, `+`, or `-`.
+        public var code: Swift.String
+        public var end: Swift.UInt64?
+        /// The lines changed since.
+        public var outdated: Swift.Bool
+        public var path: Swift.String
+        public var resolved: Swift.Bool
+        /// The first line, and none for the whole file. For one that is outdated these are the
+        /// lines as they were.
+        public var start: Swift.UInt64?
+        /// The same for a comment and the replies to it.
+        public var thread: Swift.String
+
+        public init(
+            code: Swift.String,
+            end: Swift.UInt64? = nil,
+            outdated: Swift.Bool = false,
+            path: Swift.String,
+            resolved: Swift.Bool = false,
+            start: Swift.UInt64? = nil,
+            thread: Swift.String
+        ) {
+            self.code = code
+            self.end = end
+            self.outdated = outdated
+            self.path = path
+            self.resolved = resolved
+            self.start = start
+            self.thread = thread
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case code
+            case end
+            case outdated
+            case path
+            case resolved
+            case start
+            case thread
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            code = try box.decode(Swift.String.self, forKey: .code)
+            end = try box.decodeIfPresent(Swift.UInt64.self, forKey: .end)
+            outdated = try box.decodeIfPresent(Swift.Bool.self, forKey: .outdated) ?? false
+            path = try box.decode(Swift.String.self, forKey: .path)
+            resolved = try box.decodeIfPresent(Swift.Bool.self, forKey: .resolved) ?? false
+            start = try box.decodeIfPresent(Swift.UInt64.self, forKey: .start)
+            thread = try box.decode(Swift.String.self, forKey: .thread)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(code, forKey: .code)
+            try box.encodeIfPresent(end, forKey: .end)
+            if outdated != false { try box.encode(outdated, forKey: .outdated) }
+            try box.encode(path, forKey: .path)
+            if resolved != false { try box.encode(resolved, forKey: .resolved) }
+            try box.encodeIfPresent(start, forKey: .start)
+            try box.encode(thread, forKey: .thread)
         }
     }
 
@@ -4446,6 +4945,21 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case used
             case window
+        }
+    }
+
+    /// Go on with a pull request that is paused, and count its pushes and its cost anew.
+    public struct ContinueAutoMerge: Codable, Hashable, Sendable {
+        public var number: Swift.UInt64
+
+        public init(
+            number: Swift.UInt64
+        ) {
+            self.number = number
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case number
         }
     }
 
@@ -9625,6 +10139,65 @@ extension Servo {
         }
     }
 
+    /// Fetch what `source` names, for the owner to look at. Nothing of it runs.
+    public struct FindPackage: Codable, Hashable, Sendable {
+        /// The folder that a source like `./mine` is in.
+        public var cwd: Swift.String?
+        /// Which one of a list.
+        public var name: Swift.String?
+        /// As `servo plugin add` takes it: a repository, an address, or a folder.
+        public var source: Swift.String
+
+        public init(
+            cwd: Swift.String? = nil,
+            name: Swift.String? = nil,
+            source: Swift.String
+        ) {
+            self.cwd = cwd
+            self.name = name
+            self.source = source
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case name
+            case source
+        }
+    }
+
+    /// Look for the version that an installed Agent Plugin may have now. One whose files were
+    /// changed gets those back that were approved.
+    public struct FindPackageUpdate: Codable, Hashable, Sendable {
+        /// The newest one, whatever the days that a version has to have been known.
+        public var latest: Swift.Bool
+        public var name: Swift.String
+
+        public init(
+            latest: Swift.Bool = false,
+            name: Swift.String
+        ) {
+            self.latest = latest
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case latest
+            case name
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            latest = try box.decodeIfPresent(Swift.Bool.self, forKey: .latest) ?? false
+            name = try box.decode(Swift.String.self, forKey: .name)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if latest != false { try box.encode(latest, forKey: .latest) }
+            try box.encode(name, forKey: .name)
+        }
+    }
+
     /// Look for text in everything behind the rows, whatever its case.
     public struct FindRecords: Codable, Hashable, Sendable {
         public var inspect: Swift.String
@@ -11681,6 +12254,21 @@ extension Servo {
         public init() {}
     }
 
+    /// Every installed Agent Plugin, by name.
+    public struct InstalledPackages: Codable, Hashable, Sendable {
+        public var packages: [Servo.PackageListing]
+
+        public init(
+            packages: [Servo.PackageListing]
+        ) {
+            self.packages = packages
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case packages
+        }
+    }
+
     /// Stop the turn or command that is running. An idle session is unchanged.
     public struct Interrupt: Codable, Hashable, Sendable {
         /// Whether every background job is stopped too.
@@ -12016,6 +12604,22 @@ extension Servo {
         }
     }
 
+    /// Ask which MCP servers a session would have. None is started.
+    public struct ListMcpServers: Codable, Hashable, Sendable {
+        /// The project whose servers are listed too, when its owner trusts it.
+        public var cwd: Swift.String?
+
+        public init(
+            cwd: Swift.String? = nil
+        ) {
+            self.cwd = cwd
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+        }
+    }
+
     /// The models that a new session could ask. For a session that is open, its own
     /// `session.models` also says what a change would cost.
     public struct ListModels: Codable, Hashable, Sendable {
@@ -12048,6 +12652,44 @@ extension Servo {
             try box.encodeIfPresent(cwd, forKey: .cwd)
             if refresh != false { try box.encode(refresh, forKey: .refresh) }
         }
+    }
+
+    /// List the open pull requests of a project.
+    public struct ListOpenPulls: Codable, Hashable, Sendable {
+        /// Ask GitHub now, and do not take what it said within the last minute.
+        public var refresh: Swift.Bool
+        public var root: Swift.String
+
+        public init(
+            refresh: Swift.Bool = false,
+            root: Swift.String
+        ) {
+            self.refresh = refresh
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case refresh
+            case root
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            refresh = try box.decodeIfPresent(Swift.Bool.self, forKey: .refresh) ?? false
+            root = try box.decode(Swift.String.self, forKey: .root)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if refresh != false { try box.encode(refresh, forKey: .refresh) }
+            try box.encode(root, forKey: .root)
+        }
+    }
+
+    /// Ask which Agent Plugins are installed.
+    public struct ListPackages: Codable, Hashable, Sendable {
+
+        public init() {}
     }
 
     /// The prompts that the owner sent before, from any surface.
@@ -12190,6 +12832,25 @@ extension Servo {
         }
     }
 
+    /// One package of a list.
+    public struct ListedPackage: Codable, Hashable, Sendable {
+        public var about: Servo.PackageAbout
+        public var inside: Servo.PackageInside
+
+        public init(
+            about: Servo.PackageAbout,
+            inside: Servo.PackageInside
+        ) {
+            self.about = about
+            self.inside = inside
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case about
+            case inside
+        }
+    }
+
     /// Local ports the owner allowed jobs to listen on.
     public struct LocalPortGrants: Codable, Hashable, Sendable {
         /// Ports allowed for this project, from `grants.json`.
@@ -12299,6 +12960,467 @@ extension Servo {
             try box.encode(id, forKey: .id)
             try box.encodeIfPresent(name, forKey: .name)
             try box.encode(path, forKey: .path)
+        }
+    }
+
+    /// One thing that an `McpPrompt` takes.
+    public struct McpArgument: Codable, Hashable, Sendable {
+        public var description: Swift.String
+        public var name: Swift.String
+        public var required: Swift.Bool
+
+        public init(
+            description: Swift.String,
+            name: Swift.String,
+            required: Swift.Bool
+        ) {
+            self.description = description
+            self.name = name
+            self.required = required
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case description
+            case name
+            case required
+        }
+    }
+
+    /// How a look at an MCP server went.
+    public enum McpCheckState: RawRepresentable, Codable, Hashable, Sendable {
+        case ready
+        /// It wants somebody to sign in first.
+        case needsSignIn
+        /// The project has it, and its owner has not approved it, so it was not started.
+        case needsApproval
+        /// It could not be started or reached.
+        case failed
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "ready": self = .ready
+            case "needs_sign_in": self = .needsSignIn
+            case "needs_approval": self = .needsApproval
+            case "failed": self = .failed
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .ready: "ready"
+            case .needsSignIn: "needs_sign_in"
+            case .needsApproval: "needs_approval"
+            case .failed: "failed"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// What an MCP server offers, or why nobody knows.
+    public struct McpChecked: Codable, Hashable, Sendable {
+        /// What went wrong, and what to do about it.
+        public var problem: Servo.Warning?
+        public var prompts: [Servo.McpPrompt]
+        public var resources: [Servo.McpResource]
+        public var state: Servo.McpCheckState
+        public var tools: [Servo.McpTool]
+
+        public init(
+            problem: Servo.Warning? = nil,
+            prompts: [Servo.McpPrompt] = [],
+            resources: [Servo.McpResource] = [],
+            state: Servo.McpCheckState,
+            tools: [Servo.McpTool] = []
+        ) {
+            self.problem = problem
+            self.prompts = prompts
+            self.resources = resources
+            self.state = state
+            self.tools = tools
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case problem
+            case prompts
+            case resources
+            case state
+            case tools
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            problem = try box.decodeIfPresent(Servo.Warning.self, forKey: .problem)
+            prompts = try box.decodeIfPresent([Servo.McpPrompt].self, forKey: .prompts) ?? []
+            resources = try box.decodeIfPresent([Servo.McpResource].self, forKey: .resources) ?? []
+            state = try box.decode(Servo.McpCheckState.self, forKey: .state)
+            tools = try box.decodeIfPresent([Servo.McpTool].self, forKey: .tools) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(problem, forKey: .problem)
+            if prompts != [] { try box.encode(prompts, forKey: .prompts) }
+            if resources != [] { try box.encode(resources, forKey: .resources) }
+            try box.encode(state, forKey: .state)
+            if tools != [] { try box.encode(tools, forKey: .tools) }
+        }
+    }
+
+    /// A request that an MCP server words for the person.
+    public struct McpPrompt: Codable, Hashable, Sendable {
+        /// What it takes.
+        public var arguments: [Servo.McpArgument]
+        public var description: Swift.String
+        public var name: Swift.String
+        public var title: Swift.String?
+
+        public init(
+            arguments: [Servo.McpArgument] = [],
+            description: Swift.String,
+            name: Swift.String,
+            title: Swift.String? = nil
+        ) {
+            self.arguments = arguments
+            self.description = description
+            self.name = name
+            self.title = title
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case arguments
+            case description
+            case name
+            case title
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            arguments = try box.decodeIfPresent([Servo.McpArgument].self, forKey: .arguments) ?? []
+            description = try box.decode(Swift.String.self, forKey: .description)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            title = try box.decodeIfPresent(Swift.String.self, forKey: .title)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if arguments != [] { try box.encode(arguments, forKey: .arguments) }
+            try box.encode(description, forKey: .description)
+            try box.encode(name, forKey: .name)
+            try box.encodeIfPresent(title, forKey: .title)
+        }
+    }
+
+    /// Something that an MCP server holds and that can be read.
+    public struct McpResource: Codable, Hashable, Sendable {
+        public var description: Swift.String
+        /// What a person reads for it.
+        public var label: Swift.String
+        public var template: Swift.Bool
+        /// Its address, or for a `template` the pattern of many.
+        public var uri: Swift.String
+
+        public init(
+            description: Swift.String,
+            label: Swift.String,
+            template: Swift.Bool = false,
+            uri: Swift.String
+        ) {
+            self.description = description
+            self.label = label
+            self.template = template
+            self.uri = uri
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case description
+            case label
+            case template
+            case uri
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            description = try box.decode(Swift.String.self, forKey: .description)
+            label = try box.decode(Swift.String.self, forKey: .label)
+            template = try box.decodeIfPresent(Swift.Bool.self, forKey: .template) ?? false
+            uri = try box.decode(Swift.String.self, forKey: .uri)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(description, forKey: .description)
+            try box.encode(label, forKey: .label)
+            if template != false { try box.encode(template, forKey: .template) }
+            try box.encode(uri, forKey: .uri)
+        }
+    }
+
+    /// One definition of an MCP server.
+    public struct McpServerInfo: Codable, Hashable, Sendable {
+        /// As an entry of `mcp.servers` in the config, `disabled` aside. What looks like a secret
+        /// is hidden in it. Absent when another definition is used.
+        public var definition: JSONValue?
+        /// The file that defines it.
+        public var file: Swift.String?
+        /// Whether its file is one that Servo only reads, so that it cannot be changed here.
+        public var fixed: Swift.Bool
+        public var name: Swift.String
+        /// The file that is used instead.
+        public var overriddenBy: Swift.String?
+        /// The Agent Plugin that brings it.
+        public var package: Swift.String?
+        /// What it offered when it last ran. Its tools are not kept.
+        public var prompts: [Servo.McpPrompt]
+        public var resources: [Servo.McpResource]
+        public var scope: Servo.ConfigScope
+        /// Whether a sign-in is kept for it. It can have run out.
+        public var signedIn: Swift.Bool
+        public var state: Servo.McpServerState
+        /// The variables of Servo's environment that it reads.
+        public var variables: [Swift.String]
+
+        public init(
+            definition: JSONValue? = nil,
+            file: Swift.String? = nil,
+            fixed: Swift.Bool = false,
+            name: Swift.String,
+            overriddenBy: Swift.String? = nil,
+            package: Swift.String? = nil,
+            prompts: [Servo.McpPrompt] = [],
+            resources: [Servo.McpResource] = [],
+            scope: Servo.ConfigScope,
+            signedIn: Swift.Bool = false,
+            state: Servo.McpServerState,
+            variables: [Swift.String] = []
+        ) {
+            self.definition = definition
+            self.file = file
+            self.fixed = fixed
+            self.name = name
+            self.overriddenBy = overriddenBy
+            self.package = package
+            self.prompts = prompts
+            self.resources = resources
+            self.scope = scope
+            self.signedIn = signedIn
+            self.state = state
+            self.variables = variables
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case definition
+            case file
+            case fixed
+            case name
+            case overriddenBy = "overridden_by"
+            case package
+            case prompts
+            case resources
+            case scope
+            case signedIn = "signed_in"
+            case state
+            case variables
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            definition = try box.decodeIfPresent(JSONValue.self, forKey: .definition)
+            file = try box.decodeIfPresent(Swift.String.self, forKey: .file)
+            fixed = try box.decodeIfPresent(Swift.Bool.self, forKey: .fixed) ?? false
+            name = try box.decode(Swift.String.self, forKey: .name)
+            overriddenBy = try box.decodeIfPresent(Swift.String.self, forKey: .overriddenBy)
+            package = try box.decodeIfPresent(Swift.String.self, forKey: .package)
+            prompts = try box.decodeIfPresent([Servo.McpPrompt].self, forKey: .prompts) ?? []
+            resources = try box.decodeIfPresent([Servo.McpResource].self, forKey: .resources) ?? []
+            scope = try box.decode(Servo.ConfigScope.self, forKey: .scope)
+            signedIn = try box.decodeIfPresent(Swift.Bool.self, forKey: .signedIn) ?? false
+            state = try box.decode(Servo.McpServerState.self, forKey: .state)
+            variables = try box.decodeIfPresent([Swift.String].self, forKey: .variables) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(definition, forKey: .definition)
+            try box.encodeIfPresent(file, forKey: .file)
+            if fixed != false { try box.encode(fixed, forKey: .fixed) }
+            try box.encode(name, forKey: .name)
+            try box.encodeIfPresent(overriddenBy, forKey: .overriddenBy)
+            try box.encodeIfPresent(package, forKey: .package)
+            if prompts != [] { try box.encode(prompts, forKey: .prompts) }
+            if resources != [] { try box.encode(resources, forKey: .resources) }
+            try box.encode(scope, forKey: .scope)
+            if signedIn != false { try box.encode(signedIn, forKey: .signedIn) }
+            try box.encode(state, forKey: .state)
+            if variables != [] { try box.encode(variables, forKey: .variables) }
+        }
+    }
+
+    /// An MCP server is out of the config.
+    public struct McpServerRemoved: Codable, Hashable, Sendable {
+        /// Why something of it is still in the keychain.
+        public var warning: Servo.Warning?
+
+        public init(
+            warning: Servo.Warning? = nil
+        ) {
+            self.warning = warning
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case warning
+        }
+    }
+
+    /// Whether a session uses a definition.
+    public enum McpServerState: RawRepresentable, Codable, Hashable, Sendable {
+        case on
+        /// Its entry turns it off.
+        case off
+        /// The project has it, and its owner has not approved it as it is.
+        case needsApproval
+        /// The definition in another file is used.
+        case overridden
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "on": self = .on
+            case "off": self = .off
+            case "needs_approval": self = .needsApproval
+            case "overridden": self = .overridden
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .on: "on"
+            case .off: "off"
+            case .needsApproval: "needs_approval"
+            case .overridden: "overridden"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// The MCP servers of the owner, and of a project.
+    public struct McpServers: Codable, Hashable, Sendable {
+        /// By name. One that a nearer definition is used instead of comes after that one.
+        public var servers: [Servo.McpServerInfo]
+        /// The folders of projects whose servers are left out because nobody trusts them.
+        public var untrusted: [Swift.String]
+        /// What the config has that is no server, or not all used.
+        public var warnings: [Servo.Warning]
+
+        public init(
+            servers: [Servo.McpServerInfo],
+            untrusted: [Swift.String] = [],
+            warnings: [Servo.Warning] = []
+        ) {
+            self.servers = servers
+            self.untrusted = untrusted
+            self.warnings = warnings
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case servers
+            case untrusted
+            case warnings
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            servers = try box.decode([Servo.McpServerInfo].self, forKey: .servers)
+            untrusted = try box.decodeIfPresent([Swift.String].self, forKey: .untrusted) ?? []
+            warnings = try box.decodeIfPresent([Servo.Warning].self, forKey: .warnings) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(servers, forKey: .servers)
+            if untrusted != [] { try box.encode(untrusted, forKey: .untrusted) }
+            if warnings != [] { try box.encode(warnings, forKey: .warnings) }
+        }
+    }
+
+    /// Where the owner signs in.
+    public struct McpSignInPage: Codable, Hashable, Sendable {
+        /// An `http` or `https` address, for the app to open in a browser on this computer.
+        public var url: Swift.String
+
+        public init(
+            url: Swift.String
+        ) {
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case url
+        }
+    }
+
+    /// A sign-in to an MCP server is over. It worked unless there is a `problem`.
+    public struct McpSignedIn: Codable, Hashable, Sendable {
+        public var name: Swift.String
+        public var problem: Servo.Warning?
+        /// What the server lets Servo do, in its own words.
+        public var scopes: [Swift.String]
+
+        public init(
+            name: Swift.String,
+            problem: Servo.Warning? = nil,
+            scopes: [Swift.String] = []
+        ) {
+            self.name = name
+            self.problem = problem
+            self.scopes = scopes
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+            case problem
+            case scopes
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            problem = try box.decodeIfPresent(Servo.Warning.self, forKey: .problem)
+            scopes = try box.decodeIfPresent([Swift.String].self, forKey: .scopes) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(name, forKey: .name)
+            try box.encodeIfPresent(problem, forKey: .problem)
+            if scopes != [] { try box.encode(scopes, forKey: .scopes) }
+        }
+    }
+
+    /// A tool of an MCP server.
+    public struct McpTool: Codable, Hashable, Sendable {
+        public var description: Swift.String?
+        public var name: Swift.String
+        public var title: Swift.String?
+
+        public init(
+            description: Swift.String? = nil,
+            name: Swift.String,
+            title: Swift.String? = nil
+        ) {
+            self.description = description
+            self.name = name
+            self.title = title
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case description
+            case name
+            case title
         }
     }
 
@@ -12478,6 +13600,27 @@ extension Servo {
             case .pullRequest: "pull_request"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// Merge a pull request that is ready, whatever its settings say of who merges it.
+    public struct MergePull: Codable, Hashable, Sendable {
+        /// The commit that the owner saw, which is `AutoMergePull::head`. With another one there
+        /// now, nothing is merged.
+        public var head: Swift.String
+        public var number: Swift.UInt64
+
+        public init(
+            head: Swift.String,
+            number: Swift.UInt64
+        ) {
+            self.head = head
+            self.number = number
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case head
+            case number
         }
     }
 
@@ -13726,6 +14869,160 @@ extension Servo {
         }
     }
 
+    /// What a list shows of a pull request.
+    public struct OpenPull: Codable, Hashable, Sendable {
+        /// Whether it waits for a review by the person who is signed in. One that a team was asked
+        /// for does not count.
+        public var asksMe: Swift.Bool
+        /// The login of who opened it. There is none when the account is gone.
+        public var author: Swift.String?
+        /// The branch that it goes to.
+        public var base: Swift.String
+        /// The branch that it brings in.
+        public var branch: Swift.String
+        public var checks: Servo.PullChecks
+        /// How many comments it has, those on the code and those of reviews included.
+        public var comments: Swift.UInt64
+        /// Whose fork `branch` is in, when it is in one.
+        public var fork: Swift.String?
+        public var number: Swift.UInt64
+        public var state: Servo.PullState
+        /// On one line.
+        public var title: Swift.String
+        public var updatedAt: Swift.String?
+        /// The page of it at the host of the repository.
+        public var url: Swift.String
+
+        public init(
+            asksMe: Swift.Bool = false,
+            author: Swift.String? = nil,
+            base: Swift.String,
+            branch: Swift.String,
+            checks: Servo.PullChecks,
+            comments: Swift.UInt64,
+            fork: Swift.String? = nil,
+            number: Swift.UInt64,
+            state: Servo.PullState,
+            title: Swift.String,
+            updatedAt: Swift.String? = nil,
+            url: Swift.String
+        ) {
+            self.asksMe = asksMe
+            self.author = author
+            self.base = base
+            self.branch = branch
+            self.checks = checks
+            self.comments = comments
+            self.fork = fork
+            self.number = number
+            self.state = state
+            self.title = title
+            self.updatedAt = updatedAt
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case asksMe = "asks_me"
+            case author
+            case base
+            case branch
+            case checks
+            case comments
+            case fork
+            case number
+            case state
+            case title
+            case updatedAt = "updated_at"
+            case url
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            asksMe = try box.decodeIfPresent(Swift.Bool.self, forKey: .asksMe) ?? false
+            author = try box.decodeIfPresent(Swift.String.self, forKey: .author)
+            base = try box.decode(Swift.String.self, forKey: .base)
+            branch = try box.decode(Swift.String.self, forKey: .branch)
+            checks = try box.decode(Servo.PullChecks.self, forKey: .checks)
+            comments = try box.decode(Swift.UInt64.self, forKey: .comments)
+            fork = try box.decodeIfPresent(Swift.String.self, forKey: .fork)
+            number = try box.decode(Swift.UInt64.self, forKey: .number)
+            state = try box.decode(Servo.PullState.self, forKey: .state)
+            title = try box.decode(Swift.String.self, forKey: .title)
+            updatedAt = try box.decodeIfPresent(Swift.String.self, forKey: .updatedAt)
+            url = try box.decode(Swift.String.self, forKey: .url)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if asksMe != false { try box.encode(asksMe, forKey: .asksMe) }
+            try box.encodeIfPresent(author, forKey: .author)
+            try box.encode(base, forKey: .base)
+            try box.encode(branch, forKey: .branch)
+            try box.encode(checks, forKey: .checks)
+            try box.encode(comments, forKey: .comments)
+            try box.encodeIfPresent(fork, forKey: .fork)
+            try box.encode(number, forKey: .number)
+            try box.encode(state, forKey: .state)
+            try box.encode(title, forKey: .title)
+            try box.encodeIfPresent(updatedAt, forKey: .updatedAt)
+            try box.encode(url, forKey: .url)
+        }
+    }
+
+    /// The open pull requests of a project, as they were at most a minute ago.
+    public struct OpenPulls: Codable, Hashable, Sendable {
+        /// Whether there are others.
+        public var more: Swift.Bool
+        /// The one that changed last is first.
+        public var pulls: [Servo.OpenPull]
+        /// What went wrong, when `why` is `failed`.
+        public var reason: Swift.String?
+        /// `owner/name`, once the project is known to have a repository on GitHub.
+        public var repository: Swift.String?
+        /// Why there are none to show, when that is not because there are none.
+        public var why: Servo.NoPulls?
+
+        public init(
+            more: Swift.Bool = false,
+            pulls: [Servo.OpenPull],
+            reason: Swift.String? = nil,
+            repository: Swift.String? = nil,
+            why: Servo.NoPulls? = nil
+        ) {
+            self.more = more
+            self.pulls = pulls
+            self.reason = reason
+            self.repository = repository
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case more
+            case pulls
+            case reason
+            case repository
+            case why
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            more = try box.decodeIfPresent(Swift.Bool.self, forKey: .more) ?? false
+            pulls = try box.decode([Servo.OpenPull].self, forKey: .pulls)
+            reason = try box.decodeIfPresent(Swift.String.self, forKey: .reason)
+            repository = try box.decodeIfPresent(Swift.String.self, forKey: .repository)
+            why = try box.decodeIfPresent(Servo.NoPulls.self, forKey: .why)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if more != false { try box.encode(more, forKey: .more) }
+            try box.encode(pulls, forKey: .pulls)
+            try box.encodeIfPresent(reason, forKey: .reason)
+            try box.encodeIfPresent(repository, forKey: .repository)
+            try box.encodeIfPresent(why, forKey: .why)
+        }
+    }
+
     /// Open the records of a session, whether it runs or not, as they are now. It starts nothing.
     public struct OpenRecords: Codable, Hashable, Sendable {
         public var id: Servo.SessionId
@@ -14046,6 +15343,781 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case from
             case text
+        }
+    }
+
+    /// What is known of one version of a package.
+    public struct PackageAbout: Codable, Hashable, Sendable {
+        public var agents: [Servo.PackagePart]
+        /// The branch or the tag, and the commit, in words.
+        public var at: Swift.String
+        /// Whom it names, or the owner of the repository that it is in.
+        public var author: Swift.String?
+        public var commands: [Servo.PackagePart]
+        public var description: Swift.String?
+        /// The repository or the folder that it is from.
+        public var from: Swift.String
+        public var name: Swift.String
+        /// The npm packages that it needs and does not have.
+        public var npm: [Swift.String]
+        /// The programs that commands in the sandbox find by name.
+        public var programs: [Swift.String]
+        /// What it runs or connects to outside the sandbox.
+        public var runs: [Servo.PackageRun]
+        public var skills: [Servo.PackagePart]
+        /// What of it is not loaded.
+        public var skipped: [Servo.PackageSkipped]
+        public var variables: [Servo.PackageVariable]
+        public var version: Swift.String?
+
+        public init(
+            agents: [Servo.PackagePart] = [],
+            at: Swift.String,
+            author: Swift.String? = nil,
+            commands: [Servo.PackagePart] = [],
+            description: Swift.String? = nil,
+            from: Swift.String,
+            name: Swift.String,
+            npm: [Swift.String] = [],
+            programs: [Swift.String] = [],
+            runs: [Servo.PackageRun] = [],
+            skills: [Servo.PackagePart] = [],
+            skipped: [Servo.PackageSkipped] = [],
+            variables: [Servo.PackageVariable] = [],
+            version: Swift.String? = nil
+        ) {
+            self.agents = agents
+            self.at = at
+            self.author = author
+            self.commands = commands
+            self.description = description
+            self.from = from
+            self.name = name
+            self.npm = npm
+            self.programs = programs
+            self.runs = runs
+            self.skills = skills
+            self.skipped = skipped
+            self.variables = variables
+            self.version = version
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agents
+            case at
+            case author
+            case commands
+            case description
+            case from
+            case name
+            case npm
+            case programs
+            case runs
+            case skills
+            case skipped
+            case variables
+            case version
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            agents = try box.decodeIfPresent([Servo.PackagePart].self, forKey: .agents) ?? []
+            at = try box.decode(Swift.String.self, forKey: .at)
+            author = try box.decodeIfPresent(Swift.String.self, forKey: .author)
+            commands = try box.decodeIfPresent([Servo.PackagePart].self, forKey: .commands) ?? []
+            description = try box.decodeIfPresent(Swift.String.self, forKey: .description)
+            from = try box.decode(Swift.String.self, forKey: .from)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            npm = try box.decodeIfPresent([Swift.String].self, forKey: .npm) ?? []
+            programs = try box.decodeIfPresent([Swift.String].self, forKey: .programs) ?? []
+            runs = try box.decodeIfPresent([Servo.PackageRun].self, forKey: .runs) ?? []
+            skills = try box.decodeIfPresent([Servo.PackagePart].self, forKey: .skills) ?? []
+            skipped = try box.decodeIfPresent([Servo.PackageSkipped].self, forKey: .skipped) ?? []
+            variables = try box.decodeIfPresent([Servo.PackageVariable].self, forKey: .variables) ?? []
+            version = try box.decodeIfPresent(Swift.String.self, forKey: .version)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if agents != [] { try box.encode(agents, forKey: .agents) }
+            try box.encode(at, forKey: .at)
+            try box.encodeIfPresent(author, forKey: .author)
+            if commands != [] { try box.encode(commands, forKey: .commands) }
+            try box.encodeIfPresent(description, forKey: .description)
+            try box.encode(from, forKey: .from)
+            try box.encode(name, forKey: .name)
+            if npm != [] { try box.encode(npm, forKey: .npm) }
+            if programs != [] { try box.encode(programs, forKey: .programs) }
+            if runs != [] { try box.encode(runs, forKey: .runs) }
+            if skills != [] { try box.encode(skills, forKey: .skills) }
+            if skipped != [] { try box.encode(skipped, forKey: .skipped) }
+            if variables != [] { try box.encode(variables, forKey: .variables) }
+            try box.encodeIfPresent(version, forKey: .version)
+        }
+    }
+
+    /// What differs between the installed version and another one.
+    public struct PackageDifference: Codable, Hashable, Sendable {
+        /// The installed version. Its parts are missing when its files were changed.
+        public var before: Servo.PackageAbout
+        public var files: [Servo.PackageFile]
+        /// Where the package was, when it is somewhere else now.
+        public var movedFrom: Swift.String?
+        /// Whether it is the approved version again, whose files were changed.
+        public var restores: Swift.Bool
+
+        public init(
+            before: Servo.PackageAbout,
+            files: [Servo.PackageFile] = [],
+            movedFrom: Swift.String? = nil,
+            restores: Swift.Bool = false
+        ) {
+            self.before = before
+            self.files = files
+            self.movedFrom = movedFrom
+            self.restores = restores
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case before
+            case files
+            case movedFrom = "moved_from"
+            case restores
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            before = try box.decode(Servo.PackageAbout.self, forKey: .before)
+            files = try box.decodeIfPresent([Servo.PackageFile].self, forKey: .files) ?? []
+            movedFrom = try box.decodeIfPresent(Swift.String.self, forKey: .movedFrom)
+            restores = try box.decodeIfPresent(Swift.Bool.self, forKey: .restores) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(before, forKey: .before)
+            if files != [] { try box.encode(files, forKey: .files) }
+            try box.encodeIfPresent(movedFrom, forKey: .movedFrom)
+            if restores != false { try box.encode(restores, forKey: .restores) }
+        }
+    }
+
+    /// One file that another version has otherwise.
+    public struct PackageFile: Codable, Hashable, Sendable {
+        /// Absent when there are too many files to compare the lines of each.
+        public var diff: Servo.FileDiff?
+        public var file: Servo.ChangedFile
+
+        public init(
+            diff: Servo.FileDiff? = nil,
+            file: Servo.ChangedFile
+        ) {
+            self.diff = diff
+            self.file = file
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case diff
+            case file
+        }
+    }
+
+    /// What a source led to.
+    public enum PackageFinding: Codable, Hashable, Sendable {
+        /// One Agent Plugin, which can be approved.
+        case one(Servo.SeenPackage)
+        /// A list. Each is found by its name, with the same source.
+        case several(Several)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        /// A list. Each is found by its name, with the same source.
+        public struct Several: Codable, Hashable, Sendable {
+            public var packages: [Servo.ListedPackage]
+
+            public init(
+                packages: [Servo.ListedPackage]
+            ) {
+                self.packages = packages
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case packages
+            }
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case kind
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            switch try box.decode(Swift.String.self, forKey: .kind) {
+            case "one": self = .one(try Servo.SeenPackage(from: decoder))
+            case "several": self = .several(try Several(from: decoder))
+            default: self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .one(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("one", forKey: .kind)
+                try it.encode(to: encoder)
+            case .several(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("several", forKey: .kind)
+                try it.encode(to: encoder)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// Where the value of a `PackageVariable` comes from.
+    public enum PackageGrant: Codable, Hashable, Sendable {
+        /// This variable of Servo's own environment.
+        case environment(Swift.String)
+        /// The secret stored under this name.
+        case secret(Swift.String)
+        /// Text in the settings, which is not shown.
+        case settings
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case environment
+            case secret
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let whole = try decoder.singleValueContainer()
+            if let word = try? whole.decode(Swift.String.self) {
+                switch word {
+                case "settings": self = .settings
+                default: self = .newer(.string(word))
+                }
+                return
+            }
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.environment) {
+                self = .environment(try box.decode(Swift.String.self, forKey: .environment))
+            } else if box.contains(.secret) {
+                self = .secret(try box.decode(Swift.String.self, forKey: .secret))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .environment(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .environment)
+            case .secret(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .secret)
+            case .settings:
+                var box = encoder.singleValueContainer()
+                try box.encode("settings")
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// How much of a `ListedPackage` is known.
+    public enum PackageInside: Codable, Hashable, Sendable {
+        /// Everything in it is in its `PackageAbout`.
+        case read
+        /// It has to be opened first: it is in another repository, or the list is long.
+        case unread
+        /// It cannot be installed, and why.
+        case refused(Swift.String)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case refused
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let whole = try decoder.singleValueContainer()
+            if let word = try? whole.decode(Swift.String.self) {
+                switch word {
+                case "read": self = .read
+                case "unread": self = .unread
+                default: self = .newer(.string(word))
+                }
+                return
+            }
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.refused) {
+                self = .refused(try box.decode(Swift.String.self, forKey: .refused))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .read:
+                var box = encoder.singleValueContainer()
+                try box.encode("read")
+            case .unread:
+                var box = encoder.singleValueContainer()
+                try box.encode("unread")
+            case .refused(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .refused)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// An installed package.
+    public struct PackageListing: Codable, Hashable, Sendable {
+        public var about: Servo.PackageAbout
+        /// Whether it follows a branch, so that it can update by itself.
+        public var follows: Swift.Bool
+        /// The variables that its servers need and were not given.
+        public var missing: [Swift.String]
+        /// How many bytes its programs have saved.
+        public var saved: Swift.UInt64
+        public var state: Servo.PackageState
+        /// The version that it could have, when a look has found one.
+        public var update: Servo.PackageNews?
+        public var updatesByItself: Swift.Bool
+        /// For how many days a version has to have been known.
+        public var waitDays: Swift.Int
+
+        public init(
+            about: Servo.PackageAbout,
+            follows: Swift.Bool = false,
+            missing: [Swift.String] = [],
+            saved: Swift.UInt64,
+            state: Servo.PackageState,
+            update: Servo.PackageNews? = nil,
+            updatesByItself: Swift.Bool = false,
+            waitDays: Swift.Int
+        ) {
+            self.about = about
+            self.follows = follows
+            self.missing = missing
+            self.saved = saved
+            self.state = state
+            self.update = update
+            self.updatesByItself = updatesByItself
+            self.waitDays = waitDays
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case about
+            case follows
+            case missing
+            case saved
+            case state
+            case update
+            case updatesByItself = "updates_by_itself"
+            case waitDays = "wait_days"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            about = try box.decode(Servo.PackageAbout.self, forKey: .about)
+            follows = try box.decodeIfPresent(Swift.Bool.self, forKey: .follows) ?? false
+            missing = try box.decodeIfPresent([Swift.String].self, forKey: .missing) ?? []
+            saved = try box.decode(Swift.UInt64.self, forKey: .saved)
+            state = try box.decode(Servo.PackageState.self, forKey: .state)
+            update = try box.decodeIfPresent(Servo.PackageNews.self, forKey: .update)
+            updatesByItself = try box.decodeIfPresent(Swift.Bool.self, forKey: .updatesByItself) ?? false
+            waitDays = try box.decode(Swift.Int.self, forKey: .waitDays)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(about, forKey: .about)
+            if follows != false { try box.encode(follows, forKey: .follows) }
+            if missing != [] { try box.encode(missing, forKey: .missing) }
+            try box.encode(saved, forKey: .saved)
+            try box.encode(state, forKey: .state)
+            try box.encodeIfPresent(update, forKey: .update)
+            if updatesByItself != false { try box.encode(updatesByItself, forKey: .updatesByItself) }
+            try box.encode(waitDays, forKey: .waitDays)
+        }
+    }
+
+    /// A version that Servo knows of and that is not installed.
+    public struct PackageNews: Codable, Hashable, Sendable {
+        /// The day Servo first saw it, such as `2026-12-20`.
+        public var since: Swift.String
+        public var version: Swift.String?
+        /// Whether it waits for the owner, because of what it changes.
+        public var waits: Swift.Bool
+
+        public init(
+            since: Swift.String,
+            version: Swift.String? = nil,
+            waits: Swift.Bool = false
+        ) {
+            self.since = since
+            self.version = version
+            self.waits = waits
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case since
+            case version
+            case waits
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            since = try box.decode(Swift.String.self, forKey: .since)
+            version = try box.decodeIfPresent(Swift.String.self, forKey: .version)
+            waits = try box.decodeIfPresent(Swift.Bool.self, forKey: .waits) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(since, forKey: .since)
+            try box.encodeIfPresent(version, forKey: .version)
+            if waits != false { try box.encode(waits, forKey: .waits) }
+        }
+    }
+
+    /// A command, a skill, or an agent.
+    public struct PackagePart: Codable, Hashable, Sendable {
+        public var description: Swift.String?
+        /// Its whole name, `<package>:<part>`.
+        public var name: Swift.String
+
+        public init(
+            description: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.description = description
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case description
+            case name
+        }
+    }
+
+    /// Something that a package runs, or connects to, outside the sandbox.
+    public struct PackageRun: Codable, Hashable, Sendable {
+        /// The command that the model reaches it by, when it is a server.
+        public var command: Swift.String?
+        /// The command line, or the address.
+        public var line: Swift.String
+        /// When it runs and what it gets, a sentence each.
+        public var notes: [Swift.String]
+
+        public init(
+            command: Swift.String? = nil,
+            line: Swift.String,
+            notes: [Swift.String] = []
+        ) {
+            self.command = command
+            self.line = line
+            self.notes = notes
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case command
+            case line
+            case notes
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            command = try box.decodeIfPresent(Swift.String.self, forKey: .command)
+            line = try box.decode(Swift.String.self, forKey: .line)
+            notes = try box.decodeIfPresent([Swift.String].self, forKey: .notes) ?? []
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(command, forKey: .command)
+            try box.encode(line, forKey: .line)
+            if notes != [] { try box.encode(notes, forKey: .notes) }
+        }
+    }
+
+    /// A setting of one package.
+    public enum PackageSetting: Codable, Hashable, Sendable {
+        case enabled(Swift.Bool)
+        case updatesByItself(Swift.Bool)
+        case waitDays(Swift.Int)
+        /// Where the value of the variable `name` comes from, or nothing to keep it from the
+        /// package.
+        case variable(Variable)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        /// Where the value of the variable `name` comes from, or nothing to keep it from the
+        /// package.
+        public struct Variable: Codable, Hashable, Sendable {
+            public var from: Servo.PackageGrant?
+            public var name: Swift.String
+
+            public init(
+                from: Servo.PackageGrant? = nil,
+                name: Swift.String
+            ) {
+                self.from = from
+                self.name = name
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case from
+                case name
+            }
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case enabled
+            case updatesByItself = "updates_by_itself"
+            case waitDays = "wait_days"
+            case variable
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.enabled) {
+                self = .enabled(try box.decode(Swift.Bool.self, forKey: .enabled))
+            } else if box.contains(.updatesByItself) {
+                self = .updatesByItself(try box.decode(Swift.Bool.self, forKey: .updatesByItself))
+            } else if box.contains(.waitDays) {
+                self = .waitDays(try box.decode(Swift.Int.self, forKey: .waitDays))
+            } else if box.contains(.variable) {
+                self = .variable(try box.decode(Variable.self, forKey: .variable))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .enabled(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .enabled)
+            case .updatesByItself(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .updatesByItself)
+            case .waitDays(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .waitDays)
+            case .variable(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .variable)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// A part of a package that is not loaded.
+    public struct PackageSkipped: Codable, Hashable, Sendable {
+        public var what: Swift.String
+        public var why: Swift.String
+
+        public init(
+            what: Swift.String,
+            why: Swift.String
+        ) {
+            self.what = what
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case what
+            case why
+        }
+    }
+
+    /// Whether an installed package loads.
+    public enum PackageState: Codable, Hashable, Sendable {
+        case on
+        /// The owner turned it off.
+        case off
+        /// Its files are not the ones that were approved, so it is off.
+        case changed
+        /// It is on, but for this many parts that were never shown.
+        case partlyApproved(Swift.Int)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case partlyApproved = "partly_approved"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let whole = try decoder.singleValueContainer()
+            if let word = try? whole.decode(Swift.String.self) {
+                switch word {
+                case "on": self = .on
+                case "off": self = .off
+                case "changed": self = .changed
+                default: self = .newer(.string(word))
+                }
+                return
+            }
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.partlyApproved) {
+                self = .partlyApproved(try box.decode(Swift.Int.self, forKey: .partlyApproved))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .on:
+                var box = encoder.singleValueContainer()
+                try box.encode("on")
+            case .off:
+                var box = encoder.singleValueContainer()
+                try box.encode("off")
+            case .changed:
+                var box = encoder.singleValueContainer()
+                try box.encode("changed")
+            case .partlyApproved(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .partlyApproved)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// What a look for another version came to.
+    public enum PackageUpdateFinding: Codable, Hashable, Sendable {
+        /// It has the version it would get.
+        case current
+        /// It is held to a tag or a commit.
+        case held(Held)
+        /// There is a newer one, which it may have from this day on, such as `2026-12-20`.
+        case tooYoung(TooYoung)
+        case ready(Servo.SeenPackageUpdate)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        /// It is held to a tag or a commit.
+        public struct Held: Codable, Hashable, Sendable {
+            public var at: Swift.String
+
+            public init(
+                at: Swift.String
+            ) {
+                self.at = at
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case at
+            }
+        }
+
+        /// There is a newer one, which it may have from this day on, such as `2026-12-20`.
+        public struct TooYoung: Codable, Hashable, Sendable {
+            public var from: Swift.String
+
+            public init(
+                from: Swift.String
+            ) {
+                self.from = from
+            }
+
+            private enum CodingKeys: Swift.String, CodingKey {
+                case from
+            }
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case kind
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            switch try box.decode(Swift.String.self, forKey: .kind) {
+            case "current": self = .current
+            case "held": self = .held(try Held(from: decoder))
+            case "too_young": self = .tooYoung(try TooYoung(from: decoder))
+            case "ready": self = .ready(try Servo.SeenPackageUpdate(from: decoder))
+            default: self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .current:
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("current", forKey: .kind)
+            case .held(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("held", forKey: .kind)
+                try it.encode(to: encoder)
+            case .tooYoung(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("too_young", forKey: .kind)
+                try it.encode(to: encoder)
+            case .ready(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode("ready", forKey: .kind)
+                try it.encode(to: encoder)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// A variable that the servers of a package name.
+    public struct PackageVariable: Codable, Hashable, Sendable {
+        /// What the owner gave it.
+        public var given: Servo.PackageGrant?
+        /// Whether the servers do without it.
+        public var hasDefault: Swift.Bool
+        /// Whether the environment of Servo has it.
+        public var inEnvironment: Swift.Bool
+        public var name: Swift.String
+
+        public init(
+            given: Servo.PackageGrant? = nil,
+            hasDefault: Swift.Bool = false,
+            inEnvironment: Swift.Bool = false,
+            name: Swift.String
+        ) {
+            self.given = given
+            self.hasDefault = hasDefault
+            self.inEnvironment = inEnvironment
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case given
+            case hasDefault = "has_default"
+            case inEnvironment = "in_environment"
+            case name
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            given = try box.decodeIfPresent(Servo.PackageGrant.self, forKey: .given)
+            hasDefault = try box.decodeIfPresent(Swift.Bool.self, forKey: .hasDefault) ?? false
+            inEnvironment = try box.decodeIfPresent(Swift.Bool.self, forKey: .inEnvironment) ?? false
+            name = try box.decode(Swift.String.self, forKey: .name)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(given, forKey: .given)
+            if hasDefault != false { try box.encode(hasDefault, forKey: .hasDefault) }
+            if inEnvironment != false { try box.encode(inEnvironment, forKey: .inEnvironment) }
+            try box.encode(name, forKey: .name)
         }
     }
 
@@ -17294,6 +19366,436 @@ extension Servo {
         }
     }
 
+    /// A pull request with all that its page shows.
+    public struct Pull: Codable, Hashable, Sendable {
+        /// Lines.
+        public var added: Swift.UInt64
+        /// Who was asked for a review and has not given it: a login, or the name of a team.
+        public var asked: [Swift.String]
+        /// All of them, in the order that GitHub has.
+        public var checks: [Servo.PullCheck]
+        /// When it was merged, or closed without that.
+        public var closedAt: Swift.String?
+        /// The issues that it closes once it is merged.
+        public var closes: [Servo.ClosedIssue]
+        /// The oldest first.
+        public var comments: [Servo.PullComment]
+        /// The oldest first.
+        public var commits: [Servo.PullCommit]
+        /// Whether it conflicts with its base. GitHub does not always know yet.
+        public var conflicts: Swift.Bool?
+        public var createdAt: Swift.String?
+        public var files: [Servo.PullFile]
+        /// The newest commit of its branch.
+        public var head: Swift.String
+        public var labels: [Servo.PullLabel]
+        /// How many of each GitHub has more.
+        public var leftOut: Servo.PullLeftOut
+        /// The login of who merged it.
+        public var mergedBy: Swift.String?
+        public var removed: Swift.UInt64
+        /// What the repository's rules still ask of its reviewers, or that they have it.
+        public var review: Servo.ReviewState?
+        /// The last one of each person.
+        public var reviews: [Servo.PullReview]
+        /// What a list shows of it.
+        public var summary: Servo.OpenPull
+        /// What its author wrote about it, as Markdown.
+        public var text: Servo.PullText
+
+        public init(
+            added: Swift.UInt64,
+            asked: [Swift.String],
+            checks: [Servo.PullCheck],
+            closedAt: Swift.String? = nil,
+            closes: [Servo.ClosedIssue],
+            comments: [Servo.PullComment],
+            commits: [Servo.PullCommit],
+            conflicts: Swift.Bool? = nil,
+            createdAt: Swift.String? = nil,
+            files: [Servo.PullFile],
+            head: Swift.String,
+            labels: [Servo.PullLabel],
+            leftOut: Servo.PullLeftOut,
+            mergedBy: Swift.String? = nil,
+            removed: Swift.UInt64,
+            review: Servo.ReviewState? = nil,
+            reviews: [Servo.PullReview],
+            summary: Servo.OpenPull,
+            text: Servo.PullText
+        ) {
+            self.added = added
+            self.asked = asked
+            self.checks = checks
+            self.closedAt = closedAt
+            self.closes = closes
+            self.comments = comments
+            self.commits = commits
+            self.conflicts = conflicts
+            self.createdAt = createdAt
+            self.files = files
+            self.head = head
+            self.labels = labels
+            self.leftOut = leftOut
+            self.mergedBy = mergedBy
+            self.removed = removed
+            self.review = review
+            self.reviews = reviews
+            self.summary = summary
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case added
+            case asked
+            case checks
+            case closedAt = "closed_at"
+            case closes
+            case comments
+            case commits
+            case conflicts
+            case createdAt = "created_at"
+            case files
+            case head
+            case labels
+            case leftOut = "left_out"
+            case mergedBy = "merged_by"
+            case removed
+            case review
+            case reviews
+            case summary
+            case text
+        }
+    }
+
+    /// One pull request, as it was at most a minute ago.
+    public struct PullAnswer: Codable, Hashable, Sendable {
+        public var pull: Servo.Pull?
+        /// What went wrong, when `why` is `failed`.
+        public var reason: Swift.String?
+        /// `owner/name`, once the project is known to have a repository on GitHub.
+        public var repository: Swift.String?
+        /// Why there is no `pull`. A number that GitHub has no pull request for is `not_visible`.
+        public var why: Servo.NoPulls?
+
+        public init(
+            pull: Servo.Pull? = nil,
+            reason: Swift.String? = nil,
+            repository: Swift.String? = nil,
+            why: Servo.NoPulls? = nil
+        ) {
+            self.pull = pull
+            self.reason = reason
+            self.repository = repository
+            self.why = why
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case pull
+            case reason
+            case repository
+            case why
+        }
+    }
+
+    /// A check, or a commit status.
+    public struct PullCheck: Codable, Hashable, Sendable {
+        public var endedAt: Swift.String?
+        public var name: Swift.String
+        public var startedAt: Swift.String?
+        public var state: Servo.CheckState
+        /// The page that tells more. Whoever runs the check chose it.
+        public var url: Swift.String?
+
+        public init(
+            endedAt: Swift.String? = nil,
+            name: Swift.String,
+            startedAt: Swift.String? = nil,
+            state: Servo.CheckState,
+            url: Swift.String? = nil
+        ) {
+            self.endedAt = endedAt
+            self.name = name
+            self.startedAt = startedAt
+            self.state = state
+            self.url = url
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case endedAt = "ended_at"
+            case name
+            case startedAt = "started_at"
+            case state
+            case url
+        }
+    }
+
+    /// How the checks of a pull request's newest commit stand.
+    public struct PullChecks: Codable, Hashable, Sendable {
+        public var failed: Swift.UInt64
+        /// Those that failed, and then those that run.
+        public var open: [Servo.PullCheck]
+        public var passed: Swift.UInt64
+        public var running: Swift.UInt64
+
+        public init(
+            failed: Swift.UInt64,
+            open: [Servo.PullCheck] = [],
+            passed: Swift.UInt64,
+            running: Swift.UInt64
+        ) {
+            self.failed = failed
+            self.open = open
+            self.passed = passed
+            self.running = running
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case failed
+            case open
+            case passed
+            case running
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            failed = try box.decode(Swift.UInt64.self, forKey: .failed)
+            open = try box.decodeIfPresent([Servo.PullCheck].self, forKey: .open) ?? []
+            passed = try box.decode(Swift.UInt64.self, forKey: .passed)
+            running = try box.decode(Swift.UInt64.self, forKey: .running)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(failed, forKey: .failed)
+            if open != [] { try box.encode(open, forKey: .open) }
+            try box.encode(passed, forKey: .passed)
+            try box.encode(running, forKey: .running)
+        }
+    }
+
+    /// A comment on the pull request, or on its code.
+    public struct PullComment: Codable, Hashable, Sendable {
+        public var at: Swift.String?
+        public var author: Swift.String?
+        /// What it is about, when that is code.
+        public var place: Servo.CommentPlace?
+        /// The review that it came with, which `reviews` need not have.
+        public var review: Swift.String?
+        public var text: Servo.PullText
+
+        public init(
+            at: Swift.String? = nil,
+            author: Swift.String? = nil,
+            place: Servo.CommentPlace? = nil,
+            review: Swift.String? = nil,
+            text: Servo.PullText
+        ) {
+            self.at = at
+            self.author = author
+            self.place = place
+            self.review = review
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case at
+            case author
+            case place
+            case review
+            case text
+        }
+    }
+
+    public struct PullCommit: Codable, Hashable, Sendable {
+        public var at: Swift.String?
+        /// The login of who wrote it, or the name in the commit where no account has its address.
+        public var author: Swift.String?
+        /// How its checks stand together, when it has some.
+        public var checks: Servo.CheckState?
+        /// The whole of its ID.
+        public var id: Swift.String
+        public var message: Servo.PullText
+
+        public init(
+            at: Swift.String? = nil,
+            author: Swift.String? = nil,
+            checks: Servo.CheckState? = nil,
+            id: Swift.String,
+            message: Servo.PullText
+        ) {
+            self.at = at
+            self.author = author
+            self.checks = checks
+            self.id = id
+            self.message = message
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case at
+            case author
+            case checks
+            case id
+            case message
+        }
+    }
+
+    public struct PullFile: Codable, Hashable, Sendable {
+        /// Lines.
+        public var added: Swift.UInt64
+        /// What it was called before.
+        public var from: Swift.String?
+        /// The hunks of a unified diff. GitHub gives none for a large file and for one that is not
+        /// text.
+        public var patch: Servo.PullText?
+        public var path: Swift.String
+        public var removed: Swift.UInt64
+        public var state: Servo.PullFileState
+
+        public init(
+            added: Swift.UInt64,
+            from: Swift.String? = nil,
+            patch: Servo.PullText? = nil,
+            path: Swift.String,
+            removed: Swift.UInt64,
+            state: Servo.PullFileState
+        ) {
+            self.added = added
+            self.from = from
+            self.patch = patch
+            self.path = path
+            self.removed = removed
+            self.state = state
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case added
+            case from
+            case patch
+            case path
+            case removed
+            case state
+        }
+    }
+
+    public enum PullFileState: RawRepresentable, Codable, Hashable, Sendable {
+        case added
+        case removed
+        case modified
+        case renamed
+        case copied
+        /// One that this build does not know.
+        case other
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "added": self = .added
+            case "removed": self = .removed
+            case "modified": self = .modified
+            case "renamed": self = .renamed
+            case "copied": self = .copied
+            case "other": self = .other
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .added: "added"
+            case .removed: "removed"
+            case .modified: "modified"
+            case .renamed: "renamed"
+            case .copied: "copied"
+            case .other: "other"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    public struct PullLabel: Codable, Hashable, Sendable {
+        /// Six hexadecimal digits.
+        public var color: Swift.String?
+        public var name: Swift.String
+
+        public init(
+            color: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.color = color
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case color
+            case name
+        }
+    }
+
+    /// How many are not in the answer. The page on GitHub has them.
+    public struct PullLeftOut: Codable, Hashable, Sendable {
+        public var checks: Swift.UInt64
+        public var comments: Swift.UInt64
+        public var commits: Swift.UInt64
+        public var files: Swift.UInt64
+        public var reviews: Swift.UInt64
+
+        public init(
+            checks: Swift.UInt64,
+            comments: Swift.UInt64,
+            commits: Swift.UInt64,
+            files: Swift.UInt64,
+            reviews: Swift.UInt64
+        ) {
+            self.checks = checks
+            self.comments = comments
+            self.commits = commits
+            self.files = files
+            self.reviews = reviews
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case checks
+            case comments
+            case commits
+            case files
+            case reviews
+        }
+    }
+
+    public struct PullReview: Codable, Hashable, Sendable {
+        public var at: Swift.String?
+        public var author: Swift.String?
+        /// What `PullComment::review` names it by.
+        public var id: Swift.String
+        /// That of the last one with which the person approved or asked for changes, if any did.
+        public var state: Servo.ReviewState
+        public var text: Servo.PullText
+
+        public init(
+            at: Swift.String? = nil,
+            author: Swift.String? = nil,
+            id: Swift.String,
+            state: Servo.ReviewState,
+            text: Servo.PullText
+        ) {
+            self.at = at
+            self.author = author
+            self.id = id
+            self.state = state
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case at
+            case author
+            case id
+            case state
+            case text
+        }
+    }
+
     public enum PullState: RawRepresentable, Codable, Hashable, Sendable {
         case draft
         case open
@@ -17324,6 +19826,38 @@ extension Servo {
             case .other: "other"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// A text of somebody on GitHub.
+    public struct PullText: Codable, Hashable, Sendable {
+        /// Whether its end is missing.
+        public var cut: Swift.Bool
+        public var text: Swift.String
+
+        public init(
+            cut: Swift.Bool = false,
+            text: Swift.String
+        ) {
+            self.cut = cut
+            self.text = text
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cut
+            case text
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            cut = try box.decodeIfPresent(Swift.Bool.self, forKey: .cut) ?? false
+            text = try box.decode(Swift.String.self, forKey: .text)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if cut != false { try box.encode(cut, forKey: .cut) }
+            try box.encode(text, forKey: .text)
         }
     }
 
@@ -17964,6 +20498,34 @@ extension Servo {
         public init() {}
     }
 
+    /// Read how the session's pull requests stand. `AutoMergeStatus` is told from then on,
+    /// whenever it is another.
+    public struct ReadAutoMerge: Codable, Hashable, Sendable {
+        /// Ask GitHub before it is answered. Servo asks by itself for as long as a surface shows the
+        /// session.
+        public var refresh: Swift.Bool
+
+        public init(
+            refresh: Swift.Bool = false
+        ) {
+            self.refresh = refresh
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case refresh
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            refresh = try box.decodeIfPresent(Swift.Bool.self, forKey: .refresh) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if refresh != false { try box.encode(refresh, forKey: .refresh) }
+        }
+    }
+
     /// Read a file that was sent with a message, as
     /// `SessionDriver::read_blob` does, a part of at most
     /// 2 MiB at a time.
@@ -18323,6 +20885,44 @@ extension Servo {
             try box.encodeIfPresent(limit, forKey: .limit)
             if offset != 0 { try box.encode(offset, forKey: .offset) }
             try box.encode(seq, forKey: .seq)
+        }
+    }
+
+    /// Read one pull request of a project, whatever its state.
+    public struct ReadPull: Codable, Hashable, Sendable {
+        public var number: Swift.UInt64
+        /// Ask GitHub now, and do not take what it said within the last minute.
+        public var refresh: Swift.Bool
+        public var root: Swift.String
+
+        public init(
+            number: Swift.UInt64,
+            refresh: Swift.Bool = false,
+            root: Swift.String
+        ) {
+            self.number = number
+            self.refresh = refresh
+            self.root = root
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case number
+            case refresh
+            case root
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            number = try box.decode(Swift.UInt64.self, forKey: .number)
+            refresh = try box.decodeIfPresent(Swift.Bool.self, forKey: .refresh) ?? false
+            root = try box.decode(Swift.String.self, forKey: .root)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(number, forKey: .number)
+            if refresh != false { try box.encode(refresh, forKey: .refresh) }
+            try box.encode(root, forKey: .root)
         }
     }
 
@@ -18769,6 +21369,75 @@ extension Servo {
         }
     }
 
+    /// Take an MCP server out of a config, and forget its sign-in unless another file defines it.
+    public struct RemoveMcpServer: Codable, Hashable, Sendable {
+        public var cwd: Swift.String?
+        public var name: Swift.String
+        public var scope: Servo.ConfigScope
+
+        public init(
+            cwd: Swift.String? = nil,
+            name: Swift.String,
+            scope: Servo.ConfigScope = Servo.ConfigScope.user
+        ) {
+            self.cwd = cwd
+            self.name = name
+            self.scope = scope
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case name
+            case scope
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            cwd = try box.decodeIfPresent(Swift.String.self, forKey: .cwd)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            scope = try box.decodeIfPresent(Servo.ConfigScope.self, forKey: .scope) ?? Servo.ConfigScope.user
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(cwd, forKey: .cwd)
+            try box.encode(name, forKey: .name)
+            if scope != Servo.ConfigScope.user { try box.encode(scope, forKey: .scope) }
+        }
+    }
+
+    /// Remove an Agent Plugin and its settings.
+    public struct RemovePackage: Codable, Hashable, Sendable {
+        public var name: Swift.String
+        /// Whether what its programs have saved goes too.
+        public var saved: Swift.Bool
+
+        public init(
+            name: Swift.String,
+            saved: Swift.Bool = false
+        ) {
+            self.name = name
+            self.saved = saved
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case name
+            case saved
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            saved = try box.decodeIfPresent(Swift.Bool.self, forKey: .saved) ?? false
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(name, forKey: .name)
+            if saved != false { try box.encode(saved, forKey: .saved) }
+        }
+    }
+
     /// Take a provider out of the owner's config, and its stored key with it. One that a model in
     /// the config needs is refused.
     public struct RemoveProvider: Codable, Hashable, Sendable {
@@ -18960,6 +21629,46 @@ extension Servo {
             case .allow: "allow"
             case .flag: "flag"
             case .failed: "failed"
+            case .newer(let word): word
+            }
+        }
+    }
+
+    /// What a review, or all of them together, came to.
+    public enum ReviewState: RawRepresentable, Codable, Hashable, Sendable {
+        case approved
+        case changesRequested
+        /// Only of one review.
+        case commented
+        /// Only of one review, which no longer counts.
+        case dismissed
+        /// Only of all of them: one is needed.
+        case required
+        /// One that this build does not know.
+        case other
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "approved": self = .approved
+            case "changes_requested": self = .changesRequested
+            case "commented": self = .commented
+            case "dismissed": self = .dismissed
+            case "required": self = .required
+            case "other": self = .other
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .approved: "approved"
+            case .changesRequested: "changes_requested"
+            case .commented: "commented"
+            case .dismissed: "dismissed"
+            case .required: "required"
+            case .other: "other"
             case .newer(let word): word
             }
         }
@@ -19732,6 +22441,60 @@ extension Servo {
         }
     }
 
+    /// Write an MCP server into the owner's config, or into that of a project that they trust. It
+    /// runs outside the sandbox from the next session on, and one of a project is approved as it is.
+    public struct SaveMcpServer: Codable, Hashable, Sendable {
+        public var cwd: Swift.String?
+        /// As an entry of `mcp.servers` in the config. A variable, a header, or the client secret of
+        /// a sign-in is also taken as `{"given": value}`, which goes to the keychain. What was
+        /// hidden in `McpServerInfo::definition` stays as it is when it is sent back.
+        public var definition: JSONValue
+        public var name: Swift.String
+        /// Whether one of this name in this scope is written over. Without it that is refused.
+        public var replace: Swift.Bool
+        public var scope: Servo.ConfigScope
+
+        public init(
+            cwd: Swift.String? = nil,
+            definition: JSONValue,
+            name: Swift.String,
+            replace: Swift.Bool = false,
+            scope: Servo.ConfigScope = Servo.ConfigScope.user
+        ) {
+            self.cwd = cwd
+            self.definition = definition
+            self.name = name
+            self.replace = replace
+            self.scope = scope
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case definition
+            case name
+            case replace
+            case scope
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            cwd = try box.decodeIfPresent(Swift.String.self, forKey: .cwd)
+            definition = try box.decode(JSONValue.self, forKey: .definition)
+            name = try box.decode(Swift.String.self, forKey: .name)
+            replace = try box.decodeIfPresent(Swift.Bool.self, forKey: .replace) ?? false
+            scope = try box.decodeIfPresent(Servo.ConfigScope.self, forKey: .scope) ?? Servo.ConfigScope.user
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encodeIfPresent(cwd, forKey: .cwd)
+            try box.encode(definition, forKey: .definition)
+            try box.encode(name, forKey: .name)
+            if replace != false { try box.encode(replace, forKey: .replace) }
+            if scope != Servo.ConfigScope.user { try box.encode(scope, forKey: .scope) }
+        }
+    }
+
     /// Say something on a page that is `ShowPage::open`.
     public struct SayOnPage: Codable, Hashable, Sendable {
         public var pageId: Swift.UInt64
@@ -19796,6 +22559,51 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case id
+        }
+    }
+
+    /// A version of an Agent Plugin that Servo fetched and that waits for the owner's yes.
+    public struct SeenPackage: Codable, Hashable, Sendable {
+        public var about: Servo.PackageAbout
+        /// Names exactly this version, for an `ApprovePackage`. It is good once, and only for the
+        /// last few that were found.
+        public var seen: Swift.String
+
+        public init(
+            about: Servo.PackageAbout,
+            seen: Swift.String
+        ) {
+            self.about = about
+            self.seen = seen
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case about
+            case seen
+        }
+    }
+
+    /// A newer version that waits for the owner's yes, and what is different in it.
+    public struct SeenPackageUpdate: Codable, Hashable, Sendable {
+        public var about: Servo.PackageAbout
+        public var difference: Servo.PackageDifference
+        /// As `SeenPackage::seen`.
+        public var seen: Swift.String
+
+        public init(
+            about: Servo.PackageAbout,
+            difference: Servo.PackageDifference,
+            seen: Swift.String
+        ) {
+            self.about = about
+            self.difference = difference
+            self.seen = seen
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case about
+            case difference
+            case seen
         }
     }
 
@@ -20581,6 +23389,25 @@ extension Servo {
         }
     }
 
+    /// Change what auto-merge does for a pull request that it is on for.
+    public struct SetAutoMerge: Codable, Hashable, Sendable {
+        public var number: Swift.UInt64
+        public var settings: Servo.AutoMergeSettings
+
+        public init(
+            number: Swift.UInt64,
+            settings: Servo.AutoMergeSettings
+        ) {
+            self.number = number
+            self.settings = settings
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case number
+            case settings
+        }
+    }
+
     /// Set what this session and its agents may cost in all, in place of
     /// `budgeting.limits.cost`. The log keeps it for a resume, and `ReadSpendingTotals` says
     /// what it is.
@@ -21132,10 +23959,49 @@ extension Servo {
         public init() {}
     }
 
+    /// Begin to sign in to an MCP server. `McpSignedIn` says how it went. One for the same server
+    /// that is under way ends without it.
+    public struct SignInToMcp: Codable, Hashable, Sendable {
+        public var cwd: Swift.String?
+        public var name: Swift.String
+
+        public init(
+            cwd: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.cwd = cwd
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case name
+        }
+    }
+
     /// Forget Servo's sign-in on this computer. The owner withdraws it on GitHub.
     public struct SignOutOfGitHub: Codable, Hashable, Sendable {
 
         public init() {}
+    }
+
+    /// Forget the sign-in to an MCP server on this computer.
+    public struct SignOutOfMcp: Codable, Hashable, Sendable {
+        public var cwd: Swift.String?
+        public var name: Swift.String
+
+        public init(
+            cwd: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.cwd = cwd
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case name
+        }
     }
 
     public struct SkillBlock: Codable, Hashable, Sendable {
@@ -21861,6 +24727,47 @@ extension Servo {
         }
     }
 
+    /// Turn auto-merge on.
+    public struct StartAutoMerge: Codable, Hashable, Sendable {
+        /// What the owner said yes to, each as `AutoMergeStarted::asks` had it.
+        public var agreed: [Swift.String]
+        /// Which pull request of the session. Without it the model opens one, in a turn of its own.
+        public var number: Swift.UInt64?
+        /// What it does. Without them it is the owner's defaults, which are the `auto_merge`
+        /// settings of the config.
+        public var settings: Servo.AutoMergeSettings?
+
+        public init(
+            agreed: [Swift.String] = [],
+            number: Swift.UInt64? = nil,
+            settings: Servo.AutoMergeSettings? = nil
+        ) {
+            self.agreed = agreed
+            self.number = number
+            self.settings = settings
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agreed
+            case number
+            case settings
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            agreed = try box.decodeIfPresent([Swift.String].self, forKey: .agreed) ?? []
+            number = try box.decodeIfPresent(Swift.UInt64.self, forKey: .number)
+            settings = try box.decodeIfPresent(Servo.AutoMergeSettings.self, forKey: .settings)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            if agreed != [] { try box.encode(agreed, forKey: .agreed) }
+            try box.encodeIfPresent(number, forKey: .number)
+            try box.encodeIfPresent(settings, forKey: .settings)
+        }
+    }
+
     /// A session that is to be made.
     public struct StartSession: Codable, Hashable, Sendable {
         /// Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree.
@@ -22092,6 +24999,22 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case delivery
             case turnId = "turn_id"
+        }
+    }
+
+    /// Turn auto-merge off. The turn that Servo started for it ends, and what was pushed stays.
+    public struct StopAutoMerge: Codable, Hashable, Sendable {
+        /// Which pull request. Without it that is all of them, and one that the model opens.
+        public var number: Swift.UInt64?
+
+        public init(
+            number: Swift.UInt64? = nil
+        ) {
+            self.number = number
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case number
         }
     }
 
@@ -23626,6 +26549,66 @@ extension Servo {
         }
     }
 
+    /// What changes in a conversation.
+    public enum ViewChange: Codable, Hashable, Sendable {
+        /// This block is new, or takes the place of the one with its ID.
+        case block(Servo.Block)
+        case text(Servo.ViewText)
+        case removed(Servo.ViewRemoved)
+        /// The messages that wait are these now.
+        case queue(Servo.ViewQueue)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case block
+            case text
+            case removed
+            case queue
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.block) {
+                self = .block(try box.decode(Servo.Block.self, forKey: .block))
+            } else if box.contains(.text) {
+                self = .text(try box.decode(Servo.ViewText.self, forKey: .text))
+            } else if box.contains(.removed) {
+                self = .removed(try box.decode(Servo.ViewRemoved.self, forKey: .removed))
+            } else if box.contains(.queue) {
+                self = .queue(try box.decode(Servo.ViewQueue.self, forKey: .queue))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .block(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .block)
+            case .text(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .text)
+            case .removed(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .removed)
+            case .queue(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .queue)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// Stop the changes that follow `ViewOpen`, and forget its blocks. Nothing happens when it is
+    /// not open.
+    public struct ViewClose: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// The conversation at one moment.
     public struct ViewMoment: Codable, Hashable, Sendable {
         public var blocks: [Servo.Block]
@@ -24127,6 +27110,36 @@ extension Servo {
         }
     }
 
+    /// Who merges a pull request once nothing is in the way.
+    public enum WhoMerges: RawRepresentable, Codable, Hashable, Sendable {
+        /// The owner, by themselves.
+        case none
+        /// Servo, once it has asked the owner.
+        case ask
+        /// Servo.
+        case auto
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "none": self = .none
+            case "ask": self = .ask
+            case "auto": self = .auto
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .none: "none"
+            case .ask: "ask"
+            case .auto: "auto"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// Why a queued message was not sent.
     public enum Withdrawal: RawRepresentable, Codable, Hashable, Sendable {
         /// Somebody took it back, to edit it or to keep it.
@@ -24438,6 +27451,7 @@ extension Servo {
     /// What a session tells an app, without waiting for an answer.
     public enum SessionNotification: Hashable, Sendable {
         case agentClosed(Servo.AgentClosed)
+        case autoMergeChanged(Servo.AutoMergeStatus)
         case event(Servo.StreamItem)
         /// The same about one of the session's agents.
         case agentEvent(ForAgent<Servo.StreamItem>)
@@ -24450,6 +27464,7 @@ extension Servo {
         case uiProgress(Servo.Progress)
         case uiSubmit(Servo.SubmitParams)
         case uiWarn(Servo.WarnParams)
+        case viewAgent(Servo.AgentViewed)
         case viewBlock(Servo.Block)
         case viewQueue(Servo.ViewQueue)
         case viewRemoved(Servo.ViewRemoved)
@@ -24460,6 +27475,7 @@ extension Servo {
         init(method: Swift.String, from params: any Decoder) throws {
             switch method {
             case "agent.closed": self = .agentClosed(try Servo.AgentClosed(from: params))
+            case "auto_merge.changed": self = .autoMergeChanged(try Servo.AutoMergeStatus(from: params))
             case "event" where try AboutAgent.isSo(params):
                 self = .agentEvent(try ForAgent(from: params))
             case "event": self = .event(try Servo.StreamItem(from: params))
@@ -24472,6 +27488,7 @@ extension Servo {
             case "ui.progress": self = .uiProgress(try Servo.Progress(from: params))
             case "ui.submit": self = .uiSubmit(try Servo.SubmitParams(from: params))
             case "ui.warn": self = .uiWarn(try Servo.WarnParams(from: params))
+            case "view.agent": self = .viewAgent(try Servo.AgentViewed(from: params))
             case "view.block": self = .viewBlock(try Servo.Block(from: params))
             case "view.queue": self = .viewQueue(try Servo.ViewQueue(from: params))
             case "view.removed": self = .viewRemoved(try Servo.ViewRemoved(from: params))
@@ -24513,6 +27530,7 @@ extension Servo {
     public enum Notification: Hashable, Sendable {
         case filesChanged(Servo.FilesChanged)
         case githubSignedIn(Servo.GitHubSignedIn)
+        case mcpSignedIn(Servo.McpSignedIn)
         case piece(Servo.Piece)
         case sessionsChanged(Servo.SessionsChanged)
         case sessionsEnded(Servo.SessionEnded)
@@ -24532,6 +27550,7 @@ extension Servo {
             switch method {
             case "files.changed": self = .filesChanged(try Servo.FilesChanged(from: params))
             case "github.signed_in": self = .githubSignedIn(try Servo.GitHubSignedIn(from: params))
+            case "mcp.signed_in": self = .mcpSignedIn(try Servo.McpSignedIn(from: params))
             case "piece": self = .piece(try Servo.Piece(from: params))
             case "sessions.changed": self = .sessionsChanged(try Servo.SessionsChanged(from: params))
             case "sessions.ended": self = .sessionsEnded(try Servo.SessionEnded(from: params))
@@ -24676,6 +27695,41 @@ extension Servo.ReadRecords: ServoCall {
     public typealias Reply = Servo.DetailText
 }
 
+extension Servo.CancelMcpSignIn: ServoCall {
+    public static let method = "mcp.cancel"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.CheckMcpServer: ServoCall {
+    public static let method = "mcp.check"
+    public typealias Reply = Servo.McpChecked
+}
+
+extension Servo.ListMcpServers: ServoCall {
+    public static let method = "mcp.list"
+    public typealias Reply = Servo.McpServers
+}
+
+extension Servo.RemoveMcpServer: ServoCall {
+    public static let method = "mcp.remove"
+    public typealias Reply = Servo.McpServerRemoved
+}
+
+extension Servo.SaveMcpServer: ServoCall {
+    public static let method = "mcp.save"
+    public typealias Reply = Servo.ConfigChange
+}
+
+extension Servo.SignInToMcp: ServoCall {
+    public static let method = "mcp.sign_in"
+    public typealias Reply = Servo.McpSignInPage
+}
+
+extension Servo.SignOutOfMcp: ServoCall {
+    public static let method = "mcp.sign_out"
+    public typealias Reply = Servo.EmptyResult
+}
+
 extension Servo.ListModels: ServoCall {
     public static let method = "models.list"
     public typealias Reply = Servo.ModelOffers
@@ -24684,6 +27738,36 @@ extension Servo.ListModels: ServoCall {
 extension Servo.SetDefaultModel: ServoCall {
     public static let method = "models.set_default"
     public typealias Reply = Servo.DefaultModelSet
+}
+
+extension Servo.ApprovePackage: ServoCall {
+    public static let method = "packages.approve"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.FindPackage: ServoCall {
+    public static let method = "packages.find"
+    public typealias Reply = Servo.PackageFinding
+}
+
+extension Servo.FindPackageUpdate: ServoCall {
+    public static let method = "packages.find_update"
+    public typealias Reply = Servo.PackageUpdateFinding
+}
+
+extension Servo.ListPackages: ServoCall {
+    public static let method = "packages.list"
+    public typealias Reply = Servo.InstalledPackages
+}
+
+extension Servo.RemovePackage: ServoCall {
+    public static let method = "packages.remove"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.ChangePackage: ServoCall {
+    public static let method = "packages.set"
+    public typealias Reply = Servo.EmptyResult
 }
 
 extension Servo.AddPrompt: ServoCall {
@@ -24724,6 +27808,16 @@ extension Servo.RemoveProvider: ServoCall {
 extension Servo.TestProvider: ServoCall {
     public static let method = "providers.test"
     public typealias Reply = Servo.ProviderTested
+}
+
+extension Servo.ListOpenPulls: ServoCall {
+    public static let method = "pulls.list"
+    public typealias Reply = Servo.OpenPulls
+}
+
+extension Servo.ReadPull: ServoCall {
+    public static let method = "pulls.read"
+    public typealias Reply = Servo.PullAnswer
 }
 
 extension Servo.ArchiveSession: ServoCall {
@@ -24939,6 +28033,36 @@ extension Servo.ReleaseAttachment: SessionCall {
     public typealias Reply = Servo.EmptyResult
 }
 
+extension Servo.ContinueAutoMerge: SessionCall {
+    public static let method = "auto_merge.continue"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.MergePull: SessionCall {
+    public static let method = "auto_merge.merge"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.SetAutoMerge: SessionCall {
+    public static let method = "auto_merge.set"
+    public typealias Reply = Servo.EmptyResult
+}
+
+extension Servo.StartAutoMerge: SessionCall {
+    public static let method = "auto_merge.start"
+    public typealias Reply = Servo.AutoMergeStarted
+}
+
+extension Servo.ReadAutoMerge: SessionCall {
+    public static let method = "auto_merge.status"
+    public typealias Reply = Servo.AutoMergeStatus
+}
+
+extension Servo.StopAutoMerge: SessionCall {
+    public static let method = "auto_merge.stop"
+    public typealias Reply = Servo.EmptyResult
+}
+
 extension Servo.ReadBlob: SessionCall {
     public static let method = "blob.read"
     public typealias Reply = Servo.BlobPart
@@ -25124,14 +28248,22 @@ extension Servo.RetryTurn: SessionCall {
     public typealias Reply = Servo.Sent
 }
 
-extension Servo.ReadBlocks: SessionCall {
-    public static let method = "view.history"
-    public typealias Reply = Servo.BlockPage
+extension Servo.ViewClose: SessionCall, AgentCall {
+    public static let method = "view.close"
+    public typealias Reply = Servo.EmptyResult
+    public typealias AgentReply = Servo.EmptyResult
 }
 
-extension Servo.ViewOpen: SessionCall {
+extension Servo.ReadBlocks: SessionCall, AgentCall {
+    public static let method = "view.history"
+    public typealias Reply = Servo.BlockPage
+    public typealias AgentReply = Servo.BlockPage
+}
+
+extension Servo.ViewOpen: SessionCall, AgentCall {
     public static let method = "view.open"
     public typealias Reply = Servo.ViewMoment
+    public typealias AgentReply = Servo.ViewMoment
 }
 
 extension Servo.ShowAgent: SessionAsk {

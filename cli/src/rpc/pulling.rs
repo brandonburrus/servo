@@ -1,16 +1,23 @@
-//! The pull request of each branch of a project, for an app that shows them.
+//! The pull requests of a project, for an app that shows them. The one of each branch is here,
+//! and the open ones and all of one are in [`open`].
 //!
 //! The `github` plugin asks for them, set up as a session in that project would have it: the
 //! owner has to trust the project, whose own files say which repository is asked about.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
-use servo_agent_core::{LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy};
-use servo_agent_sdk::protocol::rpc::{BranchPull, BranchPulls, ListPulls, NoPulls, PullState};
+use servo_agent_core::{
+    LoadedConfig, PluginSet, PluginSettings, ProjectConfigPolicy, RedactionBoundary,
+};
+use servo_agent_sdk::protocol::rpc::{
+    BranchPull, BranchPulls, ListOpenPulls, ListPulls, NoPulls, OpenPulls, PullAnswer, PullState,
+    ReadPull,
+};
 use servo_agent_sdk::{
     ErrorCode, GitHubProblem, GitHubReader, GitHubRepository, HostContext, RpcError, display_safe,
 };
@@ -72,8 +79,7 @@ impl Found {
             "open" => PullState::Open,
             _ => PullState::Closed,
         };
-        // The app opens it, so it is not taken from the answer.
-        let url = format!("https://{}/{of}/pull/{}", of.host, self.number);
+        let url = of.pull_url(self.number);
         let branch = display_safe(&self.head.branch).into_owned();
         BranchPull::new(branch, self.number, title(&self.title), state, url)
     }
@@ -86,40 +92,110 @@ fn title(said: &str) -> String {
     words.join(" ").chars().take(TITLE_MOST).collect()
 }
 
-/// What is known of each repository. It is only ever in memory.
+/// What GitHub said. It is only ever in memory.
 #[derive(Default)]
 pub(super) struct Pulling {
-    known: Mutex<HashMap<GitHubRepository, Arc<Known>>>,
+    branches: Kept<GitHubRepository, BranchPulls>,
+    open: Kept<GitHubRepository, OpenPulls>,
+    whole: Kept<(GitHubRepository, u64), PullAnswer>,
 }
 
-/// What GitHub said last, and when. Whoever asks while it is asked waits for the answer.
-type Known = tokio::sync::Mutex<Option<(Instant, BranchPulls)>>;
+/// Answers by what was asked for, each until it is too old. Whoever asks while the same is
+/// asked waits for that answer.
+struct Kept<K, V> {
+    known: Mutex<HashMap<K, Arc<Known<V>>>>,
+}
+
+type Known<V> = tokio::sync::Mutex<Option<Answer<V>>>;
+
+struct Answer<V> {
+    came: Instant,
+    /// How long it is taken for what GitHub has.
+    lasts: Duration,
+    said: V,
+}
+
+impl<V> Answer<V> {
+    fn is_fresh(&self) -> bool {
+        self.came.elapsed() < self.lasts
+    }
+}
+
+impl<K, V> Default for Kept<K, V> {
+    fn default() -> Self {
+        Self {
+            known: Mutex::default(),
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> Kept<K, V> {
+    fn forget(&self) {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.clear();
+    }
+
+    /// What is known of `key`, or what `ask` gives with how long that lasts.
+    async fn get(&self, key: K, refresh: bool, ask: impl Future<Output = (Duration, V)>) -> V {
+        let known = {
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            // Those that are too old only take up memory. One that is locked is being asked for.
+            known.retain(|_, one| {
+                let one = one.try_lock();
+                one.is_err() || one.is_ok_and(|one| one.as_ref().is_some_and(Answer::is_fresh))
+            });
+            Arc::clone(known.entry(key).or_default())
+        };
+        let begun = Instant::now();
+        let mut known = known.lock().await;
+        if let Some(one) = &*known
+            && one.is_fresh()
+            // One that came while this waited is as new as it can be.
+            && (!refresh || one.came >= begun)
+        {
+            return one.said.clone();
+        }
+        let (lasts, said) = ask.await;
+        *known = Some(Answer {
+            came: Instant::now(),
+            lasts,
+            said: said.clone(),
+        });
+        said
+    }
+}
+
+/// How long an answer is taken for what GitHub has, which is `fresh` when it is one.
+fn lasts(why: Option<NoPulls>, fresh: Duration) -> Duration {
+    if why.is_none() { fresh } else { FAILED }
+}
 
 impl Pulling {
     /// Ask GitHub again, for another login may see something else.
     pub(super) fn forget(&self) {
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.clear();
+        self.branches.forget();
+        self.open.forget();
+        self.whole.forget();
     }
 
     async fn of(&self, reader: &dyn GitHubReader) -> BranchPulls {
         let Some(repository) = reader.repository().await else {
             return BranchPulls::none(NoPulls::NoRepository);
         };
-        let known = {
-            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(known.entry(repository.clone()).or_default())
+        let ask = async {
+            let said = asked(reader, &repository).await;
+            (lasts(said.why, FRESH), said)
         };
-        let mut known = known.lock().await;
-        if let Some((at, said)) = &*known {
-            let lasts = if said.why.is_none() { FRESH } else { FAILED };
-            if at.elapsed() < lasts {
-                return said.clone();
-            }
-        }
-        let said = asked(reader, &repository).await;
-        *known = Some((Instant::now(), said.clone()));
-        said
+        self.branches.get(repository.clone(), false, ask).await
+    }
+}
+
+/// Why there is nothing to show, and what went wrong when an app can't say it by itself.
+fn why(problem: &GitHubProblem) -> (NoPulls, Option<String>) {
+    match problem {
+        GitHubProblem::NoSuch => (NoPulls::NotVisible, None),
+        GitHubProblem::NotInstalled | GitHubProblem::NotSignedIn(_) => (NoPulls::SignedOut, None),
+        _ => (NoPulls::Failed, Some(problem.to_string())),
     }
 }
 
@@ -141,12 +217,7 @@ async fn asked(reader: &dyn GitHubReader, of: &GitHubRepository) -> BranchPulls 
             BranchPulls::new(pulls.collect())
         }
         Err(problem) => {
-            let why = match problem {
-                GitHubProblem::NoSuch => NoPulls::NotVisible,
-                GitHubProblem::NotInstalled | GitHubProblem::NotSignedIn(_) => NoPulls::SignedOut,
-                _ => NoPulls::Failed,
-            };
-            let reason = (why == NoPulls::Failed).then(|| problem.to_string());
+            let (why, reason) = why(&problem);
             BranchPulls::none(why).with_reason(reason)
         }
     };
@@ -174,23 +245,50 @@ impl App {
     }
 }
 
-pub(super) async fn list(app: Arc<App>, asked: ListPulls) -> Result<BranchPulls> {
-    let root: PathBuf = asked.root;
-    let from = Arc::clone(&app);
+/// What asks GitHub about the project at `root`, and what keeps secrets out of an answer.
+async fn reader(
+    app: &Arc<App>,
+    root: PathBuf,
+) -> Result<std::result::Result<(Arc<dyn GitHubReader>, RedactionBoundary), NoPulls>> {
+    let from = Arc::clone(app);
     let (settings, host) = beside(move || from.github_in(&root)).await?;
     if !host.project_trusted() {
-        return Ok(BranchPulls::none(NoPulls::Untrusted));
+        return Ok(Err(NoPulls::Untrusted));
     }
     let mut plugins = plugins::builtins();
     plugins.retain(|plugin| PLUGINS.contains(&plugin.manifest().id.as_ref()));
     let set = PluginSet::load_in(&plugins, &settings, &[], plugins::program(), &host).await;
     let set =
         set.map_err(|error| RpcError::of(ErrorCode::Other, error.to_string(), error.hint()))?;
-    match set.contributions().github_reader() {
-        Some(reader) => Ok(app.pulling.of(&*reader).await),
-        None => Ok(BranchPulls::none(NoPulls::Off)),
-    }
+    let reader = set.contributions().github_reader().ok_or(NoPulls::Off);
+    Ok(reader.map(|reader| (reader, set.redaction())))
 }
 
+pub(super) async fn list(app: Arc<App>, asked: ListPulls) -> Result<BranchPulls> {
+    Ok(match reader(&app, asked.root).await? {
+        Ok((reader, _)) => app.pulling.of(&*reader).await,
+        Err(why) => BranchPulls::none(why),
+    })
+}
+
+pub(super) async fn list_open(app: Arc<App>, asked: ListOpenPulls) -> Result<OpenPulls> {
+    Ok(match reader(&app, asked.root).await? {
+        Ok((reader, hide)) => app.pulling.open(&*reader, &hide, asked.refresh).await,
+        Err(why) => open::no_list(why, None),
+    })
+}
+
+pub(super) async fn read(app: Arc<App>, asked: ReadPull) -> Result<PullAnswer> {
+    let ReadPull { root, number, .. } = asked;
+    Ok(match reader(&app, root).await? {
+        Ok((reader, hide)) => {
+            let pulling = &app.pulling;
+            pulling.whole(&*reader, &hide, number, asked.refresh).await
+        }
+        Err(why) => open::no_pull(why, None),
+    })
+}
+
+mod open;
 #[cfg(test)]
 mod tests;

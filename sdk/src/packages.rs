@@ -13,8 +13,8 @@ mod admin;
 pub use admin::{
     ListedPackage, PackageAbout, PackageAdmin, PackageAnswers, PackageDifference, PackageFile,
     PackageFound, PackageGrant, PackageInside, PackageListing, PackageNews, PackageOffer,
-    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageState, PackageUpdate,
-    PackageVariable,
+    PackagePart, PackageRun, PackageSetting, PackageShelf, PackageSkipped, PackageState,
+    PackageUpdate, PackageVariable,
 };
 
 /// The packages that may load, in the order they were installed.

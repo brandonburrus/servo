@@ -2321,3 +2321,119 @@ fn a_large_object_keeps_a_file_of_its_own() {
     shadow.compact().unwrap();
     assert_eq!(object_files(&fx), (1, 1));
 }
+
+/// The tree of the checkout now, found the way a snapshot finds it.
+fn tree_now(shadow: &Shadow) -> String {
+    let _guard = shadow.guard();
+    let found = shadow.sync().expect("syncs").found;
+    shadow.capture(found).expect("captures")
+}
+
+/// Every step changes the checkout in a few of the ways a command can.
+#[test]
+fn a_capture_of_what_changed_is_the_capture_of_everything() {
+    let fx = Fixture::new();
+    let settings = Settings {
+        max_file_size: 1_000,
+        ..Settings::default()
+    };
+    let fast = fx.open_settings(&settings);
+    let other = fx.base.join("other");
+    fs::create_dir(&other).expect("plugin dir");
+    let global = [("GIT_CONFIG_GLOBAL", Path::new("/dev/null"))];
+    let whole = Shadow::open_with(&other, &fx.root, Some(&settings), &global);
+    let whole = whole.expect("opens").expect("a checkout");
+    let mut dice: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut roll = |sides: u64| {
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        dice % sides
+    };
+    for step in 0..60 {
+        for _ in 0..roll(4) {
+            let name = ["a", "b", "c/a", "c/b", "a/b", "d.log"][roll(6) as usize];
+            let path = fx.root.join(name);
+            let parent = path.parent().expect("a parent");
+            if !parent.is_dir() {
+                let _ = fs::remove_file(parent);
+                fs::create_dir_all(parent).expect("folder");
+            }
+            // What is there goes first, so a file can become a folder and the other way round.
+            let _ = fs::remove_dir_all(&path);
+            match roll(7) {
+                0 => drop(fs::remove_file(&path)),
+                1 => {
+                    let _ = fs::remove_file(&path);
+                    std::os::unix::fs::symlink("README", &path).expect("link");
+                }
+                2 => write(&fx.root, name, &"large".repeat(400)),
+                3 => write(
+                    &fx.root,
+                    ".gitignore",
+                    ["*.log\n", "", "b\n"][roll(3) as usize],
+                ),
+                4 => {
+                    let _ = fs::remove_file(&path);
+                    write(&fx.root, name, "#!/bin/sh\n");
+                    use std::os::unix::fs::PermissionsExt as _;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("mode");
+                }
+                5 => {
+                    let _ = fs::remove_file(&path);
+                    fs::create_dir_all(&path).expect("nested");
+                    run(&path, &["init", "--quiet"]);
+                    write(&path, "inner", "x\n");
+                    if roll(2) == 0 {
+                        commit(&path, "inner", "x\n", "nested");
+                    }
+                }
+                _ => {
+                    let _ = fs::remove_file(&path);
+                    write(&fx.root, name, &format!("{}\n", roll(3)));
+                }
+            }
+        }
+        whole.last().captured = None;
+        let list = |shadow: &Shadow| {
+            let tree = tree_now(shadow);
+            shadow.repo.run(&["ls-tree", "-r", &tree]).expect("lists")
+        };
+        assert_eq!(list(&fast), list(&whole), "step {step}");
+    }
+}
+
+/// A command waits for the look before it, and most change no file.
+#[test]
+fn a_look_that_finds_nothing_new_stores_nothing_and_asks_git_once() {
+    let fx = Fixture::new();
+    let shadow = started(&fx, 100);
+    let runs = |shadow: &Shadow| {
+        let before = git::runs();
+        let taken = shadow.snapshot(Kind::Call, "look", None, None);
+        assert_eq!(taken.expect("snapshots"), None);
+        git::runs() - before
+    };
+    // Two more run beside it, on threads of their own. The first look learns the state.
+    runs(&shadow);
+    assert_eq!(runs(&shadow), 1);
+
+    write(&fx.root, "new.txt", "new\n");
+    call(&shadow, "change");
+    runs(&shadow);
+    assert_eq!(runs(&shadow), 1);
+}
+
+/// Another process can open the same shadow, as `/undo` does.
+#[test]
+fn what_a_handle_remembers_gives_way_to_what_another_one_stored() {
+    let fx = Fixture::new();
+    let (first, second) = (started(&fx, 100), fx.open(100));
+    write(&fx.root, "a.txt", "1\n");
+    call(&second, "by the second");
+    let seen = first.snapshot(Kind::Call, "nothing", None, None);
+    assert_eq!(seen.expect("snapshots"), None, "the second one has it");
+
+    write(&fx.root, "a.txt", "2\n");
+    assert_eq!(call(&first, "by the first").seq, 2);
+}

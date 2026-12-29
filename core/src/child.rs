@@ -40,6 +40,7 @@ use crate::session::{Identity, LineHost, Session};
 use crate::side_request::{Summarizer, ask_summarizer};
 use crate::title::chosen_title;
 use crate::tree::{History, Seat, Tree};
+use crate::view::StoredConversation;
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -199,6 +200,11 @@ pub trait ChildHost: Send + Sync {
     /// The events a session has in the store.
     fn stored(&self, _session: &SessionId) -> Result<Vec<Event>> {
         Ok(Vec::new())
+    }
+
+    /// The conversation of a session in the store, as blocks.
+    fn conversation(&self, session: &SessionId) -> Result<StoredConversation> {
+        Err(Error::Other(format!("the log of {session} cannot be read")))
     }
 }
 

@@ -313,6 +313,7 @@ impl Registry {
     pub fn change_source(&mut self, source: Arc<dyn ChangeSource>);
     pub fn spending_source(&mut self, source: Arc<dyn SpendingSource>);
     pub fn github_reader(&mut self, reader: Arc<dyn GitHubReader>);
+    pub fn auto_merge(&mut self, looks_after: Arc<dyn AutoMerge>);
     pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>);
     pub fn provider(&mut self, factory: Arc<dyn ProviderFactory>);
     pub fn decision_provider(&mut self, factory: Arc<dyn DecisionFactory>);
@@ -342,6 +343,7 @@ These methods are described on pages of their own:
 | `change_source` | A source of changed files. | [Changed files](/reference/plugin-sdk/changes/) |
 | `spending_source` | A count of what sessions spend. | [Spending](/reference/plugin-sdk/spending/) |
 | `github_reader` | What answers questions about the project's repository on GitHub. | [Reading GitHub](#reading-github) |
+| `auto_merge` | What looks after a session's pull requests for an app that `servo rpc` serves. | [Below](#auto-merge-for-an-app) |
 
 ### Text at the start of a conversation
 
@@ -648,6 +650,26 @@ pub trait GitHubReader: Send + Sync + 'static {
 It only reads, and only the project's own repository. `get` takes a path under the repository and gives GitHub's
 whole answer. `query` takes a GraphQL query and refuses a mutation. `job_log` gives the end of
 the log of an Actions job.
+
+## Auto-merge for an app
+
+The [`auto_merge`](/reference/built-in-plugins/auto-merge/) plugin registers an `AutoMerge`, which answers the
+`auto_merge` calls of [`servo rpc`](/reference/commands/rpc/). The first one registered is asked:
+
+```rust
+#[async_trait]
+pub trait AutoMerge: Send + Sync + 'static {
+    fn known(&self, session: &Arc<dyn SessionHandle>) -> AutoMergeStatus;
+    async fn look(&self, session: Arc<dyn SessionHandle>) -> Result<AutoMergeStatus, RpcError>;
+    async fn start(&self, session: Arc<dyn SessionHandle>, asked: StartAutoMerge) -> Result<AutoMergeStarted, RpcError>;
+    async fn set(&self, session: Arc<dyn SessionHandle>, asked: SetAutoMerge) -> Result<(), RpcError>;
+    async fn stop(&self, session: Arc<dyn SessionHandle>, asked: StopAutoMerge) -> Result<(), RpcError>;
+    async fn go_on(&self, session: Arc<dyn SessionHandle>, asked: ContinueAutoMerge) -> Result<(), RpcError>;
+    async fn merge(&self, session: Arc<dyn SessionHandle>, asked: MergePull) -> Result<(), RpcError>;
+}
+```
+
+`known` is read again and again, so it must not ask GitHub. `look` asks it first.
 
 ## Related
 

@@ -328,6 +328,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `history` | `before` (a `seq`), `limit?` | `events`, `more` |
 | `view.open` | `limit?` (200, at most 1,000) | `blocks`, `older`, `newer`, `queue`, `unsent?`, `position`. [The conversation as blocks](rpc.md#the-conversation-as-blocks), for a client that does not `open` the events. Its changes follow from there |
 | `view.history` | one of `before`, `after`, or `around` (a block's `id`), `limit?` | `blocks`, `older`, `newer`, as of the last change that was told. Refused before `view.open` |
+| `view.close` | none | `{}`. No more changes, and `view.history` is refused again |
 | `place` | `from?`: the ID of the session that what follows was typed in, when that is another one | `note?`, `moved?` {`session_id`, `cwd?`, `warnings?`}. [Where the session goes on](#where-a-session-goes-on), which a client asks right before the first message |
 | `send` | `text`, `attachments?` [id], `expand?` [{`start`, `end`}], `front?`, `typed?`, `from?` | `turn_id`. The message is in the log before the answer, which can [wait for the provider's key](sessions.md#messages-that-wait); an `interrupt` then refuses it. Refused, also when it would queue, if the model does not take a file, the session cannot keep it, or an `id` is there twice. Its files are gone all the same, so a client that sends it again uploads them again. `expand` says where in `text` the person typed a name, in bytes. A range that holds none, overlaps another, or names a skill the session does not have is refused as well. `front: true` puts the message ahead of the ones that wait, which is how one that was next goes back after an edit. `typed` is the line the person typed, when a command such as a skill's made `text` differ from it: only that [counts as the owner's](auto-permissions.md#what-the-reviewer-sees). `from` names [where the text came from](detached-sessions.md#sending-from-a-script) when it is not the sender's own. A name that is none, one with an `expand`, and one to an agent are refused |
 | `steer` | as `send`, without `front` | `delivery` (`steered`\|`queued`), `turn_id` |
@@ -360,6 +361,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `data` | `source: "request"`, `seq` | `request`: `verified`, with `body`, or with `reason` and `hint` |
 | `context.use` | none | `used?`, the last request's input tokens unless the context was edited since, and `window?`. What the context holds stays with the host, since that grows with the session. Answered while a turn runs |
 | `present` | `as`, `in_view`, `on_lost?`, `env?` | `{}`. How much the client counts [from here on](rpc.md#what-the-session-connection-gains) |
+| `auto_merge.*` | | [Reading and steering auto-merge](auto-merge.md#for-an-app) for a client that is not a terminal. `auto_merge.changed` is told to one that has read it |
 | `leave`, `stop` | none | `{}` |
 
 | Host to client | Kind | Holds |
@@ -367,7 +369,8 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `event` | told | `{"type":"event","event",…}`, or `{"type":"lagged","dropped"}` |
 | `event` with `agent` | told | The same, of an agent the client has open |
 | `view.block`, `view.text`, `view.removed`, `view.queue` | told | A block, more of the text of one, the `id` of one that is gone, or what waits, after `view.open` |
-| `agent.closed` | told | `agent`: its session closed, and none of its events follow |
+| `view.agent` | told | `agent` and `change`: a change to the blocks of an agent whose view the client has open. `change` holds one of `block`, `text`, `removed`, and `queue` |
+| `agent.closed` | told | `agent`: its session closed, and none of its events or changes follow |
 | `state` | told | The groups `session`, `model`, `activity`, `guard`, `permissions`, `jobs`, `agents`, `display`, `commands`, `prompt`, and `surfaces`. All of them after the greeting, `agents` a moment later, then each one whole when anything in it changed |
 | `ui.print` | told | `text`, `notice?` |
 | `ui.progress` | told | `notice`, `text`: what the client's slash command is busy with. It stands until a `ui.print` with the same `notice` or a `ui.warn`, and at the latest until the answer to `slash.run` |
@@ -383,7 +386,7 @@ Why it works this way is in [detached sessions](detached-sessions.md#the-connect
 | `ui.page.ask` | asked | `page_id`, `previews?`, and `question`: `title?`, `text?` as parts, `field?` {`text?`, `hint?`, `secret?`}, `choices?` [{`label`, `note?`}], `start`, `path?`, `error?`, and `verb?`. Answered with `answer?`: `{"chosen": n}` or `{"typed": text}`, and with nothing when the person went back |
 | `ui.switch` | asked | a stored session's ID, or a new session's folder and worktree. Answered with the `id` and `cwd` it opened. A client that runs no slash command is asked once when the session [has moved](#where-a-session-goes-on) |
 
-**Agents.** `open`, `history`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:
+**Agents.** `open`, `history`, `view.open`, `view.history`, `view.close`, `send`, `steer`, and `interrupt` take an optional `agent`, the name the session has for it:
 `3`, or `3.1` for one that agent 3 started. A client can have the session and any number of its agents open at once. Every
 other method, `hello` and `stop` among them, is refused when it names an agent, rather than done to the session. So is an
 agent the session does not have, and one spelled in another way than `state` spells it, such as `03`.
@@ -391,6 +394,7 @@ agent the session does not have, and one spelled in another way than `state` spe
 | With `agent` | Does | Answer |
 |---|---|---|
 | `open` | Follows the agent's session, with the same moment and order as the session's own, until `agent.closed`. Refused while the agent is not at work: it waits for a slot, is closing, or has ended. A `send` answered with `continued` can leave it waiting too. A client opens it once `state.agents` lists it as `running` | As for the session |
+| `view.open`, `view.history`, `view.close` | The agent's conversation as blocks, also after it ended. Its changes come as `view.agent`, until `agent.closed`. What is open can be read until it is closed | As for the session |
 | `history` | Reads it, also after it ended. `before` above every `seq` reads the newest page | As for the session |
 | `send`, `steer` | Both do the same: a working agent reads the message before its next model request, and one that has ended goes on with it. One that is closing is waited for. They carry no files and name none, and `front` changes nothing | `delivery` (`queued`\|`delivered`\|`continued`) |
 | `interrupt` | Ends the agent, with its jobs and everything it started. Refused for one that has ended | The agent as `state` lists it, once it has ended |

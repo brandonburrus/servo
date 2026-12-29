@@ -82,7 +82,7 @@ impl Log {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Measured {
+pub(super) struct Measured {
     log: Log,
     /// The names of the kinds it was measured by. A build with other plugins knows others.
     names: Vec<String>,
@@ -170,19 +170,22 @@ impl Index {
     }
 
     /// What the session `id` in `dir` takes, measured when its log has changed.
+    ///
+    /// The index is not told, so that many can be measured at once: [`keep`](Self::keep)
+    /// takes what is new.
     pub(super) fn sizes(
-        &mut self,
+        &self,
         store: &SessionStore,
         kinds: &Kinds,
         id: &SessionId,
         dir: &Path,
-    ) -> io::Result<Sizes> {
+    ) -> io::Result<(Sizes, Option<Measured>)> {
         let log = Log::of(dir);
         if let Some(known) = self.sessions.get(id)
             && known.log == log
             && known.names.iter().map(String::as_str).eq(kinds.names())
         {
-            return Ok(known.sizes.clone());
+            return Ok((known.sizes.clone(), None));
         }
         let mut sizes = Sizes::default();
         for name in kinds.names() {
@@ -202,8 +205,12 @@ impl Index {
             names: kinds.names().map(str::to_owned).collect(),
             sizes: sizes.clone(),
         };
+        Ok((sizes, Some(measured)))
+    }
+
+    /// Remember what the session `id` took, for as long as its log does not change.
+    pub(super) fn keep(&mut self, id: &SessionId, measured: Measured) {
         self.sessions.insert(id.clone(), measured);
-        Ok(sizes)
     }
 
     /// Measure the session `id` again next time: something was removed from it.
