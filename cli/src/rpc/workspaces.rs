@@ -349,6 +349,12 @@ impl Places {
         Ok(browse)
     }
 
+    /// The folder that a session works in or would, for a file that its owner names. It opens
+    /// nothing else to the app.
+    pub(super) fn around(&self, folder: &Path) -> Result<Browse> {
+        Ok(Browse::new(&whole(folder)?, self.denied(Some(folder))?)?)
+    }
+
     /// Whether `root` is a project or a worktree of one.
     pub(super) fn is_of_a_project(&self, root: &Path) -> Result<bool> {
         let all = self.all()?;

@@ -513,6 +513,17 @@ export interface Attach {
   name: string;
 }
 
+/**
+ * Read a file that the owner attaches to a message, from wherever they have it. What Servo
+ * keeps from being read is refused, and so is what no message can carry.
+ */
+export interface AttachFile {
+  /** The folder that the session works in, or that a new one would. */
+  folder: string;
+  /** The file: absolute, from `~/` on, or from `folder` on. */
+  path: string;
+}
+
 /** A file that was sent with a message. */
 export interface AttachedFile {
   /** Where its bytes are kept. */
@@ -3351,12 +3362,12 @@ export interface FailureBlock {
 /** What is in a file, when an app can show it. */
 export interface FileContent {
   bytes: number;
-  /** Base64 of a `ContentKind::Picture`. */
+  /** Base64 of a `ContentKind::Picture` and every file to upload. */
   data_b64?: string | null;
   kind: ContentKind;
   /** How many lines the text has. */
   lines?: number | null;
-  /** Such as `image/png`, for a `ContentKind::Picture`. */
+  /** Such as `image/png`, for a `ContentKind::Picture` and every file to upload. */
   media_type?: string | null;
   /** The hash of its bytes in lower-case hex, for a text or a picture. */
   sha256?: string | null;
@@ -3410,6 +3421,18 @@ export interface FileList {
   more?: boolean;
 }
 
+/** A file that a message can carry. */
+export interface FileToAttach {
+  /**
+   * A text, which a message names with an `@`. All others, a PDF and a recording among them,
+   * have their `media_type` and `data_b64`, to upload.
+   */
+  content: FileContent;
+  name: string;
+  /** Where it is: from the folder on, or absolute for one outside of it. */
+  path: string;
+}
+
 /** These of the watched files and folders changed. */
 export interface FilesChanged {
   paths: string[];
@@ -3457,6 +3480,18 @@ export interface FindInPage {
 export interface FindRecords {
   inspect: string;
   text: string;
+}
+
+/**
+ * Find the issues and pull requests that finish a number, as `complete` does in a session, for
+ * a message that starts one. It answers at once with what is known: an app asks again while
+ * `reading` says that more is on its way.
+ */
+export interface FindReferences {
+  /** As `Workspace::root` has it, or a worktree of one. */
+  root: string;
+  /** The digits typed after the `#`. */
+  typed: string;
 }
 
 /**
@@ -6505,6 +6540,17 @@ export interface ReadSession {
   limit?: number | null;
 }
 
+/**
+ * Read a file that was sent with a message of a session, without opening it, a part of at most
+ * 2 MiB at a time.
+ */
+export interface ReadSessionBlob {
+  blob: BlobRef;
+  id: SessionId;
+  /** Where to start, in bytes. */
+  offset?: number;
+}
+
 /** Read what the session and everything below it spent. */
 export interface ReadSpending {
 }
@@ -8745,6 +8791,7 @@ export interface AppCalls {
   "config.set": { params: SetSetting; reply: ConfigChange };
   "config.unset": { params: UnsetSetting; reply: ConfigChange };
   "doctor": { params: RunDoctor; reply: DoctorReport };
+  "files.attach": { params: AttachFile; reply: FileToAttach };
   "files.find": { params: FindFiles; reply: FoundFiles };
   "files.list": { params: ListFiles; reply: FileList };
   "files.read": { params: ReadFile; reply: FileContent };
@@ -8771,6 +8818,7 @@ export interface AppCalls {
   "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
@@ -8805,6 +8853,7 @@ export interface AppCalls {
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
+  "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
 }
 

@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "schema")]
 use super::connection::Piece;
-use super::connection::{Call, DetailText, FoundRows, GivenServer, OnLost, Running, Tell};
+use super::connection::{
+    BlobPart, Call, DetailText, FoundRows, GivenServer, OnLost, ReadBlob, Running, Tell,
+};
+use crate::Completions;
 use crate::admin::ConfigChange;
 use crate::changes::FileDiff;
 use crate::library::{Deleted, Deletion, UsageReport};
@@ -58,10 +61,11 @@ pub use voice::{
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
 pub use workspaces::{
-    BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry,
-    FileList, FilesChanged, FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders,
-    ListPulls, ListWorkspaces, ListedFolder, NoPulls, OpenFolder, PullState, ReadFile,
-    SetWorkspace, WatchFiles, Workspace, Workspaces, WorkspacesChanged,
+    AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
+    FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
+    FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
+    NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
+    WorkspacesChanged,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -136,6 +140,7 @@ methods! {
         ListSessions => "sessions.list" -> SessionList,
         WatchSessions => "sessions.watch" -> RunningSessions,
         ReadSession => "sessions.read" -> BlockPage,
+        ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
@@ -168,6 +173,7 @@ methods! {
         SetWorkspace => "workspaces.set" -> EmptyResult,
         CreateWorkspace => "workspaces.create" -> FolderRoot,
         ListPulls => "workspaces.pulls" -> BranchPulls,
+        FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,
         CancelGitHubSignIn => "github.cancel" -> EmptyResult,
@@ -177,6 +183,7 @@ methods! {
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,
         ReadAppSettings => "config.app" -> AppSettings,
@@ -956,6 +963,24 @@ impl ReadSession {
     #[must_use]
     pub fn new(id: SessionId, blocks: ReadBlocks) -> Self {
         Self { id, blocks }
+    }
+}
+
+/// Read a file that was sent with a message of a session, without opening it, a part of at most
+/// 2 MiB at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSessionBlob {
+    pub id: SessionId,
+    #[serde(flatten)]
+    pub part: ReadBlob,
+}
+
+impl ReadSessionBlob {
+    #[must_use]
+    pub fn new(id: SessionId, part: ReadBlob) -> Self {
+        Self { id, part }
     }
 }
 

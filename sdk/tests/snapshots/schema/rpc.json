@@ -363,6 +363,24 @@
       ],
       "type": "object"
     },
+    "AttachFile": {
+      "description": "Read a file that the owner attaches to a message, from wherever they have it. What Servo\nkeeps from being read is refused, and so is what no message can carry.",
+      "properties": {
+        "folder": {
+          "description": "The folder that the session works in, or that a new one would.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file: absolute, from `~/` on, or from `folder` on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "path"
+      ],
+      "type": "object"
+    },
     "AttachedFile": {
       "description": "A file that was sent with a message.",
       "properties": {
@@ -383,6 +401,35 @@
       "required": [
         "media_type",
         "blob"
+      ],
+      "type": "object"
+    },
+    "BlobPart": {
+      "description": "A stretch of a file.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole file has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Base64 of this part alone.",
+          "type": "string"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data_b64",
+        "bytes"
       ],
       "type": "object"
     },
@@ -1727,6 +1774,99 @@
         }
       ]
     },
+    "Completion": {
+      "description": "One way to finish what a person types: the arguments of a [`SlashCommand`], or the\nname of a file.",
+      "properties": {
+        "detail": {
+          "description": "What the row says about it.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompletionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is, when it is not what the list is of."
+        },
+        "label": {
+          "description": "What the row shows, when the value is not what a person reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the issue or the pull request it names stands, for the color of its number."
+        },
+        "value": {
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "CompletionKind": {
+      "description": "What a [`Completion`] names among the files.",
+      "oneOf": [
+        {
+          "const": "agent",
+          "description": "An agent the session can start, by the name of its definition.",
+          "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "An input that the command takes as `name=value`. The row shows the name with its `=`.",
+          "type": "string"
+        },
+        {
+          "const": "file",
+          "description": "A file that is the value of an input. The row shows it with an `@`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Completions": {
+      "description": "The ways to finish what a person types, best first.",
+      "properties": {
+        "absent": {
+          "description": "Whether there is nothing here that could be named like that, so that no list opens.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why nobody can say what there is, for the list to show in place of rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reading": {
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Completion"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ConfigApply": {
       "description": "When a change to one user-config key reaches a running `servo`.\n\nOrdered from soonest to latest, so the latest of several keys is their\nmaximum.",
       "oneOf": [
@@ -2708,7 +2848,7 @@
           "type": "integer"
         },
         "data_b64": {
-          "description": "Base64 of a [`ContentKind::Picture`].",
+          "description": "Base64 of a [`ContentKind::Picture`] and every file to upload.",
           "type": [
             "string",
             "null"
@@ -2727,7 +2867,7 @@
           ]
         },
         "media_type": {
-          "description": "Such as `image/png`, for a [`ContentKind::Picture`].",
+          "description": "Such as `image/png`, for a [`ContentKind::Picture`] and every file to upload.",
           "type": [
             "string",
             "null"
@@ -2869,6 +3009,28 @@
       ],
       "type": "object"
     },
+    "FileToAttach": {
+      "description": "A file that a message can carry.",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/FileContent",
+          "description": "A text, which a message names with an `@`. All others, a PDF and a recording among them,\nhave their `media_type` and `data_b64`, to upload."
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is: from the folder on, or absolute for one outside of it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
     "FilesChanged": {
       "description": "These of the watched files and folders changed.",
       "properties": {
@@ -2918,6 +3080,24 @@
       "required": [
         "inspect",
         "text"
+      ],
+      "type": "object"
+    },
+    "FindReferences": {
+      "description": "Find the issues and pull requests that finish a number, as `complete` does in a session, for\na message that starts one. It answers at once with what is known: an app asks again while\n`reading` says that more is on its way.",
+      "properties": {
+        "root": {
+          "description": "As [`Workspace::root`] has it, or a worktree of one.",
+          "type": "string"
+        },
+        "typed": {
+          "description": "The digits typed after the `#`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "typed"
       ],
       "type": "object"
     },
@@ -7027,6 +7207,29 @@
       ],
       "type": "object"
     },
+    "ReadSessionBlob": {
+      "description": "Read a file that was sent with a message of a session, without opening it, a part of at most\n2 MiB at a time.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "blob"
+      ],
+      "type": "object"
+    },
     "ReadStorage": {
       "description": "What the stored sessions take on the disk.",
       "type": "object"
@@ -9675,6 +9878,15 @@
         "$ref": "#/$defs/DoctorReport"
       }
     },
+    "files.attach": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/AttachFile"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileToAttach"
+      }
+    },
     "files.changed": {
       "from": "servo",
       "params": {
@@ -9931,6 +10143,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "sessions.blob": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSessionBlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
       }
     },
     "sessions.card": {
@@ -10291,6 +10512,15 @@
       },
       "reply": {
         "$ref": "#/$defs/BranchPulls"
+      }
+    },
+    "workspaces.references": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindReferences"
+      },
+      "reply": {
+        "$ref": "#/$defs/Completions"
       }
     },
     "workspaces.set": {

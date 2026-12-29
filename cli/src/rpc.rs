@@ -44,17 +44,17 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ArchiveSession, Bye, CancelGitHubSignIn, CheckProvider, CloseRecords,
-    CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles,
-    FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices,
-    ListFiles, ListFolders, ListModels, ListPrompts, ListProviders, ListPulls, ListSessions,
-    ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL,
-    PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion,
-    ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadRecords, ReadSession, ReadStorage,
-    ReadUsage, ReadVoice, RemoveProvider, RenameSession, RunDoctor, SearchSessions, SeeSession,
-    SetDefaultModel, SetSetting, SetWorkspace, SignInToGitHub, SignOutOfGitHub, StopSession,
-    TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent,
+    AddPrompt, AddProvider, ArchiveSession, AttachFile, Bye, CancelGitHubSignIn, CheckProvider,
+    CloseRecords, CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession,
+    FindFiles, FindRecords, FindReferences, ForkSession, Hello, IN_SESSION, InSession, KeepSession,
+    ListAgents, ListChoices, ListFiles, ListFolders, ListModels, ListPrompts, ListProviders,
+    ListPulls, ListSessions, ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords,
+    OpenSession, PROTOCOL, PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard,
+    ReadChangelog, ReadDeletion, ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadRecords,
+    ReadSession, ReadSessionBlob, ReadStorage, ReadUsage, ReadVoice, RemoveProvider, RenameSession,
+    RunDoctor, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
+    SignInToGitHub, SignOutOfGitHub, StopSession, TakeFork, TestProvider, UnsetSetting, UntakeFork,
+    WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -304,6 +304,11 @@ impl App {
             ReadSession::METHOD => self.run(id, params, |app, asked: ReadSession| async move {
                 app.reading.page(asked).await.map_err(refusal)
             }),
+            ReadSessionBlob::METHOD => {
+                self.run(id, params, |app, asked: ReadSessionBlob| async move {
+                    app.reading.blob(asked).await.map_err(refusal)
+                })
+            }
             OpenSession::METHOD => match read::<OpenSession>(params) {
                 Ok(asked) => drop(tokio::spawn(Arc::clone(self).open_session(id, asked))),
                 Err(error) => self.refuse(id, &error),
@@ -352,6 +357,7 @@ impl App {
             ListWorkspaces::METHOD => self.run(id, params, workspaces::list),
             SetWorkspace::METHOD => self.run(id, params, workspaces::set),
             CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
+            FindReferences::METHOD => self.run(id, params, pulling::references),
             ListPulls::METHOD => self.run(id, params, pulling::list),
             ReadGitHub::METHOD => self.run(id, params, signing::status),
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
@@ -362,6 +368,7 @@ impl App {
             ListFiles::METHOD => self.run(id, params, files::list),
             FindFiles::METHOD => self.run(id, params, files::find),
             ReadFile::METHOD => self.run(id, params, files::read),
+            AttachFile::METHOD => self.run(id, params, files::attach),
             WatchFiles::METHOD => self.run(id, params, files::watch),
             ReadAppSettings::METHOD => self.run(id, params, settings::app),
             ListSettings::METHOD => self.run(id, params, settings::list),
