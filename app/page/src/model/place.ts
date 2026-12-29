@@ -16,6 +16,8 @@ export class Place extends Store {
   endCalls = 0;
   /** The menu under the field that a command opens. */
   menu: { kind: "Model" | "Effort"; calls: number } | null = null;
+  /** Changes when the menu of the branch button should open. */
+  branchCalls = 0;
   quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
@@ -102,6 +104,11 @@ export class Place extends Store {
 
   toMenu(kind: "Model" | "Effort") {
     this.menu = { kind, calls: (this.menu?.calls ?? 0) + 1 };
+    this.changed();
+  }
+
+  toBranches() {
+    this.branchCalls += 1;
     this.changed();
   }
 

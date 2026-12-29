@@ -51,6 +51,49 @@ export const Rich = memo(function Rich({ text: all, isLive = false }: { text: st
   );
 });
 
+/** Lines of the source, counted from 0. */
+export interface LineSpan {
+  a: number;
+  b: number;
+}
+
+/** A Markdown file, whose parts can be picked. Each stands for the lines that it is written on. */
+export const Doc = memo(function Doc({ text, picked, pick }: { text: string; picked: LineSpan | null; pick: (it: LineSpan | null, isMore: boolean) => void }) {
+  const id = useId();
+  const { root, names } = useMemo(() => {
+    const root = parse(text);
+    return { root, names: { ...namedIn(root), id } };
+  }, [text, id]);
+  return (
+    <Names.Provider value={names}>
+      {root.children.map((it, at) => {
+        // They are drawn where something names them.
+        if (it.type === "definition" || it.type === "footnoteDefinition") return null;
+        const [a, b] = [(it.position?.start.line ?? 1) - 1, (it.position?.end.line ?? 1) - 1];
+        const isOn = !!picked && a >= Math.min(picked.a, picked.b) && b <= Math.max(picked.a, picked.b);
+        const press = (isMore: boolean) => pick(isOn && !isMore ? null : { a, b }, isMore);
+        return (
+          <div
+            key={at} className={`bk ${isOn ? "on" : ""}`} role="group" tabIndex={0} aria-label={`Lines ${a + 1} to ${b + 1}${isOn ? ", selected" : ""}`}
+            onClick={(event) => {
+              // What is in it keeps its own use, and so does text that was selected to copy it.
+              if (!(event.target as Element).closest("a,button,summary,input") && getSelection()?.isCollapsed !== false) press(event.shiftKey);
+            }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+              event.preventDefault();
+              press(event.shiftKey);
+            }}
+          >
+            <Block it={it} source={text.slice(it.position?.start.offset ?? 0, it.position?.end.offset ?? 0)} at={it.position?.start.offset ?? 0} />
+          </div>
+        );
+      })}
+      {names.notes.length > 0 && <Notes />}
+    </Names.Provider>
+  );
+});
+
 const jump = (id: string) => (event: React.MouseEvent) => {
   event.preventDefault();
   document.getElementById(id)?.scrollIntoView({ block: "center" });

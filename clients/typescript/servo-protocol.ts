@@ -837,6 +837,37 @@ export interface BranchPulls {
   why?: NoPulls | null;
 }
 
+/** One branch that a checkout could switch to. */
+export interface BranchRow {
+  /** How long ago its last commit was made, in git's words. */
+  age: string;
+  name: string;
+  /** Whether only `origin` has it. */
+  remote?: boolean;
+}
+
+/** Where a folder stands in its repository. */
+export interface Branches {
+  /** The others, the newest commit first, without those that another worktree is on. */
+  branches?: BranchRow[];
+  /**
+   * How many files are not as the last commit has them, when that was asked. Nothing for
+   * a project that is not trusted, where git could run what the project says.
+   */
+  changed?: number | null;
+  /** The branch it is on. Nothing when it is on a commit that no branch was chosen for. */
+  current?: string | null;
+  /** Whether the checkout is a worktree beside the main one. */
+  linked?: boolean;
+  /** Whether it is in a git repository at all. Without one there is nothing else here. */
+  repository?: boolean;
+  /**
+   * The top of the checkout, which the calls about files take as their `root`. It is the
+   * folder itself outside of a repository, or when only that folder may be read.
+   */
+  root: string;
+}
+
 /**
  * What a `PageContent::Browser` lists.
  *
@@ -4484,6 +4515,18 @@ export interface ListAgents {
 }
 
 /**
+ * List the branches that the checkout around `folder` could switch to.
+ *
+ * `folder` is in a project of `Workspaces` or in a worktree of one, or it
+ * was opened with `OpenFolder`.
+ */
+export interface ListBranches {
+  /** Whether to count the changed files as well, which takes longer in a large project. */
+  changes?: boolean;
+  folder: string;
+}
+
+/**
  * What can be set up: the built-in providers first, then those of the public catalog. It
  * looks for the servers that run on this machine.
  */
@@ -4917,6 +4960,17 @@ export interface Moment {
 }
 
 /**
+ * Have a session go on in a new worktree of its project, with the files as they are now.
+ *
+ * What was not committed comes along and still is not committed, and the folder the session
+ * leaves stays as it is. A session that is open hears of it as
+ * `SessionMoved`.
+ */
+export interface MoveToWorktree {
+  id: SessionId;
+}
+
+/**
  * The session that took the place of another. Its host is running, and is found as the one
  * of any session is.
  */
@@ -4926,6 +4980,17 @@ export interface Moved {
   session_id: SessionId;
   /** What there is to say of how it was opened. */
   warnings?: Warning[];
+}
+
+/** Where a session went on. */
+export interface MovedToWorktree {
+  branch: string;
+  /** The folder in it that the session works in. */
+  cwd: string;
+  /** What the owner should hear, such as that the worktree is not trusted. */
+  notes?: string[];
+  /** The top of the new worktree. */
+  root: string;
 }
 
 /** Identifies a message in the transcript. */
@@ -8184,8 +8249,8 @@ export interface SessionList {
 
 /**
  * An open session goes on in another folder: a new one that got a worktree for its first
- * message, as another session, or a chat that was made a project, under the same `id`. The
- * handle is now that one's, and the app joins it anew.
+ * message, as another session, or a chat that was made a project or one that was moved to a
+ * worktree, under the same `id`. The handle is now that one's, and the app joins it anew.
  */
 export interface SessionMoved {
   /** Nothing for a folder whose name is not UTF-8. */
@@ -8822,6 +8887,11 @@ export interface StartAutoMerge {
 
 /** A session that is to be made. */
 export interface StartSession {
+  /**
+   * The branch or commit that a new worktree starts from, which is where the folder's
+   * checkout is when nothing is said.
+   */
+  base?: string | null;
   /** Whether it is a chat, which belongs to no project and takes no `cwd` and no worktree. */
   chat?: boolean;
   /** The folder it works in. A chat has one of its own. */
@@ -9074,6 +9144,22 @@ export interface SurfaceEnv {
   SSH_CONNECTION?: string | null;
   WAYLAND_DISPLAY?: string | null;
   XAUTHORITY?: string | null;
+}
+
+/**
+ * Switch the checkout around `folder` to another branch, where it is.
+ *
+ * It is refused while a session works in that checkout, while files that git knows have
+ * changes, and in a project that is not trusted, since its hooks run.
+ */
+export interface SwitchBranch {
+  branch: string;
+  folder: string;
+  /**
+   * Whether to make it, from the commit that the checkout is on. One of that name is then
+   * refused, and otherwise one that is not there is.
+   */
+  new?: boolean;
 }
 
 /** A session that is already stored. */
@@ -9865,6 +9951,7 @@ export interface AppCalls {
   "sessions.keep": { params: KeepSession; reply: EmptyResult };
   "sessions.list": { params: ListSessions; reply: SessionList };
   "sessions.make_project": { params: MakeProject; reply: EmptyResult };
+  "sessions.move_to_worktree": { params: MoveToWorktree; reply: MovedToWorktree };
   "sessions.open": { params: OpenSession; reply: Opening };
   "sessions.pin": { params: PinSession; reply: EmptyResult };
   "sessions.present": { params: PresentSession; reply: EmptyResult };
@@ -9885,11 +9972,13 @@ export interface AppCalls {
   "voice.start": { params: StartVoice; reply: EmptyResult };
   "voice.status": { params: ReadVoice; reply: VoiceState };
   "voice.stop": { params: StopVoice; reply: EmptyResult };
+  "workspaces.branches": { params: ListBranches; reply: Branches };
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
   "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
+  "workspaces.switch": { params: SwitchBranch; reply: Branches };
 }
 
 /** What an app tells `servo rpc`. */

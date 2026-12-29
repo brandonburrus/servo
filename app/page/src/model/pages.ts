@@ -266,6 +266,15 @@ export function pagesOf(it: Settings, look: Look, prefer: (change: LookChange) =
       }],
     },
     {
+      name: "Files", rows: [{
+        id: "markdown", label: "Markdown files", help: "How a file opens. You can always switch",
+        control: {
+          is: "segments", at: look.markdown ?? "formatted", choices: choices({ formatted: "Formatted", source: "Source" }),
+          set: (id) => prefer({ markdown: id === "source" ? "source" : null }),
+        },
+      }],
+    },
+    {
       name: "Layout", rows: [{
         id: "icons", label: "Workspace icons and colors",
         control: { is: "switch", on: look.icons !== false, set: (on) => prefer({ icons: on ? null : false }) },

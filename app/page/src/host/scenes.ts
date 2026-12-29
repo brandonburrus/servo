@@ -5,6 +5,7 @@ import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { commands } from "./scene-commands";
 import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { tree } from "./scene-tree";
 import { SETTINGS } from "./scene-settings";
 
 interface Asked {
@@ -84,13 +85,17 @@ export class SceneHost implements Host {
       case "session.permission.covers": return { covers: true };
       default: {
         const name = method.replace(/^session\./, "");
-        const given = ((params as { params?: object }).params ?? params) as { name?: string };
+        const given = ((params as { params?: object }).params ?? params) as { name?: string; path?: string; branch?: string };
         if (name === "slash.run") this.isUndoing = given.name === "undo";
-        return files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+        return this.tree(method, given) ?? files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }
     }
   }
   private isUndoing = false;
+  private get tree() {
+    return (this.madeTree ??= tree(ROWS.find((it) => it.id === this.scene.session)?.branch ?? null, this.at.has("linked")));
+  }
+  private madeTree: ReturnType<typeof tree> | null = null;
   private asked = 0;
   private ask = (method: string, params: unknown) => {
     this.asked -= 1;

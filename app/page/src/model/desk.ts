@@ -442,6 +442,10 @@ export class Desk extends Store implements Listener {
           this.workspaces = it.workspaces;
           this.regroup();
         });
+      case "files.changed": {
+        for (const it of this.recent) it.files.hears(params as Servo.FilesChanged);
+        return;
+      }
       // The app asks for none of the others yet.
       default:
     }

@@ -68,7 +68,7 @@ export const drawingOf = (name: string): Drawing =>
   drawing(KNOWN.flatMap(([, all]) => all).find((it) => it.name === name)?.icon ?? "slash");
 
 /** Commands that need something after their name, so `Return` writes the name and does not run them. */
-const NEEDS = new Set(["rename", "btw", "branch", "effort"]);
+const NEEDS = new Set(["rename", "btw", "effort"]);
 const takesWords = (it: Servo.SlashState) => it.kind != null || !!it.usage?.startsWith("<");
 
 /** Every command that can be run here, in the order that the list has them. */

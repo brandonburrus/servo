@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Tab } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
 import { SILENT } from "../model/server";
 import { useStore } from "../model/store";
-import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
+import { BranchButton } from "./Branch";
+import { Icon, PlainSpaces, SpaceIcon } from "./icons";
 import { Loading } from "./Loading";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -46,8 +48,8 @@ export function App({ desk, place, looks, shellAnswered }: {
   const drawn = useRef({ at, hasPanel });
   if (drawn.current.at === at && drawn.current.hasPanel !== hasPanel) before.current ??= places();
   drawn.current = { at, hasPanel };
-  const panelIs = (is: boolean) => {
-    place.conversation?.showPanel(is);
+  const panelIs = (is: boolean, tab: Tab | null = null) => {
+    place.conversation?.showPanel(is, tab);
     if (!is) setWide(false);
   };
   const isOver = hasPanel && isWide;
@@ -78,11 +80,12 @@ export function App({ desk, place, looks, shellAnswered }: {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
-      changes: () => panelIs(true),
+      changes: () => panelIs(true, "Changes"), files: () => panelIs(true, "Files"),
       settings: () => desk.takeSettings(),
       terminal: () => desk.toggleTerminal(), active: () => {
         desk.readSettings();
         place.conversation?.changes.touch();
+        place.conversation?.files.touch();
       },
       quit: () => {
         const { working } = desk;
@@ -138,7 +141,7 @@ export function App({ desk, place, looks, shellAnswered }: {
               />
               {at && (
                 <Panel
-                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide}
+                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide} opensFormatted={look.markdown !== "source"}
                   flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
                 />
               )}
@@ -243,11 +246,7 @@ function Trail({ desk, at, place }: { desk: Desk; at: NonNullable<Place["convers
         <span className="hide-s" style={{ color: "var(--dim)" }}><Icon of="CHEV" /></span>
         <h1 className="cut" title={name} style={{ margin: 0, fontSize: 14, fontWeight: 600, lineHeight: "20px" }}>{name}</h1>
       </nav>
-      {at.branch && (
-        <span className="glass br" title={`The branch it works on: ${at.branch}`} aria-label={`Branch ${at.branch}`}>
-          <Ui of="git-branch" size={15} /><span className="cut">{at.branch}</span>
-        </span>
-      )}
+      <BranchButton key={keyOf(at)} at={at} place={place} />
     </>
   );
 }
