@@ -45,7 +45,7 @@ fn a_person_goes_from_one_session_to_another_and_finds_what_they_wrote() {
     let mock = Mock::start(vec![says("An answer."), slow]);
     let (mut terminal, first) = answered(&home, &mock, home.path());
     terminal.type_at("/new\r");
-    terminal.wait_for("The previous session is");
+    terminal.wait_until_gone("An answer.");
     terminal.type_at("take your time\r");
     terminal.wait_for("word-3.");
     let (_, second) = both(&home, &first);
