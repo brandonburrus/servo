@@ -8,7 +8,8 @@ use servo_agent_e2e::common::agents::{runs, says};
 use super::*;
 
 /// Answers as `gh` does for the pull requests in `pulls`, each a line with its number and its
-/// branch. A branch's check passes once it has the file `fixed.txt`. Each request is a line of
+/// branch. A branch's check passes once it has the file `fixed.txt`. With a file `lint` there is a
+/// second one, which runs while that is empty and has it as its conclusion after. Each request is a line of
 /// `asked`.
 const GH: &str = r#"#!/bin/sh
 here=$(dirname "$0")
@@ -18,9 +19,14 @@ hub() { git --git-dir="$here/hub.git" "$@" 2>/dev/null; }
 pull() {
   head=$(hub rev-parse "refs/heads/$2")
   result=FAILURE; hub cat-file -e "$head:fixed.txt" && result=SUCCESS
+  lint=
+  if [ -e "$here/lint" ]; then
+    how=$(cat "$here/lint"); status=COMPLETED; [ -n "$how" ] || status=IN_PROGRESS
+    lint=',{"__typename":"CheckRun","name":"lint","status":"'$status'","conclusion":"'$how'","databaseId":102,"detailsUrl":"https://ci.example/2","title":null,"summary":"","checkSuite":{"app":{"slug":"github-actions"}}}'
+  fi
   state=OPEN merged=null
   [ -e "$here/merged" ] && state=MERGED merged='{"oid":"77d01bf0000"}'
-  printf '%s' '{"id":"PR_'$1'","number":'$1',"title":"Retry an upload","state":"'$state'","isDraft":false,"isCrossRepository":false,"headRefName":"'$2'","headRefOid":"'$head'","baseRefName":"main","author":{"login":"you","__typename":"User"},"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,"autoMergeRequest":null,"isInMergeQueue":false,"mergeCommit":'"$merged"',"reviewRequests":{"totalCount":0},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"'$result'","databaseId":101,"detailsUrl":"https://ci.example/1","title":null,"summary":"It failed","checkSuite":{"app":{"slug":"github-actions"}}}]}}}}]}}'
+  printf '%s' '{"id":"PR_'$1'","number":'$1',"title":"Retry an upload","state":"'$state'","isDraft":false,"isCrossRepository":false,"headRefName":"'$2'","headRefOid":"'$head'","baseRefName":"main","author":{"login":"you","__typename":"User"},"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":null,"autoMergeRequest":null,"isInMergeQueue":false,"mergeCommit":'"$merged"',"reviewRequests":{"totalCount":0},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"'$result'","databaseId":101,"detailsUrl":"https://ci.example/1","title":null,"summary":"It failed","checkSuite":{"app":{"slug":"github-actions"}}}'"$lint"']}}}}]}}'
 }
 case "$*" in
   *branchProtectionRule*) echo '{"data":{"repository":{"ref":{"branchProtectionRule":null}}}}' ;;
@@ -76,6 +82,11 @@ impl Desk {
     /// A trusted project on the branch `retry`. With a `number` GitHub has the branch too, and a
     /// pull request for it.
     fn new(number: Option<u32>, replies: Vec<Reply>) -> Self {
+        Self::of(Workspace::repo(), number, replies)
+    }
+
+    /// The same for `workspace`, a repository with a commit.
+    fn of(workspace: Workspace, number: Option<u32>, replies: Vec<Reply>) -> Self {
         let hub = tempfile::TempDir::new().expect("a folder");
         for (name, text) in [("gh", GH), ("ssh", SSH)] {
             let program = hub.path().join(name);
@@ -83,7 +94,6 @@ impl Desk {
             let mode = std::fs::Permissions::from_mode(0o755);
             std::fs::set_permissions(&program, mode).expect("a mode");
         }
-        let workspace = Workspace::repo();
         workspace.git(&["branch", "-M", "main"]);
         let folder = hub.path().join("hub.git");
         let folder = folder.to_str().expect("a path");
@@ -199,6 +209,45 @@ fn a_failed_check_is_fixed_and_merged_after_a_yes() {
     desk.leave(surface);
 }
 
+/// A check that failed is fixed while another runs, and the fix is pushed once that is done.
+#[test]
+fn a_fix_is_held_until_the_other_checks_are_done() {
+    let replies = vec![
+        runs(COMMIT),
+        says("It passes now."),
+        says("Hello."),
+        runs("auto-merge push 312"),
+        says("It is pushed."),
+    ];
+    let desk = Desk::new(Some(312), replies);
+    let lint = desk.hub.path().join("lint");
+    std::fs::write(&lint, "").expect("a check that runs");
+    let mut surface = desk.open(&[]);
+    surface.wait_for("1/2");
+    surface.type_at("/auto-merge ci\r");
+    surface.wait_for("✓ Fix failed checks");
+    confirm(&mut surface);
+    surface.wait_for("Servo activated from a failed check on #312: tests");
+    surface.wait_for("Holding 1 commit for #312 until its running check finishes");
+    let [ours, theirs] = desk.heads();
+    assert_ne!(ours, theirs, "nothing is pushed yet");
+    surface.wait_until_idle();
+    std::fs::write(&lint, "SUCCESS").expect("a check that is done");
+    // Servo looks at GitHub after each turn.
+    surface.type_at("say hello\r");
+    surface.wait_for("Servo activated from finished checks on #312");
+    surface.wait_for("Pushed ");
+    surface.wait_for("It is pushed.");
+    let [ours, theirs] = desk.heads();
+    assert_eq!(ours, theirs);
+    let (_, told) = last_message(&desk.mock.requests()[0]);
+    assert!(told.contains("1 check still runs"), "{told}");
+    surface.wait_for("PRs: #312 ✓");
+    surface.type_at("/auto-merge stop\r");
+    surface.wait_for("Auto-Merge is off for #312");
+    desk.leave(surface);
+}
+
 /// Work without a pull request gets one: the model commits and names it, Servo pushes and opens
 /// it, and then follows it.
 #[test]
@@ -226,6 +275,39 @@ fn a_pull_request_is_opened_for_work_without_one() {
         "{opened}"
     );
     assert!(!opened.contains("@sam"), "it calls nobody: {opened}");
+    surface.type_at("/auto-merge stop\r");
+    surface.wait_for("Auto-Merge is off for #312");
+    desk.leave(surface);
+}
+
+/// Servo's own repository names its objects by SHA-256. What failed in the turn of `/auto-merge`
+/// works in the one of the owner's next message.
+#[test]
+fn one_that_failed_in_a_sha256_project_is_opened_when_the_owner_says_so() {
+    let workspace = Workspace::new();
+    workspace.git(&["init", "--quiet", "--object-format=sha256"]);
+    workspace.git(&["commit", "--quiet", "--allow-empty", "-m", "first"]);
+    let open = "auto-merge open --title 'Retry an upload' --body-file";
+    let fails = format!("{COMMIT} && {open} none");
+    let works = format!("text=$(mktemp) && echo 'It tries again.' > \"$text\" && {open} \"$text\"");
+    let replies = vec![
+        runs(&fails),
+        says("It could not be opened."),
+        runs(&works),
+        says("It is open."),
+    ];
+    let desk = Desk::of(workspace, None, replies);
+    std::fs::write(desk.workspace.project.join("retry.txt"), "again\n").expect("a file");
+    let mut surface = desk.open(&[]);
+    surface.type_at("/auto-merge ci\r");
+    surface.wait_for("✓ Fix failed checks");
+    confirm(&mut surface);
+    surface.wait_for("the turn ended without a pull request");
+    surface.wait_until_idle();
+    surface.type_at("try it again\r");
+    surface.wait_for("PRs: #312 ✓");
+    let [ours, theirs] = desk.heads();
+    assert_eq!((ours.len(), &ours), (64, &theirs), "the work was pushed");
     surface.type_at("/auto-merge stop\r");
     surface.wait_for("Auto-Merge is off for #312");
     desk.leave(surface);

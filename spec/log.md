@@ -7,6 +7,15 @@
 
 ## 2026-12-28
 
+- Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
+  is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
+  The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.
+- A run of an automation can [show its owner a notification](tech/automations.md#when-nobody-is-there) with `notify <text>`, by owner decision, because
+  `osascript` cannot do it in the sandbox. No other session has the command (`Command::automation_only`).
+- An empty conversation has [the Servo mark](DESIGN.md#the-mark) behind it, in braille dots that sway and turn (`F211`), from a mock that the owner
+  approved. It is fainter than `FAINT`, and gone with the first message. [`tui.logo`](tech/config.md) holds it still or turns it off, and is unreleased.
+- Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
+  bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
 - A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
   [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
   that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this

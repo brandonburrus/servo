@@ -886,6 +886,8 @@ pub struct TuiConfig {
     /// `auto`, `symbols` or `words`: how keys are named. User-only: it is how a person
     /// reads.
     pub key_names: KeyNames,
+    /// What an empty conversation has behind it.
+    pub logo: Logo,
     /// What the title line and the status line show. A project may arrange them, and
     /// only the user names a program.
     pub components: Rows,
@@ -914,6 +916,7 @@ impl Default for TuiConfig {
             tips: true,
             max_completions: DEFAULT_MAX_COMPLETIONS,
             key_names: KeyNames::default(),
+            logo: Logo::default(),
             components: Rows::default(),
             notifications: Notifications::default(),
             notify_detached: NotifyDetached::default(),

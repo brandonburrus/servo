@@ -59,6 +59,28 @@ pub(crate) enum Said {
 }
 
 impl Cause {
+    /// What tells it from others on a pull request whose last commit is `head`.
+    pub(crate) fn key(&self, head: &str) -> String {
+        match self {
+            Self::Conflict => format!("conflict:{head}"),
+            Self::Check { name } => format!("check:{head}:{name}"),
+            Self::Comment { last, .. } => format!("note:{last}"),
+        }
+    }
+
+    /// Whether it is what an app wrote in the conversation. Many post a report after each
+    /// push, so one goes along with a fix and is no reason for one.
+    pub(crate) fn is_report(&self) -> bool {
+        matches!(
+            self,
+            Self::Comment {
+                what: Said::Conversation,
+                person: false,
+                ..
+            }
+        )
+    }
+
     /// In words, such as `a failed check: macOS`.
     pub(crate) fn says(&self) -> String {
         match self {
@@ -72,10 +94,23 @@ impl Cause {
     }
 }
 
-/// One turn that Servo started, and what came of it.
+/// What the model was given for a commit whose checks still ran. Its fixes are held until
+/// they are done.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Given {
+    pub(crate) head: String,
+    /// See [`Cause::key`].
+    pub(crate) keys: BTreeSet<String>,
+    /// Whether the checks are done, and the model was woken to push.
+    #[serde(default)]
+    pub(crate) asked: bool,
+}
+
+/// What Servo started one or more turns for, and what came of it with one push.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Fix {
     pub(crate) causes: Vec<Cause>,
+    /// The first of its turns.
     pub(crate) turn: String,
     /// Each with its short ID and what its message says.
     pub(crate) commits: Vec<(String, String)>,
@@ -144,6 +179,8 @@ pub(crate) struct Followed {
     pub(crate) merges: Option<Merges>,
     /// The names of the checks of the commit before this one, and this one's.
     pub(crate) checks: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default)]
+    pub(crate) given: Option<Given>,
 }
 
 impl Followed {
@@ -172,6 +209,7 @@ impl Followed {
             yes: None,
             merges: None,
             checks: BTreeMap::new(),
+            given: None,
         }
     }
 
@@ -184,6 +222,16 @@ impl Followed {
         self.refused = None;
         self.put_off = None;
         self.updating = None;
+        if let Some(given) = &mut self.given {
+            // What is held stays so, and what still fails is handed over again.
+            given.keys.clear();
+            given.asked = false;
+        }
+    }
+
+    /// What was given for `head`, if anything was while its checks ran.
+    pub(crate) fn given_for(&self, head: &str) -> Option<&Given> {
+        self.given.as_ref().filter(|given| given.head == head)
     }
 
     /// Whether the owner has not been told of `what` before.
@@ -223,6 +271,31 @@ pub(crate) struct Opening {
     pub(crate) opened: Option<u64>,
     /// Whether the command ran, which works once.
     pub(crate) tried: bool,
+    /// Whether it ran and failed in a way that can be put right.
+    pub(crate) failed: bool,
+}
+
+impl Opening {
+    pub(crate) fn new(turn: TurnId, settings: Settings) -> Self {
+        Self {
+            turn,
+            settings,
+            opened: None,
+            tried: false,
+            failed: false,
+        }
+    }
+}
+
+/// A pull request that could not be opened in the turn for it, which the owner can have tried
+/// again.
+#[derive(Clone, Debug)]
+pub(crate) struct Again {
+    pub(crate) settings: Settings,
+    /// Whether the owner wrote something that the turn that runs, or the next one, is for.
+    pub(crate) written: bool,
+    /// Whether the model knows.
+    pub(crate) told: bool,
 }
 
 /// The fix that runs, or whose commits are being pushed.
@@ -231,6 +304,10 @@ pub(crate) struct Running {
     pub(crate) number: u64,
     pub(crate) turn: TurnId,
     pub(crate) cost_before: Option<u64>,
+    /// What its turns cost that are over, in millionths of a dollar.
+    pub(crate) spent: u64,
+    /// What the model pushed in its turn, each with its short ID and what its message says.
+    pub(crate) pushed: Vec<(String, String)>,
     pub(crate) ended: Option<TurnReason>,
 }
 
@@ -272,7 +349,10 @@ pub(crate) struct State {
     pub(crate) pulls: BTreeMap<u64, Pull>,
     pub(crate) talks: BTreeMap<u64, Talk>,
     pub(crate) running: Option<Running>,
+    /// The fixes that wait for checks before they are pushed, while others can run.
+    pub(crate) held: BTreeMap<u64, Running>,
     pub(crate) opening: Option<Opening>,
+    pub(crate) again: Option<Again>,
     pub(crate) question: Option<Question>,
     pub(crate) facts: Vec<Fact>,
     pub(crate) marks: BTreeMap<String, Mark>,
