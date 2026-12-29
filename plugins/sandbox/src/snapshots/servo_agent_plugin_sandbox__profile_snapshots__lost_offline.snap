@@ -15,3 +15,5 @@ expression: "tree.root_named(&gone.join(\"\\n\"))"
 (allow network-outbound (remote ip))
 (allow network-inbound (local ip))
 (allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+(allow mach-lookup (global-name "com.apple.trustd.agent"))
+(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))

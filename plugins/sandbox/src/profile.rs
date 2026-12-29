@@ -41,6 +41,10 @@ const CLOSED_MACH_SERVICES: &[&str] = &[
 /// Whom Apple's own builds ask whether a certificate is good. They read no file of roots.
 const APPLE_TRUST: &str = "com.apple.TrustEvaluationAgent";
 
+/// Whom programs that keep no roots of their own ask whether a certificate is good. It can
+/// fetch what it needs for that, so only a command that has the whole network may ask it.
+pub(crate) const TRUST_SERVICES: [&str; 2] = ["com.apple.trustd.agent", APPLE_TRUST];
+
 /// Where those are, besides in an Xcode.
 const APPLE_TOOLS: &[&str] = &["/Library/Developer/CommandLineTools"];
 
@@ -348,6 +352,10 @@ impl Profile {
                  (allow network-outbound (remote unix-socket (path-literal {})))\n",
                 quote(DNS_SOCKET)
             ));
+            for service in TRUST_SERVICES {
+                let service = quote(service);
+                out.push_str(&format!("(allow mach-lookup (global-name {service}))\n"));
+            }
         } else {
             // TCP alone, because that is what `listen` looks at.
             for port in listen {

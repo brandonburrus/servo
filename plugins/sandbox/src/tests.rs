@@ -23,7 +23,7 @@ use crate::broker::upstream::{Resolver, dial_candidates, relay_tunnel, resolved_
 use crate::denials::REFUSALS_DROPPED;
 use crate::grant::{PROXY_DENIED, PROXY_REFUSAL};
 use crate::layout::{git_write_patterns, project_file_pattern};
-use crate::profile::MACH_SERVICES;
+use crate::profile::{MACH_SERVICES, TRUST_SERVICES};
 
 fn policy(mode: NetworkMode, allow: &[&str], deny: &[&str]) -> NetworkPolicy {
     NetworkPolicy::default()
@@ -124,6 +124,13 @@ fn profile_allows_only_the_services_commands_need_and_none_that_acts_for_them() 
         "appleevent-send",
     ] {
         assert!(!rendered.contains(forbidden), "{rendered}");
+    }
+    // They can reach the network for a command, so only one that has it may ask them.
+    let open = profile(policy(NetworkMode::Open, &[], &[]), None);
+    let listed = profile(policy(NetworkMode::Allowlist, &["a.test"], &[]), Some(4242));
+    for service in TRUST_SERVICES {
+        assert!(open.contains(service), "{open}");
+        assert!(!rendered.contains(service) && !listed.contains(service));
     }
 }
 

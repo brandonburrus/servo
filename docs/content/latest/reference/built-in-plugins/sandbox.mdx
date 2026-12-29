@@ -51,7 +51,8 @@ The generated profile starts from `(deny default)` and then allows:
 - process creation, signalling only processes in the same sandbox, and the
   system services commands need to start: `sysctl-read` and a fixed
   `mach-lookup` allowlist for the system logger, notification center,
-  preferences, and Open Directory services. `/dev/random` and `/dev/urandom`
+  preferences, and Open Directory services, and in an open network for the two
+  services that check certificates. `/dev/random` and `/dev/urandom`
   are readable;
 - looking into processes in the same sandbox only (see
   [Other processes](#other-processes));
