@@ -17,10 +17,6 @@ roadmap = importlib.util.module_from_spec(spec)
 sys.modules["roadmap"] = roadmap
 spec.loader.exec_module(roadmap)
 
-INDEX = "\n".join(
-    f"<!-- generated:{name} -->\n<!-- /generated:{name} -->"
-    for name in ("milestones", "open", "epics")
-)
 OPEN = """# E1 — Core: open
 
 - [ ] **F2 — Later** (M2) (P3) (after `F1`, `S1`) ([spec](../../ROADMAP.md))
@@ -47,7 +43,7 @@ class RoadmapTests(unittest.TestCase):
         self.addCleanup(tempdir.cleanup)
         self.spec_dir = Path(tempdir.name)
         self.index = self.spec_dir / "ROADMAP.md"
-        self.index.write_text(f"before\n{INDEX}\nafter\n", encoding="utf-8")
+        self.index.write_text("# Roadmap\n", encoding="utf-8")
         self.write("milestones.md", MILESTONES)
         self.write("open/e01-core.md", OPEN)
         self.write("delivered/e01-core.md", DELIVERED)
@@ -64,17 +60,14 @@ class RoadmapTests(unittest.TestCase):
         return code, output.getvalue()
 
     def assert_refused(self, message: str) -> None:
-        before = self.index.read_text(encoding="utf-8")
         for args in ((), ("--check",)):
             code, output = self.run_script(*args)
             self.assertEqual(code, 1)
             self.assertIn(message, output)
-        self.assertEqual(self.index.read_text(encoding="utf-8"), before)
 
-    def test_writes_every_table_and_keeps_the_text_around_them(self) -> None:
-        self.assertEqual(self.run_script()[0], 0)
-        text = self.index.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("before\n") and text.endswith("\nafter\n"))
+    def test_prints_every_table_and_changes_no_file(self) -> None:
+        code, text = self.run_script()
+        self.assertEqual(code, 0)
         self.assertIn("| [F2](roadmap/open/e01-core.md) | Later | P3 | M2 | `F1`, `S1` |", text)
         self.assertIn("| M1 | First | delivered | none |", text)
         self.assertIn("| M2 | Second (proposed) | open | `F2` |", text)
@@ -83,35 +76,30 @@ class RoadmapTests(unittest.TestCase):
             text,
         )
         self.assertNotIn("Shipped", text)
+        self.assertEqual(self.index.read_text(encoding="utf-8"), "# Roadmap\n")
 
     def test_open_features_sort_by_priority_with_unprioritized_last(self) -> None:
-        self.run_script()
-        text = self.index.read_text(encoding="utf-8")
+        text = self.run_script()[1]
         self.assertLess(text.index("[F3]"), text.index("[F2]"))
         self.assertLess(text.index("[F2]"), text.index("[F4]"))
 
     def test_an_epic_with_nothing_open_shows_zero(self) -> None:
         (self.spec_dir / "roadmap/open/e01-core.md").unlink()
         self.write("milestones.md", MILESTONES.replace("`F1`, `F2`", "`F1`"))
-        self.assertEqual(self.run_script()[0], 0)
-        self.assertIn("| E1 | Core | 0 | [1]", self.index.read_text(encoding="utf-8"))
+        code, text = self.run_script()
+        self.assertEqual(code, 0)
+        self.assertIn("| E1 | Core | 0 | [1]", text)
 
-    def test_check_passes_when_current_and_fails_when_stale(self) -> None:
-        self.assertEqual(self.run_script("--check")[0], 1)
-        self.run_script()
-        self.assertEqual(self.run_script("--check")[0], 0)
-        self.write("open/e01-core.md", OPEN.replace("Sooner", "Renamed"))
-        stale = self.index.read_text(encoding="utf-8")
+    def test_check_prints_no_table(self) -> None:
         code, output = self.run_script("--check")
-        self.assertEqual(code, 1)
-        self.assertIn("is stale", output)
-        self.assertEqual(self.index.read_text(encoding="utf-8"), stale)
+        self.assertEqual(code, 0)
+        self.assertNotIn("|", output)
 
     def test_prints_the_next_free_ids(self) -> None:
         self.assertIn("F5, S4", self.run_script()[1])
 
     def test_never_offers_an_id_the_index_lists_as_retired(self) -> None:
-        self.index.write_text(f"{INDEX}\nRetired: `F9` and `S20` to `S22`.\n", encoding="utf-8")
+        self.index.write_text("Retired: `F9` and `S20` to `S22`.\n", encoding="utf-8")
         self.assertIn("F10, S23", self.run_script()[1])
 
     def test_refuses_a_milestone_that_requires_an_undefined_feature(self) -> None:
@@ -155,11 +143,6 @@ class RoadmapTests(unittest.TestCase):
     def test_ignores_urls_and_anchors(self) -> None:
         self.write("open/e01-core.md", OPEN + "[a](https://example.com/x) [b](#here)\n")
         self.assertEqual(self.run_script()[0], 0)
-
-    def test_refuses_an_index_without_a_generated_block(self) -> None:
-        self.index.write_text("no blocks\n", encoding="utf-8")
-        with self.assertRaisesRegex(SystemExit, "generated:milestones"):
-            self.run_script()
 
     def test_refuses_an_epic_file_without_its_heading(self) -> None:
         self.write("open/e01-core.md", OPEN.replace("# E1 — Core: open", "# Core"))

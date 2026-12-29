@@ -1,12 +1,12 @@
-"""Generate the tables in spec/ROADMAP.md from the files under spec/roadmap/.
+"""Print the tables of the roadmap from the files under spec/roadmap/.
 
 Usage: roadmap.py [--check] [SPEC_DIR]
 
-``ROADMAP.md`` is the index an agent reads first; the feature text lives in
-``roadmap/open/`` and ``roadmap/delivered/``, one file per epic, and the
-milestones in ``roadmap/milestones.md``. The index repeats names, milestones,
-priorities, and dependencies, so it is written by this script rather than by
-hand. ``--check`` writes nothing and fails when the tables are stale.
+The feature text lives in ``roadmap/open/`` and ``roadmap/delivered/``, one file
+per epic, and the milestones in ``roadmap/milestones.md``. The tables list the
+milestones, the open features by priority, and the epics. They are printed and not
+kept in ``ROADMAP.md``, because every branch that finishes or adds a feature would
+change them there and conflict with the others. ``--check`` prints no table.
 
 Both modes also refuse a roadmap that would mislead the reader of one file:
 - an M, F, or S ID that is defined twice, in any two files;
@@ -179,26 +179,18 @@ def epic_table(spec_dir: Path, features: list[Feature]) -> str:
     return table("| ID | Epic | Open features | Delivered features |", rows)
 
 
-def render(spec_dir: Path, text: str) -> str:
-    """Return the index text with each generated block replaced."""
+def render(spec_dir: Path) -> str:
     features = load_features(spec_dir)
-    blocks = {
-        "milestones": milestone_table(spec_dir, features),
-        "open": open_table(features),
-        "epics": epic_table(spec_dir, features),
+    tables = {
+        "Milestones": milestone_table(spec_dir, features),
+        "Open features": open_table(features),
+        "Epics": epic_table(spec_dir, features),
     }
-    for name, body in blocks.items():
-        start, end = f"<!-- generated:{name} -->", f"<!-- /generated:{name} -->"
-        before, found_start, rest = text.partition(start)
-        _, found_end, after = rest.partition(end)
-        if not (found_start and found_end):
-            raise SystemExit(f"roadmap: ROADMAP.md has no {start} block")
-        text = f"{before}{start}\n{body}\n{end}{after}"
-    return text
+    return "\n\n".join(f"## {name}\n\n{body}" for name, body in tables.items())
 
 
 def next_ids(spec_dir: Path) -> str:
-    """The first free IDs, counting the retired ones that only the index still names."""
+    """The first free IDs, counting the retired ones that only ROADMAP.md still names."""
     highest = {"F": 0, "S": 0}
     index = (spec_dir / "ROADMAP.md").read_text(encoding="utf-8")
     for named in REFERENCE.findall(index):
@@ -215,18 +207,12 @@ def main(argv: list[str]) -> int:
     check = "--check" in argv
     rest = [arg for arg in argv if arg != "--check"]
     spec_dir = Path(rest[0]) if rest else Path("spec")
-    index = spec_dir / "ROADMAP.md"
 
     if errors := problems(spec_dir):
         print("\n".join(errors), file=sys.stderr)
         return 1
-    current = index.read_text(encoding="utf-8")
-    updated = render(spec_dir, current)
-    if check and updated != current:
-        print(f"{index} is stale; run `task spec:roadmap`", file=sys.stderr)
-        return 1
     if not check:
-        index.write_text(updated, encoding="utf-8")
+        print(render(spec_dir) + "\n")
     print(f"roadmap ok; next free IDs in this checkout: {next_ids(spec_dir)}")
     return 0
 

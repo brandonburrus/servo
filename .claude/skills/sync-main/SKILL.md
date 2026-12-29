@@ -11,7 +11,7 @@ Bring a branch up to date with `main` without losing either side's work or shipp
 
 - **Merge, never rebase a pushed branch.** Pull requests are squashed, so merge commits cost nothing, while a rebase needs a force-push and a new signature on every commit.
 - **`main` keeps its numbers; the branch renumbers.** What is on `main` may already be cited elsewhere.
-- **Regenerate generated text, never merge it by hand.** A hand-merged table passes review and fails CI.
+- **Regenerate generated text, never merge it by hand.** A hand-merged snapshot passes review and fails CI.
 - **Never drop a side to end a conflict.** If two changes disagree about behavior, and the specs do not settle it, ask the owner.
 - **A failed run on `main` comes first.** `main` tests what was merged together, so nothing else merges until its fix is in.
 
@@ -41,9 +41,9 @@ Read what each side meant (`git log --oneline HEAD..origin/main -- <file>`) befo
 
 | File | Resolution |
 |---|---|
-| `spec/ROADMAP.md` | In the tables, take either side, then `task spec:roadmap` rewrites them from `spec/roadmap/`. Merge the prose above them by hand |
-| `spec/log.md` | Git keeps both sides by itself once the branch has `.gitattributes`; before that, keep both by hand. Check that each date has one heading, newest first, and that no entry was split or doubled |
-| `spec/adr/index.md` | Keep both rows, in number order |
+| `spec/log.md` | `task spec:log:move -- <what-changed>`. It moves the branch's entries to a file of their own in `spec/log/`, takes `main`'s side of the rest, and stages both. Run it even when git reports no conflict, if the branch added to this file |
+| `spec/adr/index.md` | Take `main`'s side: `git checkout --theirs spec/adr/index.md`. The rows are gone, and the header of each ADR holds what they said |
+| `spec/ROADMAP.md` | Take `main`'s side of the tables, which are gone. Merge the prose by hand |
 | Config reference tables, `docs/public/config.json` | Take either side, then `task docs:config` |
 | `sdk/` schema snapshots | Take either side, then `UPDATE_SCHEMA_SNAPSHOTS=1 cargo test -p servo-agent-sdk --features schema --test schema_snapshot` |
 | `Cargo.lock` | `git checkout --theirs Cargo.lock` (`main`'s, in a merge), then `cargo check --workspace` adds the branch's entries |
@@ -54,7 +54,7 @@ Read what each side meant (`git log --oneline HEAD..origin/main -- <file>`) befo
 
 Git merges two different files numbered `0081` without a word, so check even after a clean merge.
 
-- **ADR number:** `ls spec/adr | cut -c1-4 | grep '^[0-9]' | uniq -d` must print nothing; no lint catches this. To renumber the branch's ADR, change the file name, `title`, heading, index row, the **Amended by** header and index cell of each ADR it amends, and every `ADR-00NN` and link the branch added. Search the code comments too.
+- **ADR number:** `ls spec/adr | cut -c1-4 | grep '^[0-9]' | uniq -d` must print nothing. `task spec:check` refuses a duplicate too. To renumber the branch's ADR, change the file name, `title`, heading, the **Amended by** header of each ADR it amends, and every `ADR-00NN` and link the branch added. Search the code comments too.
 - **`F` and `S` IDs:** `task spec:check` names a duplicate. `task spec:roadmap` prints no free ones while a duplicate is left, so use the command under "Take an ID" in the `edit-spec` skill, which also gives ADR numbers. Fix the IDs in commit-bound text as well: specs, the log, code comments, and the pull request.
 - **`EVENT_SCHEMA_VERSION`** (`sdk/src/protocol/event.rs`) **and `API_VERSION`** (`sdk/src/manifest.rs`): if both sides raised one, the branch takes the next value, and its tests, specs, and upgrade path say so.
 - **`/help` height:** a slash command from each side can push rows off the 24-row terminal in `testing/e2e/tests/tui.rs`.
