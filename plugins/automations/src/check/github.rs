@@ -772,7 +772,8 @@ impl Look<'_> {
         }
         let item = RunItem::new(commit.oid, title)
             .with_text(cut(&lines.join("\n")))
-            .with_url(url);
+            .with_url(url)
+            .with_by_stranger(!counts);
         Ok((item, fix))
     }
 
@@ -951,7 +952,8 @@ impl Look<'_> {
             true => "What it says is",
             false => "The title and the text are",
         };
-        let rest = match self.counts(&author, viewer).await? {
+        let counts = self.counts(&author, viewer).await?;
+        let rest = match counts {
             true => words,
             false => left_out(what, &author),
         };
@@ -959,7 +961,8 @@ impl Look<'_> {
         Ok(Some(
             RunItem::new(one.id.as_str(), title)
                 .with_text(text.trim_end())
-                .with_url(one.url.as_str()),
+                .with_url(one.url.as_str())
+                .with_by_stranger(!(titled && counts)),
         ))
     }
 }

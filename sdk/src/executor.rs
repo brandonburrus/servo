@@ -58,6 +58,9 @@ pub struct SpawnSpec {
     /// A file that gets what the child writes to its standard error, in place of what was in
     /// it. Without one that comes with the output.
     pub stderr: Option<PathBuf>,
+    /// Whether it gets no network, whatever the executor's policy allows. An executor that
+    /// confines nothing ignores it.
+    pub offline: bool,
 }
 
 impl SpawnSpec {
@@ -76,6 +79,7 @@ impl SpawnSpec {
             own_state: None,
             listen: Vec::new(),
             stderr: None,
+            offline: false,
         }
     }
 
@@ -89,6 +93,7 @@ impl SpawnSpec {
         with_files => files: FileAccess,
         with_own_state => own_state: Option<PathBuf>,
         with_listen => listen: Vec<u16>,
+        with_offline => offline: bool,
     );
 }
 

@@ -135,7 +135,7 @@ pub use config::{
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
-pub use exec::LocalExecutor;
+pub use exec::{LocalExecutor, Offline};
 pub use external_command::ExternalCommand;
 pub use fold::{fold, tool_result_text};
 pub use fork::ForkRefusal;

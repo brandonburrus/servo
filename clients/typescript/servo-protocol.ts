@@ -2946,6 +2946,11 @@ export interface EventRunStarted {
   max_active_ms?: number | null;
   /** How long the run may take, counted from when it began. */
   max_time_ms?: number | null;
+  /**
+   * Whether its commands get no network, whatever the config allows. A sandbox has to be
+   * there to hold them to it.
+   */
+  offline?: boolean;
   /** What becomes of a question. Absent when whoever started the run did not say. */
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */
@@ -6650,6 +6655,11 @@ export interface RunTerms {
   max_active_ms?: number | null;
   /** How long the run may take, counted from when it began. */
   max_time_ms?: number | null;
+  /**
+   * Whether its commands get no network, whatever the config allows. A sandbox has to be
+   * there to hold them to it.
+   */
+  offline?: boolean;
   /** What becomes of a question. Absent when whoever started the run did not say. */
   on_ask?: OnAsk | null;
   /** The JSON Schema the answer has to fit. */

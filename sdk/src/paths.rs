@@ -57,6 +57,8 @@ pub const LOGS_DIR: &str = "logs";
 pub const NETWORK_DENIALS_FILE: &str = "network-denials.jsonl";
 /// Caches under the servo home.
 pub const CACHE_DIR: &str = "cache";
+/// What package managers keep of what they fetched for sandboxed commands, under the servo home.
+pub const PACKAGE_CACHE_DIR: &str = "package-cache";
 /// Runtime sockets under the servo home.
 pub const RUN_DIR: &str = "run";
 /// Automations under the servo home: their files, and what the owner approved of them.
@@ -184,8 +186,12 @@ pub const SESSION_STATE_FILES: &[&str] = &[
     STORAGE_FILE,
 ];
 
-/// Relative paths under the user's home that hold credentials or shell history
-/// and are refused to sandboxed reads by default.
+/// Relative paths under the user's home that hold credentials, the history of a
+/// shell or a prompt, or what a browser keeps of its owner. They are refused to sandboxed
+/// reads by default.
+///
+/// Left out are files that a build fails without when it can see them and not read them, as
+/// `~/.yarnrc.yml`, `~/.m2/settings.xml` and `~/.gradle/gradle.properties` are.
 ///
 /// A user who needs a tool to read one of these can remove it from
 /// `sandbox.read_deny`; the core protections (`.ssh`, `.gnupg`, keychains, and
@@ -194,28 +200,63 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.aws",
     "~/.azure",
     "~/.boto",
+    "~/.cache/huggingface/token",
     "~/.cargo/credentials",
     "~/.cargo/credentials.toml",
+    "~/.claude.json",
+    "~/.claude/.credentials.json",
+    "~/.codex/auth.json",
+    "~/.config/containers/auth.json",
     "~/.config/doctl",
     "~/.config/gcloud",
     "~/.config/gh",
+    "~/.config/github-copilot",
+    "~/.config/glab-cli",
     "~/.config/heroku",
     "~/.config/hub",
     "~/.config/op",
     "~/.config/pip/pip.conf",
+    "~/.config/rclone",
+    "~/.config/sops",
+    "~/.config/stripe",
+    "~/.databrickscfg",
     "~/.docker/config.json",
+    "~/.fly/config.yml",
+    "~/.gem/credentials",
+    "~/.gemini/oauth_creds.json",
     "~/.git-credentials",
+    "~/.kaggle",
     "~/.kube",
+    "~/.local/share/opencode/auth.json",
     "~/.my.cnf",
     "~/.netrc",
     "~/.npmrc",
     "~/.pgpass",
     "~/.pypirc",
     "~/.s3cfg",
+    "~/.terraform.d/credentials.tfrc.json",
+    "~/.vault-token",
     "~/.bash_history",
     "~/.zsh_history",
     "~/.sh_history",
     "~/.local/share/fish/fish_history",
+    "~/.irb_history",
+    "~/.mysql_history",
+    "~/.node_repl_history",
+    "~/.psql_history",
+    "~/.python_history",
+    "~/.rediscli_history",
+    "~/.sqlite_history",
+    "~/Library/Application Support/Arc",
+    "~/Library/Application Support/BraveSoftware",
+    "~/Library/Application Support/Chromium",
+    "~/Library/Application Support/Firefox",
+    "~/Library/Application Support/Google/Chrome",
+    "~/Library/Application Support/Microsoft Edge",
+    "~/Library/Application Support/Vivaldi",
+    "~/Library/Application Support/com.operasoftware.Opera",
+    "~/Library/Cookies",
+    "~/Library/Safari",
 ];
 
 /// Relative paths under the user's home that hold keys. The sandbox always refuses them,

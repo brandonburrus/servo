@@ -283,6 +283,9 @@ impl Session {
         self.approvals.hold_to(&run.terms);
         self.permissions.hold_run(&run.terms);
         self.place.set_automation(run.terms.automation.clone());
+        self.place
+            .offline
+            .store(run.terms.offline, Ordering::SeqCst);
         let lent = self.lend_for_run();
         self.run_note = lent_note(&lent).filter(|_| begins);
         if run.terms.on_ask == Some(OnAsk::Fail) {
@@ -469,6 +472,7 @@ impl Session {
             .map(|check| check(&self.last_reply().unwrap_or_default(), self.cut_short()));
         self.permissions.release_run();
         self.place.set_automation(None);
+        self.place.offline.store(false, Ordering::SeqCst);
         if let Some(dispatcher) = &self.settings.dispatcher {
             dispatcher.end_loan();
         }

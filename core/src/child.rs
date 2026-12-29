@@ -88,6 +88,8 @@ pub struct Place {
     /// The automation whose run is at work in it, which is not always the one that started
     /// the session.
     pub(crate) automation: Arc<Mutex<Option<AutomationRun>>>,
+    /// Whether a run is at work whose commands get no network. Its agents share it.
+    pub offline: Arc<AtomicBool>,
     /// What it does for a plugin rather than for a person or the model.
     pub(crate) own: OwnWork,
 }
@@ -1978,6 +1980,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         agent: None,
         outside: Arc::default(),
         automation: Arc::default(),
+        offline: Arc::clone(&above.offline),
         own: OwnWork::default(),
     };
     let mut session = build_child(lineage, &spec, depth, place).await?;

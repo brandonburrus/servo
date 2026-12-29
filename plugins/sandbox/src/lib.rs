@@ -8,6 +8,7 @@
 
 mod audit;
 mod broker;
+mod caches;
 mod denials;
 mod file_rules;
 #[cfg(feature = "fuzz")]
@@ -37,7 +38,7 @@ use crate::denials::Watcher;
 use crate::file_rules::FileRules;
 use crate::grant::{Rules, narrow_grant};
 use crate::layout::{Layout, normalized, resolved_servo_home};
-use crate::profile::{Profile, quote};
+use crate::profile::{Own, Profile, quote};
 
 /// The manifest id.
 pub const PLUGIN_ID: &str = "sandbox";
@@ -128,7 +129,8 @@ impl ExecutorFactory for MacosExecutorFactory {
         ));
         #[cfg(unix)]
         {
-            let layout = layout(context)?;
+            let mut layout = layout(context)?;
+            layout.caches.make();
             let files = FileRules::new(context, &layout)?;
             files.check(problem_with)?;
             let broker = if context.policy.mode == NetworkMode::Allowlist {
@@ -507,7 +509,7 @@ impl Executor for MacosExecutor {
         let granted = capabilities.as_ref().map_or(&[][..], |grant| &grant.write);
         let file_denies = self.files.render(&spec, granted, &tag)?;
         let mut token = None;
-        if let Some(broker) = &self.broker {
+        if let Some(broker) = self.broker.as_ref().filter(|_| !spec.offline) {
             let hosts = match capabilities.as_ref().and_then(|c| c.network.as_ref()) {
                 Some(NetworkGrant::Hosts(hosts)) => hosts
                     .iter()
@@ -552,9 +554,15 @@ impl Executor for MacosExecutor {
             socket.as_deref(),
             &tag,
             capabilities.as_ref(),
-            own_state.as_deref(),
-            &listen,
+            Own {
+                state: own_state.as_deref(),
+                listen: &listen,
+                offline: spec.offline,
+            },
         );
+        if !spec.offline {
+            self.profile.layout.caches.name_in(&mut spec.env);
+        }
         // Last, because a later rule wins and two of the rules before it are
         // allows. These only deny, so being last cannot loosen anything.
         profile.push_str(&file_denies);

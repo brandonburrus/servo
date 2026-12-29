@@ -50,6 +50,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -67,8 +68,7 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
         Some("/home/me/.servo/sessions/s/socket"),
         "servo-t-0",
         None,
-        None,
-        &[],
+        Own::default(),
     )
 }
 
@@ -138,6 +138,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -152,7 +153,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
         broker_port: None,
     };
 
-    let rendered = layout.render(None, "servo-t-0", Some(&grant), None, &[]);
+    let rendered = layout.render(None, "servo-t-0", Some(&grant), Own::default());
 
     let allow = rendered
         .find("(allow file-write* (subpath \"/home/me\"))")
@@ -165,7 +166,7 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
     assert!(rendered.contains("mDNSResponder"));
     assert!(
         !layout
-            .render(None, "servo-t-0", None, None, &[])
+            .render(None, "servo-t-0", None, Own::default())
             .contains("mDNSResponder")
     );
 }
@@ -196,6 +197,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -209,7 +211,7 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None, &[]);
+    .render(None, "servo-t-0", None, Own::default());
     assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
 }
 
@@ -522,6 +524,7 @@ fn executor_with_broker() -> MacosExecutor {
                 readable: Vec::new(),
                 readable_locks: Vec::new(),
                 ssh: None,
+                caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -1490,8 +1493,20 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         "(allow file-write* file-link (subpath {}))",
         quote(store.to_str().expect("UTF-8"))
     );
-    assert!(!profile.render(None, "t", None, None, &[]).contains(&opened));
-    let rendered = profile.render(None, "t", None, Some(&store), &[]);
+    assert!(
+        !profile
+            .render(None, "t", None, Own::default())
+            .contains(&opened)
+    );
+    let rendered = profile.render(
+        None,
+        "t",
+        None,
+        Own {
+            state: Some(&store),
+            ..Own::default()
+        },
+    );
     let at = |rule: &str| {
         rendered
             .rfind(rule)
@@ -1507,7 +1522,11 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     let found = format!("(allow file-read-metadata (literal {sessions}))");
     assert!(at(&found) > at(&format!("(deny file-read* (subpath {sessions})")));
     assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
-    assert!(!profile.render(None, "t", None, None, &[]).contains(&found));
+    assert!(
+        !profile
+            .render(None, "t", None, Own::default())
+            .contains(&found)
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -2947,7 +2966,7 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         assert!(!path.exists(), "{} should not be created", path.display());
     }
 
-    let (status, _output) = run(
+    let (status, output) = run(
         &executor,
         &workspace,
         "/bin/cat",
@@ -2955,7 +2974,8 @@ async fn sandbox_exec_protects_nested_git_metadata_logs_and_host_session_state()
         Vec::new(),
     )
     .await;
-    assert!(!status.success(), "servo home logs should not be readable");
+    assert!(status.success(), "servo home logs can be read: {output}");
+    assert_eq!(output, "log");
 
     let (status, output) = run(
         &executor,
@@ -3901,6 +3921,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
             readable: Vec::new(),
             readable_locks: Vec::new(),
             ssh: None,
+            caches: crate::caches::Caches::default(),
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
@@ -3914,7 +3935,7 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
         broker_port: Some(1234),
     }
-    .render(None, "servo-t-0", None, None, &[]);
+    .render(None, "servo-t-0", None, Own::default());
     let lines: Vec<&str> = rendered.lines().collect();
     let index = |line: &str| {
         lines
@@ -4005,6 +4026,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 readable: Vec::new(),
                 readable_locks: Vec::new(),
                 ssh: None,
+                caches: crate::caches::Caches::default(),
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -4018,7 +4040,7 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
             policy: policy(NetworkMode::Off, &[], &[]),
             broker_port: None,
         }
-        .render(Some(socket), "servo-t-0", None, None, &[])
+        .render(Some(socket), "servo-t-0", None, Own::default())
     };
     let socket = "/private/tmp/servo-501/dispatcher.sock";
     let parent = "/private/tmp/servo-501";
@@ -5267,7 +5289,7 @@ fn rendered(layout: Layout) -> String {
         policy: NetworkPolicy::default(),
         broker_port: None,
     }
-    .render(None, "servo-t-0", None, None, &[])
+    .render(None, "servo-t-0", None, Own::default())
 }
 
 fn project_file_denies(layout: &Layout) -> Vec<PathBuf> {
@@ -6158,6 +6180,7 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         readable: Vec::new(),
         readable_locks: Vec::new(),
         ssh: None,
+        caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,
         own_folder: None,
@@ -6173,14 +6196,22 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         policy: NetworkPolicy::default(),
         broker_port: None,
     };
-    let rendered = profile.render(None, "t", None, None, &[5173, 3000]);
+    let rendered = profile.render(
+        None,
+        "t",
+        None,
+        Own {
+            listen: &[5173, 3000],
+            ..Own::default()
+        },
+    );
     assert!(rendered.contains("(allow network-bind (local tcp \"localhost:5173\"))"));
     assert!(rendered.contains("(allow network-inbound (local tcp \"localhost:5173\"))"));
     assert!(rendered.contains("(allow network-bind (local tcp \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:4000"));
     assert!(
         !profile
-            .render(None, "t", None, None, &[])
+            .render(None, "t", None, Own::default())
             .contains("network-bind")
     );
 }
@@ -6194,6 +6225,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         readable: Vec::new(),
         readable_locks: Vec::new(),
         ssh: None,
+        caches: crate::caches::Caches::default(),
         own_session: None,
         redirected: None,
         own_folder: None,
@@ -6212,7 +6244,7 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         policy,
         broker_port: None,
     }
-    .render(None, "t", None, None, &[]);
+    .render(None, "t", None, Own::default());
     assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:3000\"))"));
     assert!(!rendered.contains("localhost:5432"));
     assert!(!rendered.contains("localhost:5470"));
@@ -6297,6 +6329,62 @@ async fn a_server_on_every_address_is_found_whichever_port_it_took() {
             .expect("kill");
         server.wait().await.expect("wait");
     }
+}
+
+/// What a build fetches can be kept, and nothing that a program outside the sandbox runs can
+/// be changed.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn package_caches_can_be_written_and_what_runs_elsewhere_cannot() {
+    let root = home_scratch("caches");
+    let home = canonical(root.path());
+    let work = home.join("work");
+    for folder in ["work", ".cargo/bin", ".cargo/registry", ".npm"] {
+        std::fs::create_dir_all(home.join(folder)).expect("folder");
+    }
+    let mut context = ExecutorContext::new(
+        work.clone(),
+        Some(home.clone()),
+        Some(home.join(".servo")),
+        None,
+        home.join("tmp"),
+    );
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let own = home.join(".servo/package-cache");
+    let cargo = home.join(".cargo");
+    let writes = async |line: String, offline: bool| {
+        let mut spec = SpawnSpec::new("/bin/sh", &work).with_offline(offline);
+        spec.args = vec!["-c".to_owned(), line];
+        let mut child = executor.spawn(spec).expect("spawn");
+        child.wait().await.expect("wait").success()
+    };
+    for allowed in [
+        "mkdir -p \"$npm_config_cache/a\" && echo 1 > \"$npm_config_cache/a/b\"".to_owned(),
+        "mkdir -p \"$GOMODCACHE\" && echo 1 > \"$GOMODCACHE/a\"".to_owned(),
+        format!("echo 1 > {}/registry/a", cargo.display()),
+        format!("mkdir {}/git && echo 1 > {0}/git/a", cargo.display()),
+        format!("echo 1 > {}/.package-cache", cargo.display()),
+    ] {
+        assert!(writes(allowed.clone(), false).await, "{allowed}");
+        assert!(!writes(allowed.clone(), true).await, "{allowed}, offline");
+    }
+    assert!(own.join("npm/a/b").is_file());
+    for refused in [
+        format!("echo 1 > {}/bin/cargo", cargo.display()),
+        format!("echo 1 > {}/config.toml", cargo.display()),
+        format!("echo 1 > {}/credentials.toml", cargo.display()),
+        format!("echo 1 > {}/.npm/a", home.display()),
+        format!("mv {} {}/elsewhere", own.display(), work.display()),
+        format!(
+            "rm -rf {0} && ln -s {1} {0}",
+            own.display(),
+            cargo.display()
+        ),
+    ] {
+        assert!(!writes(refused.clone(), false).await, "{refused}");
+    }
+    assert!(own.is_dir() && !own.is_symlink());
 }
 
 /// The first listener on one of `ports`, once there is one.

@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::caches::Caches;
 use servo_agent_sdk::{
     AUTOMATIONS_CHECKS, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
     HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
@@ -22,6 +23,8 @@ pub(crate) struct Layout {
     pub(crate) readable_locks: Vec<String>,
     /// The folder of `ssh`, unless the owner closed all of it.
     pub(crate) ssh: Option<PathBuf>,
+    /// What package managers can write.
+    pub(crate) caches: Caches,
     pub(crate) read_deny: Vec<PathBuf>,
     pub(crate) own_session: Option<PathBuf>,
     /// Where the workspace leads, when a link someone made is on the way to it.
@@ -598,6 +601,8 @@ impl Layout {
         }
         writable.extend(scratch.iter().cloned());
         writable.extend(history.iter().cloned());
+        let caches = Caches::new(context, servo_home.as_deref());
+        writable.extend(caches.folders().cloned());
         writable.dedup();
         let mut write_denied_patterns = git_write_patterns(&workspace);
         write_denied_patterns.extend(project_file_pattern(&workspace));
@@ -622,6 +627,7 @@ impl Layout {
             readable,
             readable_locks,
             ssh,
+            caches,
             read_deny,
             own_session,
             redirected,

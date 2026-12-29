@@ -1,0 +1,17 @@
+---
+source: plugins/sandbox/src/profile_snapshots.rs
+expression: "tree.root_named(&gone.join(\"\\n\"))"
+---
+(allow file-write* (subpath "<root>/home/.cargo/registry"))
+(allow file-write* (subpath "<root>/home/.cargo/git"))
+(allow file-write* (subpath "<root>/home/.cargo/.package-cache"))
+(allow file-write* (subpath "<root>/home/.cargo/.package-cache-mutate"))
+(allow file-write* (subpath "<root>/home/.cargo/.global-cache"))
+(allow file-write* (subpath "<root>/home/.cargo/.global-cache-journal"))
+(allow file-write* (subpath "<root>/home/.cargo/.global-cache-wal"))
+(allow file-write* (subpath "<root>/home/.cargo/.global-cache-shm"))
+(allow file-write* file-link (subpath "<root>/home/.servo/package-cache"))
+(deny file-write* (literal "<root>/home/.servo/package-cache") (with message "servo-t-0"))
+(allow network-outbound (remote ip))
+(allow network-inbound (local ip))
+(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))

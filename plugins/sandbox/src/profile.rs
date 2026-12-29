@@ -75,26 +75,42 @@ fn folders_above<'a, P: AsRef<Path> + ?Sized + 'a>(
         .collect()
 }
 
+/// What of a profile is one spawn's own, besides its grant.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Own<'a> {
+    /// The folder of a plugin's state that it may write.
+    pub(crate) state: Option<&'a Path>,
+    /// The ports that it may listen on.
+    pub(crate) listen: &'a [u16],
+    /// Whether it gets no network, whatever was granted, and no cache.
+    pub(crate) offline: bool,
+}
+
 impl Profile {
     /// The profile of one spawn: every refusal is logged with `tag`, and
-    /// `grant` adds to what the policy allows without lifting a protection. `own_state` is
-    /// the folder of a plugin's state that this spawn may write.
+    /// `grant` adds to what the policy allows without lifting a protection.
     pub(crate) fn render(
         &self,
         socket: Option<&str>,
         tag: &str,
         grant: Option<&Capabilities>,
-        own_state: Option<&Path>,
-        listen: &[u16],
+        own: Own<'_>,
     ) -> String {
+        let Own {
+            state: own_state,
+            listen,
+            offline,
+        } = own;
         let tagged = format!("(with message {})", quote(tag));
         if let Some(only) = &self.layout.only {
             return self.closed(only, &tagged);
         }
-        let open = matches!(
-            grant.and_then(|grant| grant.network.as_ref()),
-            Some(NetworkGrant::Open)
-        ) && self.policy.deny.is_empty();
+        let open = !offline
+            && matches!(
+                grant.and_then(|grant| grant.network.as_ref()),
+                Some(NetworkGrant::Open)
+            )
+            && self.policy.deny.is_empty();
         debug_assert!(
             self.policy.mode != NetworkMode::Open || self.policy.deny.is_empty(),
             "open network mode cannot enforce deny rules"
@@ -120,7 +136,10 @@ impl Profile {
             out.push_str(&format!("  (global-name {})\n", quote(service)));
         }
         out.push_str(")\n(allow file-read*)\n");
-        for path in &self.layout.writable {
+        let caches = Some(&self.layout.caches).filter(|_| !offline);
+        let is_cache = |path: &PathBuf| self.layout.caches.folders().any(|cache| cache == path);
+        let writable = self.layout.writable.iter().filter(|path| !is_cache(path));
+        for path in writable.chain(caches.iter().flat_map(|caches| &caches.cargo)) {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
             }
@@ -208,6 +227,7 @@ impl Profile {
                 ));
             }
         }
+        let own_cache = caches.and_then(|caches| caches.own.as_deref());
         // The session's private scratch, and what a plugin's own process may write of its
         // state, are carved out of the whole-home and coarse parent protections.
         for path in self
@@ -216,6 +236,7 @@ impl Profile {
             .iter()
             .map(PathBuf::as_path)
             .chain(own_state)
+            .chain(own_cache)
         {
             if let Some(text) = path.to_str() {
                 // Links too, which the deny of what holds this closed.
@@ -225,8 +246,13 @@ impl Profile {
                 ));
             }
         }
-        // Not to be moved, or swapped for a link that the plugin would then follow.
-        if let Some(text) = own_state.and_then(Path::to_str) {
+        // Not to be moved, or swapped for a link that the plugin or the next session would then
+        // follow.
+        for text in own_state
+            .iter()
+            .chain(&own_cache)
+            .filter_map(|path| path.to_str())
+        {
             out.push_str(&format!(
                 "(deny file-write* (literal {}) {tagged})\n",
                 quote(text)
@@ -315,7 +341,7 @@ impl Profile {
                 quote(path)
             ));
         }
-        if open || self.policy.mode == NetworkMode::Open {
+        if open || (!offline && self.policy.mode == NetworkMode::Open) {
             out.push_str(&format!(
                 "(allow network-outbound (remote ip))\n\
                  (allow network-inbound (local ip))\n\
@@ -330,13 +356,15 @@ impl Profile {
                      (allow network-inbound (local tcp \"localhost:{port}\"))\n"
                 ));
             }
-            for port in self.policy.connect_ports() {
+            for port in self.policy.connect_ports().into_iter().filter(|_| !offline) {
                 out.push_str(&format!(
                     "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
                 ));
             }
         }
-        out.push_str(&self.to_broker());
+        if !offline {
+            out.push_str(&self.to_broker());
+        }
         out
     }
 
