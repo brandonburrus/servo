@@ -111,6 +111,15 @@ pub async fn reveal(path: String) -> Answer<()> {
     open(&["-R", &path])
 }
 
+/// Open a file in the owner's editor for text. Plain `open` would run some files.
+#[tauri::command]
+pub async fn edit(path: String) -> Answer<()> {
+    if !path.starts_with('/') || !std::path::Path::new(&path).is_file() {
+        return Err("There is no such file".into());
+    }
+    open(&["-t", &path])
+}
+
 fn open(arguments: &[&str]) -> Answer<()> {
     Command::new("/usr/bin/open")
         .args(arguments)

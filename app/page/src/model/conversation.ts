@@ -30,6 +30,7 @@ interface Letter {
   id: string;
   text: string;
   way: Way;
+  excerpts: Servo.Excerpt[];
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
@@ -88,6 +89,8 @@ export class Conversation extends Store {
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
+  /** The commands behind those dialogs that have not ended, the oldest first. Servo runs one at a time. */
+  private undoing: { undo: Undo; over: Promise<void> }[] = [];
 
   handle: string | null = null;
   viewers = 0;
@@ -409,11 +412,11 @@ export class Conversation extends Store {
   // Hearing
 
   asked(method: string, params: unknown, answer: Answering): boolean {
-    return this.undo?.asked(method, params, answer) ?? false;
+    return this.undoing.some((it) => it.undo.asked(method, params, answer));
   }
 
   told(method: string, params: unknown) {
-    if (this.undo?.told(method, params)) return;
+    if (this.undoing.some((it) => it.undo.told(method, params))) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -528,8 +531,43 @@ export class Conversation extends Store {
       else this.changed();
     });
     this.undo = undo;
-    void undo.run();
+    const before = this.undoing.at(-1)?.over ?? Promise.resolve();
+    const mine = { undo, over: before.then(() => undo.run()) };
+    this.undoing.push(mine);
+    void mine.over.then(() => {
+      this.undoing = this.undoing.filter((it) => it !== mine);
+    });
     this.changed();
+  }
+
+  // Lines of files that go with the message
+
+  /** What is named in the field and goes with it. */
+  private attached = new Map<string, Servo.Excerpt>();
+  get attachedCount() {
+    return this.excerptsIn(this.draft).length;
+  }
+
+  /** Name lines of a file at the end of the draft, with what the owner says about them. */
+  attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
+    const mention = this.attach(excerpt);
+    // The same lines once more say nothing new, but a note about them does.
+    if (!note && names(this.draft, mention)) return;
+    const said = `${mention} ${note ? `${note}\n` : ""}`;
+    this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
+  }
+  private attach(excerpt: Servo.Excerpt): string {
+    const { path, first, last } = excerpt;
+    const lines = `:${first}${last > first ? `-${last}` : ""}`;
+    const isOther = (it: Servo.Excerpt | undefined) => !!it && (it.path !== path || !!it.old !== !!excerpt.old);
+    // Two files of one name are told apart by their folder.
+    let mention = `@${path.split("/").at(-1)}${lines}`;
+    for (let name = path; isOther(this.attached.get(mention)); name = `./${name}`) mention = `@${name}${lines}`;
+    this.attached.set(mention, excerpt);
+    return mention;
+  }
+  private excerptsIn(text: string): Servo.Excerpt[] {
+    return [...this.attached].flatMap(([mention, it]) => (names(text, mention) ? [it] : []));
   }
 
   // Saying
@@ -550,11 +588,12 @@ export class Conversation extends Store {
     const refused = refusal(text);
     if (refused) return this.say(refused);
     this.sentCount += 1;
+    const excerpts = this.excerptsIn(text);
     this.write("");
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way };
+    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way, excerpts };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text, waits }];
@@ -590,7 +629,7 @@ export class Conversation extends Store {
       for (let letter = this.outbox[0]; letter; letter = this.outbox[0]) {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
-        const input = { send_id: letter.id, text: letter.text };
+        const input = { send_id: letter.id, text: letter.text, ...(letter.excerpts.length ? { excerpts: letter.excerpts } : {}) };
         await this.server.askIn(handle, steers ? "steer" : "send", input);
         this.outbox.shift();
       }
@@ -645,6 +684,7 @@ export class Conversation extends Store {
     if (!this.handle) return;
     this.server.callIn(this.handle, "queue.take", { queue_id: id }, (it) => {
       if (it instanceof Problem) return this.fail(it);
+      it.excerpts?.forEach((one) => this.attach(one));
       this.write([it.text, this.draft].filter(Boolean).join("\n\n"));
     });
   }
@@ -766,6 +806,13 @@ export class Conversation extends Store {
     this.write(draft || this.desk.draftOf(this.desk.draftKey(this)));
   }
 }
+
+/** Whether `text` has `mention` as it is, and not as the start of another one. */
+const names = (text: string, mention: string) => {
+  for (let at = text.indexOf(mention); at >= 0; at = text.indexOf(mention, at + 1))
+    if (!/[\d-]/u.test(text[at + mention.length] ?? "")) return true;
+  return false;
+};
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);

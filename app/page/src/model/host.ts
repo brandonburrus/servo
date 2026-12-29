@@ -15,6 +15,8 @@ export interface Host {
   chooseFolder(): Promise<string | null>;
   openLink(url: string): void;
   reveal(path: string): void;
+  /** Open a file in the app that the owner uses for text. It never runs it. */
+  edit(path: string): void;
   /** Hear what the owner picks in the menus of the app, by the names in `App.tsx`. */
   picks(heard: (name: string) => void): void;
   /** The page is ready to leave. */

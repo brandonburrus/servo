@@ -53,10 +53,10 @@ export function pointsOf(rows: Servo.BrowserRow[]): Point[] {
   let message: string | null = null;
   return rows.flatMap((it, row): Point[] => {
     if (it.kind === "label") {
-      message = messageOf(it.title ?? "");
+      message = messageOf(it.text);
       return [];
     }
-    return it.id ? [{ id: it.id, name: it.title ?? "", at: it.cells?.[0]?.text ?? "", message, row }] : [];
+    return it.id ? [{ id: it.id, name: it.text, at: it.cells?.[0]?.text ?? "", message, row }] : [];
   });
 }
 
@@ -117,6 +117,8 @@ export class Undo extends Store {
   }
 
   async run() {
+    if (this.isOver) return;
+    this.hasBegun = true;
     const printed: string[] = [];
     this.print = (text) => printed.push(text);
     try {
@@ -126,6 +128,7 @@ export class Undo extends Store {
       this.finish(Problem.of(error), false);
     }
   }
+  private hasBegun = false;
   private print: (text: string) => void = () => {};
 
   private finish(said: Problem | string | null, isDone: boolean) {
@@ -151,7 +154,13 @@ export class Undo extends Store {
   // What Servo shows and asks
 
   asked(method: string, params: unknown, answer: Answering): boolean {
-    if (this.isOver) return false;
+    if (!this.hasBegun) return false;
+    if (this.isOver) {
+      // The command has not heard yet that the owner left.
+      if (!method.startsWith("ui.page")) return false;
+      answer({});
+      return true;
+    }
     if (method === "ui.page") {
       const it = params as Servo.ShowPage;
       const browser = browserOf(it.content);
@@ -178,7 +187,8 @@ export class Undo extends Store {
   }
 
   told(method: string, params: unknown): boolean {
-    if (this.isOver) return false;
+    if (!this.hasBegun) return false;
+    if (this.isOver) return method.startsWith("ui.page") || method === "ui.print";
     switch (method) {
       case "ui.page.say":
         this.said = (params as Servo.SayOnPage).text;
@@ -273,7 +283,7 @@ export class Undo extends Store {
     const { sheet, chosen, open } = this;
     if (!sheet || !chosen || sheet.of !== chosen.id || !open) return;
     const key = `${chosen.id} ${open}`;
-    const row = sheet.rows.findIndex((it) => it.title === open);
+    const row = sheet.rows.findIndex((it) => it.text === open);
     if (row < 0 || this.diffs.has(key)) return;
     try {
       const { parts } = await this.asks.ask("page.detail", { page_id: sheet.id, row });
