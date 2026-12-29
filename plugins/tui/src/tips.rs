@@ -14,7 +14,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{NameSign, SubmitWhileRunning};
+use servo_agent_sdk::{Logo, NameSign, SubmitWhileRunning};
 
 use crate::app::App;
 use crate::keymap::{Context, KeyAction, Keymap};
@@ -423,6 +423,19 @@ impl App {
     /// Whether nothing was said yet.
     pub(crate) fn is_empty(&self) -> bool {
         self.blocks.start() == self.blocks.end() && self.older.is_none()
+    }
+
+    /// Whether the mark is behind the conversation, which is while nothing was said.
+    pub(crate) fn shows_logo(&self) -> bool {
+        self.logo
+            && self.look.logo != Logo::Off
+            && self.is_empty()
+            && crate::logo::shows(&self.palette)
+    }
+
+    /// Whether the mark is there and moves, so the surface draws it again as it does.
+    pub(crate) fn moves_logo(&self) -> bool {
+        self.look.logo == Logo::Moving && self.shows_logo()
     }
 
     /// Choose the tip of a conversation that begins, right before it is drawn.

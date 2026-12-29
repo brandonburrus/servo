@@ -158,6 +158,7 @@ fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> 
         1,
         "2026-12-09T10:00:00.000Z",
         CommittedPayload::SessionCreated {
+            system_prompt_layout: None,
             schema_version: 1,
             session_id: id.clone(),
             parent_id: parent.cloned(),
@@ -781,6 +782,7 @@ fn a_truncated_tail_is_recorded_in_the_session_directory() {
             2,
             "2026-12-09T10:00:02.000Z",
             CommittedPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: torn.len() as u64,
@@ -2163,6 +2165,7 @@ fn a_developer_message_updates_time_without_deriving_the_title() {
         2,
         "2026-12-09T10:00:01.000Z",
         CommittedPayload::DeveloperMessage {
+            prompt_changes: Vec::new(),
             msg_id: MsgId::from("msg_1"),
             content: "a background job settled".to_owned(),
             trigger: Some(servo_agent_sdk::WakeTrigger::BackgroundJobs { count: 1 }),
@@ -2411,6 +2414,7 @@ fn a_resume_override_reaches_the_index() {
             2,
             "2026-12-09T10:00:01.000Z",
             CommittedPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: 0,
@@ -3291,6 +3295,7 @@ fn a_reload_reaches_the_index_with_the_api_it_moved_to_and_dates_the_session() {
             seq,
             ts,
             CommittedPayload::SessionReloaded {
+                system_prompt_layout: None,
                 system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
                 plugins: Vec::new(),
@@ -3738,6 +3743,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         2,
         1,
         CommittedPayload::SessionResumed {
+            system_prompt_layout: None,
             schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
             recovered_events: 1,
             dropped_bytes: 0,
@@ -3767,6 +3773,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         4,
         3,
         CommittedPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -3816,6 +3823,7 @@ fn live_metadata_matches_a_rebuild_across_every_projection_rule() {
         11,
         7,
         CommittedPayload::SessionReloaded {
+            system_prompt_layout: None,
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
             plugins: Vec::new(),
@@ -5125,6 +5133,7 @@ fn a_dropped_count_is_kept_while_the_resume_record_cannot_be_synced() {
             2,
             "2026-12-09T10:00:02.000Z",
             CommittedPayload::SessionResumed {
+                system_prompt_layout: None,
                 schema_version: servo_agent_sdk::EVENT_SCHEMA_VERSION,
                 recovered_events: 1,
                 dropped_bytes: open.dropped_bytes(),

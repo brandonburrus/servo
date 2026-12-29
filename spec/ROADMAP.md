@@ -158,9 +158,9 @@ Each count links to the file that holds those features:
 <!-- generated:epics -->
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
-| E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [34](roadmap/delivered/e01-core.md) |
+| E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [35](roadmap/delivered/e01-core.md) |
 | E2 | CLI | [3](roadmap/open/e02-cli.md) | [24](roadmap/delivered/e02-cli.md) |
-| E3 | TUI | [2](roadmap/open/e03-tui.md) | [30](roadmap/delivered/e03-tui.md) |
+| E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [27](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |

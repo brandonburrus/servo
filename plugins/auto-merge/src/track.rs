@@ -223,6 +223,31 @@ pub(crate) struct Opening {
     pub(crate) opened: Option<u64>,
     /// Whether the command ran, which works once.
     pub(crate) tried: bool,
+    /// Whether it ran and failed in a way that can be put right.
+    pub(crate) failed: bool,
+}
+
+impl Opening {
+    pub(crate) fn new(turn: TurnId, settings: Settings) -> Self {
+        Self {
+            turn,
+            settings,
+            opened: None,
+            tried: false,
+            failed: false,
+        }
+    }
+}
+
+/// A pull request that could not be opened in the turn for it, which the owner can have tried
+/// again.
+#[derive(Clone, Debug)]
+pub(crate) struct Again {
+    pub(crate) settings: Settings,
+    /// Whether the owner wrote something that the turn that runs, or the next one, is for.
+    pub(crate) written: bool,
+    /// Whether the model knows.
+    pub(crate) told: bool,
 }
 
 /// The fix that runs, or whose commits are being pushed.
@@ -273,6 +298,7 @@ pub(crate) struct State {
     pub(crate) talks: BTreeMap<u64, Talk>,
     pub(crate) running: Option<Running>,
     pub(crate) opening: Option<Opening>,
+    pub(crate) again: Option<Again>,
     pub(crate) question: Option<Question>,
     pub(crate) facts: Vec<Fact>,
     pub(crate) marks: BTreeMap<String, Mark>,
