@@ -127,3 +127,5 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 .selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
 .ch:disabled{opacity:.5;pointer-events:none}
+/* A part of the way is always laid out as a row, which would keep it when there is no room. */
+@container (max-width:520px){main .crumb.hide-s{display:none!important}}

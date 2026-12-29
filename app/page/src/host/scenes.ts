@@ -1,6 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
+import { agents } from "./scene-agents";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { commands } from "./scene-commands";
@@ -50,7 +51,7 @@ export class SceneHost implements Host {
       } catch (error) {
         this.say({ id, error: { code: -32000, message: (error as Error).message } });
       }
-      if (method === "session.view.open") this.play();
+      if (method === "session.view.open" && !(params as { params: { agent?: string } }).params.agent) this.play();
     });
   }
 
@@ -58,6 +59,9 @@ export class SceneHost implements Host {
     const { scene } = this;
     // The scenes have other providers than the window for the settings.
     if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
+    const inSession = (params as { params?: { agent?: string } }).params ?? {};
+    const other = scene.hasOthers && this.others.answer(method.replace(/^session\./, ""), inSession);
+    if (other) return other;
     switch (method) {
       case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
       case "config.app": return SETTINGS[method];
@@ -97,6 +101,7 @@ export class SceneHost implements Host {
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
   };
   private changes = changes(this.ask);
+  private others = agents((method, params) => this.tell(method, params));
   private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
@@ -111,6 +116,7 @@ export class SceneHost implements Host {
       },
       permissions: { files_enforced: false, mode: "auto", mode_source: "default" },
       session: { id: scene.session, branch: row?.branch ?? null },
+      ...(scene.hasOthers ? this.others.state() : {}),
     } satisfies Servo.State);
     const { later } = scene;
     if (!later) return;

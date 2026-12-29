@@ -410,7 +410,8 @@ export class Desk extends Store implements Listener {
     this.commands.set(root, commands);
   }
 
-  draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
+  draftKey = (it: Conversation): string =>
+    it.inside ? `${this.draftKey(it.inside.of)}/${it.inside.id}` : (it.session ?? draftOfNew(it.root));
 
   private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
 

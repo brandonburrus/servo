@@ -15,6 +15,8 @@ export interface Reply {
   pause?: number;
   /** The status of an answer that refuses, such as 401. */
   refuse?: number;
+  /** Words of the first message of the session that it is for, such as an agent's task. */
+  to?: string;
 }
 
 /** A host that runs `servo rpc` as a child, as the Tauri shell does. */

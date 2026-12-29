@@ -5,6 +5,7 @@ import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
+import { Jobs } from "./jobs";
 import type { How } from "./names";
 import type { Named } from "./mentions";
 import { fitting } from "./offers";
@@ -92,6 +93,11 @@ export class Conversation extends Store {
   };
   readonly changes = new Changes(this.inSession);
   agents: Servo.AgentInfo[] = [];
+  readonly jobs = new Jobs(this.inSession);
+  /** For the conversation of an agent, the session that has it, and what that calls it. */
+  readonly inside: { of: Conversation; id: string } | null = null;
+  /** The conversations of its agents that were shown. */
+  private within = new Map<string, Conversation>();
   /** What can be run here, once Servo said so. */
   commands: Servo.SlashState[] | null = null;
   /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
@@ -179,6 +185,43 @@ export class Conversation extends Store {
     return it;
   }
 
+  /** The conversation of the agent `id`, which the owner can write to. */
+  agent(id: string): Conversation | null {
+    const known = this.within.get(id);
+    const info = this.agents.find((it) => it.id === id);
+    if (known || !info) return known ?? null;
+    const it = new Conversation(this.desk, this.cwd, this.root);
+    (it as { inside: Conversation["inside"] }).inside = { of: this, id };
+    it.stage = { is: "stored" };
+    it.isAs(info);
+    it.restore(this.desk.draftOf(this.desk.draftKey(it)));
+    this.within.set(id, it);
+    return it;
+  }
+  /** What Servo says of the agent. */
+  get info(): Servo.AgentInfo | null {
+    return this.inside?.of.agents.find((it) => it.id === this.inside!.id) ?? null;
+  }
+  /** The agents that this one is below, the first one first. An agent's ID begins with that of the one that started it. */
+  get above(): Servo.AgentInfo[] {
+    return this.inside ? aboveOf(this.inside.id, this.inside.of.agents) : [];
+  }
+  private isAs(info: Servo.AgentInfo) {
+    const was = this.wasLive;
+    this.wasLive = isLive(info);
+    this.title = info.label;
+    this.session = info.session_id ?? null;
+    this.branch = info.branch ?? null;
+    if (was !== this.wasLive) this.read();
+    if (was && !this.wasLive) this.keepUnsent();
+    // It is put back to work, or it has a session only now.
+    if (this.viewers && !this.hasView && (this.wasLive || this.wasLive !== was)) this.look();
+    this.changed();
+  }
+  private wasLive = false;
+  /** Whether nothing follows what is shown of the agent. */
+  private isOver = false;
+
   static stored(row: Servo.SessionRow, desk: Desk): Conversation {
     const it = new Conversation(desk, row.cwd, row.root ?? row.cwd);
     it.session = row.id;
@@ -194,10 +237,10 @@ export class Conversation extends Store {
     return this.desk.server;
   }
   get modelName() {
-    return this.model?.name ?? this.storedModel;
+    return (this.inside ? this.info?.model : this.model?.name) ?? this.storedModel;
   }
   get isWorking() {
-    return this.activity?.phase === "working";
+    return this.inside ? this.wasLive : this.activity?.phase === "working";
   }
   /** The question that the field answers. */
   get answering(): Question | null {
@@ -260,6 +303,11 @@ export class Conversation extends Store {
   look() {
     const { session } = this;
     this.lookUp();
+    if (this.inside) {
+      // One that waits for its turn has said nothing.
+      if (session && !(this.isOver && !this.wasLive)) void this.open().catch((error: unknown) => this.fail(Problem.of(error)));
+      return;
+    }
     if (this.stage.is !== "stored" || !session) return;
     if (this.desk.isRunning(session)) return void this.open().catch(() => {});
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -285,7 +333,7 @@ export class Conversation extends Store {
     const asks = this.transcript.waiting.flatMap((it) => askOf(it, ran) ?? []);
     if (JSON.stringify(asks) !== JSON.stringify(this.asks)) this.asks = asks;
     this.failed =
-      this.isWorking || this.isTrying
+      this.inside || this.isWorking || this.isTrying
         ? null
         : (this.transcript.lastBlock((it, order): Failed | null | undefined => {
             if (["turn_end", "note", "warning", "hook"].includes(it.kind)) return undefined;
@@ -306,7 +354,9 @@ export class Conversation extends Store {
       this.changed();
     };
     this.isLoadingOlder = true;
-    if (this.handle && this.hasView)
+    if (this.handle && this.hasView && this.inside)
+      this.server.callOf(this.handle, "view.history", { agent: this.inside.id, before: first }, got);
+    else if (this.handle && this.hasView)
       this.server.callIn(this.handle, "view.history", { before: first }, got);
     else if (this.session)
       this.server.call("sessions.read", { before: first, id: this.session }, got);
@@ -323,10 +373,19 @@ export class Conversation extends Store {
   /** The handle of the session, which is opened when it is not. */
   open(answers?: Servo.Answers): Promise<string> {
     if (this.handle && this.hasView) return Promise.resolve(this.handle);
-    this.opening ??= this.reallyOpen(answers).finally(() => {
+    this.opening ??= (this.inside ? this.openIn(this.inside.of) : this.reallyOpen(answers)).finally(() => {
       this.opening = null;
     });
     return this.opening;
+  }
+
+  /** Follow an agent, over the connection of its session. */
+  private async openIn(of: Conversation): Promise<string> {
+    const handle = await of.open();
+    this.handle = handle;
+    await this.view(handle);
+    this.stands({ is: "open" });
+    return handle;
   }
 
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
@@ -367,6 +426,7 @@ export class Conversation extends Store {
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      for (const it of this.within.values()) if (it.viewers) it.look();
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -401,12 +461,13 @@ export class Conversation extends Store {
   }
 
   private view(handle: string): Promise<void> {
-    return new Promise((done, fail) =>
+    return new Promise((done, fail) => {
       // What is told after the answer applies to it, so it is taken at once.
-      this.server.callIn(handle, "view.open", {}, (it) => {
+      const got = (it: Servo.ViewMoment | Problem) => {
         if (it instanceof Problem) return fail(it);
         if (this.handle === handle) {
           this.hasView = true;
+          this.isOver = false;
           this.queue = it.queue ?? [];
           this.unsent = it.unsent ?? [];
           this.shown(this.queue.map((one) => one.id));
@@ -414,8 +475,10 @@ export class Conversation extends Store {
           this.refresh();
         }
         done();
-      }),
-    );
+      };
+      if (this.inside) this.server.callOf(handle, "view.open", { agent: this.inside.id }, got);
+      else this.server.callIn(handle, "view.open", {}, got);
+    });
   }
 
   /** Open it once more, such as after its host crashed, or with what Servo asked for. */
@@ -484,23 +547,36 @@ export class Conversation extends Store {
   private close() {
     this.handle = null;
     this.hasView = false;
+    for (const it of this.within.values()) it.wasLost();
     this.activity = null;
     this.asks = [];
     this.queue = [];
     this.slash.drop();
+    this.jobs.drop();
     this.keepUnsent();
   }
 
   /** Close it when nobody looks and nothing goes on. What it said stays. */
   closeIfIdle() {
     const { handle } = this;
+    if (this.inside) return this.leaveAgent();
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
+    if ([...this.within.values()].some((it) => it.viewers || it.isSending)) return;
     // Servo stores no session without a message, so this one would be gone.
     if (this.isBlank) return;
     if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
+  }
+
+  /** Follow an agent no longer. It works on. */
+  private leaveAgent() {
+    const { handle } = this;
+    if (this.viewers || this.stage.is !== "open" || !handle || this.outbox.length) return;
+    this.close();
+    this.stands({ is: "stored" });
+    this.server.callOf(handle, "view.close", { agent: this.inside!.id }, () => {});
   }
 
   // Hearing
@@ -530,9 +606,17 @@ export class Conversation extends Store {
         this.queue = waiting.queue ?? [];
         this.unsent = waiting.unsent ?? [];
         this.shown(this.queue.map((it) => it.id));
+        if (this.inside) for (const it of this.queue) this.wasHeard(it.text);
         return this.changed();
       }
       case "state": return this.standsAs(params as Servo.State);
+      case "view.agent": {
+        const { agent, change } = params as Servo.AgentViewed;
+        const it = this.within.get(agent);
+        for (const [kind, what] of Object.entries(change)) it?.told(`view.${kind}`, what);
+        return;
+      }
+      case "agent.closed": return this.within.get((params as Servo.AgentClosed).agent)?.isClosed();
       case "ui.warn": {
         const it = params as { message: string; hint?: string };
         return this.say(new Problem(it.message, it.hint || undefined, "warning"));
@@ -541,13 +625,24 @@ export class Conversation extends Store {
     }
   }
 
+  /** Nothing more comes of the agent, unless it is put back to work. What it said stays. */
+  private isClosed() {
+    this.hasView = false;
+    this.isOver = true;
+    this.stands({ is: "stored" });
+  }
+
   private standsAs(state: Servo.State) {
     if (state.session) {
       this.title = state.session.title ?? this.title;
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
     }
-    if (state.agents) this.agents = state.agents.list;
+    if (state.agents) {
+      this.agents = state.agents.list;
+      for (const it of this.agents) this.within.get(it.id)?.isAs(it);
+    }
+    if (state.jobs) this.jobs.run(state.jobs);
     if (state.commands) {
       this.commands = state.commands;
       this.desk.learns(this.root, state.commands);
@@ -571,7 +666,7 @@ export class Conversation extends Store {
 
   /** Ask what it cost and how full the context is, at most every two seconds. */
   private refresh() {
-    if (this.asksLater !== null) return;
+    if (this.asksLater !== null || this.inside) return;
     this.asksLater = setTimeout(
       () => {
         this.asksLater = null;
@@ -603,7 +698,8 @@ export class Conversation extends Store {
   }
 
   /** Something ran that can have changed files. */
-  filesChanged() {
+  filesChanged(): void {
+    if (this.inside) return this.inside.of.filesChanged();
     this.changes.touch();
     if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
     this.looksForChanges = setTimeout(async () => {
@@ -647,6 +743,8 @@ export class Conversation extends Store {
   }
 
   get attached(): Attached[] {
+    // An agent is told words and nothing else.
+    if (this.inside) return [];
     const all = this.attachments.of(this.draft);
     // An answer is only words, so the files that it names are not read.
     return this.answering ? all.filter((it) => it.is !== "text") : all;
@@ -668,6 +766,7 @@ export class Conversation extends Store {
   /** Attach what the owner dropped, pasted, or chose. */
   attach(given: Given[]) {
     if (!given.length) return;
+    if (this.inside) return this.say(new Problem("A message to an agent can't carry files", "Write where a file is, and the agent reads it.", "warning"));
     if (this.answering) return this.say(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
     if (isShell(this.draft)) return this.say(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
     const mine = this.attachments;
@@ -761,6 +860,12 @@ export class Conversation extends Store {
   send(way: Way = this.usualWay) {
     const text = this.draft.trim();
     if (!text || text === "!") return;
+    if (this.inside) {
+      if (isShell(text) || COMMAND.test(text))
+        return this.say(new Problem("Commands run in the session", "Go back to it, or begin the message with a word.", "warning"));
+      this.wrote("");
+      return this.post(text, "steer", this.noneYet());
+    }
     if (this.isAttaching) {
       this.sendsThen = way;
       return;
@@ -790,7 +895,8 @@ export class Conversation extends Store {
   private post(text: string, way: Way, own: Attachments, line?: string) {
     if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
-    if (this.session) this.desk.takes(this.session);
+    const { session } = this.inside?.of ?? this;
+    if (session) this.desk.takes(session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
     const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
@@ -804,8 +910,16 @@ export class Conversation extends Store {
 
   /** A message has the ID that it was sent with as its `queue_id`. */
   private arrives = (block: Servo.Block) => {
-    if (block.kind === "user" && block.queue_id) this.shown([block.queue_id]);
+    if (block.kind !== "user") return;
+    if (this.inside) this.wasHeard(block.message);
+    else if (block.queue_id) this.shown([block.queue_id]);
   };
+
+  /** A message to an agent has no ID, so it is known by its words. */
+  private wasHeard(text: string) {
+    const mine = this.sending.find((it) => it.text === text.trim());
+    if (mine) this.shown([mine.id]);
+  }
 
   /** Servo shows these itself now. */
   private shown(ids: string[]) {
@@ -829,6 +943,11 @@ export class Conversation extends Store {
     this.isPumping = true;
     try {
       for (let letter = this.outbox[0]; letter; letter = this.outbox[0]) {
+        if (this.inside) {
+          await this.tellAgent(this.inside, letter.text);
+          this.outbox.shift();
+          continue;
+        }
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
         const load = await this.upload(handle, letter);
@@ -839,12 +958,26 @@ export class Conversation extends Store {
     } catch (error) {
       const problem = Problem.of(error);
       // It is sent once Servo is there again, or once the owner has answered.
-      if (problem.code === "gone" || problem.code === "needs") return;
+      if (!this.inside && (problem.code === "gone" || problem.code === "needs")) return;
       this.giveBack();
-      this.fail(problem);
+      if (this.inside && problem.code === "gone")
+        this.say(new Problem("Servo stopped while this was sent", "See whether the agent has it before you send it again.", "warning"));
+      else this.fail(problem);
     } finally {
       this.isPumping = false;
       this.changed();
+    }
+  }
+
+  /** An agent that has ended goes on with what it is told. */
+  private async tellAgent({ of, id }: { of: Conversation; id: string }, text: string) {
+    const handle = await of.open();
+    await new Promise<void>((done, fail) =>
+      this.server.callOf(handle, "send", { agent: id, text }, (it) => (it instanceof Problem ? fail(it) : done())),
+    );
+    if (this.viewers && !this.hasView) {
+      this.isOver = false;
+      this.look();
     }
   }
 
@@ -921,6 +1054,11 @@ export class Conversation extends Store {
   };
 
   stop() {
+    if (this.inside) {
+      const { of, id } = this.inside;
+      if (of.handle && this.isWorking) this.server.callOf(of.handle, "interrupt", { agent: id }, this.heard);
+      return;
+    }
     if (this.handle && this.isWorking)
       this.server.callIn(this.handle, "interrupt", {}, this.heard);
   }
@@ -1067,6 +1205,13 @@ export class Conversation extends Store {
     this.wrote(this.draft);
   }
 }
+
+/** Whether an agent works, or waits for its turn to. */
+export const isLive = (it: Servo.AgentInfo) => it.state === "running" || it.state === "queued";
+
+/** The agents that `id` is below, the first one first. */
+export const aboveOf = (id: string, agents: Servo.AgentInfo[]) =>
+  agents.filter((it) => id.startsWith(`${it.id}.`)).sort((a, b) => a.id.length - b.id.length);
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
