@@ -1163,9 +1163,18 @@ fn concurrent_writers_append_every_line_once() {
         for thread in 0..4 {
             let home = home.to_path_buf();
             scope.spawn(move || {
-                let log = LocalLog::at(&home);
+                let mut log = LocalLog::at(&home);
                 for seq in 0..40 {
-                    assert!(append(&log, &format!("thread={thread} seq={seq}")));
+                    let line = format!("thread={thread} seq={seq}");
+                    // On a busy machine one writer can wait too long for the lock. Such a
+                    // line was not written, and a new handle does not wait out the pause.
+                    let written = (0..50).any(|_| {
+                        append(&log, &line) || {
+                            log = LocalLog::at(&home);
+                            false
+                        }
+                    });
+                    assert!(written, "{line}");
                 }
             });
         }

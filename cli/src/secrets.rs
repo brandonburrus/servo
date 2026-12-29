@@ -119,17 +119,21 @@ fn updated_cell(updated_at: Option<&str>, now: jiff::Timestamp) -> String {
     format!("{stamp} ({age})")
 }
 
-/// `mcp/` holds the MCP plugin's OAuth logins. The plugin writes them through
-/// this same store, so the refusal belongs to `set` here and not to the store.
+/// `mcp/` holds the MCP plugin's OAuth logins, and `github/` the GitHub plugin's sign-in. The
+/// plugins write them through this same store, so the refusal belongs to `set` here and not to the store.
 /// `get` and `rm` take these names: they inspect and drop a login.
 fn refuse_reserved(name: &str) -> Result<(), Fail> {
     // The store treats its keychain prefix as optional, so look past it.
     let logical = name.strip_prefix("servo-agent/").unwrap_or(name);
-    if logical.starts_with("mcp/") {
-        return Err(Fail::new(
-            format!("{logical} is a reserved secret name"),
-            "the mcp/ prefix is reserved for MCP logins; store the value under another name",
-        ));
+    for (prefix, whose) in [("mcp/", "MCP logins"), ("github/", "the GitHub sign-in")] {
+        if logical.starts_with(prefix) {
+            return Err(Fail::new(
+                format!("{logical} is a reserved secret name"),
+                format!(
+                    "the {prefix} prefix is reserved for {whose}; store the value under another name"
+                ),
+            ));
+        }
     }
     Ok(())
 }

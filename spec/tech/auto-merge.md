@@ -294,12 +294,15 @@ not from being finished.
 | For | Login |
 |---|---|
 | Reading | As the [`github` plugin](github.md#signing-in): Servo's sign-in, else `gh` |
-| Pushing and fetching | The owner's own for Git |
-| Opening, replying, resolving, updating the branch, merging | `gh` |
+| Pushing and fetching | Servo's sign-in where it reaches the repository, else the owner's own for Git |
+| Opening, replying, resolving, updating the branch, merging | Servo's sign-in where it reaches the repository, else `gh` |
 
-- **Servo's sign-in can only read.** For auto-merge it also reads checks, commit statuses, and the logs of Actions. GitHub answers for a log with an address elsewhere, which
-  Servo fetches without the login.
-- **Without a `gh` that can write** Servo still fixes and pushes, and `merge` counts as `none`. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
+- **The sign-in reaches a repository** on `github.com` that the owner chose for Servo's app and can push to themselves
+  ([ADR-0144](../adr/0144-servos-sign-in-can-write.md)). Servo asks GitHub, at most once a minute, and goes on with the last answer while GitHub is away.
+- **Git gets the sign-in as a password for `https://github.com`**, by a helper that Servo names in the arguments and that reads it from the environment of that one command. The owner's own helpers
+  for that address are put aside, so none keeps it. The [sandbox](executors.md) closes the environment of other processes to the session's commands.
+- GitHub answers for the log of a job with an address elsewhere, which Servo fetches without the login.
+- **Without a login that can write** Servo still fixes and pushes, and `merge` counts as `none`. For the rest it gives the owner the address on GitHub, and the form says so beside those settings.
 - **`gh` is the program that was found when Servo started**, by its whole path. One in a folder that the session's commands can write is refused.
 - **Each request that writes is fixed by Servo**, with the repository and number it follows. None takes an address or a path from GitHub or
   the model.
@@ -363,7 +366,8 @@ The state is in the plugin's folder of the session. The log has these events, wh
 
 | Need | What there is |
 |---|---|
-| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, and the end of a job's log, and nothing that writes |
+| Reading GitHub | `GitHubReader`, which the `github` plugin contributes with `Registry::github_reader` and others reach by `HostContext::github`. It has a path under the project's repository, a GraphQL query, and the end of a job's log |
+| Changing GitHub | `GitHubWriter`, which `GitHubReader::writer` gives where Servo's sign-in reaches the repository. It sends a body to a path under it or a GraphQL mutation, and has the password for Git |
 | A turn that a plugin starts in the background | `SessionOps::start_turn` with an `OwnTurn`: the plugin's words, text from outside with its name, and the cause for the activation note, which the log keeps as `WakeTrigger::Plugin` |
 | A question to the owner outside a turn | `SessionOps::ask_owner`. It keeps a [detached session](detached-sessions.md#what-counts-as-running) from being finished. `QuestionLook` has the line of warning, and whether the choices are all there is to answer |
 | A notification | `SessionOps::tell_owner` with an `OwnerNews`, each of which is one fixed line |
@@ -388,7 +392,7 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later, by the model and by the owner, and told once; opened later without any settings; one by somebody else that the model checked out |
-| Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, after a failure with and without a message from the owner, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
+| Opening | On the default branch; nothing to commit; no `gh`; no `gh` but a sign-in; the command run twice, in another turn, after a failure with and without a message from the owner, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
 | While checks run | One fails, then another during the turn, after it, and as the last one; the later turn makes no commit; an interrupt, and going on; two pull requests; a comment that is fixed, and one that is only left; the model pushes, too early, with a workflow in it, and not at all |
 | The next message | A problem whose setting is off, then "fix it for me"; one solved before the message; the same one twice; a check whose name gives an order; an unrelated message, after which nothing is fixed; a steer |

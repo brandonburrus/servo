@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use servo_agent_sdk::{
-    GitHubProblem, GitHubReader, GitHubRepository, GithubState, NoticeKind, OwnTurn, OwnerNews,
-    TurnId, TurnReason, Warning,
+    GitHubProblem, GitHubReader, GitHubRepository, GitHubWriter, GithubState, NoticeKind, OwnTurn,
+    OwnerNews, TurnId, TurnReason, Warning,
 };
 
 use crate::ask::Ask;
@@ -23,7 +23,7 @@ use crate::track::{
     Answer, Cause, Fact, Fix, Followed, Given, Mark, Merges, Running, Said, State, Track, Yes,
     now_ms,
 };
-use crate::write::{Merging, Refusal, Writer, harmless};
+use crate::write::{Login, Merging, Refusal, Writer, harmless};
 
 /// How often GitHub is asked while something goes on there, while something is followed, and
 /// while the session is only shown.
@@ -602,19 +602,21 @@ impl Track {
 
     /// The own repository, with a way to push that nobody else can change.
     pub(crate) async fn store(&self, way: &Way) -> Result<Store, Wait> {
+        let login = self.login().await.map_err(Wait::Pause)?;
         let known = self.state().store.clone();
         let store = match known {
-            Some(store) => store,
-            None => {
+            // Whoever signed in or out since then goes another way.
+            Some(store) if store.is_for(login.is_some()) => store,
+            _ => {
                 let git = self.hub.git.clone();
                 let git = git.ok_or_else(|| Wait::Pause("git was not found".to_owned()))?;
                 let home = self
                     .home()
                     .map_err(|error| Wait::Pause(error.to_string()))?;
-                let ssh = over_ssh(&self.ctx, &home, &way.repository).await;
+                let ssh = login.is_none() && over_ssh(&self.ctx, &home, &way.repository).await;
                 let format = format_of(&self.ctx, &home).await.map_err(push_failed)?;
                 let store = Store::open(git, &home, &way.repository, format, ssh).await;
-                let store = store.map_err(push_failed)?;
+                let store = store.map_err(push_failed)?.with_login(login.clone());
                 self.state().store = Some(store.clone());
                 store
             }
@@ -623,28 +625,45 @@ impl Track {
             .check(self.posture().as_ref())
             .await
             .map_err(Wait::Pause)?;
-        Ok(store)
+        Ok(store.with_login(login))
     }
 
     pub(crate) fn posture(&self) -> Option<servo_agent_sdk::SandboxPosture> {
         self.ctx.session()?.sandbox()
     }
 
-    /// What changes GitHub, when there is a `gh` that nobody else can change.
-    pub(crate) fn writer(&self, repository: &GitHubRepository) -> Result<Writer, String> {
-        let gh = self.hub.gh.clone().ok_or("gh is not installed")?;
-        if is_exposed(&gh, self.posture().as_ref()) {
+    /// Servo's own sign-in, when it can change the project's repository.
+    async fn login(&self) -> Result<Option<Arc<dyn GitHubWriter>>, String> {
+        let Some(reader) = self.hub.reader() else {
+            return Ok(None);
+        };
+        reader.writer().await.map_err(|problem| problem.to_string())
+    }
+
+    /// Whether there is a login to answer and merge with.
+    pub(crate) async fn can_write(&self) -> bool {
+        self.hub.gh.is_some() || matches!(self.login().await, Ok(Some(_)))
+    }
+
+    /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else a
+    /// `gh` that nobody else can change.
+    pub(crate) async fn writer(&self, repository: &GitHubRepository) -> Result<Writer, String> {
+        let repository = repository.clone();
+        if let Some(servo) = self.login().await? {
+            let login = Login::Servo(servo);
+            return Ok(Writer { login, repository });
+        }
+        let program = self.hub.gh.clone().ok_or("gh is not installed")?;
+        if is_exposed(&program, self.posture().as_ref()) {
             return Err(format!(
                 "{} can be written by the session's commands, so Servo doesn't use your login \
                  with it",
-                gh.display()
+                program.display()
             ));
         }
-        Ok(Writer {
-            gh,
-            folder: self.home().map_err(|error| error.to_string())?,
-            repository: repository.clone(),
-        })
+        let folder = self.home().map_err(|error| error.to_string())?;
+        let login = Login::Gh { program, folder };
+        Ok(Writer { login, repository })
     }
 
     /// Push what the project has on top of what GitHub has. Gives the commits, with the ID of
@@ -941,7 +960,7 @@ impl Track {
             .map(|(id, _)| id.as_str())
             .unwrap_or_default();
         let done = async {
-            let writer = self.writer(&way.repository).map_err(Refusal::new)?;
+            let writer = self.writer(&way.repository).await.map_err(Refusal::new)?;
             if settings.replies() && *what != Said::Review {
                 let text = text.unwrap_or_else(|| format!("Fixed in {commit}"));
                 let text = harmless(&self.ctx.redact(&text));
@@ -1435,7 +1454,7 @@ impl Track {
         }
         if pull.in_the_way == InTheWay::Behind && pull.merges != Some(false) && !pull.runs() {
             if followed.updating.as_ref() != Some(&pull.head) {
-                let writer = self.writer(&way.repository).map_err(Wait::Pause)?;
+                let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
                 self.update(|state| {
                     if let Some(one) = state.kept.followed.get_mut(&number) {
                         one.updating = Some(pull.head.clone());
@@ -1464,7 +1483,7 @@ impl Track {
         let talk = self.state().talks.get(&number).cloned().unwrap_or_default();
         let warning = unusual(&followed, &pull, &talk.below, &missing);
         // Without a way to do it, it is the owner's.
-        let writer = self.writer(&way.repository);
+        let writer = self.writer(&way.repository).await;
         let merge = match &writer {
             Ok(_) => followed.settings.merge,
             Err(_) => Merge::None,
@@ -1631,7 +1650,7 @@ impl Track {
         if !same {
             return Ok(true);
         }
-        let writer = self.writer(&way.repository).map_err(Wait::Pause)?;
+        let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
         let merges = Merges {
             yes,
             method: place.method.clone(),
@@ -1724,7 +1743,7 @@ impl Track {
     /// See what became of a merge that GitHub was asked for.
     async fn watch_merge(&self, way: &Way, pull: &Pull, merges: Merges) -> Result<bool, Wait> {
         if let Some(name) = &merges.name {
-            let writer = self.writer(&way.repository).map_err(Wait::Pause)?;
+            let writer = self.writer(&way.repository).await.map_err(Wait::Pause)?;
             let asked = writer.merged(pull.number, name).await;
             return self.merging(pull, merges.clone(), asked);
         }
@@ -1815,7 +1834,7 @@ impl Track {
         ));
         if let Some(pull) = queued {
             let late = match self.able().await {
-                Ok((_, repository)) => match self.writer(&repository) {
+                Ok((_, repository)) => match self.writer(&repository).await {
                     Ok(writer) => writer.leave_queue(&pull.id).await.is_err(),
                     Err(_) => true,
                 },

@@ -14,6 +14,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 **Deciders**: @brandonburrus
 **Builds on**: [ADR-0099](0099-github-references-resolve-through-gh.md)
 **Amends**: [ADR-0110](0110-servo-signs-in-to-github.md)
+**Amended by**: [ADR-0144](0144-servos-sign-in-can-write.md)
 
 ## Context
 

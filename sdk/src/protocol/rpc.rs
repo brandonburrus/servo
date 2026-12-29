@@ -26,6 +26,7 @@ use crate::view::{BlockPage, ReadBlocks};
 use crate::warning::Warning;
 
 mod agents;
+mod github;
 mod inspecting;
 mod library;
 mod settings;
@@ -35,6 +36,10 @@ mod workspaces;
 pub use agents::{
     AgentText, AgentWritten, DefinedAgent, DefinedAgents, DeleteAgent, ListAgents, ReadAgent,
     WriteAgent,
+};
+pub use github::{
+    CancelGitHubSignIn, GitHubCode, GitHubSignInProblem, GitHubSignedIn, GitHubStanding, GitHubVia,
+    ReadGitHub, SignInToGitHub, SignOutOfGitHub,
 };
 pub use inspecting::{CloseRecords, FindRecords, OpenRecords, ReadRecords, RecordsOpened};
 pub use library::{
@@ -53,10 +58,10 @@ pub use voice::{
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
 pub use workspaces::{
-    ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry, FileList, FilesChanged,
-    FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders, ListWorkspaces,
-    ListedFolder, OpenFolder, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
-    WorkspacesChanged,
+    BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry,
+    FileList, FilesChanged, FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders,
+    ListPulls, ListWorkspaces, ListedFolder, NoPulls, OpenFolder, PullState, ReadFile,
+    SetWorkspace, WatchFiles, Workspace, Workspaces, WorkspacesChanged,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -162,6 +167,11 @@ methods! {
         ListWorkspaces => "workspaces.list" -> Workspaces,
         SetWorkspace => "workspaces.set" -> EmptyResult,
         CreateWorkspace => "workspaces.create" -> FolderRoot,
+        ListPulls => "workspaces.pulls" -> BranchPulls,
+        ReadGitHub => "github.status" -> GitHubStanding,
+        SignInToGitHub => "github.sign_in" -> GitHubCode,
+        CancelGitHubSignIn => "github.cancel" -> EmptyResult,
+        SignOutOfGitHub => "github.sign_out" -> EmptyResult,
         ListFolders => "folders.list" -> FolderList,
         OpenFolder => "folders.open" -> FolderRoot,
         ListFiles => "files.list" -> FileList,
@@ -202,6 +212,7 @@ methods! {
         SessionEnded => "sessions.ended",
         WorkspacesChanged => "workspaces.changed",
         FilesChanged => "files.changed",
+        GitHubSignedIn => "github.signed_in",
         VoiceProgress => "voice.progress",
         VoiceText => "voice.text",
         VoiceLevel => "voice.level",

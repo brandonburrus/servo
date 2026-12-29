@@ -5,8 +5,10 @@ fn writer(folder: &Path, script: &str) -> Writer {
     let gh = folder.join("gh");
     write_program(&gh, script);
     Writer {
-        gh,
-        folder: folder.to_owned(),
+        login: Login::Gh {
+            program: gh,
+            folder: folder.to_owned(),
+        },
         repository: GitHubRepository::new("github.com", "you", "shop").expect("a repository"),
     }
 }
@@ -72,7 +74,10 @@ async fn a_refusal_has_githubs_reason() {
         assert_eq!((refusal.status, refusal.says.as_str()), (status, says));
     }
     let mut gone = writer(folder.path(), "exit 0");
-    gone.gh = folder.path().join("none");
+    gone.login = Login::Gh {
+        program: folder.path().join("none"),
+        folder: folder.path().to_owned(),
+    };
     let refusal = gone.comment(1, "Hi").await.expect_err("refused");
     assert_eq!(refusal.says, "gh is not installed");
 }
@@ -106,4 +111,72 @@ fn nothing_that_is_posted_starts_something() {
 fn a_program_is_found_by_its_whole_path() {
     assert!(program("sh").expect("there is one").is_absolute());
     assert_eq!(program("no-such-program"), None);
+}
+
+/// Servo's sign-in as a GitHub that says no to everything in one way.
+struct Refusing(GitHubRefusal);
+
+#[async_trait::async_trait]
+impl GitHubWriter for Refusing {
+    async fn send(&self, _: GitHubMethod, _: &str, _: Value) -> Result<Value, GitHubRefusal> {
+        Err(self.0.clone())
+    }
+
+    async fn mutate(&self, _: &str, _: Value) -> Result<Value, GitHubRefusal> {
+        Err(self.0.clone())
+    }
+
+    async fn password(&self) -> Result<servo_agent_sdk::SecretValue, GitHubProblem> {
+        Err(self.0.problem.clone())
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_sign_in_has_githubs_reason_too() {
+    let ended = GitHubProblem::NotSignedIn("github.com".to_owned());
+    let stale = json!({ "message": "Base branch was modified" });
+    let graph = json!({ "errors": [{ "message": "Not a thread" }] });
+    for (problem, status, answer, says) in [
+        (
+            GitHubProblem::NoSuch,
+            Some(409),
+            Some(stale),
+            "Base branch was modified",
+        ),
+        (
+            GitHubProblem::NoSuch,
+            Some(200),
+            Some(graph),
+            "Not a thread",
+        ),
+        (GitHubProblem::NoSuch, Some(422), None, "GitHub refused it"),
+        (
+            ended,
+            Some(401),
+            None,
+            "Servo's sign-in to GitHub has ended",
+        ),
+        (
+            GitHubProblem::TimedOut,
+            None,
+            None,
+            "GitHub didn't answer in time",
+        ),
+        (
+            GitHubProblem::Unreachable,
+            None,
+            None,
+            "couldn't reach GitHub",
+        ),
+    ] {
+        let refusal = GitHubRefusal::new(problem, status, answer);
+        let writer = Writer {
+            login: Login::Servo(Arc::new(Refusing(refusal))),
+            repository: GitHubRepository::new("github.com", "you", "shop").expect("a repository"),
+        };
+        for refused in [writer.resolve("T_1").await, writer.comment(312, "Hi").await] {
+            let refusal = refused.expect_err("refused");
+            assert_eq!((refusal.status, refusal.says.as_str()), (status, says));
+        }
+    }
 }

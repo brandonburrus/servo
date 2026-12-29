@@ -211,6 +211,51 @@ async fn work_is_what_the_default_branch_lacks() {
     assert!(!has().await);
 }
 
+#[tokio::test]
+async fn git_gets_the_password_for_github_and_for_nothing_else() {
+    let world = World::new();
+    let track = world.track().await;
+    let store = track.state().store.clone().expect("a store");
+    // A helper of the owner, which would keep or answer with another login.
+    let theirs = "!echo username=other; echo password=other";
+    let key = "credential.https://github.com.helper";
+    store
+        .run(&["config", key, theirs], HERE)
+        .await
+        .expect("set");
+    let password = SecretValue::new("ghu_test");
+    for (host, says) in [
+        (
+            "github.com",
+            Some("username=x-access-token\npassword=ghu_test"),
+        ),
+        ("github.com.example.com", None),
+        ("example.com", None),
+    ] {
+        let mut asked = store.signed(&["credential", "fill"], &password);
+        let shown = format!("{:?}", asked.as_std().get_args().collect::<Vec<_>>());
+        assert!(!shown.contains("ghu_test"), "it is in no argument");
+        let mut child = asked
+            .env("GIT_ASKPASS", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("git");
+        let mut input = child.stdin.take().expect("an input");
+        let question = format!("protocol=https\nhost={host}\n\n");
+        input.write_all(question.as_bytes()).await.expect("written");
+        drop(input);
+        let said = child.wait_with_output().await.expect("it ends");
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        assert!(!said.contains("other"), "{host}: {said}");
+        match says {
+            Some(says) => assert!(said.contains(says), "{host}: {said}"),
+            None => assert!(!said.contains("ghu_test"), "{host}: {said}"),
+        }
+    }
+}
+
 fn named_by_sha256() -> World {
     World::shaped(crate::testing::Shape {
         format: ObjectFormat::Sha256,

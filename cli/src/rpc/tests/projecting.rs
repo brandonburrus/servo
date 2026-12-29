@@ -138,3 +138,22 @@ fn a_chat_that_is_open_goes_on_in_its_project() {
         },
     );
 }
+
+#[test]
+fn a_chat_that_nobody_wrote_in_is_no_project_yet() {
+    at_home(
+        "rpc::tests::projecting::a_chat_that_nobody_wrote_in_is_no_project_yet",
+        |root| async move {
+            let mut other = Other::greeting(&app(&root)).await;
+            let new = json!({"new": {"chat": true}});
+            let opened = other.call("sessions.open", new).await;
+            let id = &opened["result"]["opened"]["id"];
+            let make = json!({"id": id, "path": root.join("notes")});
+            let refused = other.call("sessions.make_project", make).await;
+            let problem = refused["error"]["message"].as_str().expect("refused");
+            assert!(problem.contains("send a message"), "{refused}");
+            assert!(!root.join("notes").exists());
+            other.call("sessions.stop", json!({"id": id})).await;
+        },
+    );
+}
