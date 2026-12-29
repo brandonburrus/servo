@@ -2,6 +2,9 @@
 
 ## 2026-12-28
 
+- Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
+  is woken to push them with `auto-merge push`, by owner decision. Review comments don't wait for the checks either.
+  The line under the prompt field counts the checks that are done and those that failed (`S1000`), in the look that the owner picked.
 - A run of an automation can [show its owner a notification](tech/automations.md#when-nobody-is-there) with `notify <text>`, by owner decision, because
   `osascript` cannot do it in the sandbox. No other session has the command (`Command::automation_only`).
 - An empty conversation has [the Servo mark](DESIGN.md#the-mark) behind it, in braille dots that sway and turn (`F211`), from a mock that the owner

@@ -39,6 +39,8 @@ fn what_cannot_be_read_is_refused() {
             "that is not how fixed is used",
         ),
         (vec!["leave", "c1"], "leave needs an ID and a reason"),
+        (vec!["push"], "that is not how push is used"),
+        (vec!["push", "all"], "push needs the number"),
         (vec!["open", "--title"], "--title needs a value"),
         (
             vec!["open", "--title", "a\nb", "--body-file", "x"],
@@ -111,6 +113,13 @@ async fn status_has_what_is_in_the_way_and_fences_what_others_wrote() {
         (code, &*said),
         (0, "c1 counts as fixed once your commits are pushed\n")
     );
+    for (number, why) in [
+        ("312", "only while your turn runs"),
+        ("#9", "your turn runs"),
+    ] {
+        let (code, _, said) = run_it(&world, &["push", number]).await;
+        assert!(code == 1 && said.contains(why), "{said}");
+    }
     let (code, _, said) = run_it(&world, &["leave", "c9", "No"]).await;
     assert_eq!(code, 1);
     assert!(

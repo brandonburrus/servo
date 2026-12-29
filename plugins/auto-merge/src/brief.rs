@@ -30,6 +30,12 @@ pub(crate) struct Brief<'a> {
     /// What the project calls the pull request's commit and that of its base branch.
     pub(crate) refs: &'a [String; 2],
     pub(crate) settings: Settings,
+    /// How many checks still run, for which its commits are held.
+    pub(crate) waits: usize,
+    /// Whether it goes on with a fix that is not pushed yet.
+    pub(crate) again: bool,
+    /// Whether the model pushes it, since the checks that it was held for are done.
+    pub(crate) pushes: bool,
 }
 
 /// `text`, which GitHub has, as a name between quotes.
@@ -114,11 +120,39 @@ impl Brief<'_> {
         let [head, base] = self.refs;
         let mut text = format!(
             "The owner turned on auto-merge for {}. Fix what is in its way, listed below, and \
-             nothing else. Work in a checkout of that branch, and commit there. Servo pushes your \
-             commits when your turn ends, answers on GitHub, and sees to the merge, so don't do \
-             any of that, and don't rewrite commits that were there before.\n",
-            about(self.repository, self.pull)
+             nothing else. Work in a checkout of that branch, and commit there. {}, answers on \
+             GitHub, and sees to the merge, so don't do any of that, and don't rewrite commits \
+             that were there before.\n",
+            about(self.repository, self.pull),
+            match (self.pushes, self.waits) {
+                (true, _) => format!(
+                    "All its checks are done, so once you have committed, run `auto-merge push \
+                     {}` and end your turn. Servo does the rest of the push",
+                    self.pull.number
+                ),
+                (_, 0) => "Servo pushes your commits when your turn ends".to_owned(),
+                _ => "Servo holds your commits until all its checks are done".to_owned(),
+            }
         );
+        if self.again {
+            text.push_str(
+                "\nThis goes on with your last fix for it, which is not pushed yet. Commit on top \
+                 of it. What is listed below is new since then.\n",
+            );
+        }
+        if self.waits > 0 {
+            text.push_str(&format!(
+                "\n{} still {}, and a push now would start them all again. So commit what you \
+                 fix, and end your turn without waiting for them: Servo starts another turn for \
+                 what fails or is commented later, and one for you to push when all are done. If one fails while you work, a line under a command's output \
+                 says so, and `auto-merge status` prints the end of its log.\n",
+                match self.waits {
+                    1 => "1 check".to_owned(),
+                    many => format!("{many} checks"),
+                },
+                if self.waits == 1 { "runs" } else { "run" },
+            ));
+        }
         if self.behind {
             text.push_str(&format!(
                 "\nGitHub has commits on that branch that this repository lacks. First run `git \
@@ -352,6 +386,22 @@ pub(crate) fn checks_say(pull: &Pull) -> String {
         says.push(format!("{runs} running"));
     }
     says.join(", ")
+}
+
+/// The turn that pushes a fix whose checks are done.
+pub(crate) fn to_push(repository: &GitHubRepository, pull: &Pull, commits: usize) -> String {
+    let number = pull.number;
+    let (count, them) = match commits {
+        1 => ("1 commit".to_owned(), "it"),
+        many => (format!("{many} commits"), "them"),
+    };
+    format!(
+        "All checks are done on {}. The branch has {count} that Servo held while they ran, and \
+         nothing new failed since. Run `auto-merge push {number}` to push {them}, and end your \
+         turn. That has Servo push under the owner's name, and starts the checks again. Don't push \
+         in another way. If something speaks against that, say what, and leave it to the owner.",
+        about(repository, pull)
+    )
 }
 
 /// The turn that prepares a pull request.
