@@ -1,0 +1,317 @@
+import type * as Servo from "servo-protocol";
+import { type How, type Mark, type Name, moved, namesOf, tagOf } from "./names";
+import { Problem, type Server } from "./server";
+
+/** Something that goes with a message, and that its text names. */
+export interface Attached {
+  /** As the text names it, such as `@limit.rs:22-26`. */
+  tag: string;
+  name: string;
+  /** From the project on, or absolute when it is elsewhere. What was copied has none. */
+  path: string | null;
+  is: "picture" | "pdf" | "audio" | "text" | "lines";
+  /** Base64 of a file that is sent whole. A text is read by Servo when the message is sent. */
+  data?: string | undefined;
+  media?: string | undefined;
+  bytes?: number | undefined;
+  /** The first lines, to show. */
+  start?: string | undefined;
+  excerpt?: Servo.Excerpt | undefined;
+  /** What Servo already holds of a message that was taken back. */
+  staged?: string | undefined;
+}
+
+/** What a message is sent with beside its text. */
+export interface Load {
+  files: Attached[];
+  excerpts: Servo.Excerpt[];
+  /** Where the text names something that Servo reads, in bytes. */
+  expand: Servo.Range_of_uint[];
+}
+
+/** What came from outside: a path, or the bytes of something that has none. */
+export type Given = { path: string } | { name: string; bytes: Uint8Array };
+
+const FILE_MOST = 32 * 1024 * 1024;
+/** What Servo holds at most for one message. */
+const FILES_MOST = 128 * 1024 * 1024;
+const LINES_MOST = 20;
+const SHOWN_LINES = 6;
+const PAST_MOST = 500;
+
+const kindOf = (media: string): Attached["is"] =>
+  media.startsWith("image/") ? "picture" : media.startsWith("audio/") ? "audio" : "pdf";
+const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const isInside = (path: string | null): path is string => path !== null && !path.startsWith("/");
+const rangeOf = ({ excerpt }: Omit<Attached, "tag">): [number, number] | null =>
+  excerpt ? [excerpt.first, excerpt.last] : null;
+const startOf = (text: string) => text.split("\n", SHOWN_LINES).map((it) => it.slice(0, 200)).join("\n");
+
+export function base64Of(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+}
+
+/**
+ * What the draft of a session has attached. The text is what counts: a file is attached while its
+ * name stands in it, so taking either away takes the other, and undoing brings both back.
+ */
+export class Attachments {
+  /** By how the text names it. What was named once stays until the message is sent. */
+  private held = new Map<string, Attached>();
+  /** The names that were looked up and are none. */
+  private none = new Set<string>();
+  private asking = new Map<string, Promise<void>>();
+  private marks: Mark[] = [];
+  /** The marks that a text had, for when undoing brings it back. */
+  private past = new Map<string, Mark[]>();
+  private adding: Promise<unknown> = Promise.resolve();
+  private toAdd = 0;
+  private pasted = 0;
+
+  constructor(
+    private readonly server: () => Server, private readonly folder: () => string,
+    private readonly changed: () => void,
+  ) {}
+
+  /** The text went from `was` to `now`. */
+  edited(was: string, now: string, how: How | "undone") {
+    if (this.marks.length) this.keep(was);
+    this.marks = how === "undone" ? (this.past.get(now) ?? []) : moved(this.marks, was, now, how);
+  }
+
+  private keep(text: string) {
+    this.past.set(text, this.marks);
+    if (this.past.size > PAST_MOST) this.past.delete(this.past.keys().next().value!);
+  }
+
+  private markOf(it: Name): Mark["is"] | null {
+    return this.marks.find((mark) => mark.from <= it.from && mark.to > it.from)?.is ?? null;
+  }
+
+  private at(text: string, it: Name): Attached | undefined {
+    return this.held.get(text.slice(it.from, it.end)) ?? this.held.get(text.slice(it.from, it.to));
+  }
+
+  /** What `text` has attached, in the order that it names it. */
+  of(text: string): Attached[] {
+    if (!this.held.size) return [];
+    return [...new Set(namesOf(text).flatMap((it) => this.at(text, it) ?? []))];
+  }
+
+  /** The names in `text` that stand for something, to color them. */
+  named(text: string): Name[] {
+    return namesOf(text).filter((it) => this.at(text, it) || (it.sign === "#" && this.markOf(it) !== "pasted"));
+  }
+
+  /** Look up the files that `text` names and that are not known yet. */
+  look(text: string): Promise<unknown> {
+    const names = namesOf(text).filter((it) => it.sign === "@" && !this.at(text, it));
+    return Promise.all(names.map((it) => {
+      const tag = text.slice(it.from, it.to);
+      const mark = this.markOf(it);
+      if (mark === "pasted" || this.none.has(tag)) return undefined;
+      // Outside of the project only what was typed for this message counts.
+      if (mark === "back" && /^(\/|~\/|(.*\/)?\.\.(\/|$))/.test(it.path)) return undefined;
+      const known = this.asking.get(tag);
+      if (known) return known;
+      const asked = this.read(it.path).then(
+        (found) => {
+          const one = it.lines ? this.linesOf(found, it.lines) : this.fileOf(found);
+          if (one) this.held.set(tag, { ...one, tag });
+          else this.none.add(tag);
+          this.changed();
+        },
+        (error: unknown) => {
+          // Servo says why when the message is sent, and a link that broke says nothing of the file.
+          if (Problem.of(error).code !== "gone") this.none.add(tag);
+        },
+      ).finally(() => this.asking.delete(tag));
+      this.asking.set(tag, asked);
+      return asked;
+    }));
+  }
+
+  /** A file may be there by now. */
+  lookAgain() {
+    this.none.clear();
+  }
+
+  private read(path: string): Promise<Servo.FileToAttach> {
+    return this.server().ask("files.attach", { folder: this.folder(), path });
+  }
+
+  private fileOf({ name, path, content }: Servo.FileToAttach): Omit<Attached, "tag"> | null {
+    const { media_type: media, data_b64: data, bytes } = content;
+    if (media && data) return { name, path, is: kindOf(media), data, media, bytes };
+    return content.text == null ? null : { name, path, is: "text", start: startOf(content.text) };
+  }
+
+  private linesOf({ name, path, content }: Servo.FileToAttach, [first, last]: [number, number]): Omit<Attached, "tag"> | null {
+    const all = content.text?.replace(/\n$/, "").split("\n");
+    if (!all || last > all.length) return null;
+    const text = all.slice(first - 1, last).join("\n");
+    return { name, path, is: "lines", start: startOf(text), excerpt: { path, first, last, text } };
+  }
+
+  /** How the text names `it`: by its name, with as many of its folders as tell it from the others. */
+  private freeTag(it: Omit<Attached, "tag">): string {
+    const lines = rangeOf(it);
+    const isFree = (tag: string) => {
+      const other = this.held.get(tag);
+      return !other || (other.path === it.path && other.data === it.data && other.excerpt?.text === it.excerpt?.text);
+    };
+    const parts = (it.path ?? it.name).split("/").filter(Boolean);
+    for (let from = parts.length - 1; from >= 0; from -= 1) {
+      const tag = tagOf(parts.slice(from).join("/"), lines);
+      if (isFree(tag)) return tag;
+    }
+    const [, stem, end] = /^(.*?)(\.[^.]*)?$/s.exec(it.name)!;
+    for (let n = 2; ; n += 1) {
+      const tag = tagOf(`${stem}-${n}${end ?? ""}`, lines);
+      if (isFree(tag)) return tag;
+    }
+  }
+
+  /**
+   * Attach files, which are named by what `put` is given. It is called once, with nothing when there
+   * is a problem with one of them, because a message without it would say something else.
+   */
+  add(given: Given[], text: () => string, put: (tags: string) => void): Promise<void> {
+    this.toAdd += 1;
+    const adding = this.adding.then(async () => {
+      const found: Omit<Attached, "tag">[] = [];
+      for (const it of given) found.push("path" in it ? await this.readWhole(it.path) : this.bytesOf(it));
+      const all = [...this.of(text()), ...found];
+      const over = overOf(all);
+      if (over) throw new Problem(`${over.name} would put this message over 128 MiB of files`, "Send what is attached first.");
+      const tags = found.map((it) => {
+        // Servo and the model know what is in the project by its path there.
+        const tag = isInside(it.path) ? tagOf(it.path) : this.freeTag(it);
+        this.held.set(tag, { ...it, tag });
+        return tag;
+      });
+      put(`${tags.join(" ")} `);
+    }).finally(() => {
+      this.toAdd -= 1;
+      this.changed();
+    });
+    this.adding = adding.catch(() => {});
+    return adding;
+  }
+
+  private async readWhole(path: string) {
+    const file = this.fileOf(await this.read(path));
+    if (!file) throw new Problem(`${baseOf(path)} can't be attached`, "Attach text, a picture, a PDF, or a recording.");
+    return file;
+  }
+
+  private bytesOf({ name, bytes }: { name: string; bytes: Uint8Array }): Omit<Attached, "tag"> {
+    if (bytes.length > FILE_MOST) {
+      const size = Math.ceil(bytes.length / 1024 / 1024);
+      throw new Problem(`${name} is ${size} MiB, over the 32 MiB limit for one attachment`, "Attach a smaller file.");
+    }
+    const media = mediaOf(bytes);
+    if (!media) {
+      throw new Problem(`${name || "What you copied"} can't be attached from the clipboard`, "Drop the file here, or type @ and its path.");
+    }
+    // A picture that was copied has no name, or one that says nothing.
+    const isNamed = name && !/^image\.\w+$/.test(name);
+    if (!isNamed) this.pasted += 1;
+    const own = isNamed ? name : `pasted-${this.pasted}.${media.split("/")[1]!.replace("jpeg", "jpg")}`;
+    return { name: own, path: null, is: kindOf(media), data: base64Of(bytes), media, bytes: bytes.length };
+  }
+
+  /** Name lines that the owner selected, as the text does then. */
+  addLines(excerpt: Servo.Excerpt): string {
+    const own = { name: baseOf(excerpt.path), path: excerpt.path, is: "lines", start: startOf(excerpt.text), excerpt } as const;
+    const tag = this.freeTag(own);
+    this.held.set(tag, { ...own, tag });
+    return tag;
+  }
+
+  /** `text` without the name of `it`. */
+  without(text: string, it: Attached): string {
+    for (const name of namesOf(text).reverse()) {
+      if (this.at(text, name) !== it) continue;
+      const rest = text.slice(name.to);
+      text = text.slice(0, name.from) + (/(^|\s)$/.test(text.slice(0, name.from)) ? rest.replace(/^ /, "") : rest);
+    }
+    return text;
+  }
+
+  get isReading() {
+    return this.toAdd > 0;
+  }
+  settled(): Promise<unknown> {
+    return this.adding;
+  }
+
+  /** What goes with `text` when it is sent. */
+  loadOf(text: string): Load {
+    const names = namesOf(text);
+    const all = this.of(text);
+    const lines = all.flatMap((it) => it.excerpt ?? []);
+    if (lines.length > LINES_MOST) throw new Problem(`A message takes the lines of ${LINES_MOST} places at most`, "Send some of them first.");
+    const bytes = new TextEncoder();
+    const at = (end: number) => bytes.encode(text.slice(0, end)).length;
+    const expand = names
+      .filter((it) => {
+        const own = this.at(text, it);
+        return own ? own.is === "text" : this.markOf(it) !== "pasted";
+      })
+      .map((it) => ({ start: at(it.from), end: at(it.end) }));
+    const seen = new Set<string>();
+    const isNew = ({ data }: Attached) => !data || (!seen.has(data) && !!seen.add(data));
+    return { files: all.filter((it) => (it.data || it.staged) && isNew(it)), excerpts: lines, expand };
+  }
+
+  /** The message was sent, so its files are not the draft's any more. */
+  clear() {
+    this.held.clear();
+    this.none.clear();
+    this.past.clear();
+    this.marks = [];
+  }
+
+  /** What was sent comes back, with where Servo was told to look in it. */
+  takeBack(all: Attached[]) {
+    for (const it of all) this.held.set(it.tag, it);
+  }
+
+  /** The folder is another one, where the same names are other files. */
+  moves() {
+    this.none.clear();
+    for (const [tag, it] of this.held) if (!it.data) this.held.delete(tag);
+  }
+
+  /** `text` as it is kept on the disk: a file that only this window has could not be found again. */
+  forDisk(text: string): string {
+    const isFound = (it: Attached) => isInside(it.path) && tagOf(it.path, rangeOf(it)) === it.tag;
+    return this.of(text).filter((it) => !isFound(it)).reduce((now, it) => this.without(now, it), text);
+  }
+}
+
+/** The first file that has no room any more. The same bytes are sent once. */
+function overOf(all: Omit<Attached, "tag">[]) {
+  const seen = new Set<string>();
+  let total = 0;
+  return all.find((it) => {
+    if (!it.data || seen.has(it.data)) return false;
+    seen.add(it.data);
+    total += it.bytes ?? 0;
+    return total > FILES_MOST;
+  });
+}
+
+/** What the first bytes say that a file is, of what a message can carry. */
+export function mediaOf(bytes: Uint8Array): string | null {
+  const text = String.fromCharCode(...bytes.subarray(0, 12));
+  if (text.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+  if (text.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (/^GIF8[79]a/.test(text)) return "image/gif";
+  if (/^RIFF[\s\S]{4}WEBP/.test(text)) return "image/webp";
+  if (text.startsWith("%PDF-")) return "application/pdf";
+  return null;
+}
