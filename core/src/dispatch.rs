@@ -1759,7 +1759,7 @@ impl QuestionHost for ModelQuestionHost {
         }
         if !self.live.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(Asked::Nobody(
-                "no live model call can ask the owner a question".to_owned(),
+                "no live model call can ask the user a question".to_owned(),
             ));
         }
         if self.wiring.owner.never_waits() {
@@ -1871,7 +1871,7 @@ impl QuestionHost for ModelQuestionHost {
             Ok(Ok(_)) => {
                 attempt.finish(QuestionOutcome::Declined);
                 Err(Error::Invalid(
-                    "the owner returned an unknown reply".to_owned(),
+                    "the user returned an unknown reply".to_owned(),
                 ))
             }
         }

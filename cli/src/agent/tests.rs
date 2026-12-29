@@ -39,4 +39,22 @@ fn a_worktree_is_named_with_its_branch() {
     spec.worktree = Some(AgentWorktree::new("/src", "agents/docs", "abc", None));
     let text = told(&spec, false);
     assert!(text.contains("at /work, on branch agents/docs"), "{text}");
+    assert!(text.contains("nobody commits it for you"), "{text}");
+    assert!(!text.contains("starts with a commit"), "{text}");
+}
+
+/// The first commit on its branch is the owner's work, which it would push with its own.
+#[test]
+fn an_agent_is_told_whose_changes_its_branch_starts_with() {
+    let mut spec = ChildSpawnSpec::new("go");
+    let base = Some("def".to_owned());
+    spec.worktree = Some(AgentWorktree::new("/src", "agents/docs", "abc", base));
+    let text = told(&spec, false);
+    assert!(
+        text.contains(
+            "starts with a commit of the changes that were not committed in /src. They are not \
+             your work"
+        ),
+        "{text}"
+    );
 }

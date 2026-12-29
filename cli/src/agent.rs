@@ -190,9 +190,18 @@ fn about(spec: &ChildSpawnSpec, dir: &Path, forked: bool, hands_back: bool) -> S
         .to_owned(),
     );
     if let Some(worktree) = &spec.worktree {
+        let copied = worktree.base.as_ref().map_or_else(String::new, |_| {
+            format!(
+                " That branch starts with a commit of the changes that were not committed in {}. \
+                 They are not your work, and a push or a pull request from your branch would \
+                 include them.",
+                worktree.source
+            )
+        });
         lines.push(format!(
-            "You work in a git worktree of your own at {}, on branch {}. What you leave \
-             uncommitted there is committed for you when you end.",
+            "You work in a git worktree of your own at {}, on branch {}.{copied} Commit your work \
+             there before you end. That session takes it from the branch, and nobody commits it \
+             for you.",
             dir.display(),
             worktree.branch
         ));
@@ -229,7 +238,7 @@ fn check_read_only(prepared: &app::Prepared, allow_unenforced: bool) -> Result<b
             "sandbox.mode is {}, which cannot keep an agent from writing to the project",
             prepared.config.sandbox.mode
         ),
-        "the owner can set sandbox.mode to one that can, or agents.allow_unenforced_read_only in \
+        "the user can set sandbox.mode to one that can, or agents.allow_unenforced_read_only in \
          their own config to only tell the agent not to; both protect them, so ask before you \
          change either",
     ))

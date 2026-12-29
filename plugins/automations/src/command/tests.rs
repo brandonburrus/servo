@@ -124,7 +124,7 @@ async fn the_owner_can_turn_a_proposal_on() {
     let (code, said) = desk.run("propose news.md").await;
     assert_eq!(code, 0, "{said}");
     assert!(
-        said.starts_with("The owner turned news on. It runs next "),
+        said.starts_with("The user turned news on. It runs next "),
         "{said}"
     );
     assert!(desk.office.entry().on);
@@ -156,7 +156,7 @@ async fn the_owner_can_save_it_for_later_or_say_no() {
         let desk = Desk::new(says);
         let (code, said) = desk.run("propose news.md").await;
         assert_eq!(code, 1);
-        assert!(said.contains("the owner said no"), "{said}");
+        assert!(said.contains("the user said no"), "{said}");
         assert!(!desk.office.desk.store.file("news").exists());
     }
 }
@@ -254,7 +254,7 @@ async fn what_only_the_owner_can_do_is_refused() {
         assert_eq!(code, 2, "{line}: {said}");
     }
     let (_, said) = desk.run("disable news").await;
-    assert!(said.contains("only the owner can"), "{said}");
+    assert!(said.contains("only the user can"), "{said}");
 }
 
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn the_owner_is_asked_to_turn_on_what_is_saved() {
     std::fs::write(&file, FILE).expect("written");
     let (code, said) = desk.run("enable news").await;
     assert_eq!(code, 0, "{said}");
-    assert!(said.starts_with("The owner turned news on."), "{said}");
+    assert!(said.starts_with("The user turned news on."), "{said}");
     assert!(desk.office.entry().on);
     let asked = desk.owner.asked.lock().expect("asked")[0].clone();
     let asked = asked.validate().expect("a question that can be asked");

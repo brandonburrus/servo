@@ -30,6 +30,7 @@ mod day;
 mod files;
 mod note;
 mod page;
+mod pages;
 mod settings;
 mod shell;
 mod slash;

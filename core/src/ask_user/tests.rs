@@ -272,7 +272,7 @@ async fn an_answer_in_the_owners_own_words_says_that_no_choice_was_picked() {
     assert_eq!(code.unwrap(), 0);
     assert_eq!(
         out,
-        "None of the choices was picked. In the owner's own words:\nneither, ship it\n"
+        "None of the choices was picked. In the user's own words:\nneither, ship it\n"
     );
     assert_eq!(err, "");
 }
@@ -424,7 +424,7 @@ async fn a_cancelled_or_unavailable_question_is_an_error_with_empty_stdout() {
     let (code, out, err) = run(&["question"], None).await;
     assert_eq!(code.unwrap(), 1);
     assert_eq!(out, "");
-    assert!(err.contains("no owner"), "{err}");
+    assert!(err.contains("no user can answer"), "{err}");
 }
 
 #[tokio::test]

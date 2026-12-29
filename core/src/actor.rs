@@ -443,6 +443,11 @@ impl Started {
         self.driver.idle.end_if_quiet(judged, quiet)
     }
 
+    /// Whether [`end_if_quiet`](Self::end_if_quiet) would end it now.
+    pub(crate) fn is_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
+        self.driver.idle.state().is_quiet(judged, quiet)
+    }
+
     /// Wait for something about the session to change after `look` found it
     /// unfinished. `look` runs with the wait already armed, so a change in between
     /// is not missed.
@@ -897,7 +902,7 @@ fn check_from(input: &Input) -> Result<()> {
 /// Refuse a run that a message cannot begin.
 fn check_terms(input: &Input, terms: &RunTerms) -> Result<()> {
     let why = if input.from.is_some() {
-        "a run begins with a message of the owner's, and not with text from somewhere else"
+        "a run begins with a message of the user's, and not with text from somewhere else"
     } else if input.send_id.is_some() {
         // It would be written down as one that waits, without its terms.
         "a message that a run begins with has no send_id"
@@ -2205,6 +2210,14 @@ struct IdleState {
     shown_by: Option<watch::Receiver<Attendance>>,
 }
 
+impl IdleState {
+    /// Whether nothing runs, `judged` is the turn that ended last, and `quiet` agrees.
+    fn is_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
+        let last = self.last.as_ref().map(|last| &last.turn_id);
+        self.busy == 0 && !self.ended && last == judged && quiet()
+    }
+}
+
 type LastAct = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
@@ -2310,8 +2323,7 @@ impl Idle {
     /// at under the one lock that lets anything new in.
     fn end_if_quiet(&self, judged: Option<&TurnId>, quiet: impl FnOnce() -> bool) -> bool {
         let mut state = self.state();
-        let last = state.last.as_ref().map(|last| &last.turn_id);
-        if state.busy > 0 || state.ended || last != judged || !quiet() {
+        if !state.is_quiet(judged, quiet) {
             return false;
         }
         state.ended = true;

@@ -72,6 +72,10 @@ fn overheard(home: &Home, mock: &Mock, id: &str) -> (Terminal, Relay) {
     let mut first = Terminal::open(home.path(), mock, &["session", "resume", id]);
     first.wait_for(&newest());
     first.wait_until_ready();
+    // Until the host has counted it, its file says that nobody shows the session too.
+    eventually("the host has seen the terminal come", || {
+        home.host().surfaces == 1
+    });
     drop(first);
     // The host writes its file once more when nobody shows it, over that of the relay.
     eventually("the host has seen the terminal go", || {

@@ -32,8 +32,8 @@ use crate::session::{Desk, Identity, Refusal, checkout_of};
 fn started_by(automation: &AutomationRun) -> String {
     let trigger = automation.trigger.as_deref().unwrap_or("a set time");
     format!(
-        "Nobody typed the task just now. An automation of the owner's started this run because \
-         of {trigger}, and the owner approved the task when they turned the automation on."
+        "Nobody typed the task just now. An automation of the user's started this run because \
+         of {trigger}, and the user approved the task when they turned the automation on."
     )
 }
 

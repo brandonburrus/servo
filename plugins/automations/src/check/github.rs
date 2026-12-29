@@ -934,8 +934,8 @@ impl Look<'_> {
             Event::Assigned => (
                 format!("{title}: assigned to you"),
                 match one.by == viewer {
-                    true => format!("The owner assigned {kind} #{number} to themselves."),
-                    false => format!("{by} assigned {kind} #{number} to the owner."),
+                    true => format!("The user assigned {kind} #{number} to themselves."),
+                    false => format!("{by} assigned {kind} #{number} to the user."),
                 },
                 subject.body,
                 opened_by,

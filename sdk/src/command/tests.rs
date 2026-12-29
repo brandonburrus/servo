@@ -200,7 +200,7 @@ async fn a_command_without_a_question_host_is_refused() {
     let Asked::Nobody(why) = asked else {
         panic!("nobody is there: {asked:?}");
     };
-    assert!(why.contains("no owner"));
+    assert!(why.contains("no user"));
 }
 
 #[test]

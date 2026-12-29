@@ -61,6 +61,8 @@ async fn a_turn_sets_the_goal_and_leaves_evidence() {
         panic!("the model learns of the goal");
     };
     assert_eq!(patch.input, "all tests pass");
+    let note = patch.note.expect("as Servo's words");
+    assert!(note.contains("goal done"), "{note}");
     assert!(world.said().is_empty(), "the message comes first");
 
     world.track().say_what_waits();

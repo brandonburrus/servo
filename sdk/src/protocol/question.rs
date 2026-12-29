@@ -22,7 +22,7 @@ pub enum QuestionOutcome {
     /// The owner supplied an answer. The answer itself is command output, not
     /// part of this record.
     Answered,
-    /// The owner declined to answer.
+    /// The user declined to answer.
     Declined,
     /// The turn, call, or surface ended before an answer was resolved.
     Cancelled,
@@ -62,7 +62,7 @@ pub enum QuestionReply {
     /// [`secret`](QuestionLook::secret). No other question takes it, and that one takes no
     /// other answer.
     Secret(SecretAnswer),
-    /// The owner declined to answer.
+    /// The user declined to answer.
     Declined,
     /// This surface has no way to put the question to a person. It is not a no: the model is
     /// told that it can ask in its reply instead.
@@ -122,7 +122,7 @@ impl Asked {
     pub fn answer(self) -> Result<QuestionReply> {
         Err(Error::Invalid(match self {
             Self::Answered(reply) => return Ok(reply),
-            Self::Declined => "the owner declined to answer".to_owned(),
+            Self::Declined => "the user declined to answer".to_owned(),
             Self::Cancelled => "the question was cancelled".to_owned(),
             Self::Nobody(why) => why,
         }))

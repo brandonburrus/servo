@@ -397,6 +397,7 @@ pub trait NameSource: Send + Sync + 'static {
   as a message of its own, and again only when it has left the conversation.
 
 A `NamedLine` has the `text` and the `names` that this source holds in it. A `Reference` has a `tag`, `attributes`, and an optional `body`.
+Its `with_manual` works like the one of `NameNote`, for what the model has to know to use the block.
 Servo writes them after the words of the message as one `<tag name="value">` block,
 and escapes them so that the text cannot end the block.
 

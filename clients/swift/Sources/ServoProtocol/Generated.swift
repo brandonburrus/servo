@@ -7316,6 +7316,10 @@ extension Servo {
 
             public struct ToolVetoed: Codable, Hashable, Sendable {
                 public var callId: Servo.CallId
+                /// What the model reads of it, which starts with `Not run:`. A log from before this
+                /// was written down has none, and there the model read
+                /// `denied by <plugin>: <reason>`.
+                public var content: Swift.String?
                 /// The plugin that refused it, by id.
                 public var plugin: Swift.String
                 /// Why, in the plugin's own words.
@@ -7323,16 +7327,19 @@ extension Servo {
 
                 public init(
                     callId: Servo.CallId,
+                    content: Swift.String? = nil,
                     plugin: Swift.String,
                     reason: Swift.String
                 ) {
                     self.callId = callId
+                    self.content = content
                     self.plugin = plugin
                     self.reason = reason
                 }
 
                 private enum CodingKeys: Swift.String, CodingKey {
                     case callId = "call_id"
+                    case content
                     case plugin
                     case reason
                 }
@@ -10026,6 +10033,9 @@ extension Servo {
 
     /// Where a fork works, and what its files started as.
     public struct ForkWorkspace: Codable, Hashable, Sendable {
+        /// The source's `HEAD`, when `start` is a commit Servo made of the changes that were not
+        /// committed there. Absent when the branch started at `HEAD`.
+        public var base: Swift.String?
         /// The branch of that worktree.
         public var branch: Swift.String?
         /// Which files it started with.
@@ -10039,12 +10049,14 @@ extension Servo {
         public var worktree: Swift.String?
 
         public init(
+            base: Swift.String? = nil,
             branch: Swift.String? = nil,
             files: Servo.ForkedFiles,
             source: Swift.String,
             start: Swift.String? = nil,
             worktree: Swift.String? = nil
         ) {
+            self.base = base
             self.branch = branch
             self.files = files
             self.source = source
@@ -10053,6 +10065,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case base
             case branch
             case files
             case source

@@ -27,33 +27,12 @@ async fn it_does_nothing_in_a_project_that_is_not_trusted() {
     let untrusted = trusted(folder.path()).with_project(folder.path(), false);
     for host in [untrusted, HostContext::new()] {
         let registry = registered(repo.clone(), host).await.expect("it registers");
-        assert!(registry.name_sources().is_empty() && registry.prompts().is_empty());
+        assert!(registry.name_sources().is_empty());
     }
     let registry = registered(repo, trusted(folder.path()))
         .await
         .expect("it registers");
     assert_eq!(registry.name_sources().len(), 1);
-    assert_eq!(registry.prompts().len(), 1);
-}
-
-/// The model is told what a reference is only where there can be one.
-#[tokio::test]
-async fn the_prompt_is_for_a_project_with_a_repository() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let render = async |settings| {
-        let registry = registered(settings, trusted(folder.path()))
-            .await
-            .expect("it registers");
-        let prompt = registry.prompts()[0].item();
-        assert_eq!((prompt.id(), prompt.order()), ("references", 130));
-        prompt
-            .render(&PromptEnv::new("linux", "x86_64", "/work"))
-            .await
-            .map(|block| block.text)
-    };
-    assert_eq!(render(json!({})).await, None);
-    let said = render(json!({"repo": "acme/api"})).await.expect("a block");
-    assert!(said.contains("quoted from GitHub"), "{said}");
 }
 
 #[tokio::test]

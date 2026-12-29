@@ -92,9 +92,16 @@ A turn's `UserMessage` comes before its `TurnStart`. `TurnEndHook` gets the turn
 how it ended, also for a turn that was stopped before it started, and `TurnEnd` handlers from
 config run after it.
 
-A `UserMessagePatch` changes the `input`. Its `context` is what the model reads after the message, as the
-plugin's words and not the person's. The terminal shows a line for it, but for a patch with `quiet`, which is
-for a `context` about something the person sees anyway.
+A `UserMessagePatch` changes the `input`, and can give the model something to read after the message:
+
+| Field | Reaches the model as |
+|---|---|
+| `note` | Servo's own words. Put no text in it that a person, a model, or a file wrote. |
+| `reminder` | The same, but only when the conversation does not still hold it word for word. Use it for what the model has to keep in mind, such as how a command is used. |
+| `context` | The plugin's words, between lines that name the plugin. It can hold text from anywhere. |
+
+The terminal shows a line for a `context`, but for a patch with `quiet`, which is for one about
+something the person sees anyway. It shows none for a `note` or a `reminder`.
 
 `UserMessageInput` holds the `input` and, in `from`, where it came from when it is not the
 owner's own. Never take one with `from` as something the owner asked for. In a `HookPayload`

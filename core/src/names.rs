@@ -226,6 +226,8 @@ pub(crate) struct Read {
     pub(crate) warning: Option<Warning>,
     /// What the model is told about the names beside the message.
     pub(crate) notes: Vec<NameNote>,
+    /// What it has to know of the blocks that the message has now.
+    pub(crate) manuals: Vec<String>,
 }
 
 impl Read {
@@ -235,6 +237,7 @@ impl Read {
             text,
             warning: None,
             notes: Vec::new(),
+            manuals: Vec::new(),
         }
     }
 
@@ -478,10 +481,13 @@ pub(crate) fn read(
     };
     text.push_str(&blocks);
     text.push_str(&references);
+    let mut manuals: Vec<String> = named.into_iter().filter_map(|it| it.manual).collect();
+    manuals.dedup();
     Read {
         text,
         warning: unread.warning(),
         notes: Vec::new(),
+        manuals,
     }
 }
 

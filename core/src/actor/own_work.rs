@@ -148,7 +148,7 @@ impl OwnWork {
         let mut question = question.validate()?;
         if question.look.secret {
             return Err(Error::Invalid(
-                "only a command can ask the owner for a secret".to_owned(),
+                "only a command can ask the user for a secret".to_owned(),
             ));
         }
         question.question = redaction.redact_text(&question.question);

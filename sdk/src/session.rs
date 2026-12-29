@@ -534,7 +534,7 @@ pub trait SessionOps: SessionRef {
         _cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         Err(crate::Error::Invalid(
-            "this session cannot ask its owner".to_owned(),
+            "this session cannot ask its user".to_owned(),
         ))
     }
     /// Stop the [hosted job](Self::host_job) `id`, and wait until it has. `false` when no
@@ -662,7 +662,7 @@ pub trait SessionOps: SessionRef {
     /// back. The question holds a session that goes on by itself, as any other does.
     async fn ask_owner(&self, _question: QuestionRequest) -> Result<Option<QuestionReply>> {
         Err(crate::Error::Invalid(
-            "this session handle cannot ask the owner".to_owned(),
+            "this session handle cannot ask the user".to_owned(),
         ))
     }
     /// The settings of `plugin` as the config has them now, which can be newer than those the

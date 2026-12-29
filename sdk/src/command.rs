@@ -586,7 +586,7 @@ impl CommandIo {
             match host {
                 Some(host) => host.ask_question(request).await,
                 None => Ok(Asked::Nobody(
-                    "no owner can answer a question in this session".to_owned(),
+                    "no user can answer a question in this session".to_owned(),
                 )),
             }
         }
