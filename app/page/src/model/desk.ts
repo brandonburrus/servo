@@ -134,6 +134,17 @@ export class Desk extends Store implements Listener {
     });
   }
 
+  /** The owner changed Servo's settings here, so what is open takes them over, after its turn if it works. */
+  takeSettings() {
+    this.readSettings();
+    for (const one of this.recent)
+      if (one.handle) this.server.callIn(one.handle, "apply", {}, () => {});
+    this.settled += 1;
+    this.changed();
+  }
+  /** Counts how often the settings changed, for what was read from them. */
+  settled = 0;
+
   private async list() {
     const mine = (this.listing += 1);
     try {

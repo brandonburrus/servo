@@ -1,41 +1,52 @@
 //! What the page can ask for. Nothing else of Tauri is open to it but events and moving the window.
 
 use crate::{
-    look::Look,
+    look::{self, Look},
     servo::{Said, Servo},
 };
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSFontManager, NSFontTraitMask};
+use serde::Serialize;
+use serde_json::{Map, Value};
 use std::{
-    fs, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf, process::Command, sync::Mutex,
+    fs,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    process::Command,
+    sync::{Mutex, mpsc},
 };
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
 
 type Answer<T> = Result<T, String>;
 
 /// Start `servo rpc`. It says whether the login shell gave its environment.
 #[tauri::command]
-pub async fn start(app: AppHandle, heard: Channel<Said>) -> Answer<bool> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<Servo>().start(heard))
+pub async fn start(app: AppHandle, window: WebviewWindow, heard: Channel<Said>) -> Answer<bool> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Servo>().start(window.label(), heard))
         .await
         .map_err(|error| error.to_string())?
 }
 
 /// Blocking the main thread on a full pipe would freeze the window, so this one is async.
 #[tauri::command]
-pub async fn send(servo: State<'_, Servo>, line: String) -> Answer<()> {
-    servo.send(&line).map_err(|error| error.to_string())
+pub async fn send(window: WebviewWindow, servo: State<'_, Servo>, line: String) -> Answer<()> {
+    servo
+        .send(window.label(), &line)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub async fn close(app: AppHandle) -> Answer<()> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<Servo>().close())
+pub async fn close(app: AppHandle, window: WebviewWindow) -> Answer<()> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Servo>().close(window.label()))
         .await
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub async fn end(servo: State<'_, Servo>) -> Answer<()> {
-    servo.end();
+pub async fn end(window: WebviewWindow, servo: State<'_, Servo>) -> Answer<()> {
+    servo.end(window.label());
     Ok(())
 }
 
@@ -122,6 +133,69 @@ fn open(arguments: &[&str]) -> Answer<()> {
 #[tauri::command]
 pub async fn look(look: State<'_, Mutex<Look>>) -> Answer<Look> {
     Ok(look.lock().map_err(|error| error.to_string())?.clone())
+}
+
+/// Change some of how the app looks and behaves. `null` takes a value back to what it is by itself.
+#[tauri::command]
+pub async fn prefer(app: AppHandle, change: Map<String, Value>) -> Answer<()> {
+    look::change(&app, change)
+}
+
+/// The font families of this Mac, for text and for code.
+#[tauri::command]
+pub async fn fonts(app: AppHandle) -> Answer<Fonts> {
+    let (send, families) = mpsc::channel();
+    // AppKit only answers there.
+    app.run_on_main_thread(move || {
+        let _ = send.send(MainThreadMarker::new().map(Fonts::read));
+    })
+    .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || families.recv().ok().flatten())
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "macOS did not list its fonts".into())
+}
+
+#[derive(Serialize)]
+pub struct Fonts {
+    text: Vec<String>,
+    code: Vec<String>,
+}
+
+impl Fonts {
+    fn read(main: MainThreadMarker) -> Self {
+        let fonts = NSFontManager::sharedFontManager(main);
+        let (mut text, mut code) = (Vec::new(), Vec::new());
+        // One whose name begins with a dot is the system's own.
+        for family in fonts
+            .availableFontFamilies()
+            .iter()
+            .filter(|it| !it.to_string().starts_with('.'))
+        {
+            let is_fixed = fonts
+                .fontWithFamily_traits_weight_size(&family, NSFontTraitMask::empty(), 5, 12.0)
+                .is_some_and(|it| it.isFixedPitch());
+            if is_fixed {
+                code.push(family.to_string());
+            }
+            text.push(family.to_string());
+        }
+        Self { text, code }
+    }
+}
+
+/// Open the settings on `page`, or bring their window to the front.
+#[tauri::command]
+pub async fn open_settings(app: AppHandle, page: Option<String>) -> Answer<()> {
+    look::settings(&app, page.as_deref()).map_err(|error| error.to_string())
+}
+
+/// Tell the main window that Servo's settings are not what they were.
+#[tauri::command]
+pub async fn settings_changed(app: AppHandle) -> Answer<()> {
+    app.emit_to(look::MAIN, "picked", "settings")
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

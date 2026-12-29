@@ -1,5 +1,7 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
+import type { Look, LookChange } from "../model/look";
+import { SETTINGS } from "./scene-settings";
 import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
@@ -37,9 +39,9 @@ export class SceneHost implements Host {
 
   private answer(method: string, params: { id?: string }): unknown {
     const { scene } = this;
+    if (Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     switch (method) {
       case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
-      case "config.app": return { bash_verbosity: "command", transcript_verbosity: "compact" };
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
@@ -50,7 +52,6 @@ export class SceneHost implements Host {
         return { blocks: scene.blocks, position: 0, queue: scene.queue ?? [] } satisfies Servo.ViewMoment;
       case "session.spending.totals": return { totals: { cost: scene.cost ?? 0, messages: {} } };
       case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
-      case "models.list":
       case "session.session.models": return MODELS;
       case "session.permission.covers": return { covers: true };
       default: return {};
@@ -91,5 +92,22 @@ export class SceneHost implements Host {
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }
+  async look(heard: (look: Look) => void) {
+    let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
+    this.prefer = (change) => {
+      look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
+      localStorage.setItem("look", JSON.stringify(look));
+    };
+    return look;
+  }
+  prefer(_: LookChange) {}
+  async fonts() {
+    return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
+  }
+  openSettings(page = "") {
+    open(`?settings=${page}`, "settings", "width=940,height=780");
+  }
+  settingsChanged() {}
   quit() {}
 }

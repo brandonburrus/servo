@@ -54,6 +54,15 @@ export class NodeHost implements Host {
   async chooseFolder() {
     return null;
   }
+  async look() {
+    return { glass: false, lights: "monotone" as const, theme: "system" as const };
+  }
+  prefer() {}
+  async fonts() {
+    return { text: [], code: [] };
+  }
+  openSettings() {}
+  settingsChanged() {}
   openLink() {}
   reveal() {}
   picks() {}

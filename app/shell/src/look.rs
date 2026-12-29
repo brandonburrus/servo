@@ -1,12 +1,14 @@
-//! How the window looks: with glass or with the blur that every Mac app can have, and which lights the
-//! message field has.
+//! The windows and how they look. What the owner chose for the app alone is kept here for every window,
+//! so that there is one of it: the shell uses `glass` and `theme`, and the page all of it.
 
-use crate::commands::keep;
+use crate::{commands::keep, menu::Marks};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSVisualEffectView};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::sync::Mutex;
 use tauri::{
-    AppHandle, LogicalPosition, Manager, TitleBarStyle, WebviewUrl, WebviewWindow,
+    AppHandle, Emitter, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
     window::{Effect, EffectState, EffectsBuilder},
 };
@@ -18,11 +20,20 @@ const BUTTONS: LogicalPosition<f64> = LogicalPosition { x: 25.0, y: 32.0 };
 /// How strong the blur under the glass is: halfway between none and all of it, as the owner chose.
 const UNDER_GLASS: f64 = 0.5;
 
-#[derive(Clone, Serialize, Deserialize)]
+/// The names of the windows.
+pub const MAIN: &str = "main";
+pub const SETTINGS: &str = "settings";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
     pub glass: bool,
     pub lights: String,
+    /// `light`, `dark`, or the system's.
+    pub theme: String,
+    /// What only the page reads.
+    #[serde(flatten)]
+    pub page: Map<String, Value>,
 }
 
 impl Default for Look {
@@ -30,6 +41,8 @@ impl Default for Look {
         Self {
             glass: true,
             lights: "monotone".into(),
+            theme: "system".into(),
+            page: Map::new(),
         }
     }
 }
@@ -44,6 +57,28 @@ impl Look {
         if let (Some(path), Ok(text)) = (path(app), serde_json::to_string(self)) {
             let _ = keep(&path, &text);
         }
+    }
+
+    /// This with `change` in it, where `null` takes a value out.
+    fn with(&self, change: Map<String, Value>) -> serde_json::Result<Self> {
+        let mut all: Map<String, Value> = serde_json::from_value(serde_json::to_value(self)?)?;
+        for (name, value) in change {
+            if value.is_null() {
+                all.remove(&name);
+            } else {
+                all.insert(name, value);
+            }
+        }
+        serde_json::from_value(Value::Object(all))
+    }
+
+    /// Light or dark, in the title bar, the glass, and what the page is told of the system.
+    pub fn color(&self, app: &AppHandle) {
+        app.set_theme(match self.theme.as_str() {
+            "light" => Some(Theme::Light),
+            "dark" => Some(Theme::Dark),
+            _ => None,
+        });
     }
 
     pub fn show(&self, window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
@@ -83,12 +118,33 @@ impl Look {
     }
 }
 
+/// Change what the owner chose, keep it, and show it in every window.
+pub fn change(app: &AppHandle, change: Map<String, Value>) -> Result<(), String> {
+    let (old, new) = {
+        let state = app.state::<Mutex<Look>>();
+        let mut look = state.lock().map_err(|error| error.to_string())?;
+        let new = look.with(change).map_err(|error| error.to_string())?;
+        (std::mem::replace(&mut *look, new.clone()), new)
+    };
+    if old.glass != new.glass
+        && let Some(window) = app.get_webview_window(MAIN)
+    {
+        new.show(&window).map_err(|error| error.to_string())?;
+    }
+    if old.theme != new.theme {
+        new.color(app);
+    }
+    app.state::<Marks>().set(&new);
+    new.save(app);
+    app.emit("look", new).map_err(|error| error.to_string())
+}
+
 fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(app.path().app_data_dir().ok()?.join("look.json"))
 }
 
 pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("Servo")
         .inner_size(1080.0, 760.0)
         .min_inner_size(380.0, 320.0)
@@ -99,4 +155,70 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // The page is its own and never leaves for another one.
         .on_navigation(|url| url.scheme() == "tauri")
         .build()
+}
+
+/// Open the settings on `page`, or bring their window to the front. It is as large as the canvas has it.
+pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        if let Some(page) = page {
+            window.emit_to(SETTINGS, "picked", format!("page-{page}"))?;
+        }
+        window.unminimize()?;
+        return window.set_focus();
+    }
+    let page = page.unwrap_or_default();
+    WebviewWindowBuilder::new(
+        app,
+        SETTINGS,
+        WebviewUrl::App(format!("index.html?settings={page}").into()),
+    )
+    .title("Settings")
+    .inner_size(940.0, 780.0)
+    .min_inner_size(780.0, 480.0)
+    .maximizable(false)
+    .minimizable(false)
+    .center()
+    .title_bar_style(TitleBarStyle::Overlay)
+    .hidden_title(true)
+    .traffic_light_position(BUTTONS)
+    .on_navigation(|url| url.scheme() == "tauri")
+    .build()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn of(value: Value) -> Map<String, Value> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_change_keeps_the_rest_and_null_takes_it_back() {
+        let look = Look::default();
+        let changed = look
+            .with(of(
+                json!({"theme": "dark", "font": "Charter", "size": 1.15}),
+            ))
+            .unwrap();
+        assert_eq!((changed.glass, changed.theme.as_str()), (true, "dark"));
+        assert_eq!(changed.page["font"], "Charter");
+        let back = changed
+            .with(of(json!({"theme": null, "font": null, "size": null})))
+            .unwrap();
+        assert_eq!(back, look);
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_kind_changes_nothing() {
+        assert!(Look::default().with(of(json!({"glass": "maybe"}))).is_err());
+    }
+
+    #[test]
+    fn what_an_earlier_version_kept_is_read() {
+        let look: Look = serde_json::from_str(r#"{"glass":false,"lights":"none"}"#).unwrap();
+        assert_eq!((look.glass, look.theme.as_str()), (false, "system"));
+    }
 }

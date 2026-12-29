@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Desk } from "../model/desk";
+import { type Looks, rootOf } from "../model/look";
 import type { Place } from "../model/place";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
-import { Icon, SpaceIcon, Ui } from "./icons";
+import { Icon, PlainSpaces, SpaceIcon, Ui } from "./icons";
 import { Loading } from "./Loading";
 import { Panel } from "./Panel";
 import { flash } from "./Parts";
@@ -13,7 +14,7 @@ import { Lights, Sidebar } from "./Sidebar";
 import { places, slip } from "./slip";
 
 const light = matchMedia("(prefers-color-scheme:light)");
-const useLight = () =>
+export const useLight = () =>
   useSyncExternalStore((heard) => {
     light.addEventListener("change", heard);
     return () => light.removeEventListener("change", heard);
@@ -22,11 +23,13 @@ const useLight = () =>
 /** What the app opens with again. */
 const LAST = "session";
 
-export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; shellAnswered: () => boolean }) {
+export function App({ desk, place, looks, shellAnswered }: {
+  desk: Desk; place: Place; looks: Looks; shellAnswered: () => boolean;
+}) {
   useStore(desk);
+  const look = useStore(looks).now;
   const server = useStore(desk.server);
   const isLight = useLight();
-  const [lights, setLights] = useState(() => localStorage.getItem("lights") ?? "monotone");
   const [quits, setQuits] = useState<{ id: string; name: string }[] | null>(null);
   const [isShut, setShut] = useState(false);
   const before = useRef<ReturnType<typeof places> | null>(null);
@@ -51,7 +54,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
     const last = localStorage.getItem(LAST);
     const lists = [...desk.lists.waiting, ...desk.lists.groups.flatMap((it) => it.items)];
     const root = desk.lists.groups[0]?.root;
-    if (last && lists.some((it) => it.id === last)) place.open(last);
+    if (looks.now.opens !== "new" && last && lists.some((it) => it.id === last)) place.open(last);
     else if (root) place.new(root);
     if (!shellAnswered())
       place.conversation?.say(
@@ -59,7 +62,6 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
       );
   });
 
-  const [isGlass, setGlass] = useState(false);
   useEffect(() => {
     const leave = () => void desk.leave().finally(() => desk.host.quit());
     const acts: Record<string, () => void> = {
@@ -67,6 +69,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
       stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
       terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
+      settings: () => desk.takeSettings(),
       quit: () => {
         const { working } = desk;
         if (working.length) setQuits(working);
@@ -74,12 +77,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
       },
     };
     desk.host.picks((name) => {
-      if (name.startsWith("lights-")) {
-        const now = name.slice(7);
-        localStorage.setItem("lights", now);
-        setLights(now);
-      } else if (name.startsWith("glass-")) setGlass(name === "glass-on");
-      else if (name === "undo" || name === "redo") {
+      if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
         const at = document.activeElement;
         if (at?.matches(".mdin")) at.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: name === "redo", bubbles: true, cancelable: true }));
@@ -104,15 +102,11 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
   const isLoading = !desk.isListed && server.state.is !== "failed" && !desk.problem;
   const isEmpty = desk.isListed && !desk.lists.groups.length && !desk.lists.waiting.length;
   const hasSide = !isEmpty && !isShut;
-  const root = [
-    "sv", "k-twins", isLight ? "light" : "", lights === "none" ? "lt-none" : lights === "rainbow" ? "lt-rain" : "",
-  ].join(" ");
+  const root = rootOf(look, isLight);
   return (
     <OpenLink.Provider value={(url) => desk.host.openLink(url)}>
-      <div
-        className={root} onClick={flash}
-        style={{ "--ba": isGlass ? 0.45 : 0.8, "--ui": "Geist,system-ui,sans-serif", "--code": '"JetBrains Mono",ui-monospace,monospace', "--tz": 1, "--cz": 1 } as React.CSSProperties}
-      >
+      <PlainSpaces.Provider value={look.icons === false}>
+      <div className={root.className} onClick={flash} style={root.style as React.CSSProperties}>
         <div className="win" style={{ position: "absolute", inset: 0 }}>
           <div className="base" aria-hidden style={{ position: "absolute", inset: 0 }} />
           {isLoading ? <Loading /> : (
@@ -129,6 +123,7 @@ export function App({ desk, place, shellAnswered }: { desk: Desk; place: Place; 
         </div>
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
+      </PlainSpaces.Provider>
     </OpenLink.Provider>
   );
 }

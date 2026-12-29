@@ -28,7 +28,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   const [isAway, setAway] = useState(false);
   const [offers, setOffers] = useState<Servo.ModelOffers | null>(null);
   const load = () => void at.offers().then(setOffers, () => {});
-  useEffect(load, [at, at.isNew ? at.root : null]);
+  useEffect(load, [at, at.isNew ? at.root : null, desk.settled]);
 
   const need = at.stage.is === "needs" ? at.stage.need : null;
   const ask = need ? null : (at.asks[0] ?? null);

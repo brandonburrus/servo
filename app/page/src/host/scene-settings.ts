@@ -1,0 +1,52 @@
+import type * as Servo from "servo-protocol";
+import { MODELS } from "./scene-data";
+
+const setting = (key: string, more: Partial<Servo.ConfigSetting> = {}): Servo.ConfigSetting => ({
+  key, about: "", apply: "reload", kind: "json", ...more,
+});
+const today = new Date();
+const day = (before: number) => new Date(today.getTime() - before * 86_400_000).toISOString().slice(0, 10);
+const used = (before: number, dollars: number): Servo.UsageRow => ({
+  day: day(before), cost: dollars * 1e12, model: "anthropic/claude-opus-5-6", requests: 40, turns: 9,
+  estimated: { requests: 0 }, usage: { input_tokens: 400_000, output_tokens: 20_000 },
+});
+
+/** What the settings show in a browser, by the call that asks for it. */
+export const SETTINGS: Record<string, unknown> = {
+  "config.app": { bash_verbosity: "command", transcript_verbosity: "condensed" } satisfies Servo.AppSettings,
+  "config.list": {
+    settings: [
+      setting("tui.submit_while_running", { default: "steer", apply: "next_session" }),
+      setting("model.default", { set: "anthropic/claude-opus-5-6" }),
+      setting("model.backup", { set: ["anthropic/claude-sonnet-5-6"] }),
+      setting("model.summarizer", { set: "anthropic/claude-haiku-5-5" }),
+      setting("model.permissions"),
+      setting("compaction.auto", { default: false, set: true }),
+      setting("permissions.mode", { default: "auto" }),
+      setting("permissions.read_only_commands", { default: true }),
+      setting("permissions.commands", { set: { "git push --force": "ask", "cargo test": "allow", "gh release": "deny" } }),
+      setting("permissions.files", { set: { "**/.env*": { read: "deny", write: "deny" } } }),
+      setting("sandbox.mode"),
+      setting("sandbox.network.mode", { default: "off", set: "allowlist" }),
+      setting("sandbox.network.allow", { default: [], set: ["github.com", "*.crates.io"] }),
+      setting("budgeting.limits.cost", { set: 25 }),
+      setting("budgeting.limits.tokens"),
+      setting("budgeting.limits.requests"),
+      setting("budgeting.limits.turns"),
+      setting("budgeting.predictive_stopping"),
+    ],
+  } satisfies Servo.Settings,
+  "providers.list": {
+    needs_setup: false,
+    providers: [
+      { name: "anthropic", title: "Anthropic", preset: "anthropic", api: "messages", key: "", base_url: "https://api.anthropic.com" },
+      { name: "ollama", title: "Ollama", preset: "ollama", api: "chat", key: "", base_url: "http://localhost:11434/v1" },
+      { name: "openrouter", title: "OpenRouter", preset: "openrouter", api: "chat", key: "", base_url: "https://openrouter.ai/api/v1" },
+    ],
+  } satisfies Servo.ProviderList,
+  "models.list": {
+    ...MODELS,
+    providers: [...MODELS.providers, { name: "openrouter", display_name: "OpenRouter", state: { is: "key_refused", key: "$OPENROUTER_API_KEY" }, models: [] }],
+  } satisfies Servo.ModelOffers,
+  usage: { sessions: 212, deleted: 0, unplaced: 0, rows: [used(12, 52.65), used(1, 25.19), used(0, 6.21)] } satisfies Servo.UsageReport,
+};

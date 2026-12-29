@@ -38,13 +38,13 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
-| 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
 Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
 Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
-A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
+A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model.
 
 ## The window
 
@@ -657,14 +657,17 @@ panel, and reads only. It shows as much as the terminal's:
 ## Settings
 
 `⌘,` opens a window of its own, with a field that finds a setting on any page. A change applies at
-once, and one that waits for the next session says so.
+once, in open sessions too, and after its turn in one that works. One that waits for the next session says so. One that Servo
+refuses goes back to what it was, with the reason below it.
+
+What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
 The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
 | General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, how solid the sidebar and menus are, text size, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| Appearance | Theme, fonts and their sizes, how solid the window is, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
@@ -684,8 +687,11 @@ workspace in the sidebar opens the window there. The other pages are about every
 have nothing for a single one.
 
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
-  rpc`](rpc.md#about-servo). What only the app knows, such as its theme and where the file tree is, is
-  in its own preferences.
+  rpc`](rpc.md#about-servo). The window has a `servo rpc` of its own, which ends with it. What only the app knows, such as its theme and where the file tree is, is
+  in its own preferences, which every window follows.
+- **The text and code fonts can be any that the Mac has**, and those for code are its fixed-width ones. Each has three sizes. A reply and a line of code above
+  them show the choice.
+- **A rule is for a command, for changing a file, or for reading one**, and starts as `Ask`. While the network is `Some hosts`, the hosts are listed below it.
 - **A project can have defaults of its own**, in the first release, on its [workspace's page](#a-workspace).
 - **What the owner has and what a project brings are never in one list.** The pages for agents, skills, and MCP servers show the
   owner's. A project's are on its workspace's page, which says that they are for everyone who works on it.

@@ -12,6 +12,10 @@ fn main() {
             "open_link",
             "reveal",
             "look",
+            "prefer",
+            "fonts",
+            "open_settings",
+            "settings_changed",
             "quit",
         ]),
     ))

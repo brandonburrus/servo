@@ -1,4 +1,4 @@
-import { type CSSProperties, createElement } from "react";
+import { type CSSProperties, createContext, createElement, useContext } from "react";
 import drawn from "../design/icons.json";
 import logos from "../design/logos.json";
 import lucide from "../design/lucide.json";
@@ -50,12 +50,16 @@ const COLORS: Record<string, string> = {
   teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4",
   rose: "--c13", gray: "--c0",
 };
+/** Whether every workspace is a gray folder. */
+export const PlainSpaces = createContext(false);
+
 /** The icon that the owner gave a workspace. */
 export function SpaceIcon({ icon, color, size = 16, stroke }: {
   icon: string | null; color: string | null; size?: number; stroke?: number;
 }) {
-  const name = icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
-  const own = color && COLORS[color.toLowerCase()];
+  const isPlain = useContext(PlainSpaces);
+  const name = !isPlain && icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
+  const own = !isPlain && color && COLORS[color.toLowerCase()];
   return <Line d={lucide[name]} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
 }
 

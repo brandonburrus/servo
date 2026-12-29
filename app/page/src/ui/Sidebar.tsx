@@ -180,6 +180,11 @@ export function Sidebar({ desk, place, hide }: { desk: Desk; place: Place; hide:
           )}
         </div>
       </div>
+      <div style={{ display: "flex", alignItems: "center" }}>
+        <button type="button" className="tx t13" style={{ gap: 8 }} title="Settings  ⌘," onClick={() => desk.host.openSettings()}>
+          <Ui of="settings" stroke={1.4} />Settings
+        </button>
+      </div>
       {menu && <button type="button" className="veil" aria-label="Close" onClick={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />}
       <div
         className={`glass pop tr ${menu === "view" ? "on" : ""}`} role="group" aria-label="What the sidebar shows"

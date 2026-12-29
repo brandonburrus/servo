@@ -20,9 +20,9 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .solid>.win>.base{--ba:1}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
-.thk{font-size:var(--think);line-height:var(--think-line)}
+.thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
 /* The icon was placed for a line of 20. */
-:has(+.thw){transform:translateY(calc((var(--think-line) - 20px) / 2))}
+:has(+.thw){transform:translateY(calc((var(--think-line)*var(--tz,1) - 20px) / 2))}
 .gone{opacity:.6}
 .kid.on{flex-direction:column;gap:6px}
 .kidb{display:flex!important;align-items:flex-start;gap:8px;width:100%;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
@@ -73,3 +73,21 @@ header>.narrow{display:none!important}
 .md :is(ul,ol){margin:0;padding-left:24px}.md dl{margin:0}.md dt{font-weight:600}.md dd{margin:0 0 .4em 22px}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
+/* The settings are a window of their own, which macOS draws the edge of. */
+.setw.whole{position:absolute;inset:0;display:flex;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.setw .row.pg:hover:not(.on){background:var(--hov)}
+.sets{flex:1;min-height:0;overflow:auto;padding:0 26px 26px;display:flex;flex-direction:column;gap:22px}
+.sets h3{margin:0 14px;font-size:13px;font-weight:600}
+.sets section{display:flex;flex-direction:column;gap:8px}
+.srow .lb{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.srow .lb.cd{font:13px/20px var(--code);font-variant-ligatures:none}
+.srow .hp{display:block;font-size:12px;line-height:17px;color:var(--dim);text-wrap:pretty}
+.srow .bd{color:var(--bad)}
+.srow :is(.sw2,.sg,.ch,input):disabled{opacity:.5}
+.setw .srow .ch.lt{display:flex;align-items:center;gap:6px;max-width:260px}
+.setw .srow .ib{margin-right:-6px;color:var(--dim)}.setw .srow .ib:hover{color:var(--ink)}
+.fmenu{position:fixed;border-radius:14px;box-sizing:border-box}
+.fmenu .opts{border-radius:14px}
+.setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
+.srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
+.sets .none{margin:40px auto;color:var(--dim)}

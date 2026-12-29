@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Host, StoreFile } from "../model/host";
+import type { Look, LookChange } from "../model/look";
 import { Problem } from "../model/server";
 
 type Said = { lines: string[] } | { over: string };
@@ -11,6 +12,7 @@ export class TauriHost implements Host {
   shellAnswered = true;
   /** One line after the other, because two calls may overtake each other. */
   private sending: Promise<unknown> = Promise.resolve();
+  private changing: Promise<unknown> = Promise.resolve();
 
   async start(heard: (lines: string[]) => void, over: (said: string) => void) {
     const channel = new Channel<Said>();
@@ -49,12 +51,25 @@ export class TauriHost implements Host {
     void invoke("reveal", { path });
   }
   picks(heard: (name: string) => void) {
-    void listen<string>("picked", (it) => heard(it.payload));
-    void invoke<{ glass: boolean; lights: string }>("look").then((it) => {
-      heard(it.glass ? "glass-on" : "glass-off");
-      heard(`lights-${it.lights}`);
-    });
+    // Only what this window is told, and not what another one is.
+    void getCurrentWebviewWindow().listen<string>("picked", (it) => heard(it.payload));
     window.addEventListener("focus", () => heard("active"));
+  }
+  async look(heard: (look: Look) => void) {
+    await getCurrentWebviewWindow().listen<Look>("look", (it) => heard(it.payload));
+    return await invoke<Look>("look");
+  }
+  prefer(change: LookChange) {
+    this.changing = this.changing.then(() => invoke("prefer", { change })).catch(() => {});
+  }
+  fonts() {
+    return invoke<{ text: string[]; code: string[] }>("fonts");
+  }
+  openSettings(page?: string) {
+    void invoke("open_settings", { page });
+  }
+  settingsChanged() {
+    void invoke("settings_changed");
   }
   quit() {
     void invoke("quit");
