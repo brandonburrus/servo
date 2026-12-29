@@ -1,6 +1,8 @@
 import type * as Servo from "servo-protocol";
+import { type Own, ownSpaces } from "./desk";
 import type { Host } from "./host";
 import { type Listener, Problem, Server } from "./server";
+import { setHome } from "./seen";
 import { Store } from "./store";
 
 export type Json = Servo.JsonValue;
@@ -19,6 +21,8 @@ export class Settings extends Store implements Listener {
   app: Servo.AppSettings | null = null;
   offers: Servo.ModelOffers | null = null;
   providers: Servo.ConfiguredProvider[] | null = null;
+  /** The workspaces that the owner opened in the app. */
+  spaces: Servo.Workspace[] = [];
   /** The models that can check commands in `Auto`. */
   reviewers: Servo.ReviewerChoice[] = [];
   /** `null` until it was asked for and read, which can take seconds. */
@@ -49,10 +53,13 @@ export class Settings extends Store implements Listener {
   }
 
   isReady() {
+    if (this.server.state.is === "ready") setHome(this.server.state.welcome.home);
     void this.read();
     if (this.isCounting) this.readUsage();
   }
-  told() {}
+  told(method: string) {
+    if (method === "workspaces.changed") void this.readSpaces();
+  }
   /** No session is open here that could ask. */
   asked() {
     return false;
@@ -99,6 +106,33 @@ export class Settings extends Store implements Listener {
       this.changed();
     }
     void this.readModels();
+    void this.readSpaces();
+  }
+
+  /** The app keeps which ones there are, and Servo what each is called and how it looks. */
+  private async readSpaces() {
+    try {
+      const [kept, { workspaces }] = await Promise.all([this.host.read("workspaces"), this.server.ask("workspaces.list", {})]);
+      const own = JSON.parse(kept ?? "{}") as Partial<Own>;
+      this.spaces = ownSpaces({ roots: own.roots ?? [] }, workspaces);
+      this.changed();
+    } catch {
+      // What was there stays, and the next reading may do better.
+    }
+  }
+  /** Change what a workspace is called or how it looks. An empty text is what it is by itself. */
+  dress(root: string, change: { name?: string; icon?: string; color?: string }) {
+    const key = `workspace/${root}`;
+    this.refusals.delete(key);
+    if (change.name !== "") this.spaces = this.spaces.map((it) => (it.root === root ? { ...it, ...change } : it));
+    this.changed();
+    this.server.call("workspaces.set", { root, ...change }, (it) => {
+      if (it instanceof Problem) {
+        this.refusals.set(key, it);
+        this.changed();
+      }
+      void this.readSpaces();
+    });
   }
 
   /** Each is shown once it is there, since asking a provider for its models can take a while. */
