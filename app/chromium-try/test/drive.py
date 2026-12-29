@@ -40,8 +40,11 @@ class App:
                 self.news.notify_all()
 
     def say(self, **line: object) -> None:
-        self.process.stdin.write(json.dumps(line) + "\n")
-        self.process.stdin.flush()
+        try:
+            self.process.stdin.write(json.dumps(line) + "\n")
+            self.process.stdin.flush()
+        except BrokenPipeError:
+            pass  # It ended. What was asked gets no answer, which is what the report says.
 
     def wait(self, name: str, seconds: float = 30, since: int = 0, **match: object) -> dict | None:
         """The first event of this name, or none when it does not come or the app has ended."""

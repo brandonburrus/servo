@@ -37,16 +37,31 @@ jobs:
           python3 test/bundle.py target/release "$CEF" /tmp/inside inside
           python3 test/bundle.py target/release "$CEF" /tmp/beside beside
           mkdir -p /tmp/out && cp "$CEF/LICENSE.txt" /tmp/out/ || true
-      - name: Try it
+      - name: Beside the app
+        run: python3 test/try.py full "/tmp/beside/Chromium Try.app" /tmp/beside/beside/Chromium.app /tmp/out/beside
+      - name: Inside the app
+        if: always()
+        run: python3 test/try.py full "/tmp/inside/Chromium Try.app" "/tmp/inside/Chromium Try.app" /tmp/out/inside
+      - name: Beside the app, without telling it so
+        if: always()
+        run: python3 test/try.py outside "/tmp/beside/Chromium Try.app" /tmp/beside/beside/Chromium.app /tmp/out/beside
+      - name: What goes to Google
+        if: always()
         run: |
-          IN="/tmp/inside/Chromium Try.app"; BY="/tmp/beside/Chromium Try.app"; H=/tmp/beside/beside/Chromium.app
-          python3 test/try.py full "$BY" "$H" /tmp/out/beside || true
-          python3 test/try.py full "$IN" "$IN" /tmp/out/inside || true
-          python3 test/try.py outside "$BY" "$H" /tmp/out/beside || true
-          python3 test/try.py quiet "$BY" "$H" /tmp/out/beside 420 > /dev/null &
-          python3 test/try.py asks "$BY" "$H" /tmp/out/beside 420 > /dev/null &
+          A="/tmp/inside/Chromium Try.app"
+          python3 test/try.py quiet "$A" "$A" /tmp/out/inside "$SECONDS_TO_WAIT" > /dev/null &
+          python3 test/try.py asks "$A" "$A" /tmp/out/inside "$SECONDS_TO_WAIT" > /dev/null &
           wait
-          cat /tmp/out/beside/quiet.json /tmp/out/beside/asks.json
+          cat /tmp/out/inside/quiet.json /tmp/out/inside/asks.json
+        env:
+          SECONDS_TO_WAIT: "150"
+      - name: Pictures
+        if: always()
+        run: |
+          for it in $(find /tmp/out -name '*.png'); do
+            sips -Z 1300 -s format jpeg -s formatOptions 45 "$it" --out /tmp/small.jpg > /dev/null
+            echo "PICTURE $it"; base64 -b 180 -i /tmp/small.jpg; echo "END"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

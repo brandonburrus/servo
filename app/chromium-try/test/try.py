@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 from drive import HERE, App, Connections, net_log
@@ -40,6 +41,21 @@ def memory(app: App) -> dict:
     return {"total": sum(found.values()), "each": found}
 
 
+def crash(path: Path) -> dict:
+    """Why a process ended and where, from macOS's own report."""
+    try:
+        said = json.loads(path.read_text().split("\n", 1)[1])
+        images = said["usedImages"]
+        thread = said["threads"][said.get("faultingThread", 0)]["frames"][:18]
+        return {
+            "process": said.get("procName"),
+            "why": [said.get("exception"), said.get("termination"), said.get("asi")],
+            "where": [f"{images[it['imageIndex']].get('name')} {it.get('symbol', it['imageOffset'])}" for it in thread],
+        }
+    except (ValueError, KeyError, IndexError):
+        return {"unread": path.read_text(errors="replace")[:3000]}
+
+
 def main() -> None:
     what, app_path, holder, out = sys.argv[1], *(Path(it).resolve() for it in sys.argv[2:5])
     seconds = int(sys.argv[5]) if len(sys.argv) > 5 else 60
@@ -51,6 +67,7 @@ def main() -> None:
     one = Proxy("one", {here, "example.com:443"})
     two = Proxy("two", {here})
     rest = Proxy("rest", set())
+    started = time.time()
     seen: dict[str, object] = {"what": what, "beside": holder != app_path}
 
     app = App(app_path, out / f"{what}.stderr")
@@ -80,7 +97,7 @@ def main() -> None:
     seen["first page ms"] = round((time.monotonic() - began) * 1000)
     seen["title"] = app.script("a", "document.title")
 
-    if what == "full":
+    if what == "full" and app.process.poll() is None:
         full(app, seen, out, site, udp, canary, one, two, tab, here)
     elif what != "outside" and page:
         # What makes a browser ask: typing, a password, an address, a card, a page that fails, a
@@ -116,110 +133,133 @@ def main() -> None:
     if log.exists():
         (out / f"{what}.cef.log").write_text(log.read_text(errors="replace")[-60_000:])
     net.unlink(missing_ok=True)
+    seen["said"] = app.events[-25:]
+    seen["errors"] = (out / f"{what}.stderr").read_text(errors="replace")[-4000:]
+    for report in (Path.home() / "Library/Logs/DiagnosticReports").glob("Chromium Try*"):
+        if report.stat().st_mtime > started:
+            seen.setdefault("crash reports", []).append(crash(report))
     (out / f"{what}.json").write_text(json.dumps(seen, indent=1))
     print(json.dumps(seen, indent=1))
 
 
 def full(app, seen, out, site, udp, canary, one, two, tab, here) -> None:  # noqa: ANN001
-    # The sandbox, of each process.
-    checker = out / "sandboxed"
-    subprocess.run(["clang", "-o", checker, HERE / "sandboxed.c"], check=True)
-    seen["sandbox"] = {
-        f"{name} {pid}": subprocess.run(
-            [checker, str(pid), str(Path.home() / ".zshrc")], capture_output=True, text=True
-        ).stdout.strip()
-        for pid, name in app.processes().items()
-    }
+    spot = {}
 
-    # Everything a page can reach the network with.
-    seen["reach"] = json.loads(
-        app.script("a", f"reach('http://127.0.0.1:{canary.port}/secret', '127.0.0.1:{udp.port}')", 30)
-    )
-
-    # Two profiles at once: each with its own proxy and its own cookies.
-    app.script("a", "document.cookie = 'mine=a; max-age=999'")
-    before = len(two.log)
-    tab("b", "two", two, [600, 0, 600, 260])
-    app.wait("loaded_page", 20, tab="b")
-    seen["profiles"] = {
-        "cookie in one": app.script("a", "document.cookie"),
-        "cookie in two": app.script("b", "document.cookie"),
-        "requests through two's proxy": len(two.log) - before,
-    }
-    subprocess.run(["screencapture", "-x", out / "two-tabs.png"])
-    app.say(do="close", tab="b")
-    seen["profiles"]["closed"] = bool(app.wait("closed", 10, tab="b"))
-
-    # A click and typing through the developer protocol.
-    where = "(() => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"
-    x, y = app.script("a", where)
-    owner = sum(it.get("event") == "owner" for it in app.events)
-    for kind in ("mousePressed", "mouseReleased"):
-        app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
-    app.script("a", "t.focus()")
-    app.cdp("a", "Input.insertText", text="typed by the model")
-    seen["click by protocol"] = {
-        "page saw": app.script("a", "presses"),
-        "field": app.script("a", "t.value"),
-        "the app counted as the owner's": sum(it.get("event") == "owner" for it in app.events) - owner,
-    }
-    times = []
-    for _ in range(100):
-        start = time.perf_counter()
-        app.script("a", "1")
-        times.append((time.perf_counter() - start) * 1000)
-    seen["protocol round trip ms"] = {
-        "median": round(statistics.median(times), 1), "p95": round(sorted(times)[94], 1)
-    }
-    seen["frames in a second"] = app.script(
-        "a",
-        "new Promise(yes => { let n = 0; const end = performance.now() + 1000;"
-        " const f = now => { n++; now < end ? requestAnimationFrame(f) : yes(n) }; requestAnimationFrame(f) })",
-    )
-    subprocess.run(["screencapture", "-x", out / "one-tab.png"])
-
-    # The same from a real mouse and keyboard.
-    app.script("a", "presses.length = 0; t.value = ''")
-    left, top = app.script("a", "[screenX, screenY]")
-    seen["where the page thinks it is"] = [left, top]
-    fx, fy = app.script("a", "(() => { const r = t.getBoundingClientRect(); return [r.x + 20, r.y + 10] })()")
-    press = out / "press"
-    subprocess.run(["swiftc", "-o", press, HERE / "press.swift"], check=True, capture_output=True)
-    owner = sum(it.get("event") == "owner" for it in app.events)
-    # The view starts at 600, 0 of a window at 40, 60. Its title bar is 28 or 32 high.
-    title = app.script("a", "outerHeight - innerHeight")
-    seen["title bar by the page"] = title
-    base = (left, top) if left >= 600 else (640, 92)
-    subprocess.run([press, str(base[0] + x), str(base[1] + y), ""])
-    subprocess.run([press, str(base[0] + fx), str(base[1] + fy), "by hand é"])
-    time.sleep(1)
-    seen["real input"] = {
-        "page saw": app.script("a", "presses"),
-        "field": app.script("a", "t.value"),
-        "the app counted as the owner's": sum(it.get("event") == "owner" for it in app.events) - owner,
-    }
-    subprocess.run(["screencapture", "-x", out / "real-input.png"])
-
-    # A page that is not on this computer, over TLS.
-    app.cdp("a", "Page.navigate", url="https://example.com/")
-    seen["https page"] = app.wait("loaded_page", 20, address="https://example.com/")
-    app.cdp("a", "Page.navigate", url=f"http://{here}/")
-    time.sleep(2)
-    seen["memory with a tab"] = memory(app)
-
-    # What breaks, and what goes with it.
-    seen["killed"] = {}
-    for kind in ("renderer", "gpu-process", "network.mojom.NetworkService"):
-        for pid, name in app.processes().items():
-            if name == kind:
-                subprocess.run(["kill", "-9", str(pid)])
-        time.sleep(2)
-        app.cdp("a", "Page.navigate", 10, url=f"http://{here}/")
-        time.sleep(2)
-        seen["killed"][kind] = {
-            "app runs": app.process.poll() is None,
-            "page after": app.script("a", "document.title", 10),
+    def sandbox() -> None:
+        # The sandbox, of each process.
+        checker = out / "sandboxed"
+        subprocess.run(["clang", "-o", checker, HERE / "sandboxed.c"], check=True)
+        seen["sandbox"] = {
+            f"{name} {pid}": subprocess.run(
+                [checker, str(pid), str(Path.home() / ".zshrc")], capture_output=True, text=True
+            ).stdout.strip()
+            for pid, name in app.processes().items()
         }
 
+    def reach() -> None:
+        # Everything a page can reach the network with.
+        seen["reach"] = json.loads(
+            app.script("a", f"reach('http://127.0.0.1:{canary.port}/secret', '127.0.0.1:{udp.port}')", 30)
+        )
+
+    def profiles() -> None:
+        # Two profiles at once: each with its own proxy and its own cookies.
+        app.script("a", "document.cookie = 'mine=a; max-age=999'")
+        before = len(two.log)
+        tab("b", "two", two, [600, 0, 600, 260])
+        app.wait("loaded_page", 20, tab="b")
+        seen["profiles"] = {
+            "cookie in one": app.script("a", "document.cookie"),
+            "cookie in two": app.script("b", "document.cookie"),
+            "requests through two's proxy": len(two.log) - before,
+        }
+        subprocess.run(["screencapture", "-x", out / "two-tabs.png"])
+        app.say(do="close", tab="b")
+        seen["profiles"]["closed"] = bool(app.wait("closed", 10, tab="b"))
+
+    def click() -> None:
+        # A click and typing through the developer protocol.
+        where = "(() => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()"
+        x, y = spot["button"] = app.script("a", where)
+        owner = sum(it.get("event") == "owner" for it in app.events)
+        for kind in ("mousePressed", "mouseReleased"):
+            app.cdp("a", "Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+        app.script("a", "t.focus()")
+        app.cdp("a", "Input.insertText", text="typed by the model")
+        seen["click by protocol"] = {
+            "page saw": app.script("a", "presses"),
+            "field": app.script("a", "t.value"),
+            "the app counted as the owner's": sum(it.get("event") == "owner" for it in app.events) - owner,
+        }
+        times = []
+        for _ in range(100):
+            start = time.perf_counter()
+            app.script("a", "1")
+            times.append((time.perf_counter() - start) * 1000)
+        seen["protocol round trip ms"] = {
+            "median": round(statistics.median(times), 1), "p95": round(sorted(times)[94], 1)
+        }
+        seen["frames in a second"] = app.script(
+            "a",
+            "new Promise(yes => { let n = 0; const end = performance.now() + 1000;"
+            " const f = now => { n++; now < end ? requestAnimationFrame(f) : yes(n) }; requestAnimationFrame(f) })",
+        )
+        subprocess.run(["screencapture", "-x", out / "one-tab.png"])
+
+    def real() -> None:
+        # The same from a real mouse and keyboard.
+        x, y = spot["button"]
+        app.script("a", "presses.length = 0; t.value = ''")
+        left, top = app.script("a", "[screenX, screenY]")
+        seen["where the page thinks it is"] = [left, top]
+        fx, fy = app.script("a", "(() => { const r = t.getBoundingClientRect(); return [r.x + 20, r.y + 10] })()")
+        press = out / "press"
+        subprocess.run(["swiftc", "-o", press, HERE / "press.swift"], check=True, capture_output=True)
+        owner = sum(it.get("event") == "owner" for it in app.events)
+        # The view starts at 600, 0 of a window at 40, 60. Its title bar is 28 or 32 high.
+        title = app.script("a", "outerHeight - innerHeight")
+        seen["title bar by the page"] = title
+        base = (left, top) if left >= 600 else (640, 92)
+        subprocess.run([press, str(base[0] + x), str(base[1] + y), ""])
+        subprocess.run([press, str(base[0] + fx), str(base[1] + fy), "by hand é"])
+        time.sleep(1)
+        seen["real input"] = {
+            "page saw": app.script("a", "presses"),
+            "field": app.script("a", "t.value"),
+            "the app counted as the owner's": sum(it.get("event") == "owner" for it in app.events) - owner,
+        }
+        subprocess.run(["screencapture", "-x", out / "real-input.png"])
+
+    def elsewhere() -> None:
+        # A page that is not on this computer, over TLS.
+        app.cdp("a", "Page.navigate", url="https://example.com/")
+        seen["https page"] = app.wait("loaded_page", 20, address="https://example.com/")
+        app.cdp("a", "Page.navigate", url=f"http://{here}/")
+        time.sleep(2)
+        seen["memory with a tab"] = memory(app)
+
+    def breaks() -> None:
+        # What breaks, and what goes with it.
+        seen["killed"] = {}
+        for kind in ("renderer", "gpu-process", "network.mojom.NetworkService"):
+            for pid, name in app.processes().items():
+                if name == kind:
+                    subprocess.run(["kill", "-9", str(pid)])
+            time.sleep(2)
+            app.cdp("a", "Page.navigate", 10, url=f"http://{here}/")
+            time.sleep(2)
+            seen["killed"][kind] = {
+                "app runs": app.process.poll() is None,
+                "page after": app.script("a", "document.title", 10),
+            }
+
+    for step in (sandbox, reach, profiles, click, real, elsewhere, breaks):
+        try:
+            step()
+        except Exception:
+            seen[f"broke in {step.__name__}"] = traceback.format_exc()[-600:]
+        if app.process.poll() is not None:
+            seen["the app ended in"] = step.__name__
+            return
 
 main()
