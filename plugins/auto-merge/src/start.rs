@@ -13,7 +13,7 @@ use crate::brief::{self, about, checks_say, how_to_answer, quoted, to_open};
 use crate::git::{Compared, branch_of, has_work, read_file};
 use crate::pull::{self, Pull};
 use crate::settings::{Merge, Settings};
-use crate::track::{Answer, Cause, Followed, Mark, Opening, Track};
+use crate::track::{Again, Answer, Cause, Followed, Mark, Opening, Track};
 use crate::work::{Way, name_in, refs};
 use crate::write::harmless;
 
@@ -57,8 +57,19 @@ impl Track {
             if let Some(running) = state.running.as_mut().filter(|run| run.turn == *turn) {
                 running.ended = Some(reason);
             }
+            if let Some(again) = &mut state.again {
+                again.written = false;
+            }
             let opening = state.opening.take_if(|opening| opening.turn == *turn);
-            opening.is_some_and(|opening| opening.opened.is_none())
+            let nothing = opening.filter(|opening| opening.opened.is_none());
+            if let Some(opening) = nothing.as_ref().filter(|opening| opening.failed) {
+                state.again = Some(Again {
+                    settings: opening.settings,
+                    written: false,
+                    told: false,
+                });
+            }
+            nothing.is_some()
         };
         if nothing_opened {
             self.note("Auto-Merge was not turned on: the turn ended without a pull request");
@@ -76,11 +87,21 @@ impl Track {
         self.wake.notify_one();
     }
 
-    /// What the model has to hear with the owner's next message, once.
+    /// The owner wrote a message. Gives what the model has to hear with it, once.
     pub(crate) fn tell(&self) -> Option<String> {
         let mut state = self.state();
+        let again = state.again.as_mut().and_then(|again| {
+            again.written = true;
+            let told = std::mem::replace(&mut again.told, true);
+            (!told).then(|| {
+                "The owner ran /auto-merge earlier, and `auto-merge open` failed. If their message \
+                 asks to go on with it, `auto-merge open` works again in this turn. Otherwise \
+                 leave it."
+                    .to_owned()
+            })
+        });
         if state.facts.is_empty() {
-            return None;
+            return again;
         }
         let facts = std::mem::take(&mut state.facts);
         let mut text = "Servo told the owner this about the pull requests that it looks after, \
@@ -95,6 +116,10 @@ impl Track {
              are from GitHub. Servo pushes what you commit on the pull request's branch once your \
              turn ends.",
         );
+        if let Some(again) = again {
+            text.push_str("\n\n");
+            text.push_str(&again);
+        }
         Some(text)
     }
 
@@ -238,12 +263,9 @@ impl Track {
         let turn = OwnTurn::new(ID, "Auto-Merge, to open a pull request", text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
-        self.state().opening = Some(Opening {
-            turn,
-            settings,
-            opened: None,
-            tried: false,
-        });
+        let mut state = self.state();
+        state.opening = Some(Opening::new(turn, settings));
+        state.again = None;
         Ok(())
     }
 
@@ -257,11 +279,20 @@ impl Track {
         let settings = {
             let mut state = self.state();
             let turn = state.turn.clone();
+            if state.opening.is_none()
+                && let Some(turn) = &turn
+                && let Some(again) = state.again.take_if(|again| again.written)
+            {
+                state.opening = Some(Opening::new(turn.clone(), again.settings));
+            }
             let now = state
                 .opening
                 .as_mut()
                 .filter(|opening| Some(&opening.turn) == turn.as_ref());
-            let opening = now.ok_or("this works only in the turn that /auto-merge starts")?;
+            let opening = now.ok_or(
+                "this works only in the turn that /auto-merge starts, and after a failure there \
+                 once the owner has written again",
+            )?;
             if opening.tried {
                 return Err("this works only once, and it ran already".to_owned());
             }
@@ -274,6 +305,7 @@ impl Track {
             Err((why, again)) => {
                 if let Some(opening) = self.state().opening.as_mut() {
                     opening.tried = !again;
+                    opening.failed = again;
                 }
                 return Err(why);
             }
@@ -471,6 +503,7 @@ impl Track {
             state.kept.followed.insert(number, one);
             // It can have commits from before.
             state.unpushed.insert(number);
+            state.again = None;
             since
         });
         self.ctx.record(

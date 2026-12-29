@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+- Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
+  bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
+- A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
+  [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
+  that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
+  only in `/inspect`, and an open session still looks for changes only at a reload. DeepSeek V4.1 Flash followed each change, a reversed `AGENTS.md` rule too; Claude and GPT were not tried.
 - Servo [refuses a few commands by itself](tech/permissions.md#commands-servo-always-refuses) in every mode, such as `sudo` and `rm -rf /`
   (`F208`, [ADR-0140](adr/0140-servo-refuses-a-few-commands-by-itself.md)), by owner decision. An entry of the owner's that spells one out takes it back.
 - `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0143](adr/0143-auto-is-the-default-mode.md)), by owner

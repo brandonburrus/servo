@@ -20,7 +20,7 @@ use servo_agent_sdk::{
     SwitchTo, Switched, TurnId, TurnOutcome,
 };
 
-use crate::git::Store;
+use crate::git::{ObjectFormat, Store, format_of};
 use crate::settings::{Config, Settings};
 use crate::track::{Around, Hub, Track};
 
@@ -530,6 +530,8 @@ pub(crate) struct World {
 /// How a world differs from the usual one.
 pub(crate) struct Shape {
     pub(crate) trusted: bool,
+    /// How the project and GitHub name their objects.
+    pub(crate) format: ObjectFormat,
     pub(crate) github: bool,
     pub(crate) gh: bool,
     /// Whether Servo's own sign-in reaches the repository.
@@ -543,6 +545,7 @@ impl Default for Shape {
     fn default() -> Self {
         Self {
             trusted: true,
+            format: ObjectFormat::Sha1,
             github: true,
             gh: true,
             signed_in: false,
@@ -567,7 +570,8 @@ impl World {
         let root = temp.path().canonicalize().expect("a path");
         let (bare, project) = (root.join("github.git"), root.join("project"));
         std::fs::create_dir(&project).expect("a folder");
-        git(&project, &["init", "--quiet"]);
+        let format = format!("--object-format={}", shape.format.name());
+        git(&project, &["init", "--quiet", &format]);
         std::fs::write(project.join("a.txt"), "one\n").expect("written");
         git(&project, &["add", "."]);
         git(&project, &["commit", "--quiet", "-m", "First"]);
@@ -673,9 +677,10 @@ impl World {
             let home = track.home().expect("a folder");
             let url = self.hall.bare.to_string_lossy().into_owned();
             let git = crate::write::program("git").expect("git");
-            let store = Store::at(git, &home, url, "file").await.expect("a store");
+            let format = format_of(&self.ctx(), &home).await.expect("a format");
+            let store = Store::at(git, &home, format, url, "file").await;
             let login = self.hall.writer().await.expect("known");
-            track.state().store = Some(store.with_login(login));
+            track.state().store = Some(store.expect("a store").with_login(login));
         }
         track
     }

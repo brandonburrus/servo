@@ -5305,6 +5305,7 @@ extension Servo {
             case modelChanged(ModelChanged)
             case modelBackupSkipped(ModelBackupSkipped)
             case sessionReloaded(SessionReloaded)
+            case promptRenewed(PromptRenewed)
             case reasoningChanged(ReasoningChanged)
             case sessionRenamed(SessionRenamed)
             case sessionMoved(SessionMoved)
@@ -5424,6 +5425,9 @@ extension Servo {
                 /// was recorded, and for an agent's.
                 public var source: Servo.SessionSource?
                 public var systemPromptBlob: Servo.BlobRef
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5444,6 +5448,7 @@ extension Servo {
                     sessionId: Servo.SessionId,
                     source: Servo.SessionSource? = nil,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
@@ -5463,6 +5468,7 @@ extension Servo {
                     self.sessionId = sessionId
                     self.source = source
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5484,6 +5490,7 @@ extension Servo {
                     case sessionId = "session_id"
                     case source
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5506,6 +5513,7 @@ extension Servo {
                     sessionId = try box.decode(Servo.SessionId.self, forKey: .sessionId)
                     source = try box.decodeIfPresent(Servo.SessionSource.self, forKey: .source)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5528,6 +5536,7 @@ extension Servo {
                     try box.encode(sessionId, forKey: .sessionId)
                     try box.encodeIfPresent(source, forKey: .source)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                 }
             }
@@ -5552,6 +5561,9 @@ extension Servo {
                 public var schemaVersion: Swift.Int
                 public var servoVersion: Swift.String
                 public var systemPromptBlob: Servo.BlobRef
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5563,6 +5575,7 @@ extension Servo {
                     schemaVersion: Swift.Int = 12,
                     servoVersion: Swift.String,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.droppedBytes = droppedBytes
@@ -5573,6 +5586,7 @@ extension Servo {
                     self.schemaVersion = schemaVersion
                     self.servoVersion = servoVersion
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5585,6 +5599,7 @@ extension Servo {
                     case schemaVersion = "schema_version"
                     case servoVersion = "servo_version"
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5598,6 +5613,7 @@ extension Servo {
                     schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 12
                     servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5611,6 +5627,7 @@ extension Servo {
                     if schemaVersion != 12 { try box.encode(schemaVersion, forKey: .schemaVersion) }
                     try box.encode(servoVersion, forKey: .servoVersion)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                 }
             }
@@ -5692,9 +5709,13 @@ extension Servo {
                 /// `reasoning.changed` after it, so a log never holds the reload
                 /// without the withdrawal.
                 public var reasoningEffortCleared: Swift.Bool
-                /// The new rendered prompt's blob.
+                /// That prompt's blob.
                 public var systemPromptBlob: Servo.BlobRef
-                /// The new rendered prompt's sha256.
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
+                /// The sha256 of the prompt the session goes on with, which is the one it had
+                /// where the model can be told what changed instead.
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5703,6 +5724,7 @@ extension Servo {
                     plugins: [Servo.PluginRef],
                     reasoningEffortCleared: Swift.Bool = false,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
@@ -5710,6 +5732,7 @@ extension Servo {
                     self.plugins = plugins
                     self.reasoningEffortCleared = reasoningEffortCleared
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5719,6 +5742,7 @@ extension Servo {
                     case plugins
                     case reasoningEffortCleared = "reasoning_effort_cleared"
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5729,6 +5753,7 @@ extension Servo {
                     plugins = try box.decode([Servo.PluginRef].self, forKey: .plugins)
                     reasoningEffortCleared = try box.decodeIfPresent(Swift.Bool.self, forKey: .reasoningEffortCleared) ?? false
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5739,7 +5764,30 @@ extension Servo {
                     try box.encode(plugins, forKey: .plugins)
                     if reasoningEffortCleared != false { try box.encode(reasoningEffortCleared, forKey: .reasoningEffortCleared) }
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
+                }
+            }
+
+            public struct PromptRenewed: Codable, Hashable, Sendable {
+                public var systemPromptBlob: Servo.BlobRef
+                public var systemPromptLayout: Servo.PromptLayout
+                public var systemPromptSha256: Servo.Sha256Hex
+
+                public init(
+                    systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout,
+                    systemPromptSha256: Servo.Sha256Hex
+                ) {
+                    self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
+                    self.systemPromptSha256 = systemPromptSha256
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
+                    case systemPromptSha256 = "system_prompt_sha256"
                 }
             }
 
@@ -6094,6 +6142,8 @@ extension Servo {
             public struct DeveloperMessage: Codable, Hashable, Sendable {
                 public var content: Swift.String
                 public var msgId: Servo.MsgId
+                /// What it says is no longer as the system prompt has it.
+                public var promptChanges: [Servo.PromptPart]
                 /// Whether only the model needs it, because the owner sees what it says in another
                 /// way. A surface shows no line for it.
                 public var quiet: Swift.Bool
@@ -6105,12 +6155,14 @@ extension Servo {
                 public init(
                     content: Swift.String,
                     msgId: Servo.MsgId,
+                    promptChanges: [Servo.PromptPart] = [],
                     quiet: Swift.Bool = false,
                     steered: Swift.Bool = false,
                     trigger: Servo.WakeTrigger? = nil
                 ) {
                     self.content = content
                     self.msgId = msgId
+                    self.promptChanges = promptChanges
                     self.quiet = quiet
                     self.steered = steered
                     self.trigger = trigger
@@ -6119,6 +6171,7 @@ extension Servo {
                 private enum CodingKeys: Swift.String, CodingKey {
                     case content
                     case msgId = "msg_id"
+                    case promptChanges = "prompt_changes"
                     case quiet
                     case steered
                     case trigger
@@ -6128,6 +6181,7 @@ extension Servo {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     content = try box.decode(Swift.String.self, forKey: .content)
                     msgId = try box.decode(Servo.MsgId.self, forKey: .msgId)
+                    promptChanges = try box.decodeIfPresent([Servo.PromptPart].self, forKey: .promptChanges) ?? []
                     quiet = try box.decodeIfPresent(Swift.Bool.self, forKey: .quiet) ?? false
                     steered = try box.decodeIfPresent(Swift.Bool.self, forKey: .steered) ?? false
                     trigger = try box.decodeIfPresent(Servo.WakeTrigger.self, forKey: .trigger)
@@ -6137,6 +6191,7 @@ extension Servo {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode(content, forKey: .content)
                     try box.encode(msgId, forKey: .msgId)
+                    if promptChanges != [] { try box.encode(promptChanges, forKey: .promptChanges) }
                     if quiet != false { try box.encode(quiet, forKey: .quiet) }
                     if steered != false { try box.encode(steered, forKey: .steered) }
                     try box.encodeIfPresent(trigger, forKey: .trigger)
@@ -8279,6 +8334,7 @@ extension Servo {
                 case "model.changed": self = .modelChanged(try ModelChanged(from: decoder))
                 case "model.backup_skipped": self = .modelBackupSkipped(try ModelBackupSkipped(from: decoder))
                 case "session.reloaded": self = .sessionReloaded(try SessionReloaded(from: decoder))
+                case "prompt.renewed": self = .promptRenewed(try PromptRenewed(from: decoder))
                 case "reasoning.changed": self = .reasoningChanged(try ReasoningChanged(from: decoder))
                 case "session.renamed": self = .sessionRenamed(try SessionRenamed(from: decoder))
                 case "session.moved": self = .sessionMoved(try SessionMoved(from: decoder))
@@ -8372,6 +8428,10 @@ extension Servo {
                 case .sessionReloaded(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("session.reloaded", forKey: .type)
+                    try it.encode(to: encoder)
+                case .promptRenewed(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("prompt.renewed", forKey: .type)
                     try it.encode(to: encoder)
                 case .reasoningChanged(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
@@ -15793,6 +15853,64 @@ extension Servo {
         }
     }
 
+    /// What a system prompt was put together from.
+    public struct PromptLayout: Codable, Hashable, Sendable {
+        /// The directory the prompt names as the one to work in.
+        public var cwd: Swift.String
+        /// What the model can be told a change of.
+        public var parts: [Servo.PromptPart]
+        /// Where each contribution's block stands in the text.
+        public var sections: [Servo.PromptSection]
+
+        public init(
+            cwd: Swift.String,
+            parts: [Servo.PromptPart],
+            sections: [Servo.PromptSection]
+        ) {
+            self.cwd = cwd
+            self.parts = parts
+            self.sections = sections
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case parts
+            case sections
+        }
+    }
+
+    /// One thing a system prompt says, by the hash of how it says it.
+    public struct PromptPart: Codable, Hashable, Sendable {
+        /// The contribution it is in, such as `skills.index`.
+        public var block: Swift.String
+        /// The first 16 hex digits of the text's sha256, or `entries` for a block whose
+        /// text is told apart by its entries. Absent when it is no longer there.
+        public var hash: Swift.String?
+        /// What it is, such as `skill`. Absent for the block itself.
+        public var kind: Swift.String?
+        /// What tells it from the others of its kind. For a block, how its text begins.
+        public var name: Swift.String
+
+        public init(
+            block: Swift.String,
+            hash: Swift.String? = nil,
+            kind: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.block = block
+            self.hash = hash
+            self.kind = kind
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case block
+            case hash
+            case kind
+            case name
+        }
+    }
+
     /// A session's system prompt and what it costs, for `SessionHandle::system_prompt`.
     ///
     /// The struct is `#[non_exhaustive]` so that a field added later does not stop a
@@ -15899,7 +16017,7 @@ extension Servo {
         }
     }
 
-    /// Where one contribution's block stands in `PromptReport::text`.
+    /// Where one contribution's block stands in a system prompt.
     ///
     /// Built with `PromptSection::new`: the struct is `#[non_exhaustive]` so that a
     /// field added later does not stop a frontend from compiling.

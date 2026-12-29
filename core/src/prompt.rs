@@ -11,10 +11,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use changes::Piece;
 use servo_agent_sdk::PromptEnv;
 use servo_agent_sdk::{
-    Contributions, InstructionSource, PromptBlock, PromptContribution, PromptSection,
+    Contributions, InstructionSource, PromptBlock, PromptContribution, PromptEntry, PromptLayout,
+    PromptSection,
 };
+
+pub(crate) mod changes;
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
 ///
@@ -117,6 +121,11 @@ pub struct Prompt {
     sizes: Vec<Size>,
     sections: Vec<PromptSection>,
     sources: Vec<InstructionSource>,
+    /// The directory it names as the one to work in.
+    cwd: String,
+    /// What it says part by part, without the base. `None` where that is not known, as of
+    /// a text that somebody else rendered.
+    pieces: Option<Vec<Piece>>,
     system_prompt_warn_limit: u64,
 }
 
@@ -142,6 +151,42 @@ impl Prompt {
         &self.sources
     }
 
+    /// What it says part by part, where that is known.
+    pub(crate) fn pieces(&self) -> Option<&[Piece]> {
+        self.pieces.as_deref()
+    }
+
+    /// The directory it names as the one to work in.
+    pub(crate) fn cwd(&self) -> &str {
+        &self.cwd
+    }
+
+    /// What a log keeps of it beside its text, where its parts are known.
+    pub(crate) fn layout(&self) -> Option<PromptLayout> {
+        let parts = self.pieces.as_ref()?.iter().map(Piece::part).collect();
+        Some(PromptLayout::new(&self.cwd, self.sections.clone(), parts))
+    }
+
+    /// The prompt a log kept as `text` and `layout`, measured against the limit of this
+    /// one. The files it was loaded from are not in the log.
+    pub(crate) fn recorded(&self, text: String, layout: &PromptLayout) -> Self {
+        let mut sizes = Vec::new();
+        let mut end = 0;
+        for section in &layout.sections {
+            push_size(&mut sizes, &section.id, section.end.saturating_sub(end));
+            end = section.end;
+        }
+        Self {
+            text,
+            sizes,
+            sections: layout.sections.clone(),
+            sources: Vec::new(),
+            cwd: layout.cwd.clone(),
+            pieces: None,
+            system_prompt_warn_limit: self.system_prompt_warn_limit,
+        }
+    }
+
     /// A copy carrying different text, for a caller that must scrub secrets
     /// before the prompt is stored and hashed.
     ///
@@ -156,6 +201,8 @@ impl Prompt {
             sizes: self.sizes.clone(),
             sections: Vec::new(),
             sources: self.sources.clone(),
+            cwd: self.cwd.clone(),
+            pieces: None,
             system_prompt_warn_limit: self.system_prompt_warn_limit,
         }
     }
@@ -194,8 +241,17 @@ impl Prompt {
         if pieced != unannounced(&self.text, &text) {
             sections.clear();
         }
+        let pieces = self.pieces.as_ref().map(|pieces| {
+            let mut pieces = pieces.clone();
+            for piece in &mut pieces {
+                piece.text = rewritten(&piece.text);
+                piece.name = rewritten(&piece.name);
+            }
+            pieces
+        });
         Self {
             sections,
+            pieces,
             ..self.with_text(text)
         }
     }
@@ -309,6 +365,7 @@ struct Block {
     priority: i32,
     id: String,
     text: String,
+    entries: Option<Vec<PromptEntry>>,
 }
 
 /// Render the prompt for `env` from the registered contributions.
@@ -402,17 +459,17 @@ pub async fn render_with_blocks(
         // order and priority included: a base a caller chose renders exactly
         // where the registered one would, and the rest of the prompt is
         // arranged around it as before.
-        let text = match base {
+        let (text, entries) = match base {
             Some(base) if id == CORE_BASE => {
                 replaced = true;
-                base.to_owned()
+                (base.to_owned(), None)
             }
             _ => {
                 let Some(block) = registered.item().render(env).await else {
                     continue;
                 };
                 sources.extend(block.instructions);
-                block.text
+                (block.text, block.entries)
             }
         };
         blocks.push(Block {
@@ -420,6 +477,7 @@ pub async fn render_with_blocks(
             priority: registered.priority(),
             id,
             text,
+            entries,
         });
     }
     // A plugin set without `core.base` still has to be told the base: it is the
@@ -432,6 +490,7 @@ pub async fn render_with_blocks(
             priority: i32::MIN,
             id: CORE_BASE.to_owned(),
             text: base.to_owned(),
+            entries: None,
         });
     }
     blocks.extend(added.iter().map(|block| Block {
@@ -439,6 +498,7 @@ pub async fn render_with_blocks(
         priority: i32::MIN,
         id: block.id.clone(),
         text: block.text.clone(),
+        entries: None,
     }));
     let index = index_block(commands);
     if !index.is_empty() {
@@ -449,6 +509,7 @@ pub async fn render_with_blocks(
             priority: i32::MAX,
             id: CORE_INDEX.to_owned(),
             text: index,
+            entries: Some(commands.iter().map(index_entry).collect()),
         });
     }
     // Stable, so blocks that share an order and a priority keep registration order.
@@ -457,6 +518,7 @@ pub async fn render_with_blocks(
     let mut text = String::new();
     let mut sizes: Vec<Size> = Vec::new();
     let mut sections = Vec::new();
+    let mut pieces = Vec::new();
     for block in &blocks {
         let separator = if text.is_empty() { 0 } else { 2 };
         if separator > 0 {
@@ -467,6 +529,11 @@ pub async fn render_with_blocks(
         // A block with nothing in it has no lines to name.
         if !block.text.is_empty() {
             sections.push(PromptSection::new(&block.id, start, text.len()));
+            // The base is Servo's own words, or those an agent was started with, and a
+            // session goes on with the ones it has.
+            if block.id != CORE_BASE {
+                pieces.extend(pieces_of(block));
+            }
         }
         // The separator belongs to the block it introduces, so every byte is
         // counted exactly once.
@@ -488,6 +555,9 @@ pub async fn render_with_blocks(
             text.len(),
         ));
         push_size(&mut sizes, id, closing.len() + separator);
+        if output_instructions.is_some() {
+            pieces.push(Piece::block(id, closing, false));
+        }
     }
 
     Prompt {
@@ -495,8 +565,30 @@ pub async fn render_with_blocks(
         sizes,
         sections,
         sources,
+        cwd: env.workspace_root.clone(),
+        pieces: Some(pieces),
         system_prompt_warn_limit,
     }
+}
+
+/// `block`, and each thing it names.
+fn pieces_of(block: &Block) -> impl Iterator<Item = Piece> {
+    let whole = Piece::block(&block.id, &block.text, block.entries.is_some());
+    let entries = block.entries.iter().flatten().map(|entry| Piece {
+        block: block.id.clone(),
+        kind: Some(entry.kind.clone()),
+        name: entry.name.clone(),
+        text: entry.text.clone(),
+        document: entry.document,
+        listed: false,
+    });
+    std::iter::once(whole).chain(entries)
+}
+
+/// The line of one command in the index.
+fn index_entry(entry: &IndexEntry) -> PromptEntry {
+    let line = format!("- {}: {}", entry.name, entry.summary);
+    PromptEntry::line("command", &entry.name, line)
 }
 
 /// Add one block's bytes to its contribution's line, creating the line if this is
@@ -524,7 +616,7 @@ fn index_block(commands: &[IndexEntry]) -> String {
     }
     let lines = commands
         .iter()
-        .map(|entry| format!("- {}: {}", entry.name, entry.summary))
+        .map(|entry| index_entry(entry).text)
         .collect::<Vec<_>>()
         .join("\n");
     format!("{INDEX_INTRODUCTION}\n\n{lines}")

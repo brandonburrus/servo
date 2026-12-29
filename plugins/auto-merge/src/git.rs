@@ -58,6 +58,42 @@ impl New {
     }
 }
 
+/// How a repository names its objects. The two kinds can't be mixed, so the own repository
+/// has to be as the project is, which is as GitHub's is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ObjectFormat {
+    #[default]
+    Sha1,
+    Sha256,
+}
+
+impl ObjectFormat {
+    /// Has git say it. One that doesn't know the question has only SHA-1.
+    const ASK: [&str; 2] = ["rev-parse", "--show-object-format"];
+
+    fn read(said: &str) -> Self {
+        match said.trim() {
+            "sha256" => Self::Sha256,
+            _ => Self::Sha1,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+        }
+    }
+
+    /// How a bundle begins that git writes for such a repository without being asked for more.
+    fn bundle(self) -> &'static [&'static str] {
+        match self {
+            Self::Sha1 => &["# v2 git bundle"],
+            Self::Sha256 => &["# v3 git bundle", "@object-format=sha256"],
+        }
+    }
+}
+
 /// How the project's branch and GitHub's compare.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Compared {
@@ -78,6 +114,7 @@ pub(crate) struct Store {
     git: PathBuf,
     /// The folder of the plugin in the session.
     home: PathBuf,
+    format: ObjectFormat,
     url: String,
     /// The ways that git may take to reach the address.
     ways: &'static str,
@@ -100,11 +137,13 @@ const HELPERS: [&str; 2] = [
 ];
 
 impl Store {
-    /// The repository in `home`, which is there already, for `repository` on GitHub.
+    /// The repository in `home`, which is there already, for `repository` on GitHub, whose
+    /// objects are named by `format`.
     pub(crate) async fn open(
         git: PathBuf,
         home: &Path,
         repository: &GitHubRepository,
+        format: ObjectFormat,
         over_ssh: bool,
     ) -> Result<Self, Failed> {
         let GitHubRepository {
@@ -115,13 +154,14 @@ impl Store {
         } else {
             format!("https://{host}/{owner}/{name}.git")
         };
-        Self::at(git, home, url, "https:ssh").await
+        Self::at(git, home, format, url, "https:ssh").await
     }
 
     /// The repository in `home`, for the one at `url`.
     pub(crate) async fn at(
         git: PathBuf,
         home: &Path,
+        format: ObjectFormat,
         url: String,
         ways: &'static str,
     ) -> Result<Self, Failed> {
@@ -130,15 +170,25 @@ impl Store {
         let mut store = Self {
             git,
             home,
+            format,
             url,
             ways,
             plain_ssh: own.iter().all(|name| std::env::var_os(name).is_none()),
             login: None,
         };
         let dir = store.dir();
-        if !dir.join("HEAD").is_file() {
+        let mut there = dir.join("HEAD").is_file();
+        if there && ObjectFormat::read(&store.run(&ObjectFormat::ASK, HERE).await?) != format {
+            // It can never hold the project's commits. All it has came from GitHub or the project.
+            std::fs::remove_dir_all(&dir).map_err(|error| error.to_string())?;
+            there = false;
+        }
+        if !there {
             std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-            store.run(&["init", "--quiet", "--bare"], HERE).await?;
+            // Said either way, since the owner's settings can choose another one.
+            let named = format!("--object-format={}", format.name());
+            let init = ["init", "--quiet", "--bare", &named];
+            store.run(&init, HERE).await?;
         }
         for (key, value) in [
             ("url", store.url.as_str()),
@@ -433,6 +483,7 @@ impl Store {
         let mut file = BufReader::new(file);
         let mut line = Vec::new();
         let mut names = false;
+        let begins = self.format.bundle();
         for at in 0..1000 {
             line.clear();
             let mut limited = (&mut file).take(64 * 1024);
@@ -440,11 +491,13 @@ impl Store {
             read.map_err(|_| broken())?;
             let said = String::from_utf8_lossy(&line);
             let said = said.trim_end_matches('\n');
-            match at {
-                0 if said != "# v2 git bundle" => return Err(broken()),
-                0 => {}
-                _ if said.is_empty() => break,
-                _ => names |= said == format!("{tip} refs/heads/{branch}"),
+            match begins.get(at) {
+                Some(begins) if said != *begins => return Err(broken()),
+                Some(_) => {}
+                // It asks for something that is not looked at here.
+                None if said.starts_with('@') => return Err(broken()),
+                None if said.is_empty() => break,
+                None => names |= said == format!("{tip} refs/heads/{branch}"),
             }
         }
         if !names {
@@ -601,7 +654,7 @@ fn there(branch: &str) -> String {
 }
 
 fn is_id(text: &str) -> bool {
-    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// What a patch adds, without the signs before each line, and the names of `files`.
@@ -712,7 +765,7 @@ for known; do
   if git cat-file -e "$known^{commit}" 2>/dev/null; then not+=("^$known"); fi
 done
 if [ "$(git rev-list --count "$tip" ${not[@]+"${not[@]}"} --)" = 0 ]; then echo "$tip known"; exit 0; fi
-git bundle create --quiet --version=2 "$EXCHANGE/out" "refs/heads/$branch" ${not[@]+"${not[@]}"}
+git bundle create --quiet "$EXCHANGE/out" "refs/heads/$branch" ${not[@]+"${not[@]}"}
 echo "$tip bundle"
 "#;
 
@@ -761,6 +814,15 @@ pub(crate) async fn read_file(
 ) -> Result<String, Failed> {
     let path = path.to_string_lossy();
     Exchange::new(home)?.run(ctx, FILE, &[&path]).await
+}
+
+/// Prints how the project names its objects.
+const FORMAT: &str = "git rev-parse --show-object-format";
+
+/// How the project names its objects. What it says only chooses between two kinds of repository.
+pub(crate) async fn format_of(ctx: &SessionCtx, home: &Path) -> Result<ObjectFormat, Failed> {
+    let said = Exchange::new(home)?.run(ctx, FORMAT, &[]).await?;
+    Ok(ObjectFormat::read(&said))
 }
 
 /// Whether the project has something that a pull request into `base` could hold.
