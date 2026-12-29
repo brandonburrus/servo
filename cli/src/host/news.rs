@@ -35,8 +35,12 @@ impl Told {
             if !first && looked_at != Some(&host.session) {
                 let id = host.session;
                 let title = host.title.unwrap_or_else(|| id.to_string());
-                let line = news.line;
-                lines.push(format!("{title} · {line} · servo session resume {id}"));
+                // `Billing export needs you: permission`. Any other line stands on its own.
+                let says = match news.line.strip_prefix("Needs you") {
+                    Some(what) => format!("{title} needs you{what}"),
+                    None => format!("{title}: {}", news.line),
+                };
+                lines.push(format!("{says}. Open it with servo session resume {id}"));
             }
         }
         lines

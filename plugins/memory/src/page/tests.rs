@@ -279,14 +279,20 @@ async fn the_owner_approves_and_declines() {
         let spans = line.render(&env)?.into_iter();
         Some(spans.map(|span| span.text).collect::<String>())
     };
-    assert_eq!(says().as_deref(), Some("2 memories to approve · /memory"));
+    assert_eq!(
+        says().as_deref(),
+        Some("2 memories to approve, review them with /memory")
+    );
     assert_eq!(
         (line.id(), line.slot()),
         ("to-approve", PromptAdornmentSlot::BelowLeft)
     );
     let said = Person::default().does(APPROVE, "waits:a").at(&memory).await;
     assert_eq!(said, ["Approved a"]);
-    assert_eq!(says().as_deref(), Some("1 memory to approve · /memory"));
+    assert_eq!(
+        says().as_deref(),
+        Some("1 memory to approve, review it with /memory")
+    );
     // The first one is gone from the page by then.
     let said = Person::default()
         .does(DECLINE, "waits:b")
