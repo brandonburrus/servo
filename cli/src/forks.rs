@@ -344,7 +344,7 @@ fn state(store: &SessionStore, id: &SessionId) -> Result<PathBuf, StoreError> {
 }
 
 /// The folder in the worktree at `root` that is where `cwd` is in its own checkout.
-fn below(cwd: &Path, root: &Path) -> Option<PathBuf> {
+pub(crate) fn below(cwd: &Path, root: &Path) -> Option<PathBuf> {
     let source = Checkout::detect(cwd)?.root;
     let cwd = cwd.canonicalize().ok()?;
     let below = root.join(cwd.strip_prefix(source).ok()?);

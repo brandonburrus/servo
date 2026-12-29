@@ -59,7 +59,7 @@ pub(super) async fn make(app: Arc<App>, asked: MakeProject) -> Result<EmptyResul
 }
 
 /// Fail when something still works in the session `id`.
-async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
+pub(super) async fn refuse_busy(app: &App, id: &SessionId) -> Result<()> {
     let hosts = app.hosts.for_preview();
     let Some(session) = hosts.running(id).await.map_err(refusal)? else {
         return Ok(());

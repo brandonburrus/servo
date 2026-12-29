@@ -12,6 +12,7 @@
 //! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
 
 mod agents;
+mod branching;
 mod card;
 mod files;
 mod inspecting;
@@ -51,15 +52,16 @@ use servo_agent_sdk::protocol::rpc::{
     CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
     CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
     FindPackageUpdate, FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession,
-    ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls,
-    ListPackages, ListPrompts, ListProviders, ListPulls, ListSessions, ListSettings,
-    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
-    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
-    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadStorage,
-    ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor,
-    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
-    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork,
-    TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
+    ListAgents, ListBranches, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels,
+    ListOpenPulls, ListPackages, ListPrompts, ListProviders, ListPulls, ListSessions, ListSettings,
+    ListWorkspaces, MakeProject, MoveToWorktree, OpenFolder, OpenRecords, OpenSession, PROTOCOL,
+    PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion,
+    ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession,
+    ReadStorage, ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider,
+    RenameSession, RunDoctor, SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel,
+    SetSetting, SetWorkspace, SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp,
+    StopSession, SwitchBranch, TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles,
+    WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -354,6 +356,7 @@ impl App {
             ReadDeletion::METHOD => self.run(id, params, keeping::deletion),
             DeleteSession::METHOD => self.run(id, params, keeping::delete),
             MakeProject::METHOD => self.run(id, params, projecting::make),
+            MoveToWorktree::METHOD => self.run(id, params, branching::relocate),
             ExportSession::METHOD => self.run(id, params, keeping::export),
             ForkSession::METHOD => self.run(id, params, keeping::fork),
             ReadForkChanges::METHOD => self.run(id, params, keeping::fork_changes),
@@ -378,6 +381,8 @@ impl App {
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
             CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
             SignOutOfGitHub::METHOD => self.run(id, params, signing::sign_out),
+            ListBranches::METHOD => self.run(id, params, branching::list),
+            SwitchBranch::METHOD => self.run(id, params, branching::switch),
             ListFolders::METHOD => self.run(id, params, workspaces::folders),
             OpenFolder::METHOD => self.run(id, params, workspaces::open),
             ListFiles::METHOD => self.run(id, params, files::list),

@@ -349,6 +349,15 @@ impl Places {
         Ok(browse)
     }
 
+    /// Whether the app may read `root`: a project, a worktree of one, or a folder it opened.
+    pub(super) fn may_read(&self, root: &Path) -> Result<bool> {
+        let opened = {
+            let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            open.contains_key(root)
+        };
+        Ok(opened || self.is_of_a_project(root)?)
+    }
+
     /// Whether `root` is a project or a worktree of one.
     pub(super) fn is_of_a_project(&self, root: &Path) -> Result<bool> {
         let all = self.all()?;
