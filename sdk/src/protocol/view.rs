@@ -1057,7 +1057,9 @@ impl ViewRemoved {
 }
 
 /// What changes in a conversation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ViewChange {
     /// This block is new, or takes the place of the one with its ID.

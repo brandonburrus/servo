@@ -218,8 +218,8 @@ extension Servo {
         }
     }
 
-    /// The session of an agent this client has open closed, and no more of its events
-    /// follow. An agent that is put back to work is opened again.
+    /// The session of an agent this client has open closed, and no more of its events or of the
+    /// changes to its blocks follow. An agent that is put back to work is opened again.
     public struct AgentClosed: Codable, Hashable, Sendable {
         public var agent: Swift.String
 
@@ -498,6 +498,28 @@ extension Servo {
 
         private enum CodingKeys: Swift.String, CodingKey {
             case delivery
+        }
+    }
+
+    /// A change to the blocks of an agent that this client has [open](ViewOpen).
+    ///
+    /// It is not `ForAgent`: a block can say something of another agent itself.
+    public struct AgentViewed: Codable, Hashable, Sendable {
+        /// As the session names it, which is `AgentInfo::id`.
+        public var agent: Swift.String
+        public var change: Servo.ViewChange
+
+        public init(
+            agent: Swift.String,
+            change: Servo.ViewChange
+        ) {
+            self.agent = agent
+            self.change = change
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case agent
+            case change
         }
     }
 
@@ -26527,6 +26549,66 @@ extension Servo {
         }
     }
 
+    /// What changes in a conversation.
+    public enum ViewChange: Codable, Hashable, Sendable {
+        /// This block is new, or takes the place of the one with its ID.
+        case block(Servo.Block)
+        case text(Servo.ViewText)
+        case removed(Servo.ViewRemoved)
+        /// The messages that wait are these now.
+        case queue(Servo.ViewQueue)
+        /// A form that is newer than this app, as it was sent.
+        case newer(JSONValue)
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case block
+            case text
+            case removed
+            case queue
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            if box.contains(.block) {
+                self = .block(try box.decode(Servo.Block.self, forKey: .block))
+            } else if box.contains(.text) {
+                self = .text(try box.decode(Servo.ViewText.self, forKey: .text))
+            } else if box.contains(.removed) {
+                self = .removed(try box.decode(Servo.ViewRemoved.self, forKey: .removed))
+            } else if box.contains(.queue) {
+                self = .queue(try box.decode(Servo.ViewQueue.self, forKey: .queue))
+            } else {
+                self = .newer(try JSONValue(from: decoder))
+            }
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .block(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .block)
+            case .text(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .text)
+            case .removed(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .removed)
+            case .queue(let it):
+                var box = encoder.container(keyedBy: CodingKeys.self)
+                try box.encode(it, forKey: .queue)
+            case .newer(let it):
+                try it.encode(to: encoder)
+            }
+        }
+    }
+
+    /// Stop the changes that follow `ViewOpen`, and forget its blocks. Nothing happens when it is
+    /// not open.
+    public struct ViewClose: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// The conversation at one moment.
     public struct ViewMoment: Codable, Hashable, Sendable {
         public var blocks: [Servo.Block]
@@ -27382,6 +27464,7 @@ extension Servo {
         case uiProgress(Servo.Progress)
         case uiSubmit(Servo.SubmitParams)
         case uiWarn(Servo.WarnParams)
+        case viewAgent(Servo.AgentViewed)
         case viewBlock(Servo.Block)
         case viewQueue(Servo.ViewQueue)
         case viewRemoved(Servo.ViewRemoved)
@@ -27405,6 +27488,7 @@ extension Servo {
             case "ui.progress": self = .uiProgress(try Servo.Progress(from: params))
             case "ui.submit": self = .uiSubmit(try Servo.SubmitParams(from: params))
             case "ui.warn": self = .uiWarn(try Servo.WarnParams(from: params))
+            case "view.agent": self = .viewAgent(try Servo.AgentViewed(from: params))
             case "view.block": self = .viewBlock(try Servo.Block(from: params))
             case "view.queue": self = .viewQueue(try Servo.ViewQueue(from: params))
             case "view.removed": self = .viewRemoved(try Servo.ViewRemoved(from: params))
@@ -28164,14 +28248,22 @@ extension Servo.RetryTurn: SessionCall {
     public typealias Reply = Servo.Sent
 }
 
-extension Servo.ReadBlocks: SessionCall {
-    public static let method = "view.history"
-    public typealias Reply = Servo.BlockPage
+extension Servo.ViewClose: SessionCall, AgentCall {
+    public static let method = "view.close"
+    public typealias Reply = Servo.EmptyResult
+    public typealias AgentReply = Servo.EmptyResult
 }
 
-extension Servo.ViewOpen: SessionCall {
+extension Servo.ReadBlocks: SessionCall, AgentCall {
+    public static let method = "view.history"
+    public typealias Reply = Servo.BlockPage
+    public typealias AgentReply = Servo.BlockPage
+}
+
+extension Servo.ViewOpen: SessionCall, AgentCall {
     public static let method = "view.open"
     public typealias Reply = Servo.ViewMoment
+    public typealias AgentReply = Servo.ViewMoment
 }
 
 extension Servo.ShowAgent: SessionAsk {
