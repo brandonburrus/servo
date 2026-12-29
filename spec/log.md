@@ -8,6 +8,8 @@
   `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
 - The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
   Before, GitHub merged it after the fix, and every check ran twice.
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
 - A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
   ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
 - The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
