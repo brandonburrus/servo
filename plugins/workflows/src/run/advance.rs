@@ -13,7 +13,7 @@ use super::{Action, Given, Lane, Progress, Record, Run, STEPS_MAX, State, Work, 
 impl Run {
     /// Start everything that can start, and get what has to be done for it.
     pub fn advance(&mut self) -> Vec<Action> {
-        if matches!(self.record.state, State::Running | State::Blocked) {
+        if self.record.state.goes_on() {
             let plan = Plan::new(&self.workflow);
             let mut next = Next {
                 plan: &plan,
@@ -42,13 +42,44 @@ impl Run {
         self.end(State::Stopped, reason)
     }
 
-    /// End it as failed, for a reason that no step gave.
-    pub(crate) fn fail(&mut self, reason: &str) -> Vec<Action> {
-        self.end(State::Failed, reason)
+    /// Cut off everything that works, so that the run can go on later.
+    pub(crate) fn pause(&mut self, state: State, reason: &str) -> Vec<Action> {
+        if !self.record.state.goes_on() {
+            return Vec::new();
+        }
+        self.record.state = state;
+        self.record.reason = Some(reason.to_owned());
+        let working = self.working();
+        for work in &working {
+            self.record.cut(*work, Progress::Interrupted);
+        }
+        working.into_iter().map(Action::Stop).collect()
+    }
+
+    /// Go on after a [`pause`](Self::pause): what was cut off starts again, as the same time
+    /// that its step ran.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not paused.
+    pub(crate) fn resume(&mut self) -> Result<Vec<Action>, String> {
+        if !self.record.state.is_paused() {
+            return Err("it is not interrupted, so there is nothing to resume".to_owned());
+        }
+        self.record.state = State::Running;
+        self.record.reason = None;
+        let works = 0..self.record.works.len();
+        let cut = works.filter(|at| self.record.works[*at].state == Progress::Interrupted);
+        let cut: Vec<usize> = cut.collect();
+        for work in &cut {
+            self.record.cut(*work, Progress::Running);
+        }
+        self.actions.extend(cut.into_iter().map(Action::Start));
+        Ok(self.advance())
     }
 
     fn end(&mut self, state: State, reason: &str) -> Vec<Action> {
-        if matches!(self.record.state, State::Running | State::Blocked) {
+        if self.record.state.goes_on() || self.record.state.is_paused() {
             let stopped = self.record.end(state, reason);
             return stopped.into_iter().map(Action::Stop).collect();
         }
@@ -71,6 +102,14 @@ fn stops(action: &Action) -> Option<usize> {
 }
 
 impl Record {
+    /// Say of an agent or command, and of the lane that it is in, that it was cut off or that
+    /// it works again.
+    fn cut(&mut self, work: usize, state: Progress) {
+        let Work { stage, lane, .. } = self.works[work];
+        self.works[work].state = state;
+        self.stages[stage].lanes[lane].state = state;
+    }
+
     /// End the run, and get the agents and commands that worked.
     pub(super) fn end(&mut self, state: State, reason: &str) -> Vec<usize> {
         self.state = state;
@@ -97,7 +136,8 @@ impl Record {
     fn leave_lane(&mut self, stage: usize, lane: usize, reason: &str) -> Vec<usize> {
         let at = &mut self.stages[stage].lanes[lane];
         // One that has failed and waits for a repair stays as it is, so that it is not hidden.
-        if matches!(at.state, Progress::Waiting | Progress::Running) {
+        let open = [Progress::Waiting, Progress::Running, Progress::Interrupted];
+        if open.contains(&at.state) {
             at.state = Progress::LeftOut;
         }
         let last = at.tries.last().and_then(|rounds| rounds.last()).copied();
@@ -105,14 +145,16 @@ impl Record {
     }
 
     pub(super) fn leave_work(&mut self, at: usize, reason: &str) -> Vec<usize> {
-        if self.works[at].state != Progress::Running {
+        let state = self.works[at].state;
+        if !matches!(state, Progress::Running | Progress::Interrupted) {
             return Vec::new();
         }
         self.works[at].state = Progress::LeftOut;
         self.works[at].reason = Some(reason.to_owned());
         let stages = self.works[at].stages.clone();
         if stages.is_empty() {
-            return vec![at];
+            // Nothing of one that was cut off works any more.
+            return Vec::from_iter((state == Progress::Running).then_some(at));
         }
         let inner = stages.into_iter();
         inner.flat_map(|stage| self.leave(stage, reason)).collect()
@@ -142,7 +184,7 @@ impl Next<'_> {
     }
 
     fn ended(&self) -> bool {
-        !matches!(self.record.state, State::Running | State::Blocked)
+        !self.record.state.goes_on()
     }
 
     fn settle(&mut self) {

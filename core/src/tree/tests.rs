@@ -681,3 +681,19 @@ fn with_nothing_that_keeps_limits_no_cost_can_be_chosen() {
     assert!(!tree.choose_cost(&top, Some(9)));
     assert!(tree.limits(&top).is_empty());
 }
+
+#[test]
+fn what_is_carried_counts_for_the_session_itself_and_not_above_it() {
+    let (tree, top, agent, _) = line();
+    tree.carry(&agent, 3, 900, None);
+    assert_eq!(
+        (tree.used(&agent).requests, tree.used(&agent).tokens),
+        (3, 900)
+    );
+    assert_eq!(
+        tree.used(&agent).cost_micros,
+        None,
+        "nobody knows its price"
+    );
+    assert_eq!(tree.used(&top).requests, 0);
+}

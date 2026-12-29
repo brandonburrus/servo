@@ -8,11 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use servo_agent_sdk::protocol::WorkflowAt;
+use servo_agent_sdk::protocol::{WorkflowAt, time_taken};
 use servo_agent_sdk::{
     CancellationToken, ChildHandle, HostedWork, JobPost, JobStop, SessionOps, WorkflowState,
     WorkflowSupport,
@@ -33,17 +33,18 @@ mod news;
 /// How often a run with a limit on its time looks at the clock.
 const TICK: Duration = Duration::from_secs(1);
 
+/// What a limit is told as that is not one of the run.
+const SESSIONS_LIMIT: &str = "the session has reached its limit";
+
 /// What a run is made of when it begins.
 pub(crate) struct Begin {
     pub(crate) run: Run,
-    /// The number among the runs of the session.
-    pub(crate) number: u32,
+    /// How it is written down, which has more in it when another process began it.
+    pub(crate) stored: Stored,
     /// Its folder in the state of the plugin.
     pub(crate) dir: PathBuf,
     pub(crate) host: WorkflowSupport,
     pub(crate) session: Arc<dyn SessionOps>,
-    /// Whether its read-only agents are only told not to write, as the owner said for this run.
-    pub(crate) only_told: bool,
 }
 
 /// A run and the work of its steps.
@@ -52,6 +53,7 @@ pub(crate) struct Live {
     pub(crate) number: u32,
     dir: PathBuf,
     host: WorkflowSupport,
+    /// Whether its read-only agents are only told not to write, as the owner said for this run.
     only_told: bool,
     /// Gone once the run is over, so that it does not keep the session open.
     session: Mutex<Option<Arc<dyn SessionOps>>>,
@@ -70,6 +72,8 @@ struct Held {
     reported: BTreeSet<usize>,
     /// Those that its next news name.
     fresh: Vec<usize>,
+    /// Whether the session was told that the run is interrupted.
+    told_paused: bool,
 }
 
 /// One agent or command at work.
@@ -97,9 +101,10 @@ pub(crate) struct Moment {
 }
 
 impl Moment {
-    /// Whether the run is still going, or waits for a repair.
+    /// Whether the run is still going, or waits for a repair or to be resumed.
     pub(crate) fn goes_on(&self) -> bool {
-        self.is_live && !standing(self.run.state()).is_over()
+        let state = self.run.state();
+        state.is_paused() || (self.is_live && !standing(state).is_over())
     }
 
     /// The steps that failed and wait for a repair.
@@ -114,28 +119,31 @@ impl Live {
     pub(crate) fn new(begin: Begin) -> Arc<Self> {
         let Begin {
             run,
-            number,
+            stored,
             dir,
             host,
             session,
-            only_told,
         } = begin;
         let slots = Semaphore::new(host.at_once().max(1));
-        let stored = Stored::new(number, &run);
+        // It heard of these before.
+        let repairs = run.repairs().into_iter();
+        let reported = repairs.filter_map(|lane| run.last(lane)).collect();
+        let told_paused = run.state().is_paused();
         Arc::new(Self {
             name: run.workflow().name.clone(),
-            number,
+            number: stored.number,
             dir,
             host,
-            only_told,
+            only_told: stored.only_told,
             session: Mutex::new(Some(session)),
             post: OnceLock::new(),
             held: Mutex::new(Held {
                 run,
                 stored,
                 workers: BTreeMap::new(),
-                reported: BTreeSet::new(),
+                reported,
                 fresh: Vec::new(),
+                told_paused,
             }),
             slots,
             cancel: CancellationToken::new(),
@@ -144,13 +152,70 @@ impl Live {
 
     /// Start the first steps, as the job that `post` speaks for.
     pub(crate) fn go(self: &Arc<Self>, post: Arc<dyn JobPost>) {
-        // Set once: a run is hosted before it starts and never again.
-        let _ = self.post.set(post);
+        self.hosted_as(post);
         self.log_start();
         self.change(|run| Ok::<_, String>(run.advance())).ok();
-        if let Some(limit) = self.held().run.workflow().limits.time {
-            tokio::spawn(timed(Arc::downgrade(self), limit));
+    }
+
+    /// Be the job that `post` speaks for.
+    pub(crate) fn hosted_as(self: &Arc<Self>, post: Arc<dyn JobPost>) {
+        // Set once: a run is hosted before it starts and never again.
+        let _ = self.post.set(post);
+        tokio::spawn(timed(Arc::downgrade(self)));
+    }
+
+    /// Go on with a run that was interrupted.
+    ///
+    /// # Errors
+    ///
+    /// When it was not, or is still over a limit.
+    pub(crate) async fn resume(self: &Arc<Self>) -> Result<(), String> {
+        // A step starts again as the same time that it ran, so nothing of the old one may be
+        // left to end in its place.
+        self.all_gone().await;
+        if self.held().run.state().is_paused()
+            && let Some(limit) = self.over_limit()
+        {
+            return Err(format!("{limit}, so nothing could go on; raise it first"));
         }
+        self.change(Run::resume)
+    }
+
+    /// The limit that lets nothing of the run go on, as a sentence.
+    fn over_limit(&self) -> Option<String> {
+        let held = self.held();
+        if let Some(limit) = held.run.workflow().limits.time
+            && Duration::from_millis(held.stored.worked_ms) >= limit
+        {
+            return Some(format!("it has reached its limit of {}", time_taken(limit)));
+        }
+        drop(held);
+        let mut reached = self.post.get()?.spent().reached?;
+        let whose = match reached.above.take() {
+            Some(_) => SESSIONS_LIMIT,
+            None => "it has reached its limit",
+        };
+        Some(format!("{whose}: {reached}"))
+    }
+
+    /// Wait until nothing of it works that was told to stop.
+    async fn all_gone(&self) {
+        let left: Vec<Worker> = self.held().workers.values().cloned().collect();
+        join_all(left.iter().map(|worker| worker.gone.cancelled())).await;
+    }
+
+    /// Cut the run off because the session ends, and let go of that.
+    async fn let_go(self: &Arc<Self>, reason: &str) {
+        let paused = self.apply(|run| Ok::<_, String>(run.pause(State::Interrupted, reason)));
+        stop_all(paused.unwrap_or_default()).await;
+        self.all_gone().await;
+        self.cancel.cancel();
+        self.lock_session().take();
+    }
+
+    /// Whether the session that it ran in is still there for it.
+    pub(crate) fn has_session(&self) -> bool {
+        self.lock_session().is_some()
     }
 
     /// The copy of the workflow that the run goes by.
@@ -201,8 +266,7 @@ impl Live {
             .unwrap_or_default();
         stop_all(stopped).await;
         // Some may have been told to stop before, and still be at it.
-        let left: Vec<Worker> = self.held().workers.values().cloned().collect();
-        join_all(left.iter().map(|worker| worker.gone.cancelled())).await;
+        self.all_gone().await;
     }
 
     /// [`change`](Self::change), but the workers that have to stop are given back.
@@ -254,12 +318,14 @@ impl Live {
                 told.said = said;
             }
         }
-        let reached = self.post.get().and_then(|post| post.spent().reached);
-        let limited = reached.map(|reached| format!("it has reached its limit: {reached}"));
-        // It is the run's limit that ended the agent, and no repair of the step helps.
+        // It is a limit that ended the agent then, and no repair of the step helps.
+        let limit = match &ended {
+            Ended::Failed(_) => self.over_limit(),
+            Ended::Finished(_) => None,
+        };
         let done = self.change(|run| {
-            Ok::<_, String>(match (&ended, limited) {
-                (Ended::Failed(_), Some(reason)) => run.fail(&reason),
+            Ok::<_, String>(match limit {
+                Some(reason) => run.pause(State::Limited, &reason),
                 _ => run.ended(work, ended),
             })
         });
@@ -304,6 +370,12 @@ impl Held {
                 told.ended_ms = Some(store::now_ms());
             }
         }
+        if self.run.state().is_paused() {
+            self.stored.pause();
+        } else {
+            self.stored.unpause();
+            self.told_paused = false;
+        }
         if standing(self.run.state()).is_over() && self.stored.ended_ms.is_none() {
             self.stored.ended_ms = Some(store::now_ms());
         }
@@ -320,6 +392,8 @@ pub(crate) fn standing(state: State) -> WorkflowState {
     match state {
         State::Running => WorkflowState::Running,
         State::Blocked => WorkflowState::Blocked,
+        State::Interrupted => WorkflowState::Interrupted,
+        State::Limited => WorkflowState::Limited,
         State::Finished => WorkflowState::Finished,
         State::Failed => WorkflowState::Failed,
         State::Stopped => WorkflowState::Stopped,
@@ -356,30 +430,47 @@ async fn stop_all(workers: Vec<Worker>) {
     join_all(stops).await;
 }
 
-/// End the run once it has worked for `limit`, without the time that it waited for a repair.
-async fn timed(live: Weak<Live>, limit: Duration) {
-    let mut left = limit;
+/// Count the time that the run works, without what it waits for a repair or an answer, and
+/// hold it to its limit.
+async fn timed(live: Weak<Live>) {
+    let mut last = Instant::now();
     loop {
-        let wait = left.min(TICK);
+        let wait = {
+            let Some(live) = live.upgrade() else {
+                return;
+            };
+            let held = live.held();
+            let worked = Duration::from_millis(held.stored.worked_ms);
+            let limit = held.run.workflow().limits.time;
+            let left = limit.map(|limit| limit.saturating_sub(worked));
+            // One that waits looks again now and then, also when it has no time left.
+            left.filter(|left| !left.is_zero())
+                .map_or(TICK, |left| left.min(TICK))
+        };
         tokio::time::sleep(wait).await;
         let Some(live) = live.upgrade() else {
             return;
         };
-        let state = live.held().run.state();
-        if standing(state).is_over() {
-            return;
-        }
-        if state == State::Running {
-            left = left.saturating_sub(wait);
-        }
-        if left.is_zero() {
-            let reason = format!(
-                "it has reached its limit of {}",
-                servo_agent_sdk::protocol::time_taken(limit)
-            );
-            let failed = live.change(|run| Ok::<_, String>(run.fail(&reason)));
-            failed.ok();
-            return;
+        let passed = last.elapsed();
+        last = Instant::now();
+        let over = {
+            let mut held = live.held();
+            let state = held.run.state();
+            if standing(state).is_over() || live.cancel.is_cancelled() {
+                return;
+            }
+            if state != State::Running {
+                continue;
+            }
+            held.stored.worked_ms += u64::try_from(passed.as_millis()).unwrap_or(u64::MAX);
+            let worked = Duration::from_millis(held.stored.worked_ms);
+            let limit = held.run.workflow().limits.time;
+            limit.filter(|limit| worked >= *limit)
+        };
+        if let Some(limit) = over {
+            let reason = format!("it has reached its limit of {}", time_taken(limit));
+            let paused = live.change(|run| Ok::<_, String>(run.pause(State::Limited, &reason)));
+            paused.ok();
         }
     }
 }
@@ -387,12 +478,11 @@ async fn timed(live: Weak<Live>, limit: Duration) {
 #[async_trait]
 impl HostedWork for Hosted {
     async fn stop(&self, why: JobStop) {
-        let reason = match why {
-            JobStop::SessionEnded => "the session ended",
-            JobStop::Exiting => store::EXITED,
-            _ => "it was stopped",
-        };
-        self.0.stop(reason).await;
+        match why {
+            JobStop::SessionEnded => self.0.let_go("the session ended").await,
+            JobStop::Exiting => self.0.let_go(store::EXITED).await,
+            _ => self.0.stop("it was stopped").await,
+        }
     }
 
     fn beside_message(&self) -> Option<String> {

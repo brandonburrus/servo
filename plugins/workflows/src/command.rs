@@ -11,7 +11,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use crate::folder::{FILE, Found, shown};
 use crate::live::{self, Live, Moment};
 use crate::run::Progress;
-use crate::start::{Begun, Who, Workflows, told};
+use crate::start::{Begun, Who, Workflows, interrupted, none_runs, told};
 use crate::{ID, given, graph, show, store};
 
 const SUMMARY: &str = "Use when the user wants to orchestrate multi-agent workflows. Run a workflow \
@@ -27,6 +27,7 @@ const USAGE: &str = "usage: workflow list
        workflow redo   <step>
        workflow finish <step> [name=value]...
        workflow skip   <step>
+       workflow resume
        workflow stop";
 
 const STEP_USAGE: &str = "usage: workflow finish <name>=<value>...";
@@ -115,6 +116,13 @@ fn pages(spec: CommandSpec) -> CommandSpec {
             "Go on without a failed step. It gives no results.",
         ),
         page(
+            "resume",
+            "resume",
+            "Go on with a run that was interrupted by a restart or stopped at a limit. A step that \
+             was cut off\nstarts again, and what has finished is kept. At a limit, raise that \
+             first.",
+        ),
+        page(
             "stop",
             "stop",
             "End the current run and stop everything in it.",
@@ -146,6 +154,7 @@ enum Request {
     Redo(String),
     Finish(String, Vec<String>),
     Skip(String),
+    Resume,
     Stop,
 }
 
@@ -248,10 +257,17 @@ impl WorkflowCommand {
                 live.change(|run| run.skip(&step)).map_err(Error::Invalid)?;
                 format!("The run goes on without {step}.")
             }
+            Request::Resume => {
+                let live = self.workflows.resume(Arc::clone(session), false).await?;
+                format!(
+                    "{} goes on. You are told when a step needs you and when it ends, so end your \
+                     turn.",
+                    live.name
+                )
+            }
             Request::Stop => {
-                let live = current(session.as_ref())?;
-                live.stop("it was stopped").await;
-                format!("Stopped {}.", live.name)
+                let name = self.workflows.stop(session.as_ref(), false).await?;
+                format!("Stopped {name}.")
             }
         };
         Ok((said, 0))
@@ -260,9 +276,14 @@ impl WorkflowCommand {
 
 /// The run of `session` that is not over.
 pub(crate) fn current(session: &dyn SessionOps) -> Result<Arc<Live>> {
-    live::of(session)
-        .filter(|live| !live.is_over())
-        .ok_or_else(|| Error::Invalid("no workflow is running in this session".to_owned()))
+    let live = live::of(session).filter(|live| live.has_session() && !live.is_over());
+    live.ok_or_else(|| match interrupted(session) {
+        Some((moment, _)) => Error::Invalid(format!(
+            "{} is interrupted; `workflow resume` goes on with it",
+            moment.run.workflow().name
+        )),
+        None => none_runs(),
+    })
 }
 
 /// How the run with this number is, or the newest one.
@@ -447,7 +468,7 @@ impl Command for WorkflowCommand {
         Audience::Coordinator
     }
 
-    /// `start` asks by itself, in every mode. `redo` puts a model to work again.
+    /// `start` asks by itself, in every mode. `redo` and `resume` put models to work again.
     async fn effect(&self, argv: &[String]) -> CommandEffect {
         match argv.first().map(String::as_str) {
             Some("redo")
@@ -457,6 +478,7 @@ impl Command for WorkflowCommand {
             {
                 CommandEffect::Acts
             }
+            Some("resume") if argv.len() == 1 => CommandEffect::Acts,
             _ => CommandEffect::Session,
         }
     }
@@ -560,6 +582,7 @@ fn parse_line(argv: &[String]) -> std::result::Result<Request, String> {
     match verb.as_str() {
         "list" | "ls" => none(Request::List),
         "guide" => none(Request::Guide),
+        "resume" => none(Request::Resume),
         "stop" => none(Request::Stop),
         "read" => one("one workflow, by its name or folder").map(Request::Read),
         "check" => one("one workflow, by its name or folder").map(Request::Check),

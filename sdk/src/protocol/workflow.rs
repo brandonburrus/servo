@@ -178,6 +178,24 @@ pub enum WorkflowNews {
         /// The choice, with what they wrote beside it: `go ahead: use a merge commit`.
         answer: String,
     },
+    /// A run was cut off, and goes on when somebody says so.
+    #[non_exhaustive]
+    Paused {
+        workflow: String,
+        run: u32,
+        /// [`Interrupted`](WorkflowState::Interrupted) or [`Limited`](WorkflowState::Limited).
+        state: WorkflowState,
+        reason: String,
+    },
+    /// It goes on.
+    #[non_exhaustive]
+    Resumed {
+        workflow: String,
+        run: u32,
+        /// Whether the owner said so, and not the model.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_owner: bool,
+    },
     /// The owner repaired a step that had failed.
     #[non_exhaustive]
     Repaired {
@@ -347,6 +365,30 @@ impl WorkflowNews {
     }
 
     #[must_use]
+    pub fn paused(
+        workflow: impl Into<String>,
+        run: u32,
+        state: WorkflowState,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::Paused {
+            workflow: workflow.into(),
+            run,
+            state,
+            reason: reason.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn resumed(workflow: impl Into<String>, run: u32, by_owner: bool) -> Self {
+        Self::Resumed {
+            workflow: workflow.into(),
+            run,
+            by_owner,
+        }
+    }
+
+    #[must_use]
     pub fn repaired(
         workflow: impl Into<String>,
         run: u32,
@@ -451,6 +493,28 @@ impl WorkflowNews {
                 let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
                 vec![name(workflow), plain(&format!(" workflow asks: {words}"))]
             }
+            Self::Paused {
+                workflow,
+                state,
+                reason,
+                ..
+            } => {
+                let how = match state {
+                    WorkflowState::Limited => " workflow stopped at a limit. ",
+                    _ => " workflow was interrupted. ",
+                };
+                vec![name(workflow), plain(how), (Wrong, sentence(reason))]
+            }
+            Self::Resumed {
+                workflow, by_owner, ..
+            } => match by_owner {
+                true => vec![
+                    plain("You resumed the "),
+                    name(workflow),
+                    plain(" workflow"),
+                ],
+                false => vec![name(workflow), plain(" workflow goes on")],
+            },
             Self::Repaired {
                 workflow,
                 step,
@@ -507,6 +571,7 @@ impl WorkflowNews {
         match self {
             Self::Checked { answer, .. } | Self::Answered { answer, .. } => vec![answer],
             Self::Started { .. } => WORKFLOW_STARTED.to_vec(),
+            Self::Paused { .. } => vec!["/workflows resume goes on from there."],
             _ => Vec::new(),
         }
     }
@@ -617,6 +682,27 @@ mod tests {
             (
                 WorkflowNews::answered("convert", 1, "Approve", "Merge?", "go ahead", "squash"),
                 "Convert workflow asks: Merge?\ngo ahead: squash",
+            ),
+            (
+                WorkflowNews::paused(
+                    "convert",
+                    1,
+                    WorkflowState::Limited,
+                    "it has reached its limit of 2h",
+                ),
+                "Convert workflow stopped at a limit. It has reached its limit of 2h",
+            ),
+            (
+                WorkflowNews::paused("convert", 1, WorkflowState::Interrupted, "Servo exited"),
+                "Convert workflow was interrupted. Servo exited",
+            ),
+            (
+                WorkflowNews::resumed("convert", 1, true),
+                "You resumed the Convert workflow",
+            ),
+            (
+                WorkflowNews::resumed("convert", 1, false),
+                "Convert workflow goes on",
             ),
             (
                 WorkflowNews::repaired("convert", 1, "Test", WorkflowRepair::Redo),

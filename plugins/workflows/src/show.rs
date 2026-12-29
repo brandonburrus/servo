@@ -69,6 +69,7 @@ pub(crate) fn state(progress: Progress) -> &'static str {
     match progress {
         Progress::Waiting => "waiting",
         Progress::Running => "running",
+        Progress::Interrupted => "interrupted",
         Progress::Finished => "finished",
         Progress::Failed => "failed",
         Progress::Skipped => "skipped",
@@ -180,7 +181,10 @@ fn stage_rows(run: &Run, at: usize, depth: usize, rows: &mut Vec<Row>) {
     let folds = lanes.len() > ENTRIES_MAX;
     let mut folded: BTreeMap<&'static str, (Progress, usize)> = BTreeMap::new();
     for lane in lanes {
-        let is_near = matches!(lane.state, Progress::Running | Progress::Failed);
+        let is_near = matches!(
+            lane.state,
+            Progress::Running | Progress::Interrupted | Progress::Failed
+        );
         let works = lane.tries.iter().flatten();
         if (folds && !is_near) || works.clone().next().is_none() {
             let count = folded.entry(state(lane.state)).or_insert((lane.state, 0));
@@ -225,7 +229,13 @@ pub(crate) fn progress(run: &Run) -> String {
         .iter()
         .filter(|work| work.stages.is_empty());
     let count = |state: Progress| leaves.clone().filter(|work| work.state == state).count();
-    let parts = [Progress::Finished, Progress::Running, Progress::Failed].map(|progress| {
+    let parts = [
+        Progress::Finished,
+        Progress::Running,
+        Progress::Interrupted,
+        Progress::Failed,
+    ];
+    let parts = parts.map(|progress| {
         let many = count(progress);
         (many > 0).then(|| format!("{many} {}", state(progress)))
     });
@@ -315,8 +325,7 @@ fn results_brief(values: &BTreeMap<String, Value>) -> String {
 /// The time and the spending of a run.
 pub(crate) fn spent(moment: &Moment) -> String {
     let stored = &moment.stored;
-    let end = stored.ended_ms.unwrap_or_else(now_ms);
-    let time = lasted_ms(end.saturating_sub(stored.started_ms));
+    let time = lasted_ms(stored.lasted_ms(now_ms()));
     match stored.cost_micros {
         // Exact enough for a sum that a person reads.
         #[allow(clippy::cast_precision_loss)]
@@ -450,7 +459,12 @@ pub(crate) fn at(run: &Run) -> Option<WorkflowAt> {
 fn place(run: &Run, at: usize) -> String {
     let stages = &run.record.stages;
     let (stage, name) = (&stages[at], &run.heading(stages[at].step).name);
-    let is_over = |state: Progress| !matches!(state, Progress::Waiting | Progress::Running);
+    let is_over = |state: Progress| {
+        !matches!(
+            state,
+            Progress::Waiting | Progress::Running | Progress::Interrupted
+        )
+    };
     if stage.lanes.len() > 1 {
         // One that waits for a repair is not done with.
         let ended = stage.lanes.iter().filter(|lane| {
@@ -552,6 +566,7 @@ fn standing_of(run: &Run, at: usize) -> String {
     let states = [
         Progress::Finished,
         Progress::Running,
+        Progress::Interrupted,
         Progress::Failed,
         Progress::Skipped,
         Progress::Waiting,

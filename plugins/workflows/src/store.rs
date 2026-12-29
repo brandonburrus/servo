@@ -37,6 +37,17 @@ pub(crate) struct Stored {
     pub(crate) requests: u64,
     pub(crate) tokens: u64,
     pub(crate) cost_micros: Option<u64>,
+    /// How long it has worked, without the time that it waited for its owner.
+    #[serde(default)]
+    pub(crate) worked_ms: u64,
+    /// How long it was interrupted before, and since when it is now.
+    #[serde(default)]
+    pub(crate) paused_ms: u64,
+    #[serde(default)]
+    pub(crate) paused_at_ms: Option<u64>,
+    /// Whether its read-only agents are only told not to write.
+    #[serde(default)]
+    pub(crate) only_told: bool,
 }
 
 /// One time that a step ran, beside what decides the order.
@@ -76,6 +87,29 @@ impl Stored {
             requests: 0,
             tokens: 0,
             cost_micros: None,
+            worked_ms: 0,
+            paused_ms: 0,
+            paused_at_ms: None,
+            only_told: false,
+        }
+    }
+
+    /// How long the run has taken at `now`, without the time that it was interrupted.
+    pub(crate) fn lasted_ms(&self, now: u64) -> u64 {
+        let end = self.ended_ms.or(self.paused_at_ms).unwrap_or(now);
+        end.saturating_sub(self.started_ms)
+            .saturating_sub(self.paused_ms)
+    }
+
+    /// Say that it is interrupted from now on.
+    pub(crate) fn pause(&mut self) {
+        self.paused_at_ms.get_or_insert_with(now_ms);
+    }
+
+    /// Say that it goes on, or is over.
+    pub(crate) fn unpause(&mut self) {
+        if let Some(at) = self.paused_at_ms.take() {
+            self.paused_ms += now_ms().saturating_sub(at);
         }
     }
 }
@@ -133,8 +167,8 @@ pub(crate) fn save(run: &Path, stored: &Stored) -> io::Result<()> {
     fs::rename(new, run.join(STATE))
 }
 
-/// Read a run that is not going. One that was, when it was written, is over since Servo
-/// exited.
+/// Read a run that is not going. One that was, when it was written, has been interrupted since
+/// Servo exited.
 pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     let dir = runs.join(number.to_string());
     let mut stored: Stored = serde_json::from_slice(&fs::read(dir.join(STATE))?)?;
@@ -144,9 +178,14 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     let text = fs::read_to_string(folder(&dir).join(FILE))?;
     let workflow = parse(&text).map_err(|_| io::Error::other("its workflow cannot be read"))?;
     let mut run = Run::restored(workflow, stored.inputs.clone(), stored.record.clone());
-    if matches!(run.state(), State::Running | State::Blocked) {
-        run.stop(EXITED);
+    if run.state().goes_on() {
+        run.pause(State::Interrupted, EXITED);
         stored.record = run.record.clone();
+        stored.pause();
+        // Nobody wrote down when they were cut off.
+        for told in stored.steps.values_mut() {
+            told.ended_ms.get_or_insert(told.started_ms);
+        }
     }
     Ok(Moment {
         run,
@@ -156,18 +195,21 @@ pub(crate) fn load(runs: &Path, number: u32) -> io::Result<Moment> {
     })
 }
 
-/// Whether the newest run in `runs` was going when Servo exited. It is written down as over
-/// then, so the answer is yes once.
-pub(crate) fn was_cut_off(runs: &Path) -> Option<Moment> {
+/// The newest run in `runs`, when it is interrupted, and whether that is news: it was going
+/// when Servo exited without a word. It is written down then, so it is news once.
+pub(crate) fn interrupted(runs: &Path) -> Option<(Moment, bool)> {
     let number = *numbers(runs).last()?;
     let dir = runs.join(number.to_string());
-    let before: Stored = serde_json::from_slice(&fs::read(dir.join(STATE)).ok()?).ok()?;
-    if !matches!(before.record.state, State::Running | State::Blocked) {
+    let moment = load(runs, number).ok()?;
+    if !moment.run.state().is_paused() {
         return None;
     }
-    let moment = load(runs, number).ok()?;
-    save(&dir, &moment.stored).ok()?;
-    Some(moment)
+    let before: Stored = serde_json::from_slice(&fs::read(dir.join(STATE)).ok()?).ok()?;
+    let is_news = before.record.state.goes_on();
+    if is_news {
+        save(&dir, &moment.stored).ok()?;
+    }
+    Some((moment, is_news))
 }
 
 #[cfg(test)]

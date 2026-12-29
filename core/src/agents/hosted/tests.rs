@@ -244,6 +244,8 @@ async fn a_message_of_the_owner_brings_how_the_work_stands_until_it_is_over() {
     };
     assert_eq!(stated(&top.events()), 1);
 
+    post.stands(WorkflowState::Limited, None);
+    assert_eq!(table.beside_message(), [STANDS], "it can go on");
     post.stands(WorkflowState::Finished, None);
     assert!(table.beside_message().is_empty());
     top.session.ask("said and now").await.expect("a turn");
@@ -281,6 +283,27 @@ async fn a_surface_hosts_and_stops_work_as_a_command_does() {
     assert!(!top.session.stop_job("9").await.unwrap());
     assert!(top.session.stop_job(&post.id()).await.unwrap());
     assert_eq!(work.stops(), [JobStop::Asked]);
+}
+
+#[tokio::test]
+async fn work_that_goes_on_has_what_it_used_before_and_its_limits_can_change() {
+    let top = Top::new().await;
+    let requests = |most| SpendLimits::new(Some(most), None, None);
+    let job = HostedJob::new("workflows", "sort-issues", Arc::new(Work::default()))
+        .with_limits(requests(4))
+        .with_before(JobSpent::new(3, 900, Some(1_500)));
+    let post = top.session.host_job(job).await.expect("hosted");
+    let spent = post.spent();
+    assert_eq!(
+        (spent.requests, spent.tokens, spent.cost_micros),
+        (3, 900, Some(1_500))
+    );
+    assert!(spent.reached.is_none());
+    post.limit(requests(3));
+    let reached = post.spent().reached.expect("its limit");
+    assert_eq!(reached.to_string(), "3 of 3 requests");
+    post.limit(SpendLimits::default());
+    assert!(post.spent().reached.is_none());
 }
 
 /// What a line and a start need comes from the session, which gave nothing here.

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::{
-    CallId, CancellationToken, Error, HostedJob, Result, SessionOps, StartRequest, StepAgent,
-    WorkflowSupport, format_count, format_usd,
+    CallId, CancellationToken, Error, HostedJob, JobSpent, Result, SessionOps, StartRequest,
+    StepAgent, WorkflowState, WorkflowSupport, format_count, format_usd,
 };
 
 use crate::ask::{self, Allowed, Answer, Findings};
@@ -16,9 +16,9 @@ use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
 use crate::folder::{self, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing};
 use crate::given::Given;
-use crate::live::{self, Begin, Hosted, Live, wanted};
+use crate::live::{self, Begin, Hosted, Live, Moment, wanted};
 use crate::run::{Run, whole, with_defaults};
-use crate::store;
+use crate::store::{self, Stored};
 use crate::value::{Type, Value};
 use crate::{ID, show};
 
@@ -275,6 +275,96 @@ impl Workflows {
         begun
     }
 
+    /// Go on with the run of `session` that was interrupted, also when another process began it.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot go on.
+    pub(crate) async fn resume(
+        &self,
+        session: Arc<dyn SessionOps>,
+        by_owner: bool,
+    ) -> Result<Arc<Live>> {
+        let host = self.host.clone().ok_or_else(no_host)?;
+        if session.read_only() {
+            return Err(Error::Invalid(
+                "a read-only session cannot resume a workflow".to_owned(),
+            ));
+        }
+        let Ok(_starting) = self.starting.try_lock() else {
+            return Err(Error::Invalid(
+                "a workflow is just being started in this session".to_owned(),
+            ));
+        };
+        let live = match live::of(session.as_ref()).filter(|live| live.has_session()) {
+            Some(live) => live,
+            None => {
+                let (moment, dir) = interrupted(session.as_ref()).ok_or_else(|| {
+                    Error::Invalid("no workflow of this session is interrupted".to_owned())
+                })?;
+                let Moment { run, stored, .. } = moment;
+                let limits = run.workflow().limits.spend;
+                let title = run.workflow().name.clone();
+                let before = JobSpent::new(stored.requests, stored.tokens, stored.cost_micros);
+                let live = Live::new(Begin {
+                    run,
+                    stored,
+                    dir,
+                    host,
+                    session: Arc::clone(&session),
+                });
+                let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))))
+                    .with_limits(limits)
+                    .with_before(before);
+                live.hosted_as(session.host_job(job).await?);
+                live
+            }
+        };
+        live.resume()
+            .await
+            .map_err(|why| Error::Invalid(format!("{}: {why}", live.name)))?;
+        live.told_resumed(by_owner);
+        Ok(live)
+    }
+
+    /// End the run of `session`, whether it goes on or was interrupted, and get its name.
+    ///
+    /// # Errors
+    ///
+    /// When there is none.
+    pub(crate) async fn stop(&self, session: &dyn SessionOps, by_owner: bool) -> Result<String> {
+        let live = live::of(session).filter(|live| live.has_session());
+        if let Some(live) = live.filter(|live| !live.is_over()) {
+            match by_owner {
+                true => live.stop_for_owner().await,
+                false => live.stop("it was stopped").await,
+            }
+            return Ok(live.name.clone());
+        }
+        let Some((mut moment, dir)) = interrupted(session) else {
+            return Err(none_runs());
+        };
+        moment.run.stop("it was stopped");
+        let Moment { run, stored, .. } = &mut moment;
+        stored.record = run.record.clone();
+        stored.unpause();
+        stored.ended_ms = Some(store::now_ms());
+        store::save(&dir, stored)
+            .map_err(|error| Error::Other(format!("the run could not be written: {error}")))?;
+        let name = run.workflow().name.clone();
+        let ms = stored.lasted_ms(0);
+        let mut news = WorkflowNews::ended(&name, stored.number, WorkflowState::Stopped, ms);
+        if let WorkflowNews::Ended { by_owner: who, .. } = &mut news {
+            *who = by_owner;
+        }
+        let (kind, data) = news.event();
+        session.log_event(ID, &kind, data)?;
+        if by_owner {
+            session.leave_note(&format!("The user stopped the workflow {name}."))?;
+        }
+        Ok(name)
+    }
+
     async fn begin(
         &self,
         session: &Arc<dyn SessionOps>,
@@ -334,13 +424,15 @@ impl Workflows {
         is_free(session.as_ref())?;
         let limits = workflow.limits.spend;
         let title = workflow.name.clone();
+        let run = Run::new(workflow, inputs);
+        let mut stored = Stored::new(new.number, &run);
+        stored.only_told = only_told;
         let live = Live::new(Begin {
-            run: Run::new(workflow, inputs),
-            number: new.number,
+            run,
+            stored,
             dir: new.dir.to_path_buf(),
             host: new.host,
             session: Arc::clone(session),
-            only_told,
         });
         let job = HostedJob::new(ID, title, Arc::new(Hosted(Arc::clone(&live))));
         let post = session.host_job(job.with_limits(limits)).await?;
@@ -468,21 +560,40 @@ fn no_host() -> Error {
     Error::Invalid("no workflow can run here: the host has no agents".to_owned())
 }
 
+/// The run that `session` has stopped working on and can go on with, with its folder.
+pub(crate) fn interrupted(session: &dyn SessionOps) -> Option<(Moment, PathBuf)> {
+    let runs = store::runs(&session.plugin_dir(ID)?);
+    let (moment, _) = store::interrupted(&runs)?;
+    let dir = runs.join(moment.stored.number.to_string());
+    // Real, because the sandbox knows a folder by its real path.
+    Some((moment, fs::canonicalize(dir).ok()?))
+}
+
+pub(crate) fn none_runs() -> Error {
+    Error::Invalid("no workflow is running in this session".to_owned())
+}
+
 /// Whether `session` can start a run, because the last one is over.
 fn is_free(session: &dyn SessionOps) -> Result<()> {
-    match live::of(session) {
-        Some(live) if !live.is_over() => {
-            let moment = live.moment();
-            Err(Error::Invalid(format!(
-                "{} is still {}, with {}\nhint: a session runs one workflow at a time; stop it \
-                 with `workflow stop`, or start one workflow that does both",
-                live.name,
-                live::standing(moment.run.state()),
-                show::progress(&moment.run)
-            )))
-        }
-        _ => Ok(()),
-    }
+    let moment = match live::of(session) {
+        Some(live) if live.is_over() => return Ok(()),
+        Some(live) => live.moment(),
+        None => match interrupted(session) {
+            Some((moment, _)) => moment,
+            None => return Ok(()),
+        },
+    };
+    let state = moment.run.state();
+    let hint = match state.is_paused() {
+        true => "go on with it by `workflow resume`, or end it with `workflow stop`",
+        false => "stop it with `workflow stop`, or start one workflow that does both",
+    };
+    Err(Error::Invalid(format!(
+        "{} is still {}, with {}\nhint: a session runs one workflow at a time; {hint}",
+        moment.run.workflow().name,
+        live::standing(state),
+        show::progress(&moment.run)
+    )))
 }
 
 fn refused(name: &str, problems: &[Problem]) -> Error {

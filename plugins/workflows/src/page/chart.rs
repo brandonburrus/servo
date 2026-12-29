@@ -25,9 +25,10 @@ const BOXES_MAX: usize = 20;
 const KIND_MAX: usize = 30;
 
 /// The states in the order that a folded box counts them.
-const COUNTED: [Progress; 5] = [
+const COUNTED: [Progress; 6] = [
     Progress::Finished,
     Progress::Running,
+    Progress::Interrupted,
     Progress::Failed,
     Progress::Skipped,
     Progress::LeftOut,

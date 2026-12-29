@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use crate::plan::Plan;
 use crate::value::Value;
 
-use super::{Action, Progress, Run, State};
+use super::{Action, Progress, Run};
 
 impl Run {
     /// The lanes that have failed and wait for a repair, as stage and lane.
     pub(crate) fn repairs(&self) -> Vec<(usize, usize)> {
-        if !matches!(self.record.state, State::Running | State::Blocked) {
+        if !self.record.state.goes_on() {
             return Vec::new();
         }
         let stages = self.record.stages.iter().enumerate();
@@ -42,6 +42,11 @@ impl Run {
     ///
     /// Says that nothing with this name waits for a repair, or that several do.
     pub(crate) fn failed(&self, name: &str) -> Result<(usize, usize), String> {
+        if self.record.state.is_paused() {
+            return Err(
+                "the run does not go on at the moment; `workflow resume` comes first".to_owned(),
+            );
+        }
         let repairs = self.repairs();
         let called = |lane: &(usize, usize)| self.last(*lane).map(|work| self.name(work));
         let exact = repairs

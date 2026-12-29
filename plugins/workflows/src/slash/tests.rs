@@ -145,7 +145,7 @@ async fn files_and_names_are_completed() {
 
     let manage = Manage::new(Arc::clone(&stage.workflows));
     let offered = async |args: &str| of(&manage.completions(args, &desk, session(&stage)).await);
-    assert_eq!(offered("").await, ["list", "start ", "stop", "visualize "]);
+    assert_eq!(offered("").await, ["list", "start ", "resume", "stop", "visualize "]);
     assert_eq!(offered("st").await, ["start ", "stop"]);
     // `tidy` cannot be read.
     assert_eq!(offered("start ").await, ["start fix "]);

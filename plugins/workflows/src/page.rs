@@ -38,6 +38,7 @@ const OPEN: &str = "open";
 const REDO: &str = "redo";
 const SKIP: &str = "skip";
 const STOP: &str = "stop";
+const RESUME: &str = "resume";
 const DIAGRAM: &str = "diagram";
 const FOLD: &str = "fold";
 const DEFINITION: &str = "definition";
@@ -106,6 +107,7 @@ fn mark(state: Progress, does: Does) -> (BrowserCell, &'static str) {
         Progress::Running if does == Does::Command => ("●", Role::User, "Running"),
         Progress::Running if does == Does::Owner => ("?", Role::Warn, "Waits for your answer"),
         Progress::Running => ("◆", Role::Agent, "Running"),
+        Progress::Interrupted => ("○", Role::Warn, "Interrupted"),
         Progress::Finished => ("✓", Role::User, "Finished"),
         Progress::Failed => ("✕", Role::Alert, "Failed"),
         Progress::Skipped => ("–", Role::Faint, "Skipped"),
@@ -117,7 +119,9 @@ fn mark(state: Progress, does: Does) -> (BrowserCell, &'static str) {
 fn run_mark(state: WorkflowState) -> BrowserCell {
     let (sign, tone) = match state {
         WorkflowState::Finished => ("✓", Role::User),
-        WorkflowState::Blocked => ("▲", Role::Warn),
+        WorkflowState::Blocked | WorkflowState::Interrupted | WorkflowState::Limited => {
+            ("▲", Role::Warn)
+        }
         WorkflowState::Failed => ("✕", Role::Alert),
         WorkflowState::Stopped => ("–", Role::Faint),
         _ => ("◆", Role::Workflow),
@@ -223,6 +227,9 @@ impl Screen {
             true if state == WorkflowState::Blocked => {
                 format!("needs your input, {}", show::progress(&moment.run))
             }
+            true if moment.run.state().is_paused() => {
+                format!("{state}, {}", show::progress(&moment.run))
+            }
             true => show::progress(&moment.run),
             false => format!("{state}, {}", self.lasted(moment)),
         };
@@ -305,8 +312,7 @@ impl Screen {
     }
 
     fn lasted(&self, moment: &Moment) -> String {
-        let end = moment.stored.ended_ms.unwrap_or(self.now);
-        show::lasted_ms(end.saturating_sub(moment.stored.started_ms))
+        show::lasted_ms(moment.stored.lasted_ms(self.now))
     }
 
     /// The row to begin with: the step of the current run that most likely brought the
@@ -353,6 +359,11 @@ impl Screen {
 
     fn page_at(&self, start: usize) -> Page {
         let mut actions = Vec::new();
+        let mut going = self.runs.iter().filter(|run| run.goes_on());
+        if going.next().is_some_and(|it| it.run.state().is_paused()) {
+            let key = Some(PageKey::Letter('r'));
+            actions.push(PageAction::new(RESUME, key, "Resume the run"));
+        }
         if self.runs.iter().any(Moment::goes_on) {
             let key = Some(PageKey::Letter('x'));
             actions.push(PageAction::new(STOP, key, "Stop the run"));

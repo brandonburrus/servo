@@ -24,32 +24,115 @@ fn why(stage: &Stage) -> String {
 }
 
 #[tokio::test]
-async fn a_run_ends_at_its_limit_of_time() {
+async fn a_run_stops_at_its_limit_of_time() {
     let stage = begun(&text("limits: { time: 1s }\n", "\nDo it."), |_| {
         Reply::Works
     })
     .await;
-    stage.stands(WorkflowState::Failed).await;
+    stage.stands(WorkflowState::Limited).await;
     let moment = of(stage.as_ref()).unwrap().moment();
     let reason = moment.run.reason().unwrap_or_default().to_owned();
     assert_eq!(reason, "it has reached its limit of 1s");
+    assert!(moment.stored.worked_ms >= 1_000);
     let facts = stage.news()[0].facts.join(" ");
-    assert!(facts.contains("has failed after"), "{facts}");
+    assert!(
+        facts.contains("has stopped at a limit") && facts.contains("workflow change"),
+        "{facts}"
+    );
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 2);
+    assert!(
+        said.contains("reached its limit of 1s, so nothing"),
+        "{said}"
+    );
+    let (_, said) = stage.workflow(&["show"]).await;
+    assert!(said.starts_with("one: limited"), "{said}");
+    assert!(said.contains("interrupted"), "{said}");
 }
 
 #[tokio::test]
-async fn a_run_ends_with_the_agent_that_reached_its_limit() {
-    let stage = Stage::new("one", &text("", "\nDo it."), |_, _| Reply::Fails("stopped"));
+async fn a_run_goes_on_after_the_limit_that_stopped_its_agent() {
+    let stopped = std::sync::atomic::AtomicBool::new(false);
+    let stage = Stage::new("one", &text("", "\nDo it."), move |_, _| {
+        match stopped.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            false => Reply::Fails("stopped"),
+            true => Reply::Says("Done."),
+        }
+    });
     let limit = SpendLimit::new(None, true, SpendCap::new(Some(2), None, None));
     let reached = limit.reached(Spend::new(2, 0, 0));
     *stage.heard.spent.lock().unwrap() = JobSpent::default().with_reached(reached);
     stage.workflow(&["start", "one"]).await;
-    stage.stands(WorkflowState::Failed).await;
+    stage.stands(WorkflowState::Limited).await;
     let moment = of(stage.as_ref()).unwrap().moment();
     assert_eq!(
         moment.run.reason(),
         Some("it has reached its limit: 2 of 2 requests")
     );
+    assert!(
+        stage
+            .workflow(&["resume"])
+            .await
+            .1
+            .contains("raise it first")
+    );
+    *stage.heard.spent.lock().unwrap() = JobSpent::default();
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    stage.stands(WorkflowState::Finished).await;
+    let steps: Vec<String> = stage.tasks().into_iter().map(|(step, _)| step).collect();
+    assert_eq!(steps, ["Do", "Do"], "the same time that it ran");
+    let logged = stage.logged();
+    let paused = ["paused", "resumed", "ended"].map(|kind| format!("workflow.{kind}"));
+    assert_eq!(logged[1..], paused);
+    assert_eq!(stage.workflow(&["resume"]).await.0, 2);
+}
+
+#[tokio::test]
+async fn a_run_goes_on_after_a_restart_with_what_it_had() {
+    let text =
+        text("limits: { cost: 5 }\n", "- run: echo first") + "\n# Then\n\nTell of {{Do.output}}.\n";
+    let stage = begun(&text, |_| Reply::Works).await;
+    while stage.tasks().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    *stage.heard.spent.lock().unwrap() = JobSpent::new(3, 900, Some(1_500));
+    stage.reopen().await;
+
+    let (_, said) = stage.workflow(&["show"]).await;
+    assert!(said.starts_with("one: interrupted"), "{said}");
+    for refused in [&["start", "one"][..], &["redo", "Then"]] {
+        let (code, said) = stage.workflow(refused).await;
+        assert_eq!(code, 2);
+        assert!(said.contains("`workflow resume`"), "{said}");
+    }
+    let (code, said) = stage.workflow(&["resume"]).await;
+    assert_eq!(code, 0, "{said}");
+    while stage.tasks().len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    let tasks = stage.tasks();
+    assert_eq!(tasks[0].0, tasks[1].0);
+    assert_eq!(
+        *stage.heard.before.lock().unwrap(),
+        JobSpent::new(3, 900, Some(1_500))
+    );
+    assert!(stage.heard.limits.lock().unwrap().cost_micros.is_some());
+
+    // One that nobody goes on with can be ended too.
+    stage.reopen().await;
+    let session: Arc<dyn SessionOps> = Arc::clone(&stage) as _;
+    stage.workflows.stop(session.as_ref(), true).await.unwrap();
+    assert_eq!(stage.logged().last().unwrap(), "workflow.ended");
+    assert!(
+        stage
+            .workflow(&["show"])
+            .await
+            .1
+            .starts_with("one: stopped")
+    );
+    assert_eq!(stage.workflow(&["stop"]).await.0, 2);
+    assert_eq!(stage.workflow(&["start", "one"]).await.0, 0);
 }
 
 #[tokio::test]
@@ -205,7 +288,7 @@ async fn the_owner_repairs_and_stops_and_the_session_hears_of_it() {
 }
 
 #[tokio::test]
-async fn a_session_that_ends_stops_its_run() {
+async fn a_session_that_ends_interrupts_its_run() {
     for (why, reason) in [
         (JobStop::SessionEnded, "the session ended"),
         (JobStop::Exiting, store::EXITED),
@@ -216,7 +299,8 @@ async fn a_session_that_ends_stops_its_run() {
         work.stop(why).await;
         let moment = of(stage.as_ref()).unwrap().moment();
         assert_eq!(moment.run.reason(), Some(reason));
-        assert!(!moment.goes_on());
+        assert_eq!(moment.run.state(), State::Interrupted);
+        assert!(!of(stage.as_ref()).unwrap().has_session());
     }
 }
 

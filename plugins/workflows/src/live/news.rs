@@ -5,7 +5,8 @@ use std::sync::Arc;
 use servo_agent_sdk::protocol::{WorkflowNews, WorkflowRepair};
 use servo_agent_sdk::{Error, JobNews, Result};
 
-use super::{CLOSED, Held, Live, standing};
+use super::{CLOSED, Held, Live, SESSIONS_LIMIT, standing};
+use crate::folder::FILE;
 use crate::run::State;
 use crate::show;
 
@@ -33,8 +34,7 @@ impl Live {
         let note = show::progress(&held.run);
         let failed = std::mem::take(&mut held.fresh);
         if state.is_over() {
-            let ms = held.stored.ended_ms.unwrap_or_default();
-            let ms = ms.saturating_sub(held.stored.started_ms);
+            let ms = held.stored.lasted_ms(0);
             let mut news = WorkflowNews::ended(&self.name, self.number, state, ms);
             if let WorkflowNews::Ended {
                 reason,
@@ -53,6 +53,25 @@ impl Live {
                 post.stands(state, Some(note));
             } else {
                 post.tell(ended(self, held), state, Some(note));
+            }
+            return;
+        }
+        if held.run.state().is_paused() {
+            if std::mem::replace(&mut held.told_paused, true) {
+                post.stands(state, Some(note));
+                return;
+            }
+            let reason = held.run.reason().unwrap_or_default();
+            self.log(&WorkflowNews::paused(
+                &self.name,
+                self.number,
+                state,
+                reason,
+            ));
+            match held.run.state() {
+                State::Limited => post.tell(self.limited(reason), state, Some(note)),
+                // The session ends, and hears of it when it is opened again.
+                _ => post.stands(state, Some(note)),
             }
             return;
         }
@@ -76,6 +95,33 @@ impl Live {
             wakes |= news.wakes;
             let news = news.with_wakes(is_last && wakes);
             post.tell(news, state, Some(note.clone()));
+        }
+    }
+
+    fn limited(&self, reason: &str) -> JobNews {
+        let raise = match reason.starts_with(SESSIONS_LIMIT) {
+            true => "Once the user has raised it, `workflow resume` goes on from there.".to_owned(),
+            false => format!(
+                "Whether to raise it is up to the user. If they want that, change `limits` in {}, \
+                 run `workflow change`, which asks them, and then `workflow resume`.",
+                self.folder().join(FILE).display()
+            ),
+        };
+        JobNews::new(vec![
+            format!(
+                "The workflow {} has stopped at a limit: {reason}.",
+                self.name
+            ),
+            "What works was interrupted, and what has finished is kept.".to_owned(),
+            format!("{raise} `workflow stop` ends the run."),
+        ])
+    }
+
+    /// Say that the run goes on, and to the session when its owner did it.
+    pub(crate) fn told_resumed(&self, by_owner: bool) {
+        self.log(&WorkflowNews::resumed(&self.name, self.number, by_owner));
+        if by_owner {
+            self.note(&format!("The user resumed the workflow {}.", self.name));
         }
     }
 
@@ -182,8 +228,7 @@ fn failure(live: &Live, held: &Held, work: usize) -> JobNews {
 
 fn ended(live: &Live, held: &Held) -> JobNews {
     let run = &held.run;
-    let ended = held.stored.ended_ms.unwrap_or_default();
-    let took = show::lasted_ms(ended.saturating_sub(held.stored.started_ms));
+    let took = show::lasted_ms(held.stored.lasted_ms(0));
     let reason = run.reason().unwrap_or_default();
     let first = match run.state() {
         State::Failed => format!(

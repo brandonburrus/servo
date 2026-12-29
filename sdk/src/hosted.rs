@@ -81,7 +81,8 @@ pub struct JobSpent {
     pub tokens: u64,
     /// Millionths of a US dollar. Absent when some of it has no known price.
     pub cost_micros: Option<u64>,
-    /// The [limit](HostedJob::limits) of the job that leaves no room for another request.
+    /// The limit that leaves no room for another request: one of the [job](HostedJob::limits),
+    /// or, with [`above`](LimitReached::above), one of its session or of what started that.
     pub reached: Option<LimitReached>,
 }
 
@@ -109,6 +110,9 @@ pub trait JobPost: Send + Sync {
 
     /// What the agents that work for the job have used, with everything below them.
     fn spent(&self) -> JobSpent;
+
+    /// Hold the job to other [limits](HostedJob::limits) from here on.
+    fn limit(&self, limits: SpendLimits);
 
     /// How the work stands now, and a note a listing shows beside it. While it
     /// [goes on](WorkflowState::is_live) the session is not idle, and a headless run waits.
@@ -139,6 +143,9 @@ pub struct HostedJob {
     pub work: Arc<dyn HostedWork>,
     /// What the agents that work for the job may spend, with everything below them.
     pub limits: SpendLimits,
+    /// What it had used before, when it goes on with work that another process began. It
+    /// counts toward the limits, and the session has counted it already.
+    pub before: JobSpent,
 }
 
 impl fmt::Debug for HostedJob {
@@ -162,8 +169,12 @@ impl HostedJob {
             name: name.into(),
             work,
             limits: SpendLimits::default(),
+            before: JobSpent::default(),
         }
     }
 
-    with_fields!(with_limits => limits: SpendLimits);
+    with_fields!(
+        with_limits => limits: SpendLimits,
+        with_before => before: JobSpent,
+    );
 }

@@ -14,10 +14,10 @@ use servo_agent_sdk::{
     AgentInfo, AgentOutcome, AgentSent, AgentState, Assignment, CallId, CancellationToken,
     ChildHandle, ChildSpec, Command as _, CommandIo, Completion, Completions, ConfigApplied, Error,
     EventStream, ExitStatus, HostedJob, HostedWork, Input, Invocation, JobNews, JobPost, JobSpent,
-    LineOutcome, LineRan, ModelInfo, NetworkPolicy, OwnTurn, PluginLine, QuestionReply,
+    JobStop, LineOutcome, LineRan, ModelInfo, NetworkPolicy, OwnTurn, PluginLine, QuestionReply,
     QuestionRequest, ReloadReport, Result, SandboxPosture, SessionDriver, SessionOps, SessionRef,
-    SessionSnapshot, Spawned, StartRequest, StepAgent, TurnId, TurnOutcome, WorkflowHost,
-    WorkflowState, WorkflowSupport,
+    SessionSnapshot, Spawned, SpendLimits, StartRequest, StepAgent, TurnId, TurnOutcome,
+    WorkflowHost, WorkflowState, WorkflowSupport,
 };
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::Notify;
@@ -85,6 +85,9 @@ pub(crate) struct Heard {
     pub(crate) log: Mutex<Vec<(String, serde_json::Value)>>,
     pub(crate) state: Mutex<Option<WorkflowState>>,
     pub(crate) spent: Mutex<JobSpent>,
+    /// What the job may use, and what it had used before this process.
+    pub(crate) limits: Mutex<SpendLimits>,
+    pub(crate) before: Mutex<JobSpent>,
     changed: Notify,
 }
 
@@ -95,6 +98,10 @@ impl JobPost for Heard {
 
     fn spent(&self) -> JobSpent {
         self.spent.lock().expect("a lock").clone()
+    }
+
+    fn limit(&self, limits: SpendLimits) {
+        *self.limits.lock().expect("a lock") = limits;
     }
 
     fn stands(&self, state: WorkflowState, _note: Option<String>) {
@@ -250,6 +257,12 @@ impl Stage {
         let waited = tokio::time::timeout(Duration::from_secs(20), wait).await;
         let state = *self.heard.state.lock().expect("a lock");
         assert!(waited.is_ok(), "it is {state:?} and not {wanted:?}");
+    }
+
+    /// Close the session, and open it again as another process does.
+    pub(crate) async fn reopen(&self) {
+        let work = self.hosted.lock().expect("a lock").take();
+        work.expect("a run").stop(JobStop::Exiting).await;
     }
 
     /// The tasks that agents were started with, by step.
@@ -462,6 +475,8 @@ impl SessionOps for Stage {
     async fn host_job(&self, job: HostedJob) -> Result<Arc<dyn JobPost>> {
         *self.hosted.lock().expect("a lock") = Some(job.work);
         *self.heard.state.lock().expect("a lock") = None;
+        *self.heard.limits.lock().expect("a lock") = job.limits;
+        *self.heard.before.lock().expect("a lock") = job.before;
         Ok(Arc::clone(&self.heard) as Arc<dyn JobPost>)
     }
 

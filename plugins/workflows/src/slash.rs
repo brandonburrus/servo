@@ -10,7 +10,7 @@ use servo_agent_sdk::{
     SlashCommand,
 };
 
-use crate::command::{current, list};
+use crate::command::list;
 use crate::file::Workflow;
 use crate::given::Given;
 use crate::page;
@@ -255,7 +255,7 @@ impl Manage {
     }
 }
 
-const VERBS: [(&str, &str, &str); 4] = [
+const VERBS: [(&str, &str, &str); 5] = [
     (
         "list",
         "",
@@ -266,6 +266,7 @@ const VERBS: [(&str, &str, &str); 4] = [
         "<name> [input=value]... [text]",
         "Start one, as /<name> does",
     ),
+    ("resume", "", "Go on with a run that was interrupted"),
     ("stop", "", "Stop the current run"),
     (
         "visualize",
@@ -309,12 +310,13 @@ impl SlashCommand for Manage {
         CommandActivity::new("Opening workflows")
             .with_form("list", "Listing workflows")
             .with_form("start", "Starting {}")
+            .with_form("resume", "Resuming the workflow")
             .with_form("stop", "Stopping the workflow")
             .with_form("visualize", "Drawing the workflow")
     }
 
     fn usage(&self) -> &str {
-        "[list | start | stop | visualize]"
+        "[list | start | resume | stop | visualize]"
     }
 
     fn details(&self) -> &str {
@@ -425,14 +427,17 @@ impl SlashCommand for Manage {
                 start(&self.workflows, name, args, &command, services, session).await
             }
             ("stop", "") => {
-                let live = current(session.as_ref())?;
-                live.stop_for_owner().await;
+                self.workflows.stop(session.as_ref(), true).await?;
+                Ok(())
+            }
+            ("resume", "") => {
+                self.workflows.resume(session, true).await?;
                 Ok(())
             }
             ("visualize", name) => page::visualize(&self.workflows, services, session, name).await,
             _ => Err(Error::Invalid(format!(
-                "/workflows does not know `{args}`; it takes list, start <name>, stop, or \
-                 visualize [name]"
+                "/workflows does not know `{args}`; it takes list, start <name>, resume, stop, \
+                 or visualize [name]"
             ))),
         }
     }

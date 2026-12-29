@@ -34,12 +34,28 @@ pub enum State {
     Running,
     /// Only a repair lets it go on.
     Blocked,
+    /// It was cut off, and goes on when somebody says so.
+    Interrupted,
+    /// A limit holds it up. It goes on when somebody says so.
+    Limited,
     /// Every step has ended.
     Finished,
     /// A step failed that the run ends with.
     Failed,
     /// Somebody stopped it.
     Stopped,
+}
+
+impl State {
+    /// Whether steps start by themselves.
+    pub(crate) fn goes_on(self) -> bool {
+        matches!(self, Self::Running | Self::Blocked)
+    }
+
+    /// Whether it waits to be [resumed](Run::resume).
+    pub(crate) fn is_paused(self) -> bool {
+        matches!(self, Self::Interrupted | Self::Limited)
+    }
 }
 
 /// How far a step is.
@@ -50,6 +66,8 @@ pub(crate) enum Progress {
     Waiting,
     /// It works.
     Running,
+    /// It was cut off, and starts again when the run goes on.
+    Interrupted,
     /// It has ended and gave its results.
     Finished,
     /// It has ended without them.
