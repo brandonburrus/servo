@@ -16,8 +16,9 @@ use crate::repository::Repository;
 
 pub(crate) use servo_agent_sdk::GitHubProblem as Problem;
 
-/// The most that is read of an answer, in bytes.
-const ANSWER_MAX: u64 = 1024 * 1024;
+/// The most that is read of an answer, in bytes. A hundred pull requests with long texts are
+/// a few million.
+pub(crate) const ANSWER_MAX: u64 = 16 * 1024 * 1024;
 /// The most that is read of what went wrong.
 const PROBLEM_MAX: u64 = 64 * 1024;
 /// What `gh` exits with when it has no login for a host.
@@ -45,27 +46,17 @@ impl Gh {
         }
     }
 
-    /// What `path` under `repository` holds, with only what the `jq` expression `keep` takes.
+    /// What `path` under `repository` holds.
     pub(crate) async fn get(
         &self,
         folder: &Path,
         repository: &Repository,
         path: &str,
-        keep: &str,
         limit: Duration,
     ) -> Result<Vec<u8>, Problem> {
         let Repository { host, owner, name } = repository;
         let path = format!("repos/{owner}/{name}/{path}");
-        let args = [
-            "api",
-            "--method",
-            "GET",
-            "--hostname",
-            host,
-            &path,
-            "--jq",
-            keep,
-        ];
+        let args = ["api", "--method", "GET", "--hostname", host, &path];
         self.run(folder, host, &args, limit).await
     }
 
@@ -134,6 +125,28 @@ impl Gh {
         let answer = self.run(folder, host, &args, limit).await;
         let count = answer.ok().and_then(|it| String::from_utf8(it).ok());
         count.is_some_and(|count| count.trim().parse().is_ok_and(|count: u32| count > 0))
+    }
+
+    /// The account that `gh` uses for `host`, when it has a login for it.
+    pub(crate) async fn login(&self, folder: &Path, host: &str, limit: Duration) -> Option<String> {
+        let args = [
+            "auth",
+            "status",
+            "--hostname",
+            host,
+            "--active",
+            "--json",
+            "hosts",
+            "--jq",
+            r#".hosts[][] | select(.state != "error") | .login"#,
+        ];
+        let said = self.run(folder, host, &args, limit).await.ok()?;
+        let said = String::from_utf8(said).ok()?;
+        let login = said.lines().next()?.trim();
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+        // Some logins, such as the one of a workflow, have no plain name.
+        let login = if login.bytes().all(plain) { login } else { "" };
+        Some(login.to_owned())
     }
 
     async fn run(
@@ -214,23 +227,45 @@ enum Wanted {
     End(usize),
 }
 
+/// The last bytes of something long.
+pub(crate) struct End {
+    most: usize,
+    read: Vec<u8>,
+}
+
+impl End {
+    pub(crate) fn of(most: usize) -> Self {
+        Self {
+            most,
+            read: Vec::new(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, piece: &[u8]) {
+        self.read.extend_from_slice(piece);
+        // Not for each piece, which would move all of it each time.
+        if self.read.len() > self.most.saturating_mul(2).max(256 * 1024) {
+            self.read.drain(..self.read.len() - self.most);
+        }
+    }
+
+    pub(crate) fn into_bytes(mut self) -> Vec<u8> {
+        self.read.drain(..self.read.len().saturating_sub(self.most));
+        self.read
+    }
+}
+
 /// The last `most` bytes of what `from` holds.
 async fn end_of(from: Option<impl AsyncRead + Unpin>, most: usize) -> Option<Vec<u8>> {
     let mut from = from?;
-    let mut end = Vec::new();
+    let mut end = End::of(most);
     let mut read = vec![0; 64 * 1024];
     loop {
         match from.read(&mut read).await.ok()? {
-            0 => break,
-            some => end.extend_from_slice(&read[..some]),
-        }
-        // Not for each piece, which would move all of it each time.
-        if end.len() > most.saturating_mul(2).max(256 * 1024) {
-            end.drain(..end.len() - most);
+            0 => return Some(end.into_bytes()),
+            some => end.push(&read[..some]),
         }
     }
-    end.drain(..end.len().saturating_sub(most));
-    Some(end)
 }
 
 /// All that `from` holds, or `None` when that is more than `most` or cannot be read. It stops

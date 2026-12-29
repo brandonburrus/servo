@@ -7,12 +7,12 @@ use std::path::PathBuf;
 const GITHUB_SCRIPT: &str = r#"
 echo "$*" >> asked
 case "$6" in
-  *state=open*) echo '[{"number":123,"title":"Crash on\u202e startup","state":"open","pull_request":false},{"number":45,"title":"Add retry","state":"open","draft":true,"pull_request":true}]' ;;
-  *state=closed*) echo '[{"number":12,"title":"Old crash","state":"closed","state_reason":null,"pull_request":false},{"number":4,"title":"Old change","state":"closed","merged":true,"pull_request":true}]' ;;
-  */issues/123) echo '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits.","pull_request":false}' ;;
-  */issues/45) echo '{"number":45,"state":"open","title":"Add retry","html_url":"javascript:x","body":null,"pull_request":true}' ;;
-  */issues/7) echo '{"number":7,"state":"closed","state_reason":"not_planned","title":"Odd","html_url":"https://github.com/acme/api/issues/7","body":" ","pull_request":false}' ;;
-  */issues/99) echo '{"number":99,"title":"Long ago","state":"closed","pull_request":true}' ;;
+  *state=open*) echo '[{"number":123,"title":"Crash on\u202e startup","state":"open"},{"number":45,"title":"Add retry","state":"open","draft":true,"pull_request":{"merged_at":null}}]' ;;
+  *state=closed*) echo '[{"number":12,"title":"Old crash","state":"closed","state_reason":null},{"number":4,"title":"Old change","state":"closed","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}}]' ;;
+  */issues/123) echo '{"number":123,"state":"open","title":"Crash on startup","html_url":"https://github.com/acme/api/issues/123","body":"It exits."}' ;;
+  */issues/45) echo '{"number":45,"state":"open","title":"Add retry","html_url":"javascript:x","body":null,"pull_request":{"merged_at":null}}' ;;
+  */issues/7) echo '{"number":7,"state":"closed","state_reason":"not_planned","title":"Odd","html_url":"https://github.com/acme/api/issues/7","body":" "}' ;;
+  */issues/99) echo '{"number":99,"title":"Long ago","state":"closed","pull_request":{"merged_at":null}}' ;;
   */issues/8) echo 'not what was asked for' ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac"#;
@@ -37,7 +37,7 @@ impl Desk {
         let finder = Arc::new(Finder::new(self.path(), named));
         References::new(
             finder,
-            scripted(self.path(), script),
+            scripted(self.path(), script).into(),
             self.path(),
             include_body,
         )
@@ -54,7 +54,12 @@ impl Desk {
             assert!(done.expect("git runs").status.success());
         }
         let finder = Arc::new(Finder::new(self.path(), None));
-        References::new(finder, scripted(self.path(), script), self.path(), true)
+        References::new(
+            finder,
+            scripted(self.path(), script).into(),
+            self.path(),
+            true,
+        )
     }
 
     fn asked(&self) -> Vec<String> {
@@ -116,8 +121,8 @@ async fn the_issues_are_listed_open_ones_first_and_read_once() {
     assert_eq!(asked.len(), 2, "{asked:?}");
     let path = "api --method GET --hostname github.com repos/acme/api/issues?state=";
     for (asked, state) in asked.iter().zip(["closed", "open"]) {
-        let whole = format!("{path}{state}&sort=updated&direction=desc&per_page=100 --jq ");
-        assert!(asked.starts_with(&whole), "{asked}");
+        let whole = format!("{path}{state}&sort=updated&direction=desc&per_page=100");
+        assert_eq!(*asked, whole);
     }
 }
 
@@ -143,7 +148,12 @@ async fn a_number_beside_the_list_is_looked_up() {
 #[test]
 fn each_state_is_told_from_what_github_says() {
     let stands = |said: &str, pull_request: bool| {
-        let whole = format!(r#"{{"number":1,"title":"t","pull_request":{pull_request},{said}}}"#);
+        let pull = if pull_request {
+            ""
+        } else {
+            r#""pull_request":null,"#
+        };
+        let whole = format!(r#"{{"number":1,"title":"t",{pull}{said}}}"#);
         let listed: Listed = serde_json::from_str(&whole).expect("an issue");
         listed.stands()
     };
@@ -151,22 +161,22 @@ fn each_state_is_told_from_what_github_says() {
     for (said, pull_request, state) in [
         (r#""state":"open""#.to_owned(), false, GithubState::Open),
         (
-            r#""state":"open","draft":false"#.to_owned(),
+            r#""state":"open","draft":false,"pull_request":{"merged_at":null}"#.to_owned(),
             true,
             GithubState::Open,
         ),
         (
-            r#""state":"open","draft":true"#.to_owned(),
+            r#""state":"open","draft":true,"pull_request":{"merged_at":null}"#.to_owned(),
             true,
             GithubState::Draft,
         ),
         (
-            r#""state":"closed","merged":true"#.to_owned(),
+            r#""state":"closed","pull_request":{"merged_at":"2026-01-05T10:00:00Z"}"#.to_owned(),
             true,
             GithubState::Merged,
         ),
         (
-            r#""state":"closed","merged":false"#.to_owned(),
+            r#""state":"closed","pull_request":{"merged_at":null}"#.to_owned(),
             true,
             GithubState::Closed,
         ),
@@ -275,16 +285,13 @@ async fn a_number_is_read_as_its_issue_or_pull_request() {
     assert_eq!(references.resolve("0").await.expect("no question"), None);
 }
 
-/// Without bodies GitHub is not even asked for one.
 #[tokio::test]
-async fn a_body_that_is_not_wanted_is_not_read() {
+async fn a_body_that_is_not_wanted_is_left_out() {
     let desk = Desk::new();
     let references = desk.references(GITHUB_SCRIPT, false);
     let issue = resolved(&references, "123").await;
     assert_eq!(issue.body, None);
     assert_eq!(attributes(&issue).len(), 5);
-    let asked = desk.asked();
-    assert!(!asked[0].contains("body"), "{asked:?}");
 }
 
 /// Four are asked at a time.
@@ -292,7 +299,7 @@ async fn a_body_that_is_not_wanted_is_not_read() {
 async fn only_a_few_are_read_at_once() {
     let desk = Desk::new();
     let script = r#"mkdir -p now; : > "now/$$"; ls now | wc -l >> most; sleep 0.2; rm "now/$$"
-echo '{"number":1,"state":"open","title":"t","html_url":"https://github.com/a","body":null,"pull_request":false}'"#;
+echo '{"number":1,"state":"open","title":"t","html_url":"https://github.com/a","body":null}'"#;
     let references = desk.references(script, true);
     let ask = |number: &'static str| references.resolve(number);
     let read = tokio::join!(

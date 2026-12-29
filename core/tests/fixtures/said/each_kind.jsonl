@@ -1,0 +1,46 @@
+{"seq":1,"ts":"2026-12-28T10:00:01.000Z","type":"session.created","schema_version":11,"session_id":"one","depth":0,"cwd":"/work","model":"large","provider":"maker","api":"chat","executor":"local","servo_version":"0","plugins":[],"system_prompt_sha256":"00","system_prompt_blob":"00"}
+{"seq":2,"ts":"2026-12-28T10:00:02.000Z","type":"user.message","msg_id":"m1","content":[{"type":"text","text":"Look at the limit"}]}
+{"seq":3,"ts":"2026-12-28T10:00:03.000Z","type":"turn.started","turn_id":"t1"}
+{"seq":4,"ts":"2026-12-28T10:00:04.000Z","type":"model.request","turn_id":"t","req_id":"r1","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":5,"ts":"2026-12-28T10:00:05.000Z","type":"model.response","req_id":"r1","msg_id":"a1","blocks":[{"type":"reasoning","text":"Let me think"},{"type":"text","text":"I will look."},{"type":"tool_call","call_id":"a","name":"bash","arguments_raw":"{\"command\": \"ls -l\"}"},{"type":"tool_call","call_id":"b","name":"bash","arguments_raw":"{\"command\": \"make\"}"},{"type":"tool_call","call_id":"c","name":"bash","arguments_raw":"{\"command\": \"rm -rf /\"}"},{"type":"tool_call","call_id":"d","name":"bash","arguments_raw":"{\"command\": \"skill review\"}"}],"finish_reason":"stop","latency_ms":1,"interrupted":false,"usage":{"input_tokens":10,"output_tokens":2},"thought_ms":1200}
+{"seq":6,"ts":"2026-12-28T10:00:06.000Z","type":"tool.started","call_id":"a","description":"","command":"ls -l","timeout_s":1}
+{"seq":7,"ts":"2026-12-28T10:00:07.000Z","type":"tool.finished","call_id":"a","shell_reset":false,"annotations":[],"timed_out":false,"interrupted":false,"duration_ms":7,"output_inline":"one\ntwo\n","output_bytes":8,"output_lines":2,"binary":false,"exit_code":0}
+{"seq":8,"ts":"2026-12-28T10:00:08.000Z","type":"tool.started","call_id":"b","description":"","command":"make","timeout_s":1}
+{"seq":9,"ts":"2026-12-28T10:00:09.000Z","type":"tool.finished","call_id":"b","shell_reset":false,"annotations":[],"timed_out":false,"interrupted":false,"duration_ms":7,"output_inline":"","output_bytes":0,"output_lines":0,"binary":false,"exit_code":2}
+{"seq":10,"ts":"2026-12-28T10:00:10.000Z","type":"tool.vetoed","call_id":"c","plugin":"permissions","reason":"You refused `rm -rf /`"}
+{"seq":11,"ts":"2026-12-28T10:00:11.000Z","type":"tool.started","call_id":"d","description":"","command":"skill review","timeout_s":1}
+{"seq":12,"ts":"2026-12-28T10:00:12.000Z","type":"tool.finished","call_id":"d","shell_reset":false,"annotations":[],"timed_out":false,"interrupted":false,"duration_ms":7,"output_inline":"","output_bytes":0,"output_lines":0,"binary":false,"exit_code":0}
+{"seq":13,"ts":"2026-12-28T10:00:13.000Z","type":"user.message","msg_id":"m2","content":[{"type":"text","text":"Only the first file"}],"steered":true}
+{"seq":14,"ts":"2026-12-28T10:00:14.000Z","type":"model.request","turn_id":"t","req_id":"r2","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":15,"ts":"2026-12-28T10:00:15.000Z","type":"model.retry","req_id":"r2","attempt":1,"error_kind":"overloaded","retry_in_ms":1}
+{"seq":16,"ts":"2026-12-28T10:00:16.000Z","type":"model.request","turn_id":"t","req_id":"r3","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":17,"ts":"2026-12-28T10:00:17.000Z","type":"model.response","req_id":"r3","msg_id":"a3","blocks":[{"type":"tool_call","call_id":"e","name":"bash","arguments_raw":"{\"command\": \"sleep 9\"}"},{"type":"tool_call","call_id":"f","name":"bash","arguments_raw":"{\"command\": \"echo hi\"}"}],"finish_reason":"stop","latency_ms":1,"interrupted":false,"usage":{"input_tokens":10,"output_tokens":2}}
+{"seq":18,"ts":"2026-12-28T10:00:18.000Z","type":"tool.started","call_id":"e","description":"","command":"sleep 9","timeout_s":1}
+{"seq":19,"ts":"2026-12-28T10:00:19.000Z","type":"tool.finished","call_id":"e","shell_reset":false,"annotations":[],"timed_out":true,"interrupted":false,"duration_ms":7,"output_inline":"","output_bytes":0,"output_lines":0,"binary":false,"exit_code":null}
+{"seq":20,"ts":"2026-12-28T10:00:20.000Z","type":"tool.vetoed","call_id":"f","plugin":"guard","reason":"no greetings"}
+{"seq":21,"ts":"2026-12-28T10:00:21.000Z","type":"model.request","turn_id":"t","req_id":"r4","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":22,"ts":"2026-12-28T10:00:22.000Z","type":"model.response","req_id":"r4","msg_id":"a4","blocks":[{"type":"text","text":"It is **read twice**."}],"finish_reason":"stop","latency_ms":1,"interrupted":false,"usage":{"input_tokens":10,"output_tokens":2}}
+{"seq":23,"ts":"2026-12-28T10:00:23.000Z","type":"turn.finished","turn_id":"t1","reason":"completed"}
+{"seq":24,"ts":"2026-12-28T10:00:24.000Z","type":"permission.mode_changed","mode":"manual"}
+{"seq":25,"ts":"2026-12-28T10:00:25.000Z","type":"shell.started","shell_id":"s","command":"pwd","timeout_s":1}
+{"seq":26,"ts":"2026-12-28T10:00:26.000Z","type":"shell.finished","shell_id":"s","msg_id":"ms","command":"pwd","timed_out":false,"interrupted":false,"duration_ms":7,"output_inline":"/work\n","output_bytes":6,"output_lines":1,"binary":false,"exit_code":0}
+{"seq":27,"ts":"2026-12-28T10:00:27.000Z","type":"outside.message","msg_id":"m3","content":[{"type":"text","text":"Please fix #12"}],"from":"an issue"}
+{"seq":28,"ts":"2026-12-28T10:00:28.000Z","type":"turn.started","turn_id":"t2"}
+{"seq":29,"ts":"2026-12-28T10:00:29.000Z","type":"model.request","turn_id":"t","req_id":"r5","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":30,"ts":"2026-12-28T10:00:30.000Z","type":"model.error","req_id":"r5","attempt":1,"error_kind":"overloaded","status":529,"message":"too many requests"}
+{"seq":31,"ts":"2026-12-28T10:00:31.000Z","type":"turn.finished","turn_id":"t2","reason":"error"}
+{"seq":32,"ts":"2026-12-28T10:00:32.000Z","type":"user.message","msg_id":"m4","content":[{"type":"text","text":"Go on"}]}
+{"seq":33,"ts":"2026-12-28T10:00:33.000Z","type":"turn.started","turn_id":"t3"}
+{"seq":34,"ts":"2026-12-28T10:00:34.000Z","type":"model.request","turn_id":"t","req_id":"r6","attempt":1,"provider":"maker","api":"chat","encoder_version":1,"model":"large","cache_markers":false,"dialect":{},"message_ids":[],"message_count":0,"message_ids_hash":0,"context_edits":0,"params":{},"system_prompt_sha256":"00","body_sha256":"00","body_len":0}
+{"seq":35,"ts":"2026-12-28T10:00:35.000Z","type":"model.response","req_id":"r6","msg_id":"a6","blocks":[{"type":"tool_call","call_id":"g","name":"bash","arguments_raw":"{\"command\": \"sleep 100\"}"}],"finish_reason":"stop","latency_ms":1,"interrupted":false,"usage":{"input_tokens":10,"output_tokens":2}}
+{"seq":36,"ts":"2026-12-28T10:00:36.000Z","type":"tool.started","call_id":"g","description":"","command":"sleep 100","timeout_s":1}
+{"seq":37,"ts":"2026-12-28T10:00:37.000Z","type":"tool.finished","call_id":"g","shell_reset":false,"annotations":[],"timed_out":false,"interrupted":true,"duration_ms":7,"output_inline":"","output_bytes":0,"output_lines":0,"binary":false,"exit_code":null}
+{"seq":38,"ts":"2026-12-28T10:00:38.000Z","type":"turn.finished","turn_id":"t3","reason":"interrupted"}
+{"seq":39,"ts":"2026-12-28T10:00:39.000Z","type":"session.warning","code":"disk","message":"the disk is almost full","hint":"make room"}
+{"seq":40,"ts":"2026-12-28T10:00:40.000Z","type":"hook.context","msg_id":"m5","event":"session_start","name":"motd","handler":"hooks","content":"Be kind"}
+{"seq":41,"ts":"2026-12-28T10:00:41.000Z","type":"agent.queued","id":"1","label":"reviewer","spec":{"task":""}}
+{"seq":42,"ts":"2026-12-28T10:00:42.000Z","type":"agent.ended","id":"1","state":"finished","reported":false}
+{"seq":43,"ts":"2026-12-28T10:00:43.000Z","type":"agent.report","msg_id":"m6","content":"It is fine.","agents":[{"id":"1"}]}
+{"seq":44,"ts":"2026-12-28T10:00:44.000Z","type":"permission.remembered","kind":"command","pattern":"make *","scope":"session"}
+{"seq":45,"ts":"2026-12-28T10:00:45.000Z","type":"plugin.error","plugin":"guard","point":"tool_before","message":"it broke"}
+{"seq":46,"ts":"2026-12-28T10:00:46.000Z","type":"session.notice","kind":"compaction","message":"Compacted"}

@@ -323,8 +323,11 @@ pub(crate) async fn can_write(
         return Ok(false);
     }
     let path = format!("collaborators/{name}/permission");
-    match reader.get(&path, ".permission").await {
-        Ok(may) => Ok(matches!(may.as_str(), Some("admin" | "write"))),
+    match reader.get(&path).await {
+        Ok(may) => Ok(matches!(
+            may["permission"].as_str(),
+            Some("admin" | "write")
+        )),
         // Nobody that the repository knows.
         Err(GitHubProblem::NoSuch) => Ok(false),
         Err(problem) => Err(problem),
