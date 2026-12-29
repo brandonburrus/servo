@@ -183,6 +183,8 @@ export function rowsOf(
   };
   for (const held of blocks) {
     if (!isShown(held.block) || commands?.waiting.has(held.order)) continue;
+    // Its card says what it is, until it is answered.
+    if (held.block.kind === "command" && held.block.ran === "waiting") continue;
     const folded = isFolded(held.block);
     if (folded && !detail.folds) {
       if (held.block.folds) rows.push(rowOf(held, open, detail, false));

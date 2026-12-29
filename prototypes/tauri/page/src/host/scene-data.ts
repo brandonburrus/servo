@@ -1,0 +1,299 @@
+import type * as Servo from "servo-protocol";
+
+/** The sessions and conversations that the design's boards show, as `servo rpc` would tell them. */
+export interface Scene {
+  session: string;
+  blocks: Servo.Block[];
+  /** What comes while the owner is in another window. */
+  later?: Servo.Block[];
+  isWorking?: boolean;
+  /** It never answers, as while it starts. */
+  isSilent?: boolean;
+  needs?: Servo.Need;
+  queue?: Servo.QueuedInput[];
+  cost?: number;
+  full?: number;
+}
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const DAY = 24 * 60;
+
+const root = (name: string) => `/Users/sam/${name}`;
+export const SPACES: Servo.Workspace[] = [
+  { name: "Chats", root: root("chats"), icon: "message-circle", color: null },
+  { name: "Public API", root: root("api"), icon: "zap", color: "teal" },
+  { name: "Billing", root: root("billing"), icon: "credit-card", color: "amber" },
+  { name: "Website", root: root("web"), icon: "folder", color: "blue" },
+  { name: "Docs", root: root("docs"), icon: "folder", color: "magenta" },
+  { name: "Dotfiles", root: root("dots"), icon: "folder", color: "gray" },
+];
+export const ROOTS = SPACES.map((it) => it.root);
+
+const row = (
+  id: string, space: string, title: string, minutes: number, branch: string | null = null,
+  running: Partial<Servo.Now> | null = null,
+): Servo.SessionRow => ({
+  api: "messages", branch, created_at: ago(30 * DAY), cwd: root(space), id, model: "claude-opus-5-6",
+  provider: "anthropic", root: root(space), servo_version: "0.0.0", status: "idle", title, updated_at: ago(minutes),
+  running: running && { agents: 0, attended: false, since: ago(minutes), state: "idle", surfaces: 0, ...running },
+});
+const event = (kind: Servo.LastEventKind) => ({ event: { at: ago(1), kind, line: "" } });
+
+export const ROWS: Servo.SessionRow[] = [
+  row("bucket", "chats", "Token bucket or window?", 0),
+  row("flags", "chats", "A shorter name for the include-archived flag", 4 * DAY),
+  row("hooks", "api", "Say when a webhook delivery is given up", 0.2, "given-up", {}),
+  row("rate", "api", "Rate limiter", 1, "rate-limit", { state: "working" }),
+  row("night", "api", "Nightly import", 6 * 60, "main", event("error")),
+  row("login", "api", "Fix flaky login test", 5 * DAY, "main"),
+  row("bill", "billing", "Export invoices as CSV", 4, "csv-export", { state: "needs_you", line: "Push the export to main?" }),
+  row("deps", "web", "Dependency update", 5, "deps", { state: "working" }),
+  row("docs", "docs", "Docs cleanup", 3 * 60, "main", event("finished")),
+];
+
+let last = 0;
+type Said<Kind extends Servo.Block["kind"]> = Omit<Extract<Servo.Block, { kind: Kind }>, keyof Servo.BlockCommon | "kind">;
+const block = <Kind extends Servo.Block["kind"]>(
+  kind: Kind, it: Said<Kind>, common: Partial<Servo.BlockCommon> = {},
+): Servo.Block => {
+  last += 1;
+  return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
+};
+const user = (message: string) => block("user", { message });
+const reply = (markdown: string) => block("reply", { markdown });
+const thought = (ms: number, markdown: string) =>
+  block("thought", { markdown, took_ms: ms }, { folds: true, counts: { thought_ms: ms }, text: "Thought" });
+const command = (description: string, line: string, more: Partial<Servo.CommandBlock> = {}, common: Partial<Servo.BlockCommon> = {}) =>
+  block(
+    "command", { command: line, description, ran: "ok", ...more },
+    { folds: true, counts: { commands: 1 }, text: description, ...common },
+  );
+const end = (ms: number) => block("turn_end", { reason: "completed", took_ms: ms });
+
+const SLOW = `One slow address could hold up the others if they all wait in the same line, so first I need to know how the queue hands them out.
+
+There is one task for each delivery, and a semaphore lets 32 of them run. A slow address keeps its place until the request ends or the timeout is reached, which is 30 seconds.
+
+So 32 deliveries to one slow address fill every place, and nothing else goes out for half a minute. With five attempts that happens five times. That is the case the question is about, and it can really happen: an owner with many events and a server that hangs is enough.
+
+What would help? A shorter timeout makes it rarer, but a busy hour would still do it. More places only move the point where it breaks.
+
+A limit for each address solves it at the root. If one address may use four places, the other 28 stay free, however slow it is.
+
+Where does that limit live? The queue already groups deliveries by address to keep them in order, so the group can count what it has running. I don’t need a new table.
+
+Order matters here. Two events of the same invoice must arrive one after the other. With four places for an address they could overtake each other, so the limit has to be per address, and the order per invoice. The key for the order is there already.
+
+What about addresses that differ only in their path? Those are the same server, and that is what is slow. So I should count by host and port, not by the whole address.
+
+Then the test: one server that never answers and one that answers at once. With the limit, the second one gets its events in under a second. Without it, the test has to fail, so I run it both ways.
+
+I should also say what I did not change. The timeout stays at 30 seconds, because some owners do real work before they answer.`;
+
+const RATE = [
+  user("Where do we check API keys today? I want to add a limit per key."),
+  thought(2800, "They want a limit for each key, so I need the place where a key is read, and whether there is more than one."),
+  command("Find where keys are checked", "rg -n api_key src"),
+  command("Read auth.rs", "sed -n 1,120p src/auth.rs", {
+    output: { bytes: 60, end: "pub fn key(request: &Request) -> Option<Key> {\n    request.header(\"x-api-key\")\n}\n" },
+  }),
+  command("Look for another way in", "rg -n 'fn router' src"),
+  command("Count the workers", "rg -n workers config.toml"),
+  block("skill", { name: "api-style" }, { folds: true, counts: { skills: 1 }, text: "Loaded the skill api-style" }),
+  reply("In one place: `auth.rs` reads the key from the request before the router runs. Nothing limits it yet, so one client can take all the workers."),
+  end(21_000),
+  user("Limit each key to 100 requests a minute, and tell the caller when to try again."),
+  thought(4200, "The limiter has to know whose key it is, so it can only come after the check of the key."),
+  command("Read the router", "sed -n 1,80p src/router.rs"),
+  command("Look for an existing limiter", "rg -n -i limit src"),
+  command("See which crates are there", "rg -n '' Cargo.toml"),
+  reply("The limiter goes right after `auth.rs`. Each key gets its own bucket that refills steadily, so a burst can’t also use up the next minute.\n\nA caller over the limit gets a `429` with a `Retry-After` header."),
+  command("Write src/limit.rs", "tee src/limit.rs"),
+  command("Put the limiter into the router", "servo edit src/router.rs"),
+  command("Write the tests", "tee tests/limits.rs"),
+];
+
+const MOVE = `python3 - <<'END'
+import csv, pathlib, shutil
+
+root = pathlib.Path("invoices")
+moved = []
+
+for file in sorted(root.glob("*.pdf")):
+    # 2024-03-18-acme-1042.pdf
+    year = file.name[:4]
+    if not year.isdigit() or int(year) >= 2026:
+        continue
+    folder = root / year
+    folder.mkdir(exist_ok=True)
+    new = folder / file.name
+    if new.exists():
+        print("already there:", new)
+        continue
+    shutil.move(file, new)
+    moved.append((file, new))
+
+with open("moved.csv", "w", newline="") as out:
+    csv.writer(out).writerows(moved)
+
+print(len(moved), "invoices moved")
+END`;
+
+/** A command that waits for the owner, and its question. */
+const asks = (call: string, description: string, line: string, dir: string, suggested: string, reason: string) => [
+  command(description, line, { call_id: call, dir: root(dir), ran: "waiting" }, { state: "live", folds: false }),
+  block("permission", {
+    line, permission_id: `p-${call}`, call_id: call,
+    items: [{ kind: "command", verdict: "ask", suggested, cause: { type: "reviewer", reason, flagged: 1 } as never }],
+  }, { state: "live" }),
+];
+
+const MARKDOWN = `## Run it
+
+The service answers on port \`8080\`. **Start it once** and it *stays* there, or ~~don't~~ see [the guide](https://example.com/guide).
+
+- One item
+- Another one
+  - deeper
+- [x] Done
+- [ ] Not done
+
+1. First
+2. Second
+
+\`\`\`rust
+fn main() {
+    // Say hello
+    println!("Hello, {}", 42);
+}
+\`\`\`
+
+| Plan | Requests a minute |
+|---|---:|
+| Free | 100 |
+| Team | 1,000 |
+
+> [!NOTE]
+> A caller over the limit gets a \`429\`.
+
+<script>alert("no")</script>`;
+
+export const SCENES: Record<string, Scene> = {
+  thought: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [
+      user("Tell the owner of a webhook when we stop trying to deliver it."),
+      thought(12_400, "Where does the last attempt end?"),
+      block("agent", { agent: "review", markdown: "" }, {
+        folds: true, text: "Started the agent review",
+        counts: {
+          commands: 14, jobs: 1, questions: 1, skills: 1, memories: { loaded: 2 }, mcp_calls: 2, agents_started: 1,
+        },
+      }),
+      reply("The last attempt now marks the delivery as given up and sends its owner a mail. It names the address, the five times we tried and the last answer we got."),
+      end(91_000),
+      user("Could one slow address hold up the others?"),
+    ],
+    later: [
+      thought(21_700, SLOW),
+      command("Read how the queue hands out deliveries", "sed -n 1,200p src/queue.rs", { took_ms: 300 }),
+      command("Test it with a server that never answers", "cargo test slow_address", { took_ms: 12_000 }),
+      reply("Yes, until now. 32 deliveries to an address that hangs filled every place for 30 seconds. Each server now gets at most four, so the others go out at once. I left the timeout as it was."),
+      end(41_000),
+    ],
+  },
+  working: {
+    session: "rate", cost: 1.84e12, full: 38, isWorking: true,
+    blocks: [
+      ...RATE,
+      command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) }),
+    ],
+    queue: [{ id: "q1", text: "Then add it to the changelog", turn_id: "t" }],
+  },
+  thinking: {
+    session: "rate", cost: 1.84e12, full: 38, isWorking: true,
+    blocks: [...RATE, block("thought", { markdown: "**The tests**\n\nThe bucket has to be shared by all workers" }, { state: "live", at: ago(0.1) })],
+  },
+  question: {
+    session: "rate", cost: 1.84e12, full: 38, isWorking: true,
+    blocks: [
+      ...RATE,
+      block("question", {
+        call_id: "c1", question_id: "q1", question: "Which limit should admins get?",
+        title: "Their keys go through the same limiter.", own_words: true,
+        choices: ["The same as everyone", "Ten times more", "No limit"],
+      }, { state: "live" }),
+    ],
+  },
+  asking: {
+    session: "bill", cost: 3.12e12, full: 52, isWorking: true,
+    blocks: [
+      user("Export invoices as CSV from the billing page. Push it when the tests pass."),
+      thought(6100, "Streaming keeps the memory flat."),
+      block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 11 }, text: "Ran 11 commands" }),
+      reply("The export is finished and all 41 tests pass. It streams rows as they’re read, so a large account doesn’t have to fit in memory. The branch is ready to push."),
+      ...asks("c1", "Push the export to main?", "git push origin csv-export:main", "billing", "git push *", "this changes main"),
+    ],
+  },
+  long: {
+    session: "bill", cost: 0.24e12, full: 9, isWorking: true,
+    blocks: [
+      user("Put the invoices from before 2026 into a folder for each year."),
+      thought(4400, "A script that keeps a list can be taken back."),
+      block("agent", { agent: "x", markdown: "" }, { folds: true, counts: { commands: 3 }, text: "Ran 3 commands" }),
+      reply("There are 1,204 of them. I wrote a small script that moves each one and keeps a list, so it can be taken back."),
+      ...asks("c1", "Move 1,204 invoices?", MOVE, "billing", "python3", "these files are not in Git"),
+    ],
+  },
+  failed: {
+    session: "night", cost: 0e12, full: 4,
+    blocks: [
+      user("Run the import and tell me if anything looks off."),
+      block("failure", { hint: "Nothing was sent. Your message is still here.", retryable: true }, { text: "OpenRouter refused the key" }),
+    ],
+  },
+  markdown: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: [user("Show me everything."), reply(MARKDOWN), end(3000)],
+  },
+  trust: {
+    session: "login", blocks: [],
+    needs: { kind: "trust", root: root("api"), digest: "d", files: [".servo/config.json"], keys: ["hooks"] } as unknown as Servo.Need,
+  },
+  loading: { session: "hooks", blocks: [], isSilent: true },
+  /** As many turns as a session of a day has, for scrolling. */
+  huge: {
+    session: "hooks", cost: 0.46e12, full: 12,
+    blocks: Array.from({ length: 150 }, (_, n) => [
+      user(`Question ${n + 1}: could one slow address hold up the others?`),
+      thought(2000 + n, SLOW), command("Read the queue", "sed -n 1,200p src/queue.rs"),
+      reply(n % 3 ? SLOW : MARKDOWN), end(41_000),
+    ]).flat(),
+  },
+};
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const claude = (id: string, name: string, input: number, output: number): Servo.OfferedModel => ({
+  id, display_name: name, context_window: 1e6, efforts: EFFORTS, effort: "high", featured: true,
+  inputs: ["text", "image", "pdf"],
+  price: { input_micros: input * 1e6, output_micros: output * 1e6, conversation_micros: input * 1.25 * 120_000 },
+});
+export const MODELS: Servo.ModelOffers = {
+  conversation_tokens: 120_000, current: "anthropic/claude-opus-5-6", default: "anthropic/claude-opus-5-6",
+  providers: [
+    {
+      name: "anthropic", display_name: "Anthropic", state: { is: "listed" },
+      models: [
+        claude("claude-opus-5-6", "Opus 5.6", 4, 20), claude("claude-sonnet-5-6", "Sonnet 5.6", 2, 10),
+        claude("claude-haiku-5-5", "Haiku 5.5", 0.1, 0.5),
+      ],
+    },
+    {
+      name: "ollama", display_name: "Ollama", state: { is: "listed" },
+      models: [{
+        id: "qwen3-coder", display_name: "Qwen3 Coder", context_window: 262_144, efforts: [], featured: true,
+        inputs: ["text"], price: { input_micros: 0, output_micros: 0, conversation_micros: 0 },
+      }],
+    },
+  ],
+};

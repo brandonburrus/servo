@@ -1,0 +1,183 @@
+import type * as Servo from "servo-protocol";
+import { type ReactNode, useState } from "react";
+import type { Conversation } from "../model/conversation";
+import type { Desk } from "../model/desk";
+import type { Place } from "../model/place";
+import { cost, effortName } from "../model/words";
+import { Icon, Logo, SpaceIcon, Ui } from "./icons";
+import { ModelCard } from "./ModelCard";
+
+interface Option {
+  id: string;
+  name: string;
+  icon?: ReactNode;
+  about?: string;
+  head?: string | undefined;
+  isApart?: boolean;
+  isOn: boolean;
+  model?: Servo.OfferedModel;
+  pick: () => void;
+}
+type Kind = "Model" | "Effort" | "Permission mode" | "Project";
+const WIDTHS: Record<Kind, number> = { Model: 236, Effort: 212, "Permission mode": 330, Project: 212 };
+
+const MODES = [
+  ["all", "All", "shield-off", "Every command runs without a question, unless a rule asks."],
+  ["auto", "Auto", "shield-check", "A second model checks each command. Safe ones run, and it asks you about risky ones."],
+  ["manual", "Manual", "hand", "You are asked before any command that does more than read."],
+] as const;
+const BARS = ["signal-zero", "signal-low", "signal-medium", "signal-high", "signal"] as const;
+const LEVELS = ["low", "medium", "high", "xhigh", "max"];
+/** The bars of a level, or where it stands among the others when Servo names one of its own. */
+const barsOf = (level: string, at: number, all: number) => {
+  const known = LEVELS.indexOf(level);
+  return BARS[known >= 0 ? known : Math.round((at / Math.max(all - 1, 1)) * 4)]!;
+};
+
+const HEAT = [[30, "--h1"], [50, "--h2"], [70, "--h3"], [90, "--h4"]] as const;
+/** From green up to 30%, over yellow and orange, to red from 90%. */
+export function heat(part: number): string {
+  if (part <= 30) return "var(--h1)";
+  if (part >= 90) return "var(--h4)";
+  const at = HEAT.findIndex(([to]) => part <= to);
+  const [low, from] = HEAT[at - 1]!;
+  const [high, to] = HEAT[at]!;
+  return `color-mix(in oklab,var(${to}) ${Math.round(((part - low) / (high - low)) * 100)}%,var(${from}))`;
+}
+
+export function Under({ at, desk, place, offers, load }: {
+  at: Conversation; desk: Desk; place: Place; offers: Servo.ModelOffers | null; load: () => void;
+}) {
+  const [open, setOpen] = useState<{ kind: Kind; x: number } | null>(null);
+  // It keeps what it showed while it closes.
+  const [last, setLast] = useState<{ kind: Kind; x: number }>({ kind: "Model", x: 0 });
+  const [pointed, setPointed] = useState<string | null>(null);
+  const toggle = (kind: Kind) => (event: React.MouseEvent<HTMLElement>) => {
+    const next = open?.kind === kind ? null : { kind, x: Math.min(event.currentTarget.offsetLeft, 468) };
+    setOpen(next);
+    setPointed(null);
+    if (next) setLast(next);
+    if (kind === "Model") load();
+  };
+
+  const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? offers?.current ?? null;
+  const known = offers?.providers
+    .flatMap((it) => it.models.map((model) => ({ provider: it, model, name: `${it.name}/${model.id}` })))
+    .find((it) => it.name === current);
+  const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
+  const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? "Model";
+  const efforts = (!at.isNew && at.model?.reasoning.supported) || known?.model.efforts || [];
+  const effort = at.isNew ? (at.chosen.effort ?? known?.model.effort) : at.model?.reasoning.effort;
+  const mode = MODES.find(([id]) => id === (at.isNew ? at.chosen.mode : at.mode));
+
+  const options = (kind: Kind): Option[] => {
+    switch (kind) {
+      case "Model":
+        return (offers?.providers ?? []).flatMap((it) =>
+          it.models.filter((model) => model.featured && !model.unusable).map((model, n) => {
+            const id = `${it.name}/${model.id}`;
+            return {
+              id, name: model.display_name ?? model.id, icon: <Logo provider={it.name} size={15} />,
+              head: n ? undefined : (it.display_name ?? it.name), isOn: id === current, model,
+              pick: () => void at.set({ model: id }).then(load),
+            };
+          }),
+        );
+      case "Effort":
+        return efforts.map((it, n) => ({
+          id: it, name: effortName(it), isOn: it === effort, pick: () => void at.set({ effort: it }),
+          icon: <Ui of={barsOf(it, n, efforts.length)} color="var(--dim)" />,
+        }));
+      case "Permission mode":
+        return MODES.map(([id, name, icon, about]) => ({
+          id, name, about, icon: <Ui of={icon} color="var(--dim)" />, isOn: id === mode?.[0],
+          pick: () => void at.set({ mode: id }),
+        }));
+      case "Project":
+        return [
+          ...desk.lists.groups.filter((it) => !it.isMissing).map((it) => ({
+            id: it.root, name: it.name, icon: <SpaceIcon icon={it.icon} color={it.color} />,
+            isOn: it.root === at.root, pick: () => at.chooseRoot(it.root),
+          })),
+          {
+            id: "", name: "Choose a folder…", icon: <Ui of="folder-plus" color="var(--dim)" />, isApart: true,
+            isOn: false, pick: () => void place.chooseFolder(),
+          },
+        ];
+    }
+  };
+
+  const space = desk.lists.groups.find((it) => it.root === at.root);
+  const used = at.context?.used;
+  const room = at.context?.window;
+  const part = used != null && room ? Math.round(Math.min(used / room, 1) * 100) : null;
+  const button = (kind: Kind, className: string, children: ReactNode) => (
+    <button type="button" className={`tx ${className}`} aria-label={kind} aria-expanded={open?.kind === kind} title={kind} onClick={toggle(kind)}>
+      {children}<Icon of="DOWN" />
+    </button>
+  );
+  const width = WIDTHS[last.kind];
+  const all = options(last.kind);
+  const seen = open?.kind === "Model" ? all.find((it) => it.id === pointed) : undefined;
+  return (
+    <>
+      {open && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(null)} />}
+      <div
+        className={`glass pop bl ${open ? "on" : ""}`} role="group" aria-label={last.kind} inert={!open}
+        onMouseLeave={() => setPointed(null)}
+        style={{
+          position: "absolute", bottom: 38, left: `min(${last.x}px,calc(100% - ${width}px - 34px))`, width,
+          boxSizing: "border-box", borderRadius: 16, zIndex: 3,
+        }}
+      >
+        <div className="opts">{all.map((it) => (
+          <div key={it.id}>
+            {it.isApart && <div className="sepl" />}
+            {it.head && <h3 className="mh">{it.head}</h3>}
+            <button
+              type="button" className={`opt ${it.about ? "md2" : ""} ${seen === it ? "hov" : ""}`} aria-pressed={it.isOn}
+              onMouseEnter={() => setPointed(it.id)} onFocus={() => setPointed(it.id)}
+              onClick={() => {
+                setOpen(null);
+                if (!it.isOn) it.pick();
+                place.toField();
+              }}
+            >
+              {it.icon}
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span className="cut" style={{ display: "block" }}>{it.name}</span>
+                {it.about && <span className="ds">{it.about}</span>}
+              </span>
+              {it.isOn && <Icon of="TICK" />}
+            </button>
+          </div>
+        ))}</div>
+        {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} />}
+      </div>
+      <div className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28 }}>
+        {button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
+        {efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
+        {button("Permission mode", "", mode?.[1] ?? "Mode")}
+        <span style={{ flex: 1 }} />
+        {at.isNew ? (
+          button("Project", "tink", <><SpaceIcon icon={space?.icon ?? null} color={space?.color ?? null} size={15} />{desk.nameOf(at.root)}</>)
+        ) : (
+          <>
+            {at.spending?.cost != null && (
+              <span className="tx" title="What this session cost" style={{ fontVariantNumeric: "tabular-nums" }}>{cost(at.spending.cost)}</span>
+            )}
+            {part !== null && (
+              <span className="tx" title={`The context is ${part}% full`}>
+                <svg aria-hidden width="20" height="20" viewBox="0 0 20 20" fill="none" strokeWidth="3" style={{ transform: "rotate(-90deg)" }}>
+                  <circle cx="10" cy="10" r="7.6" style={{ stroke: "var(--fill2)" }} />
+                  <circle cx="10" cy="10" r="7.6" pathLength="100" strokeDasharray={`${part} 100`} strokeLinecap="round" className="ring" style={{ stroke: heat(part) }} />
+                </svg>
+                <span style={{ color: "var(--ink)", fontVariantNumeric: "tabular-nums" }}>{part}%</span>
+              </span>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}

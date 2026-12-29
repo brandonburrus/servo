@@ -19,3 +19,4 @@ const kick = () => { if (!raf && !off) raf = requestAnimationFrame((t) => { if (
 put(); kick();
 return { kick, stop: () => { off = true; cancelAnimationFrame(raf); } };
 };
+export { twins };

@@ -15,6 +15,10 @@ export interface Host {
   chooseFolder(): Promise<string | null>;
   openLink(url: string): void;
   reveal(path: string): void;
+  /** Hear what the owner picks in the menus of the app, by the names in `App.tsx`. */
+  picks(heard: (name: string) => void): void;
+  /** The page is ready to leave. */
+  quit(): void;
 }
 
 export type StoreFile = "drafts" | "workspaces";

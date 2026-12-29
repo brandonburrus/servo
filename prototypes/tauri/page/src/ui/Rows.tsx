@@ -1,0 +1,295 @@
+import type * as Servo from "servo-protocol";
+import { type ReactNode, memo, useEffect, useRef, useState } from "react";
+import type { Conversation } from "../model/conversation";
+import { type Remedy, remedyName } from "../model/failed";
+import { type Row, kindOf, opens, tookOf } from "../model/rows";
+import { output, spelled } from "../model/seen";
+import { type Part, clock, ended, took } from "../model/words";
+import { Icon, WorkIcon } from "./icons";
+import { Grow, Pane, useCopy } from "./Parts";
+import { Rich } from "./Rich";
+
+type Blocked = Extract<Row, { kind: "block" }>;
+type Folded = Extract<Row, { kind: "fold" }>;
+
+/** A row, with the rows that stand in it when it is open. */
+export type Whole = { row: Folded; inside: Blocked[] } | { row: Blocked };
+
+export function wholes(rows: Row[]): Whole[] {
+  const all: Whole[] = [];
+  let fold: Blocked[] | null = null;
+  for (const row of rows) {
+    if (row.kind === "fold") all.push({ row, inside: (fold = []) });
+    else if (row.isInside && fold) fold.push(row);
+    else {
+      fold = null;
+      all.push({ row });
+    }
+  }
+  return all;
+}
+
+const Clock = ({ since }: { since: string | null | undefined }) => {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const from = since ? Date.parse(since) : NaN;
+  return Number.isNaN(from) ? null : <span className="t">{clock((Date.now() - from) / 1000)}</span>;
+};
+
+/** One line that stands for finished work. */
+function Work({ parts, time, isOpen, isBad, press }: {
+  parts: Part[]; time: number | null; isOpen: boolean | null; isBad?: boolean; press: () => void;
+}) {
+  const inside = (
+    <>
+      {isOpen !== null && <span className={`chev ${isOpen ? "on" : ""}`}><Icon of="CHEV" /></span>}
+      <span className="wks">
+        {parts.map((it, at) => (
+          <span key={at} className="wk" style={isBad ? { color: "var(--bad)" } : {}}>
+            <WorkIcon kind={it.kind} /><span className="cut">{it.text}</span>
+          </span>
+        ))}
+      </span>
+      {time !== null && <span className="t">{took(time)}</span>}
+    </>
+  );
+  return isOpen === null ? (
+    <div className="fold" style={{ paddingLeft: 20 }}>{inside}</div>
+  ) : (
+    <button type="button" className="fold" aria-expanded={isOpen} onClick={press} style={{ width: "100%" }}>{inside}</button>
+  );
+}
+
+const nameOf = (it: Servo.Block): string =>
+  it.kind === "thought" ? (it.took_ms != null ? `Thought for ${took(it.took_ms)}` : "Thought")
+  : (it.kind === "command" || it.kind === "shell") && it.description ? spelled(it.description)
+  : spelled(it.text);
+const isBad = (it: Servo.Block) =>
+  (it.kind === "command" || it.kind === "shell") && (it.ran === "failed" || it.ran === "refused");
+
+/** What a block has more to show of. */
+function Inside({ block, level }: { block: Servo.Block; level: Servo.CommandLevel }): ReactNode {
+  switch (block.kind) {
+    case "thought": return <Thought text={block.markdown} isLive={block.state === "live"} />;
+    case "agent":
+    case "outside": return <Rich text={block.kind === "agent" ? block.markdown : block.message} />;
+    case "hook": return <div className="out">{spelled(output(block.message))}</div>;
+    case "command":
+    case "shell": {
+      const paper = <div className="out"><b>$ {spelled(block.command)}</b><Said it={block} /></div>;
+      return level === "output"
+        ? <div style={{ position: "relative" }}><Pane most={240} followsEnd>{paper}</Pane></div> : paper;
+    }
+    default: return null;
+  }
+}
+
+const Thought = ({ text, isLive }: { text: string; isLive: boolean }) => (
+  <div className="thw">
+    <Pane most={240} followsEnd={isLive}>
+      <div>{text.trim().split(/\n\s*\n/).map((it, at) => <p key={at}>{spelled(it.replace(/^\*\*(.+)\*\*$/, "$1"))}</p>)}</div>
+    </Pane>
+  </div>
+);
+
+function Said({ it }: { it: Servo.CommandBlock }) {
+  const parts: string[] = [];
+  if (it.output?.binary) parts.push("It printed data that is not text");
+  else if (it.output) {
+    const start = it.output.start ? `${output(it.output.start)}\n\n…\n\n` : "";
+    parts.push((start + output(it.output.end)).replace(/^\n+|\n+$/g, ""));
+  }
+  if (it.problem) parts.push(it.problem.message);
+  if (it.exit_code) parts.push(`Exit code ${it.exit_code}`);
+  const said = parts.filter(Boolean).join("\n");
+  return said ? <span>{spelled(said)}</span> : null;
+}
+
+const firstLine = (it: Servo.Block) =>
+  it.kind === "command" || it.kind === "shell" ? spelled(it.command.trim().split("\n")[0]!) : null;
+
+function FoldRow({ row, inside, at }: { row: Folded; inside: Blocked[]; at: Conversation }) {
+  const { fold } = row;
+  const level = at.transcript.detail.commands;
+  return (
+    <div style={{ display: "flex", flexDirection: "column" }}>
+      <Work
+        parts={fold.parts.length ? fold.parts : [{ kind: "command", text: spelled(fold.line) }]}
+        time={fold.tookMs} isOpen={fold.isOpen} press={() => at.transcript.toggle(row.id)}
+      />
+      <Grow show={fold.isOpen}>
+        <div className="kids">
+          {inside.map((it) => {
+            const { block } = it;
+            const kind = kindOf(block);
+            // The thought is what the owner opened the line for.
+            if (block.kind === "thought" && block.markdown.trim()) {
+              return <div key={it.id} className="kid"><WorkIcon kind="thought" /><Thought text={block.markdown} isLive={false} /></div>;
+            }
+            const time = tookOf(block);
+            const line = (
+              <>
+                {kind && <WorkIcon kind={kind} />}
+                <span style={{ textAlign: "left", ...(isBad(block) ? { color: "var(--bad)" } : {}) }}>{nameOf(block)}</span>
+                {time !== null && <span className="t">{took(time)}</span>}
+              </>
+            );
+            const can = opens(block);
+            return (
+              <div key={it.id} style={{ display: "flex", flexDirection: "column" }}>
+                {can ? (
+                  <button type="button" className="kidb" aria-expanded={it.isOpen} onClick={() => at.transcript.toggle(it.id)}>{line}</button>
+                ) : <div className="kidb">{line}</div>}
+                {can && <Grow show={it.isOpen}><div className="more" style={{ paddingTop: 6 }}><Inside block={block} level={level} /></div></Grow>}
+              </div>
+            );
+          })}
+        </div>
+      </Grow>
+    </div>
+  );
+}
+
+/** What goes on now. */
+function Live({ row, at }: { row: Blocked; at: Conversation }) {
+  const { block } = row;
+  const turns = useRef(0);
+  const last = useRef(row.line);
+  if (row.line !== last.current) {
+    last.current = row.line;
+    turns.current += 1;
+  }
+  const command = firstLine(block);
+  const level = at.transcript.detail.commands;
+  const isThought = block.kind === "thought";
+  const line = (
+    <>
+      <Icon of="SPIN" />
+      <span className={isThought ? "" : "cut"}>{isThought ? "Thinking" : nameOf(block)}</span>
+      {isThought && !row.isOpen && row.line && (
+        // Two names for one animation, so that it starts again with each line.
+        <span key={turns.current % 2} className={`cut ${turns.current % 2 ? "in2" : "in"}`}>{spelled(row.line)}</span>
+      )}
+      <Clock since={block.at} />
+    </>
+  );
+  return (
+    <div className="in" style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      {opens(block) ? (
+        <button type="button" className="now" aria-expanded={row.isOpen} onClick={() => at.transcript.toggle(row.id)} style={{ display: "flex" }}>{line}</button>
+      ) : <div className="now">{line}</div>}
+      {command && !row.isOpen && level !== "description" && <code className="cmd cut">{command}</code>}
+      {opens(block) && <Grow show={row.isOpen}><div style={{ padding: "5px 0 0 24px" }}><Inside block={block} level={level} /></div></Grow>}
+    </div>
+  );
+}
+
+function Message({ text, files }: { text: string; files: string[] }) {
+  const [isDone, copy] = useCopy(() => text);
+  return (
+    <div className="mew">
+      <span className="mact">
+        <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy the message" onClick={copy}>
+          <Icon of={isDone ? "CHECK" : "COPY"} />
+        </button>
+      </span>
+      <div className="me">
+        {files.length > 0 && <span style={{ display: "block", fontSize: 13, lineHeight: "20px", color: "var(--dim)" }}>{files.join(", ")}</span>}
+        {spelled(text)}
+      </div>
+    </div>
+  );
+}
+
+function End({ it, cost, reply }: { it: Servo.TurnEndBlock; cost: string | null; reply: () => string }) {
+  const [isDone, copy] = useCopy(reply);
+  const stopped = it.stopped_by;
+  return (
+    <div className="fin">
+      <span className="fi">{it.reason === "completed" ? <Icon of="CHECK" /> : it.reason === "error" ? <Icon of="CROSS" /> : <Icon of="STOP" />}</span>
+      <span>{ended(it)}{stopped ? `: ${spelled(stopped.reason)}` : ""}</span>
+      {cost && <span className="tx" style={{ display: "flex" }}>{cost}</span>}
+      <button type="button" className="ib sm cpy" data-tip="Copy" aria-label="Copy the reply" onClick={copy}>
+        <Icon of={isDone ? "CHECK" : "COPY"} />
+      </button>
+    </div>
+  );
+}
+
+const Note = ({ text, hint, isWarning = false }: { text: string; hint?: string | null | undefined; isWarning?: boolean }) => (
+  <div style={{ fontSize: 13, lineHeight: "20px", color: isWarning ? "var(--ink)" : "var(--dim)" }}>
+    {isWarning && <i className="dot" style={{ display: "inline-block", margin: "0 9px 1px 0" }} />}
+    {spelled(text)}
+    {hint && <span className="ds" style={{ fontSize: 13, lineHeight: "20px" }}>{spelled(hint)}</span>}
+  </div>
+);
+
+export const RowView = memo(
+  function RowView({ whole, at, cost, remedies, reply }: {
+    whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; reply: () => string; level: string;
+  }): ReactNode {
+    if ("inside" in whole) return <FoldRow row={whole.row} inside={whole.inside} at={at} />;
+    const { row } = whole;
+    const { block } = row;
+    const isLive = block.state === "live";
+    switch (block.kind) {
+      case "user": return <Message text={block.message} files={(block.attachments ?? []).map((it) => spelled(it.name ?? "Image"))} />;
+      case "reply":
+        return (
+          <>
+            {block.markdown && <Rich text={block.markdown} isLive={isLive} />}
+            {block.cut && !isLive && <Note text={block.cut === "interrupted" ? "Stopped here" : `Cut short: ${block.cut}`} />}
+          </>
+        );
+      case "turn_end": return <End it={block} cost={cost} reply={reply} />;
+      case "failure":
+        return (
+          <section className="fail" aria-label="The turn failed">
+            <span className="fi"><Icon of="CROSS" /></span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontWeight: 600 }}>{spelled(block.text)}</span>
+              {block.hint && <span className="ds">{spelled(block.hint)}</span>}
+            </span>
+            {remedies.length > 0 && (
+              <span className="fb">
+                {remedies.map((it) => <button key={it} type="button" className="ch sml" onClick={() => void at.take(it)}>{remedyName(it)}</button>)}
+              </span>
+            )}
+          </section>
+        );
+      case "warning": return <Note text={block.text} hint={block.hint} isWarning />;
+      case "thought":
+      case "command":
+      case "shell":
+      case "agent":
+      case "hook":
+      case "skill":
+      case "question":
+      case "outside": {
+        if (isLive && !(block.kind === "command" && block.ran === "job")) return <Live row={row} at={at} />;
+        const can = opens(block);
+        const line = firstLine(block);
+        const level = at.transcript.detail.commands;
+        return (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <Work
+              parts={[{ kind: kindOf(block) ?? "agent", text: nameOf(block) }]} time={tookOf(block)}
+              isOpen={can ? row.isOpen : null} isBad={isBad(block)} press={() => at.transcript.toggle(row.id)}
+            />
+            {line && !row.isOpen && !row.isFold && level !== "description" && <code className="cmd cut line1">{line}</code>}
+            {can && <Grow show={row.isOpen}><div style={{ padding: "8px 0 0 20px" }}><Inside block={block} level={level} /></div></Grow>}
+          </div>
+        );
+      }
+      default: return <Note text={block.text} />;
+    }
+  },
+  (one, other) =>
+    one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.remedies.join() === other.remedies.join() && one.whole.row === other.whole.row &&
+    ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
+    ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),
+);

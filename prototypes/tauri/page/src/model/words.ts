@@ -95,7 +95,7 @@ export function folded(counts: Servo.Counts): string {
   return said.join(said.length === 2 ? " and " : ", ");
 }
 
-/** How a turn ended: `Completed in 21.0s`. */
+/** How a turn ended: `Completed in 21s`. */
 export function ended(turn: Servo.TurnEndBlock): string {
   const did =
     turn.reason === "completed" ? "Completed in"
@@ -103,16 +103,16 @@ export function ended(turn: Servo.TurnEndBlock): string {
     : "Failed after";
   const time = turn.took_ms;
   if (time == null) return did.split(" ")[0]!;
-  return `${did} ${time < 60_000 ? took(time) : clock(time / 1000)}`;
+  return `${did} ${time < 1000 ? took(time) : clock(time / 1000)}`;
 }
 
 const NIGHT = [
   "Ready to start a midnight project?", "Up late. What are we building?",
-  "Can't sleep? Let's fix something.", "One more commit before bed?",
+  "Can’t sleep? Let’s fix something.", "One more commit before bed?",
 ];
 const MORNING = [
-  "Good morning. What are we building?", "What should today's first commit be?",
-  "Fresh start. What's first?", "Coffee's ready. What's the plan?",
+  "Good morning. What are we building?", "What should today’s first commit be?",
+  "Fresh start. What’s first?", "Coffee’s ready. What’s the plan?",
 ];
 const AFTERNOON = [
   "Good afternoon. What are we working on?", "What do you want to finish today?",
@@ -128,11 +128,11 @@ const WEEKEND = [
 ];
 const ANY = [
   "What do you want to build today?", "What are we working on?",
-  "Ready to start your next project?", "What should we make?", "What's on your list?",
+  "Ready to start your next project?", "What should we make?", "What’s on your list?",
   "Where do we start?",
 ];
 const BETWEEN = [
-  "What's next?", "Anything to change?", "Where to from here?", "What should we look at next?",
+  "What’s next?", "Anything to change?", "Where to from here?", "What should we look at next?",
 ];
 const MEANWHILE = ["Anything to add?", "Thought of something else?"];
 const pickOf = (words: string[], pick: number) => words[Math.abs(pick) % words.length]!;
@@ -150,3 +150,6 @@ export function opener(hour: number, isWeekend: boolean, pick: number): string {
 
 export const nudge = (isWorking: boolean, pick: number) =>
   pickOf(isWorking ? MEANWHILE : BETWEEN, pick);
+
+/** `XHigh` has two capitals, unlike its name in the config. */
+export const effortName = (level: string) => (level === "xhigh" ? "XHigh" : capital(level));

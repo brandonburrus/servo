@@ -73,6 +73,8 @@ export class Conversation extends Store {
   private outbox: Letter[] = [];
   private isPumping = false;
   private hasView = false;
+  /** How many messages the owner sent from here. */
+  sentCount = 0;
   /** A turn that failed is being tried again. */
   private isTrying = false;
   private movedFrom: string | null = null;
@@ -459,6 +461,7 @@ export class Conversation extends Store {
     if (!text) return;
     const refused = refusal(text);
     if (refused) return this.say(refused);
+    this.sentCount += 1;
     this.write("");
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again

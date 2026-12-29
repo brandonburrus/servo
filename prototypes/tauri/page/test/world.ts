@@ -56,6 +56,8 @@ export class NodeHost implements Host {
   }
   openLink() {}
   reveal() {}
+  picks() {}
+  quit() {}
 }
 
 /** A home of its own with a scripted model, and the real `servo` that `SERVO_BIN` names. */

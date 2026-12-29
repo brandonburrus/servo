@@ -19,6 +19,9 @@ export interface Item {
 export interface Group {
   root: string;
   name: string;
+  /** What the owner chose for it, by the names that Servo has. */
+  icon: string | null;
+  color: string | null;
   isMissing: boolean;
   items: Item[];
   /** How many more there are than `items` has. */
@@ -69,7 +72,8 @@ export function listsOf(
     const shown = now.whole.has(root) ? items : firstOf(items);
     const known = workspaces.find((it) => it.root === root);
     const group: Group = {
-      root, name: known?.name ?? nameOf(root), isMissing: known?.missing ?? false, items: shown,
+      root, name: known?.name ?? nameOf(root), icon: known?.icon ?? null,
+      color: known?.color ?? null, isMissing: known?.missing ?? false, items: shown,
       more: items.length - shown.length, waiting: all.length - items.length,
     };
     return { group, used: all[0]?.used ?? -Infinity };
