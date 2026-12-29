@@ -277,6 +277,7 @@ let everyType: [String: any Codable.Type] = [
     "PageAnswer": Servo.PageAnswer.self,
     "PageAnswered": Servo.PageAnswered.self,
     "PageChoice": Servo.PageChoice.self,
+    "PageCode": Servo.PageCode.self,
     "PageField": Servo.PageField.self,
     "PageFilled": Servo.PageFilled.self,
     "PageForm": Servo.PageForm.self,

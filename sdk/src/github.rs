@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::SecretValue;
+use crate::{OpenPage, SecretValue};
 
 /// One repository of a GitHub host.
 ///
@@ -49,10 +49,16 @@ impl GitHubRepository {
         })
     }
 
+    /// The address of its page.
+    #[must_use]
+    pub fn url(&self) -> String {
+        format!("https://{}/{self}", self.host)
+    }
+
     /// The address of its pull request `number`.
     #[must_use]
     pub fn pull_url(&self, number: u64) -> String {
-        format!("https://{}/{self}/pull/{number}", self.host)
+        format!("{}/pull/{number}", self.url())
     }
 }
 
@@ -86,6 +92,9 @@ impl fmt::Display for GitHubProblem {
             Self::NoSuch => f.write_str("no such issue or PR, or no access to this repository"),
             Self::RateLimit => f.write_str("GitHub rate limit reached"),
             Self::NotInstalled => f.write_str("gh is not installed"),
+            Self::NotSignedIn(host) if host == "github.com" => {
+                f.write_str("not signed in to GitHub: run /github")
+            }
             Self::NotSignedIn(host) => write!(f, "gh is not signed in to {host}"),
             Self::Unreachable => f.write_str("couldn't reach GitHub"),
             Self::TimedOut => f.write_str("timed out"),
@@ -119,6 +128,31 @@ pub trait GitHubReader: Send + Sync + 'static {
     async fn writer(&self) -> Result<Option<Arc<dyn GitHubWriter>>, GitHubProblem> {
         Ok(None)
     }
+
+    /// What the owner has to do before anything can be changed in the repository for them,
+    /// if a sign-in on github.com is what is missing.
+    ///
+    /// It asks GitHub and `gh`, so it is for when the owner waits for something.
+    async fn need(&self) -> Option<GitHubNeed> {
+        None
+    }
+
+    /// Lead the owner on `page` through what they [`need`](Self::need) to do. It gives the
+    /// name of the account, or nothing when they left.
+    async fn sign_in(&self, page: &dyn OpenPage) -> Option<String> {
+        let _ = page;
+        None
+    }
+}
+
+/// What is missing before Servo can change the project's repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GitHubNeed {
+    /// Neither Servo nor `gh` is signed in.
+    SignIn,
+    /// Servo is signed in, but does not reach the repository, and `gh` is not signed in.
+    Repository,
 }
 
 /// How a request changes something.
@@ -265,11 +299,13 @@ mod tests {
 
     #[test]
     fn a_problem_is_said_in_words() {
-        let host = "github.com".to_owned();
-        assert_eq!(
-            GitHubProblem::NotSignedIn(host).to_string(),
-            "gh is not signed in to github.com"
-        );
+        for (host, says) in [
+            ("github.com", "not signed in to GitHub: run /github"),
+            ("git.acme.dev", "gh is not signed in to git.acme.dev"),
+        ] {
+            let problem = GitHubProblem::NotSignedIn(host.to_owned());
+            assert_eq!(problem.to_string(), says);
+        }
         assert_eq!(
             GitHubProblem::RateLimit.to_string(),
             "GitHub rate limit reached"

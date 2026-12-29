@@ -573,7 +573,8 @@ impl App {
     pub(crate) fn page_got(&mut self, id: PageId, by: Option<&BrowserSheets>, got: Got) {
         if let Some((pager, heard)) = self.page(id) {
             let now = pager.browser().map(Browser::sheets);
-            if matches!(got, Got::Previewed(..)) || now.as_ref() == by {
+            let of_question = matches!(got, Got::Previewed(..) | Got::Copied(_) | Got::Unopened(_));
+            if of_question || now.as_ref() == by {
                 let asks = pager.got(got);
                 ask(heard, pager, asks);
             }

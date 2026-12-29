@@ -427,6 +427,18 @@ impl Pager {
                     .map(|question| question.previewed(text, says))
                     .unwrap_or_default()
             }
+            Got::Copied(said) => {
+                if let Some(question) = &mut self.question {
+                    question.copied(said);
+                }
+                Vec::new()
+            }
+            Got::Unopened(why) => {
+                if let Some(question) = &mut self.question {
+                    question.unopened(&why);
+                }
+                Vec::new()
+            }
             got => self
                 .browser_mut()
                 .map(|browser| browser.got(got))
@@ -495,7 +507,7 @@ impl Pager {
         if let Some(browser) = self.browser_mut() {
             browser.turn(works.then_some(phase));
         }
-        works
+        works | self.question.as_mut().is_some_and(|up| up.turn(phase))
     }
 
     /// Take a click at a cell of the screen.
@@ -885,6 +897,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, pager: &Pager, palette: &P
         return;
     }
     match pager.browser() {
+        Some(browser) if browser.is_bare() => {}
         Some(browser) => crate::browser::draw(frame, area, browser, palette),
         None => draw_text(frame, area, pager, palette),
     }

@@ -217,7 +217,9 @@ impl Desk {
                     let rows = sheets.find(&text);
                     Got::Found(text, rows)
                 }
-                Ask::Preview(..) => panic!("nothing is typed in answer to a question"),
+                Ask::Preview(..) | Ask::Copy(_) | Ask::Open(_) => {
+                    panic!("nothing is asked on the page")
+                }
             };
             asks.extend(self.browser.got(got));
         }

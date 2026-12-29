@@ -13,6 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-24T00:00:00Z" }
 **Date**: 2026-12-24
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0050](0050-accepted-review-risks.md)
+**Amended by**: [ADR-0145](0145-main-tests-what-was-merged-together.md)
 
 ## Context
 

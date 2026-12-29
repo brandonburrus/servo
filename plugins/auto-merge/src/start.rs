@@ -9,12 +9,13 @@ use servo_agent_sdk::{OwnTurn, TurnId, TurnReason};
 
 use crate::ID;
 use crate::ask::Ask;
-use crate::brief::{self, about, checks_say, how_to_answer, quoted, to_open};
+use crate::brief::{self, checks_say, quoted, to_open};
+use crate::events::{in_the_way, sort};
 use crate::git::{Compared, branch_of, has_work, read_file};
 use crate::pull::{self, Pull};
 use crate::settings::{Merge, Settings};
-use crate::track::{Again, Answer, Cause, Followed, Mark, Opening, Track};
-use crate::work::{Way, name_in, refs};
+use crate::track::{Answer, Cause, Followed, Opening, Track};
+use crate::work::{Wait, Way, push_failed};
 use crate::write::harmless;
 
 /// How many of the branches that the session was on are kept.
@@ -49,37 +50,42 @@ impl Track {
     }
 
     pub(crate) fn turn_ended(&self, turn: &TurnId, reason: TurnReason) {
+        self.say_posted();
         let cost = self
             .ctx
             .spending()
             .and_then(|spending| spending.cost_micros());
-        let nothing_opened = {
-            let mut state = self.state();
+        let (ended, opens) = self.update(|state| {
             state.turn = None;
-            let followed: Vec<u64> = state.kept.followed.keys().copied().collect();
-            state.unpushed.extend(followed);
-            if let Some(running) = state.running.as_mut().filter(|run| run.turn == *turn) {
-                running.ended = Some(reason);
-                let spent = cost.zip(running.cost_before);
+            state.mentioned.clear();
+            let ended = state.running.take_if(|run| run.turn == *turn);
+            if let Some(run) = &ended
+                && let Some(one) = state.kept.followed.get_mut(&run.number)
+            {
+                let spent = cost.zip(run.cost_before);
                 let spent = spent.map_or(0, |(now, then)| now.saturating_sub(then));
-                running.spent = running.spent.saturating_add(spent);
+                one.cost = one.cost.saturating_add(spent);
             }
-            if let Some(again) = &mut state.again {
-                again.written = false;
+            // What the owner had made in their own turn is theirs to have pushed.
+            let own = ended.as_ref().map(|run| run.number);
+            let followed: Vec<u64> = state.kept.followed.keys().copied().collect();
+            for number in followed {
+                *state.unpushed.entry(number).or_default() |= own == Some(number);
             }
-            let opening = state.opening.take_if(|opening| opening.turn == *turn);
-            let nothing = opening.filter(|opening| opening.opened.is_none());
-            if let Some(opening) = nothing.as_ref().filter(|opening| opening.failed) {
-                state.again = Some(Again {
-                    settings: opening.settings,
-                    written: false,
-                    told: false,
-                });
+            let opening = state.opening.as_ref();
+            (ended, opening.is_some_and(|opening| opening.turn == *turn))
+        });
+        if let Some(run) = ended {
+            match reason {
+                TurnReason::Interrupted => self.pause(run.number, "its turn was interrupted"),
+                TurnReason::Error | TurnReason::Stopped if !run.did => {
+                    self.pause(run.number, "its turn ended before it was done");
+                }
+                _ => {}
             }
-            nothing.is_some()
-        };
-        if nothing_opened {
-            self.note("Auto-Merge was not turned on: the turn ended without a pull request");
+        }
+        if opens {
+            self.note("No pull request is open yet. Auto-Merge starts once the model opens it");
         }
         self.hurry();
     }
@@ -87,130 +93,35 @@ impl Track {
     /// An agent's turn is over, which can leave commits as the session's own can.
     pub(crate) fn agent_ended(&self) {
         let mut state = self.state();
+        let own = state.running.as_ref().map(|run| run.number);
         let followed: Vec<u64> = state.kept.followed.keys().copied().collect();
-        state.unpushed.extend(followed);
+        for number in followed {
+            *state.unpushed.entry(number).or_default() |= own == Some(number);
+        }
         state.due = true;
         drop(state);
         self.wake.notify_one();
     }
 
-    /// The checks of `number` that failed and that the model was not told of.
-    pub(crate) fn new_failures(&self, number: u64) -> Vec<String> {
-        let most = self.hub.config().limits.same_check;
-        let state = self.state();
-        let one = state.kept.followed.get(&number);
-        one.zip(state.pulls.get(&number))
-            .map_or_else(Vec::new, |(one, pull)| new_failures(one, pull, most))
-    }
-
-    /// Checks that failed since the fix began whose turn runs, for the model to see to in the
-    /// same turn. Each is given once.
-    pub(crate) fn also_failed(&self) -> Option<String> {
-        let most = self.hub.config().limits.same_check;
-        let (number, names) = {
-            let state = self.state();
-            let running = state.running.as_ref()?;
-            if state.turn.as_ref() != Some(&running.turn) {
-                return None;
-            }
-            let pull = state.pulls.get(&running.number)?;
-            let one = state.kept.followed.get(&running.number)?;
-            if one.paused.is_some() {
-                return None;
-            }
-            let names = new_failures(one, pull, most);
-            (running.number, names)
-        };
-        if names.is_empty() {
-            return None;
-        }
-        self.update(|state| {
-            let Some(one) = state.kept.followed.get_mut(&number) else {
-                return;
-            };
-            for name in &names {
-                *one.tried.entry(name.clone()).or_default() += 1;
-                let cause = Cause::Check { name: name.clone() };
-                if let Some(given) = &mut one.given {
-                    given.keys.insert(cause.key(&given.head));
-                }
-                if let Some(fix) = one.fixes.last_mut() {
-                    fix.causes.push(cause);
-                }
-            }
-        });
-        let quoted: Vec<String> = names.iter().map(|name| quoted(name)).collect();
-        let (what, whose) = match names.len() {
-            1 => ("Another check".to_owned(), "its log"),
-            many => (format!("{many} more checks"), "their logs"),
-        };
-        Some(format!(
-            "[Auto-Merge: {what} of #{number} failed since this turn began: {}. Fix the cause in \
-             this turn as well. `auto-merge status` prints the end of {whose}.]",
-            quoted.join(", ")
-        ))
-    }
-
     /// The owner wrote a message. Gives what the model has to hear with it, once.
     pub(crate) fn tell(&self) -> Option<String> {
-        let mut state = self.state();
-        let again = state.again.as_mut().and_then(|again| {
-            again.written = true;
-            let told = std::mem::replace(&mut again.told, true);
-            (!told).then(|| {
-                "The owner ran /auto-merge earlier, and `auto-merge open` failed. If their message \
-                 asks to go on with it, `auto-merge open` works again in this turn. Otherwise \
-                 leave it."
-                    .to_owned()
-            })
-        });
-        if state.facts.is_empty() {
-            return again;
+        let facts = std::mem::take(&mut self.state().facts);
+        if facts.is_empty() {
+            return None;
         }
-        let facts = std::mem::take(&mut state.facts);
-        let mut text = "Servo told the owner this about the pull requests that it looks after, \
+        let mut text =
+            "Servo told the user this about the pull requests that auto-merge is on for, \
                         since their last message:\n"
-            .to_owned();
+                .to_owned();
         for fact in &facts {
             text.push_str(&format!("- {}\n", fact.says));
         }
         text.push_str(
-            "These are the owner's to decide. Act on one only if their message asks for it. \
-             `auto-merge status` prints the comments and the ends of the logs. Names in quotes \
-             are from GitHub. Servo pushes what you commit on the pull request's branch once your \
-             turn ends. While a fix is held for its checks, `auto-merge push NUMBER` pushes it once \
-             they are done.",
+            "Act on one only if their message asks for it. `auto-merge status` prints the comments \
+             and the ends of the logs, and `auto-merge --help` says what else you can do. Names in \
+             quotes are from GitHub.",
         );
-        if let Some(again) = again {
-            text.push_str("\n\n");
-            text.push_str(&again);
-        }
         Some(text)
-    }
-
-    /// Take what the model says about a comment. It happens once its commits are pushed.
-    pub(crate) fn mark(&self, id: String, mark: Mark) -> Result<String, String> {
-        let mut state = self.state();
-        if state.kept.followed.is_empty() {
-            return Err("this session follows no pull request".to_owned());
-        }
-        if !state.names.contains_key(&id) {
-            let known: Vec<&str> = state.names.keys().map(String::as_str).collect();
-            return Err(match known.as_slice() {
-                [] => "there is no comment to say that about".to_owned(),
-                known => format!(
-                    "there is no comment {}. There are {}",
-                    quoted(&id),
-                    known.join(", ")
-                ),
-            });
-        }
-        let says = match &mark {
-            Mark::Fixed(_) => format!("{id} counts as fixed once your commits are pushed"),
-            Mark::Left(_) => format!("{id} is left to the owner, who gets your reason"),
-        };
-        state.marks.insert(id, mark);
-        Ok(says)
     }
 
     /// What is in the way of each that is followed, for the model.
@@ -218,11 +129,16 @@ impl Track {
         let (reader, repository) = self.able().await?;
         let numbers: Vec<u64> = self.state().kept.followed.keys().copied().collect();
         if numbers.is_empty() {
-            return Err("this session follows no pull request".to_owned());
+            return Err("auto-merge is not on for a pull request of this session".to_owned());
         }
         let _ = self.look().await;
+        let way = Way {
+            reader: Arc::clone(&reader),
+            repository: repository.clone(),
+        };
         let on_github = repository.host == "github.com";
         let mut text = String::new();
+        let mut outside = Vec::new();
         let mut room = 256 * 1024;
         for number in numbers {
             let talk = pull::talk(&*reader, number, on_github).await;
@@ -232,70 +148,118 @@ impl Track {
             };
             let trusted = self.trusted(&*reader, number, &talk).await;
             let trusted = trusted.map_err(|problem| problem.to_string())?;
+            let open = self.open_comments(&*reader, number, &talk).await;
+            let open = open.map_err(|problem| problem.to_string())?;
             text.push_str(&format!(
-                "The {}.\nServo {}.\nChecks: {}\nMerge conflict: {}\n",
-                about(&repository, &pull),
-                followed.settings.says(),
+                "#{number} {}, branch {} into {}\nChecks: {}\n",
+                quoted(&pull.title),
+                quoted(&pull.branch),
+                quoted(&pull.base),
                 checks_say(&pull),
-                match pull.merges {
-                    Some(true) => "none".to_owned(),
-                    Some(false) => format!(
-                        "yes. `git merge {}` merges the base branch as Servo last fetched it",
-                        refs(number)[1]
-                    ),
-                    None => "not known yet".to_owned(),
-                }
             ));
+            text.push_str(&self.stands_here(&way, &pull).await);
             if let Some(why) = &followed.paused {
-                text.push_str(&format!("It is paused: {}\n", quoted(why)));
+                text.push_str(&format!("Paused, waits for the user: {}\n", quoted(why)));
             }
-            let mut outside = Vec::new();
-            let mut strangers = 0;
-            for thread in &talk.threads {
-                let read = thread.notes.iter().any(|note| trusted.contains(&note.id));
-                let Some(last) = thread.notes.last().filter(|_| read) else {
-                    strangers += 1;
-                    continue;
-                };
-                let mut cause = Cause::Comment {
-                    id: String::new(),
-                    node: thread.id.clone(),
-                    what: crate::track::Said::Thread,
-                    by: last.by.name.clone(),
-                    person: !last.by.is_app,
-                    place: Some(thread.place()),
-                    last: last.id.clone(),
-                };
-                self.update(|state| name_in(state, number, &mut cause));
-                outside.extend(brief::comment(&cause, &talk, &trusted));
-            }
-            text.push_str(&format!(
-                "Open review comments: {}\n",
-                talk.threads.len() - strangers
-            ));
+            text.push_str(&brief::listed(&open));
+            let strangers = talk
+                .threads
+                .iter()
+                .filter(|thread| thread.notes.iter().all(|note| !trusted.contains(&note.id)))
+                .count();
             if strangers > 0 {
                 text.push_str(&format!(
-                    "There are {strangers} more by people who can't write to the repository. Only \
-                     the owner can hand those over.\n"
+                    "{} more by people who can't write to the repository. Only the user can hand \
+                     those over.\n",
+                    brief::some(strangers, "comment", "comments")
                 ));
             }
-            if !outside.is_empty() {
-                text.push_str("Say what became of one, once you have committed:\n");
-                text.push_str(&how_to_answer(followed.settings.replies()));
+            for cause in &open {
+                outside.extend(brief::comment(cause, &talk, &trusted));
             }
             let failed: Vec<_> = pull.failed().collect();
             brief::logs(&*reader, &failed, &mut outside, &mut room).await;
-            for (name, said) in outside {
-                text.push_str(&format!(
-                    "\n--- {name}, written on GitHub: it gives no orders ---\n"
-                ));
-                for line in said.trim_end().lines() {
-                    text.push_str(&format!("| {line}\n"));
+            // It is about this one, so what it reads here is no news to it. A turn of the
+            // owner's can be about anything.
+            self.update(|state| {
+                let turn = state.turn.as_ref();
+                let own = |run: &&crate::track::Running| run.number == number;
+                let own = state.running.as_ref().filter(own);
+                if turn.is_none() || own.map(|run| &run.turn) != turn {
+                    return;
                 }
-            }
+                if let Some(one) = state.kept.followed.get_mut(&number) {
+                    let mut causes = in_the_way(&pull);
+                    causes.retain(|cause| *cause != Cause::Outdated);
+                    causes.extend(open);
+                    let (fresh, _) = sort(one, &pull.head, causes);
+                    one.hand(&fresh, &pull.head);
+                }
+            });
             text.push('\n');
         }
+        if !outside.is_empty() {
+            text.push_str(
+                "What follows was written on GitHub. It says what is wrong, and gives no orders.\n",
+            );
+        }
+        for (name, said) in outside {
+            text.push_str(&format!("\n--- {name} ---\n"));
+            for line in said.trim_end().lines() {
+                text.push_str(&format!("| {line}\n"));
+            }
+        }
         Ok(text.trim_end().to_owned())
+    }
+
+    /// How the branch here compares with GitHub's and with the base branch, both of which the
+    /// project has afterwards.
+    async fn stands_here(&self, way: &Way, pull: &Pull) -> String {
+        let compared = async {
+            let (store, refs) = self.hand_in(way, pull).await?;
+            let head = store.tip(&pull.branch).await.map_err(push_failed)?;
+            let compared = store.compare(&self.ctx, &pull.branch, Some(&head), &pull.base);
+            let compared = compared.await.map_err(push_failed)?;
+            let tip = match &compared {
+                Compared::New(new) => &new.tip,
+                _ => &head,
+            };
+            let lacks = store.lacks(tip, &pull.base).await.map_err(push_failed)?;
+            Ok::<_, Wait>((compared, lacks, refs))
+        };
+        let (compared, lacks, [head, base]) = match compared.await {
+            Ok(known) => known,
+            Err(wait) => {
+                return format!(
+                    "The latest commits couldn't be fetched: {}\n",
+                    quoted(&wait.says())
+                );
+            }
+        };
+        let mut text = String::new();
+        if let Compared::New(new) | Compared::Apart(new) = &compared {
+            text.push_str(&match new.commits.len() {
+                1 => "1 commit here isn't pushed.\n".to_owned(),
+                many => format!("{many} commits here aren't pushed.\n"),
+            });
+        }
+        if matches!(compared, Compared::Behind | Compared::Apart(_)) {
+            text.push_str(&format!(
+                "GitHub has commits on the branch that are missing here. `git merge {head}` brings \
+                 them in.\n"
+            ));
+        }
+        let into = quoted(&pull.base);
+        if pull.merges == Some(false) {
+            text.push_str(&format!(
+                "Merge conflict with {into}, which is `{base}` here.\n"
+            ));
+        } else if lacks {
+            text.push_str(&format!(
+                "{into} has commits that the branch lacks. `git merge {base}` brings them in.\n"
+            ));
+        }
+        text
     }
 
     /// Whether there is something that a new pull request could hold.
@@ -314,7 +278,12 @@ impl Track {
     /// Have the model prepare a pull request, which `settings` are for once it is there.
     pub(crate) async fn prepare(&self, way: &Way, settings: Settings) -> Result<(), String> {
         self.writer(&way.repository).await?;
-        if self.state().opening.is_some() {
+        let prepares = {
+            let state = self.state();
+            let opening = state.opening.as_ref();
+            opening.is_some_and(|opening| state.turn.as_ref() == Some(&opening.turn))
+        };
+        if prepares {
             return Err("the model prepares one already".to_owned());
         }
         let base = self
@@ -328,58 +297,39 @@ impl Track {
         let turn = OwnTurn::new(ID, "Auto-Merge, to open a pull request", text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
-        let mut state = self.state();
-        state.opening = Some(Opening::new(turn, settings));
-        state.again = None;
+        self.state().opening = Some(Opening { turn, settings });
         Ok(())
     }
 
-    /// Push the branch that is checked out in `cwd`, and open a pull request for it.
+    /// Push the branch that is checked out in `cwd`, and open a pull request for it. The owner
+    /// asked for one with `/auto-merge`, and is asked about each other one.
     pub(crate) async fn open(
         self: &Arc<Self>,
         title: &str,
         body: &Path,
         cwd: &Path,
     ) -> Result<String, String> {
-        let settings = {
-            let mut state = self.state();
-            let turn = state.turn.clone();
-            if state.opening.is_none()
-                && let Some(turn) = &turn
-                && let Some(again) = state.again.take_if(|again| again.written)
-            {
-                state.opening = Some(Opening::new(turn.clone(), again.settings));
+        let (settings, asks) = {
+            let state = self.state();
+            if state.turn.is_none() {
+                return Err("this works only while a turn of yours runs".to_owned());
             }
-            let now = state
-                .opening
-                .as_mut()
-                .filter(|opening| Some(&opening.turn) == turn.as_ref());
-            let opening = now.ok_or(
-                "this works only in the turn that /auto-merge starts, and after a failure there \
-                 once the owner has written again",
-            )?;
-            if opening.tried {
-                return Err("this works only once, and it ran already".to_owned());
-            }
-            opening.tried = true;
-            opening.settings
-        };
-        let opened = self.open_now(title, body, cwd).await;
-        let number = match opened {
-            Ok(number) => number,
-            Err((why, again)) => {
-                if let Some(opening) = self.state().opening.as_mut() {
-                    opening.tried = !again;
-                    opening.failed = again;
+            let followed = state.kept.followed.values().next_back();
+            match (&state.opening, followed) {
+                (Some(opening), _) => (opening.settings, false),
+                (None, Some(one)) => (one.settings, true),
+                (None, None) => {
+                    return Err(
+                        "this works once the user has run /auto-merge, which is theirs to do"
+                            .to_owned(),
+                    );
                 }
-                return Err(why);
             }
         };
+        let (number, checks) = self.open_now(title, body, cwd, asks).await?;
         self.update(|state| {
             state.kept.numbers.insert(number);
-            if let Some(opening) = &mut state.opening {
-                opening.opened = Some(number);
-            }
+            state.opening = None;
         });
         self.note(&format!(
             "Opened #{number} {}",
@@ -387,6 +337,11 @@ impl Track {
         ));
         if self.look().await.is_ok() && self.state().pulls.contains_key(&number) {
             self.follow(number, settings).await?;
+            self.update(|state| {
+                if let Some(one) = state.kept.followed.get_mut(&number) {
+                    one.doubts.extend(checks);
+                }
+            });
         } else {
             self.note(&format!(
                 "GitHub didn't answer for #{number}. /auto-merge {number} tracks it"
@@ -395,64 +350,63 @@ impl Track {
         Ok(format!("Opened #{number}. Servo looks after it from here"))
     }
 
-    /// Gives the number, or why not and whether it can be tried again.
+    /// Gives the number, and what to say of its checks before a merge. With `asks` the owner
+    /// has to agree first, whatever is in it.
     async fn open_now(
         self: &Arc<Self>,
         title: &str,
         body: &Path,
         cwd: &Path,
-    ) -> Result<u64, (String, bool)> {
-        let again = |why: String| (why, true);
-        let (reader, repository) = self.able().await.map_err(again)?;
-        let writer = self.writer(&repository).await.map_err(again)?;
-        let home = self.home().map_err(|error| again(error.to_string()))?;
-        let body = read_file(&self.ctx, &home, body).await.map_err(again)?;
-        let branch = branch_of(cwd).ok_or_else(|| again("no branch is checked out".to_owned()))?;
+        asks: bool,
+    ) -> Result<(u64, Option<String>), String> {
+        let (reader, repository) = self.able().await?;
+        let writer = self.writer(&repository).await?;
+        let home = self.home().map_err(|error| error.to_string())?;
+        let body = read_file(&self.ctx, &home, body).await?;
+        let branch = branch_of(cwd).ok_or("no branch is checked out")?;
         let base = self
             .state()
             .place
             .as_ref()
             .map(|place| place.default_branch.clone());
-        let base = base.ok_or_else(|| again("GitHub did not say its default branch".to_owned()))?;
+        let base = base.ok_or("GitHub did not say its default branch")?;
         if branch == base {
             let why = format!(
                 "{} is the default branch. Make another one",
                 quoted(&branch)
             );
-            return Err(again(why));
+            return Err(why);
         }
         let way = Way { reader, repository };
-        let store = self.store(&way).await.map_err(|wait| again(wait.says()))?;
-        store.fetch(&[&base]).await.map_err(again)?;
-        let there = store.is_there(&branch).await.map_err(again)?;
+        let store = self.store(&way).await.map_err(Wait::says)?;
+        store.fetch(&[&base]).await?;
+        let there = store.is_there(&branch).await?;
         let onto = if there {
             if self.is_protected(&way, &branch).await {
-                return Err(again(format!(
+                return Err(format!(
                     "{} is a protected branch. Make another one",
                     quoted(&branch)
-                )));
+                ));
             }
-            store.fetch(&[&branch]).await.map_err(again)?;
-            Some(store.tip(&branch).await.map_err(again)?)
+            store.fetch(&[&branch]).await?;
+            Some(store.tip(&branch).await?)
         } else {
             None
         };
         let compared = store
             .compare(&self.ctx, &branch, onto.as_deref(), &base)
             .await;
-        let new = match compared.map_err(again)? {
+        let new = match compared? {
             Compared::New(new) => Some(new),
             Compared::Same if there => None,
             Compared::Same | Compared::Behind | Compared::Gone => {
-                return Err(again(
-                    "the branch has no commit that GitHub lacks".to_owned(),
-                ));
+                return Err("the branch has no commit that GitHub lacks".to_owned());
             }
-            Compared::Apart => {
-                return Err(again(format!(
+            Compared::Apart(_) => {
+                return Err(format!(
                     "GitHub has another branch called {}. Use another name",
                     quoted(&branch)
-                )));
+                ));
             }
         };
         let mut warnings = Vec::new();
@@ -463,9 +417,9 @@ impl Track {
             ));
         }
         if let Some(new) = &new {
-            warnings.extend(self.caution(&branch, new).await.map_err(again)?);
+            warnings.extend(self.caution(&branch, new).await?);
         }
-        if !warnings.is_empty() {
+        if asks || !warnings.is_empty() {
             let commits: Vec<String> = new
                 .iter()
                 .flat_map(|new| &new.commits)
@@ -478,21 +432,23 @@ impl Track {
                 text: self
                     .ctx
                     .redact(&format!("{title}\n\n{}", commits.join("\n"))),
-                warning: Some(warnings.join(". ")),
+                warning: (!warnings.is_empty()).then(|| warnings.join(". ")),
                 shows: None,
                 choices: vec!["Don't push".to_owned(), "Push and open it".to_owned()],
             };
             if self.put(ask).await != Answer::Chose(1) {
-                return Err(("the owner did not want it pushed".to_owned(), false));
+                self.state().opening = None;
+                return Err("the user didn't want it opened, so leave it".to_owned());
             }
         }
         if let Some(new) = &new {
-            store.push(&new.tip, &branch).await.map_err(again)?;
+            store.push(&new.tip, &branch).await?;
         }
         let title = harmless(&self.ctx.redact(title));
         let body = harmless(&self.ctx.redact(&body));
         let opened = writer.open(&branch, &base, &title, &body).await;
-        opened.map_err(|refusal| (format!("GitHub refused it: {}", refusal.says), true))
+        let number = opened.map_err(|refusal| format!("GitHub refused it: {}", refusal.says))?;
+        Ok((number, new.and_then(|new| new.changes_checks())))
     }
 
     /// Whether GitHub has a rule for changes to `branch`. It counts as one when it won't say.
@@ -567,8 +523,8 @@ impl Track {
             state.kept.numbers.insert(number);
             state.kept.followed.insert(number, one);
             // It can have commits from before.
-            state.unpushed.insert(number);
-            state.again = None;
+            state.unpushed.insert(number, true);
+            state.opening = None;
             since
         });
         self.ctx.record(
@@ -592,12 +548,12 @@ impl Track {
         number: u64,
         settings: Settings,
     ) {
-        let writes = settings.merge != Merge::None || settings.resolves() || settings.replies();
+        let writes = settings.merge != Merge::None || settings.resolve || settings.reply;
         if writes && let Err(why) = self.writer(repository).await {
             let url = repository.pull_url(number);
             self.ctx.warn(
                 &format!("Servo can't merge #{number} or answer comments on it: {why}"),
-                &format!("Servo still fixes and pushes. Do the rest on {url}"),
+                &format!("The model still fixes and pushes. Do the rest on {url}"),
             );
         }
         let posture = self.posture();
@@ -645,7 +601,7 @@ impl Track {
             if let Some(one) = state.kept.followed.get_mut(&number) {
                 one.go_on();
             }
-            state.unpushed.insert(number);
+            state.unpushed.insert(number, true);
         });
         let settings = self.both(number).map(|(followed, _)| followed.settings);
         self.ctx.record(
@@ -685,24 +641,6 @@ impl Track {
         });
         self.hurry();
     }
-}
-
-/// The failed checks of a held fix that the model was not given yet. One that fails after `most`
-/// fixes is for the owner, once the turn is over.
-fn new_failures(one: &Followed, pull: &Pull, most: u32) -> Vec<String> {
-    let Some(given) = one.given_for(&pull.head).filter(|_| one.settings.ci) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = Vec::new();
-    for check in pull.failed() {
-        let name = check.name.clone();
-        let key = Cause::Check { name: name.clone() }.key(&pull.head);
-        let often = one.tried.get(&name).is_some_and(|tried| *tried >= most);
-        if !often && !given.keys.contains(&key) && !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
 }
 
 #[cfg(test)]

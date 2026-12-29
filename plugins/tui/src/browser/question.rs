@@ -5,6 +5,7 @@
 //! answers.
 
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
@@ -13,7 +14,10 @@ use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use servo_agent_sdk::palette::{Palette, Role};
-use servo_agent_sdk::{PageAct, PageAction, PageAnswer, PageChoice, PagePreview, PageQuestion};
+use servo_agent_sdk::{
+    PageAct, PageAction, PageAnswer, PageChoice, PageCode, PagePreview, PageQuestion,
+    PromptAdornmentSpan,
+};
 use tokio::sync::oneshot;
 
 use super::form::{Form, Pressed};
@@ -22,6 +26,7 @@ use super::reading::{self, ReadFirst};
 use super::typing::Typing;
 use super::{Ask, by_key, key_name};
 use crate::app::Standing;
+use crate::clipboard::Copied;
 use crate::keymap::{By, Context, Keymap};
 use crate::list::{self, GAP, cells, fit};
 use crate::markdown::Chrome;
@@ -75,9 +80,72 @@ impl Typed {
     }
 }
 
+/// How long the words beside a code stay lit once a click copied it again.
+const LIT: Duration = Duration::from_secs(1);
+
+/// A code that is on the clipboard once it is on screen.
+struct Code {
+    text: String,
+    under: Read,
+    /// Whether it is to be copied, and whether a click asked for that.
+    wanted: bool,
+    again: bool,
+    said: Option<Result<Copied, String>>,
+    lit: Option<Instant>,
+    /// Where it was drawn.
+    spot: Cell<Rect>,
+}
+
+impl Code {
+    fn of(code: PageCode) -> Self {
+        Self {
+            text: one_line(&code.text),
+            under: Read::of(code.under),
+            wanted: true,
+            again: false,
+            said: None,
+            lit: None,
+            spot: Cell::default(),
+        }
+    }
+
+    fn is_lit(&self) -> bool {
+        self.lit.is_some_and(|since| since.elapsed() < LIT)
+    }
+
+    /// The code, and what became of copying it.
+    fn line(&self, palette: &Palette) -> Vec<Span<'static>> {
+        let code = palette.style(Role::Accent).add_modifier(Modifier::BOLD);
+        let mut line = vec![Span::raw(INDENT), Span::styled(self.text.clone(), code)];
+        let says = match &self.said {
+            None => return line,
+            Some(Ok(Copied::Tool(_))) => "Copied to your clipboard",
+            // It says nothing back.
+            Some(Ok(Copied::Terminal)) => "Copied to your clipboard, if your terminal allows it",
+            Some(Err(_)) => {
+                let says = "Type it in: it couldn't be copied";
+                line.push(Span::styled(format!("   {says}"), palette.style(Role::Dim)));
+                return line;
+            }
+        };
+        line.push(Span::styled("   ✓ ", palette.style(Role::User)));
+        let ink = if self.is_lit() { Role::User } else { Role::Dim };
+        line.push(Span::styled(says, palette.style(ink)));
+        line
+    }
+}
+
+/// What stands before a code.
+const INDENT: &str = "    ";
+
 pub(crate) struct Question {
     title: String,
     text: Read,
+    code: Option<Code>,
+    waits: Vec<PromptAdornmentSpan>,
+    phase: u8,
+    /// The address that the person chose to open.
+    opening: Option<String>,
     field: Option<Typed>,
     choices: Vec<PageChoice>,
     path: Vec<String>,
@@ -149,7 +217,9 @@ impl Question {
             .choices
             .into_iter()
             .map(|choice| {
-                PageChoice::new(one_line(&choice.label)).with_note(one_line(&choice.note))
+                PageChoice::new(one_line(&choice.label))
+                    .with_note(one_line(&choice.note))
+                    .with_opens(choice.opens)
             })
             .collect();
         let last = choices.len().checked_sub(1);
@@ -161,6 +231,10 @@ impl Question {
             reading,
             title: one_line(&question.title),
             text: Read::of(question.text),
+            code: question.code.map(Code::of),
+            waits: question.waits,
+            phase: 0,
+            opening: None,
             on: match field {
                 Some(_) => None,
                 None => last.map(|last| question.start.min(last)),
@@ -202,7 +276,47 @@ impl Question {
 
     /// What the preview has to be asked.
     pub(crate) fn wants(&mut self) -> Vec<Ask> {
-        self.field.as_mut().map(Typed::wants).unwrap_or_default()
+        let mut asks = self.field.as_mut().map(Typed::wants).unwrap_or_default();
+        if let Some(code) = &mut self.code
+            && std::mem::take(&mut code.wanted)
+        {
+            asks.push(Ask::Copy(code.text.clone()));
+        }
+        asks.extend(self.opening.take().map(Ask::Open));
+        asks
+    }
+
+    pub(crate) fn copied(&mut self, said: Result<Copied, String>) {
+        if let Some(code) = &mut self.code {
+            let again = std::mem::take(&mut code.again);
+            code.lit = (again && said.is_ok()).then(Instant::now);
+            code.said = Some(said);
+        }
+    }
+
+    pub(crate) fn unopened(&mut self, why: &str) {
+        self.error = Some(one_line(why));
+    }
+
+    /// Turn the sign of what it waits for. Says whether anything on it moves by itself.
+    pub(crate) fn turn(&mut self, phase: u8) -> bool {
+        self.phase = phase;
+        let turning = self.waits.iter().any(|span| span.turning);
+        // The last frame of a lit one is the one that puts it out.
+        let code = self.code.as_mut();
+        let lit = code.is_some_and(|code| match code.is_lit() {
+            true => true,
+            false => code.lit.take().is_some(),
+        });
+        !self.is_answered() && (turning || lit)
+    }
+
+    /// Copy the code once more, because the person asked for it.
+    fn copy_again(&mut self) {
+        if let Some(code) = &mut self.code {
+            code.wanted = true;
+            code.again = true;
+        }
     }
 
     /// `text` comes to `says`.
@@ -333,6 +447,14 @@ impl Question {
             }
             return Said::Done;
         }
+        let chosen = self.on.and_then(|on| self.choices.get(on));
+        if let Some(url) = chosen.and_then(|choice| choice.opens.clone()) {
+            // It is there for the page that opens. The question stays up.
+            self.error = None;
+            self.opening = Some(url);
+            self.copy_again();
+            return Said::Ask(self.wants());
+        }
         let answer = match (self.on, &self.field) {
             (Some(on), _) => PageAnswer::Chosen(on),
             (None, Some(field)) => PageAnswer::Typed(field.line.text.clone()),
@@ -393,6 +515,7 @@ impl Question {
             reading.click(x, y);
             return Said::Stay;
         }
+        let on_code = |code: &Code| code.spot.get().contains((x, y).into());
         let under = {
             let spots = self.spots.borrow();
             let mut spots = spots.iter();
@@ -407,6 +530,10 @@ impl Question {
                     true => Said::Stay,
                     false => self.answer(),
                 }
+            }
+            None if self.code.as_ref().is_some_and(on_code) => {
+                self.copy_again();
+                Said::Ask(self.wants())
             }
             None => Said::Stay,
         }
@@ -466,14 +593,9 @@ impl Question {
                 .lines
                 .into_iter()
                 .map(|strip| {
-                    let spans = strip.into_iter().map(|(text, how)| {
-                        let style = match (how.drawn, how.bold) {
-                            (Some(drawn), _) => drawn,
-                            (None, true) => ink(how.role).add_modifier(Modifier::BOLD),
-                            (None, false) => ink(how.role),
-                        };
-                        Span::styled(text, style)
-                    });
+                    let spans = strip
+                        .into_iter()
+                        .map(|(text, how)| Span::styled(text, how.style(palette)));
                     spans.collect()
                 })
                 .collect();
@@ -493,6 +615,17 @@ impl Question {
             laid(&self.text)
                 .into_iter()
                 .for_each(|line| drawn.push(line));
+        }
+        if let Some(code) = &self.code {
+            drawn.gap();
+            drawn.code = Some(drawn.lines.len());
+            drawn.push(code.line(palette));
+            if !code.under.is_empty() {
+                drawn.gap();
+                laid(&code.under)
+                    .into_iter()
+                    .for_each(|line| drawn.push(line));
+            }
         }
         if let Some(field) = &self.field {
             drawn.gap();
@@ -548,7 +681,34 @@ impl Question {
             drawn.choices.push((drawn.lines.len(), at));
             drawn.push(line);
         }
+        if !self.waits.is_empty() {
+            drawn.gap();
+            drawn.push(self.waiting(width, palette));
+        }
         drawn
+    }
+
+    /// The line about what goes on.
+    fn waiting(&self, width: usize, palette: &Palette) -> Vec<Span<'static>> {
+        let mut room = width;
+        let spans = self.waits.iter().map(|span| {
+            let text = match span.turning {
+                true => crate::view::spinner(self.phase).to_string(),
+                false => fit(&one_line(&span.text), room),
+            };
+            room -= cells(&text).min(room);
+            let style = palette.style(span.role);
+            Span::styled(
+                text,
+                match span.link.as_deref().and_then(crate::links::tag) {
+                    Some(link) => style
+                        .add_modifier(Modifier::UNDERLINED)
+                        .underline_color(link),
+                    None => style,
+                },
+            )
+        });
+        spans.collect()
     }
 
     /// The width that everything it says fits in, when that is all it is made of.
@@ -571,6 +731,8 @@ struct Drawn {
     focus: usize,
     /// The line that a form begins at.
     form_from: usize,
+    /// The line that holds the code.
+    code: Option<usize>,
 }
 
 impl Drawn {
@@ -608,7 +770,9 @@ pub(crate) fn draw(
     let step = question.is_step();
     let inner = match (step, question.is_menu()) {
         (true, _) => most,
-        (false, true) if question.field.is_none() && question.text.is_empty() => {
+        (false, true)
+            if question.field.is_none() && question.text.is_empty() && question.code.is_none() =>
+        {
             question.natural().min(most)
         }
         (false, _) => most.min(WIDEST),
@@ -690,6 +854,15 @@ pub(crate) fn draw(
     if let Some(form) = &question.form {
         let shown = Rect::new(area.x + 2, from, inner as u16, room as u16);
         form.place(shown, drawn.form_from, first);
+    }
+    if let Some(code) = &question.code {
+        let y = drawn.code.and_then(|line| line.checked_sub(first));
+        let spot = y.filter(|line| *line < room).map(|y| {
+            let x = area.x + 2 + INDENT.len() as u16;
+            let width = (cells(&code.text) as u16).min(inner as u16);
+            Rect::new(x, from + y as u16, width, 1)
+        });
+        code.spot.set(spot.unwrap_or_default());
     }
     let spots = drawn.choices.into_iter().filter_map(|(line, choice)| {
         let y = line.checked_sub(first).filter(|line| *line < room)?;
