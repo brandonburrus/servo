@@ -72,7 +72,8 @@ pub const LOCKS_DIR: &str = "locks";
 ///
 /// A lock is taken on a file that is only open for reading, so whoever can read one
 /// can have Servo wait for it. The sandbox therefore refuses commands every file there
-/// that is named like this, and all of [`LOCKS_DIR`]. A lock file anywhere else in the
+/// that is named like this, all of [`LOCKS_DIR`], and every file named like this or
+/// [`LOCK_FILE`] below one of [`SERVO_HOME_READABLE`]. A lock file anywhere else in the
 /// servo home has to be below one of [`SERVO_HOME_PROTECTED`].
 pub const LOCK_SUFFIX: &str = ".lock";
 
@@ -115,27 +116,33 @@ pub const SEEN_FILE: &str = "seen";
 /// What was trimmed from a session, and whether the person keeps it.
 pub const STORAGE_FILE: &str = "storage.json";
 
-/// Host-owned entries under the servo home that are protected from sandboxed
-/// reads and writes. The whole servo home is write-denied; this list is the
-/// never-grant and read-protection set shared by core and plugins.
+/// Entries under the servo home that a sandboxed command can neither read nor write: they hold
+/// secrets, reach a running session, or belong to another program. The whole servo home is
+/// write-denied; escalation never grants any of these.
 pub const SERVO_HOME_PROTECTED: &[&str] = &[
-    CONFIG_FILE,
-    KEYBINDS_FILE,
     SECRETS_FILE,
     CREDENTIALS_FILE,
+    DELETED_DIR,
+    RUN_DIR,
+    LOCKS_DIR,
+    PACKAGES_DATA_DIR,
+];
+
+/// Entries under the servo home that a sandboxed command can read and never write, whatever it
+/// is granted, because Servo acts on them outside the sandbox. A lock file in one stays closed
+/// for reading too (see [`LOCK_SUFFIX`]).
+pub const SERVO_HOME_READABLE: &[&str] = &[
+    CONFIG_FILE,
+    KEYBINDS_FILE,
     TRUST_FILE,
     TRUST_FILES_FILE,
     GRANTS_FILE,
     WORKSPACES_FILE,
     SESSIONS_DIR,
-    DELETED_DIR,
     USAGE_DIR,
     HISTORY_DIR,
     LOGS_DIR,
-    RUN_DIR,
-    LOCKS_DIR,
     AUTOMATIONS_DIR,
-    PACKAGES_DATA_DIR,
     PLUGIN_STATE_DIR,
 ];
 
@@ -206,17 +213,24 @@ pub const DEFAULT_READ_DENY: &[&str] = &[
     "~/.local/share/fish/fish_history",
 ];
 
-/// Relative paths under the user's home that hold keys, or say what Servo starts outside
-/// the sandbox. The sandbox always refuses them, whether or not they exist, and no
-/// configuration removes one.
-pub const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains", SHARED_CONFIG_FILE];
+/// Relative paths under the user's home that hold keys. The sandbox always refuses them,
+/// whether or not they exist, and no configuration removes one.
+pub const HOME_PROTECTED: &[&str] = &[SSH_DIR, ".gnupg", "Library/Keychains"];
 
-/// Relative paths under the user's home that say what the system starts for them, outside
-/// of any sandbox. The sandbox lets nothing write there, whatever else it is given.
-pub const HOME_WRITE_PROTECTED: &[&str] = &["Library/LaunchAgents"];
+/// Where `ssh` keeps its keys, under the user's home.
+pub const SSH_DIR: &str = ".ssh";
+
+/// What is in [`SSH_DIR`] that is no key, and that a sandboxed command can read. So are the
+/// public keys, `*.pub`.
+pub const SSH_READABLE: &[&str] = &["config", "known_hosts"];
+
+/// Relative paths under the user's home that say what the system or Servo starts for them,
+/// outside of any sandbox. The sandbox lets nothing write there, whatever else it is given.
+pub const HOME_WRITE_PROTECTED: &[&str] = &["Library/LaunchAgents", SHARED_CONFIG_FILE];
 
 /// The paths that a file a person attaches in a terminal may not be read from: what the
-/// sandbox always protects, then `read_deny`, which is resolved already.
+/// sandbox always protects or lets a command only read, since an attached file is sent as it
+/// is, then `read_deny`, which is resolved already.
 ///
 /// They hold whether or not a sandbox runs. A path is given as it is spelled, so whoever
 /// checks a file against one compares what the two are, not their names.
@@ -233,13 +247,14 @@ pub fn attachment_read_denied(
     let homes = [servo_home, default_home.as_deref()];
     let mut denied: Vec<std::path::PathBuf> = home
         .iter()
-        .flat_map(|home| HOME_PROTECTED.iter().map(|name| home.join(name)))
-        .chain(
-            homes
-                .iter()
-                .flatten()
-                .flat_map(|home| SERVO_HOME_PROTECTED.iter().map(|name| home.join(name))),
-        )
+        .flat_map(|home| {
+            let names = HOME_PROTECTED.iter().chain([&SHARED_CONFIG_FILE]);
+            names.map(|name| home.join(name))
+        })
+        .chain(homes.iter().flatten().flat_map(|home| {
+            let names = SERVO_HOME_PROTECTED.iter().chain(SERVO_HOME_READABLE);
+            names.map(|name| home.join(name))
+        }))
         .chain(user_config.map(std::path::Path::to_path_buf))
         .chain(read_deny.iter().cloned())
         .collect();

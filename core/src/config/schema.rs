@@ -1083,8 +1083,10 @@ const SANDBOX: Node = Node::Object(&[
                 NarrowOnly,
                 Reload,
                 doc(
-                    Json(r#""off""#),
-                    "How much outbound network commands may use. `\"deny\"` is an accepted \
+                    Json(r#""open""#),
+                    "How much outbound network commands may use. When it is not set and \
+                     `network.allow` or `network.deny` has a rule, it is `\"allowlist\"`. \
+                     `\"deny\"` is an accepted \
                      alias for `\"off\"`. `\"open\"` cannot be combined with a non-empty \
                      `network.deny`.",
                 ),

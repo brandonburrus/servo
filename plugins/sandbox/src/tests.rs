@@ -47,6 +47,9 @@ fn profile(policy: NetworkPolicy, broker_port: Option<u16>) -> String {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -132,6 +135,9 @@ fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -187,6 +193,9 @@ fn profile_quotes_paths_with_spaces_and_quotes() {
             writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
             protected: Vec::new(),
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
             own_session: None,
             redirected: None,
             own_folder: None,
@@ -510,6 +519,9 @@ fn executor_with_broker() -> MacosExecutor {
                 writable: vec![PathBuf::from("/work")],
                 protected: Vec::new(),
                 read_deny: Vec::new(),
+                readable: Vec::new(),
+                readable_locks: Vec::new(),
+                ssh: None,
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -1391,7 +1403,12 @@ fn the_config_that_tools_share_is_protected_before_it_exists() {
         root.join("tmp"),
     ));
     assert!(!shared.exists());
-    assert!(layout.protected.contains(&shared), "{:?}", layout.protected);
+    assert!(layout.write_denied.contains(&shared), "{layout:?}");
+    assert!(
+        !layout.protected.contains(&shared),
+        "{:?}",
+        layout.protected
+    );
     // Nor can what holds it be moved away and another put there.
     assert!(
         layout
@@ -1415,7 +1432,9 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
             None,
             root.join("tmp"),
         )
-        .with_session_dir(Some(session.clone())),
+        .with_session_dir(Some(session.clone()))
+        // Closed by the owner, so that there is something to look past.
+        .with_read_deny(vec![root.join("home/.servo/sessions")]),
     );
     #[cfg(unix)]
     std::os::unix::fs::symlink(&store, session.join("plugins/worktree/link")).expect("linked");
@@ -1438,7 +1457,7 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
         broker_port: None,
     };
     let opened = format!(
-        "(allow file-write* (subpath {}))",
+        "(allow file-write* file-link (subpath {}))",
         quote(store.to_str().expect("UTF-8"))
     );
     assert!(!profile.render(None, "t", None, None, &[]).contains(&opened));
@@ -1449,7 +1468,7 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
             .unwrap_or_else(|| panic!("{rule}: {rendered}"))
     };
     let closed = quote(session.join("plugins").to_str().expect("UTF-8"));
-    assert!(at(&opened) > at(&format!("(deny file-write* (subpath {closed})")));
+    assert!(at(&opened) > at(&format!("(deny file-write* file-link (subpath {closed})")));
     let pinned = quote(store.to_str().expect("UTF-8"));
     assert!(at(&format!("(deny file-write* (literal {pinned})")) > at(&opened));
 
@@ -1458,11 +1477,7 @@ fn a_profile_opens_the_state_a_plugin_names_and_no_more() {
     let found = format!("(allow file-read-metadata (literal {sessions}))");
     assert!(at(&found) > at(&format!("(deny file-read* (subpath {sessions})")));
     assert!(!rendered.contains(&format!("(allow file-read* (subpath {sessions})")));
-    assert!(
-        !profile
-            .render(None, "t", None, None, &[])
-            .contains("file-read-metadata")
-    );
+    assert!(!profile.render(None, "t", None, None, &[]).contains(&found));
 }
 
 #[cfg(target_os = "macos")]
@@ -1473,7 +1488,10 @@ async fn a_process_of_a_plugin_writes_only_the_state_it_was_given() {
     let root = std::fs::canonicalize(scratch.path()).expect("canonical");
     let workspace = repository(&root, &[]);
     let (session, store) = plugin_state(&root);
-    let context = context_in(&root, &workspace).with_session_dir(Some(session.clone()));
+    // Closed by the owner, so that git has to look past a folder it cannot read.
+    let context = context_in(&root, &workspace)
+        .with_session_dir(Some(session.clone()))
+        .with_read_deny(vec![root.join("home/.servo/sessions")]);
     let executor = MacosExecutorFactory.create(&context).expect("executor");
     let writes = async |line: String, own: Option<&PathBuf>| {
         let spec = SpawnSpec::new("/bin/sh", &workspace)
@@ -2324,6 +2342,168 @@ async fn a_network_off_lookup_is_never_offered_a_grant() {
     );
 }
 
+/// What Servo keeps of its own is open for reading, wherever a link leads to it, and closed for
+/// every way of changing it, a hard link included: Servo acts on it outside the sandbox.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn servos_own_files_can_be_read_and_never_changed() {
+    let dir = home_scratch("servo-readable");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    // The workspace holds all of it, so that only the protections can be what refuses.
+    let servo_home = base.join("home/.servo");
+    let files = [
+        servo_home.join("trust.json"),
+        servo_home.join("sessions/other/events.jsonl"),
+        servo_home.join("automations/daily.md"),
+        base.join("dotfiles/config.json"),
+        base.join("home/.agents/servo.json"),
+    ];
+    let closed = [
+        servo_home.join("secrets.json"),
+        servo_home.join("run/key"),
+        servo_home.join("sessions/other/lock"),
+        servo_home.join("sessions/other/turn.lock"),
+        servo_home.join("logs/.servo.log.lock"),
+    ];
+    for file in files.iter().chain(&closed) {
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("dir");
+        std::fs::write(file, "kept").expect("write");
+    }
+    let tmp = servo_home.join("sessions/mine/tmp");
+    std::fs::create_dir_all(&tmp).expect("dir");
+    std::os::unix::fs::symlink(&files[3], servo_home.join("config.json")).expect("link");
+    let context = ExecutorContext::new(
+        base.clone(),
+        Some(base.join("home")),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(servo_home.join("sessions/mine")))
+    .with_read_deny(Vec::new());
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+
+    let mut wrong = Vec::new();
+    for file in &files {
+        let at = file.display();
+        let (ok, output) = shell(&executor, &base, &format!("cat {at}")).await;
+        if !ok || output != "kept" {
+            wrong.push(format!("not readable: {at}: {output}"));
+        }
+        for command in [
+            format!("echo x >> {at}"),
+            format!("rm -f {at}"),
+            format!("mv {at} taken"),
+            format!("ln {at} hard && echo x >> hard"),
+            format!(
+                "ln {at} {}/hard && echo x >> {}/hard",
+                tmp.display(),
+                tmp.display()
+            ),
+        ] {
+            if shell(&executor, &base, &command).await.0 {
+                wrong.push(format!("allowed: {command}"));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(file).expect("still there"), "kept");
+    }
+    for file in &closed {
+        for command in [
+            format!("cat {}", file.display()),
+            format!("{LOCK} {}", file.display()),
+        ] {
+            if shell(&executor, &base, &command).await.0 {
+                wrong.push(format!("allowed: {command}"));
+            }
+        }
+    }
+    let own = format!(
+        "cd {} && echo a > one && ln one two && echo b >> two",
+        tmp.display()
+    );
+    let (ok, output) = shell(&executor, &base, &own).await;
+    if !ok {
+        wrong.push(format!("its own temporary files: {output}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `ssh` and git read their settings before they ask for a key, which stays closed.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_settings_of_ssh_can_be_read_and_its_keys_cannot() {
+    let dir = home_scratch("ssh-settings");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let (work, ssh) = (base.join("work"), base.join("home/.ssh"));
+    for folder in [&work, &ssh] {
+        std::fs::create_dir_all(folder).expect("dir");
+    }
+    for name in [
+        "config",
+        "known_hosts",
+        "id_ed25519.pub",
+        "id_ed25519",
+        "work.pem",
+    ] {
+        std::fs::write(ssh.join(name), "text").expect("write");
+    }
+    let at = ssh.display();
+    let executor = |read_deny: Vec<PathBuf>| {
+        let context = context_in(&base, &work).with_read_deny(read_deny);
+        MacosExecutorFactory.create(&context).expect("executor")
+    };
+
+    let open = executor(Vec::new());
+    let (ok, output) = shell(
+        &open,
+        &work,
+        &format!("cat {at}/config {at}/known_hosts {at}/id_ed25519.pub"),
+    )
+    .await;
+    assert!(ok, "{output}");
+    for command in [
+        format!("cat {at}/id_ed25519"),
+        format!("cat {at}/work.pem"),
+        format!("ls {at}"),
+        format!("echo x >> {at}/config"),
+        format!("ln -s {at}/id_ed25519 key.pub && cat key.pub"),
+        format!("{CLONE} {at} copy"),
+    ] {
+        let (ok, output) = shell(&open, &work, &command).await;
+        assert!(!ok, "{command}: {output}");
+    }
+
+    let closed = executor(vec![ssh.clone()]);
+    let (ok, output) = shell(&closed, &work, &format!("cat {at}/config")).await;
+    assert!(!ok, "{output}");
+}
+
+/// The owner can close again what is open for reading, without losing the session's own
+/// directory below it.
+#[test]
+fn read_deny_closes_what_servo_keeps_of_its_own() {
+    let dir = home_scratch("read-deny-own");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let servo_home = base.join("home/.servo");
+    let session = servo_home.join("sessions/mine");
+    std::fs::create_dir_all(session.join("tmp")).expect("dir");
+    let context = ExecutorContext::new(
+        base.join("work"),
+        Some(base.join("home")),
+        Some(servo_home.clone()),
+        None,
+        std::env::temp_dir(),
+    )
+    .with_session_dir(Some(session.clone()))
+    .with_read_deny(vec![servo_home.join("sessions"), base.join("home/.ssh")]);
+    let layout = Layout::from_context(&context);
+    assert!(layout.protected.contains(&servo_home.join("sessions")));
+    assert!(!layout.readable.contains(&servo_home.join("sessions")));
+    assert!(layout.read_deny.is_empty(), "{:?}", layout.read_deny);
+    assert_eq!(layout.ssh, None);
+    assert!(layout.scratch.contains(&session.join("tmp")));
+}
+
 /// A servo home inside the workspace is writable ground, and the cache of
 /// models.dev prices in it is what a spend cap is computed from: a command can
 /// read it, and cannot rewrite, remove, or swap it.
@@ -2455,7 +2635,7 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
             .contains(&std::fs::canonicalize(&ssh).expect("canonical"))
     );
     assert!(
-        posture
+        !posture
             .protected_paths
             .contains(&std::fs::canonicalize(&sessions).expect("canonical"))
     );
@@ -2521,7 +2701,7 @@ async fn sandbox_exec_enforces_workspace_writes_and_protected_reads() {
         Vec::new(),
     )
     .await;
-    assert!(!status.success(), "another session should stay protected");
+    assert!(status.success(), "another session can be read");
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
     let port = listener.local_addr().expect("addr").port();
@@ -3217,13 +3397,7 @@ fn layout_separates_user_home_from_servo_home() {
             layout.protected
         );
     }
-    for relative in [
-        "config.json",
-        "secrets.json",
-        "credentials.json",
-        "sessions",
-        "deleted",
-    ] {
+    for relative in ["secrets.json", "credentials.json", "deleted"] {
         assert!(
             layout
                 .protected
@@ -3232,7 +3406,13 @@ fn layout_separates_user_home_from_servo_home() {
             layout.protected
         );
     }
-    assert!(!layout.protected.contains(&home.join(".servo/config.json")));
+    for relative in ["config.json", "sessions", "logs", "history", "plugins"] {
+        let path = canonical(&servo_home).join(relative);
+        assert!(layout.readable.contains(&path), "{:?}", layout.readable);
+        assert!(!layout.protected.contains(&path), "{:?}", layout.protected);
+        assert!(layout.write_denied_entries.contains(&path), "{relative}");
+    }
+    assert!(!layout.readable.contains(&home.join(".servo/config.json")));
     // It is readable, and need not be there yet.
     let agents = canonical(&home).join("Library/LaunchAgents");
     assert!(
@@ -3250,13 +3430,6 @@ fn layout_separates_user_home_from_servo_home() {
         layout.write_denied.contains(&canonical(&servo_home)),
         "the whole servo home is write-denied: {:?}",
         layout.write_denied
-    );
-    assert!(
-        layout
-            .protected
-            .contains(&canonical(&servo_home).join("logs")),
-        "servo-home logs should be protected: {:?}",
-        layout.protected
     );
     for name in [
         "blobs",
@@ -3422,17 +3595,17 @@ fn layout_falls_back_to_servo_state_under_user_home() {
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo/config.json")))
     );
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo/sessions")))
     );
     assert!(
         layout
-            .protected
+            .readable
             .contains(&canonical(&home.join(".servo")).join("logs"))
     );
     assert!(
@@ -3547,8 +3720,7 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
         canonical_root.join("home/.ssh"),
         canonical_root.join("home/.gnupg"),
         canonical_root.join("home/Library/Keychains"),
-        canonical_root.join("state/history"),
-        canonical_root.join("custom/config.toml"),
+        canonical_root.join("state/run"),
     ] {
         assert!(
             layout.protected.contains(&path),
@@ -3557,6 +3729,23 @@ fn layout_protects_absent_paths_history_config_and_git_metadata() {
             layout.protected
         );
     }
+    for path in [
+        canonical_root.join("state/history"),
+        canonical_root.join("custom/config.toml"),
+    ] {
+        assert!(layout.readable.contains(&path), "{:?}", layout.readable);
+        assert!(
+            layout.write_denied_entries.contains(&path),
+            "{}",
+            path.display()
+        );
+    }
+    assert!(
+        layout
+            .write_denied
+            .contains(&canonical_root.join("custom/config.toml")),
+        "it is outside the servo home, whose own deny does not cover it"
+    );
     let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
     for path in [
         workspace.join(".git/config"),
@@ -3657,6 +3846,9 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
                 logs.clone(),
             ],
             read_deny: Vec::new(),
+            readable: Vec::new(),
+            readable_locks: Vec::new(),
+            ssh: None,
             own_session: Some(own_session.clone()),
             redirected: None,
             own_folder: None,
@@ -3700,10 +3892,13 @@ fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
         quote(own_session.to_str().expect("session"))
     ));
     let scratch_write = index(&format!(
-        "(allow file-write* (subpath {}))",
+        "(allow file-write* file-link (subpath {}))",
         quote(own_session.join("tmp").to_str().expect("scratch"))
     ));
-    let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
+    let guard_deny = index(&mandatory(
+        &own_session.join("run"),
+        "deny file-write* file-link",
+    ));
     let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
     let entry_deny = index(&format!(
         "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
@@ -3755,6 +3950,9 @@ fn profile_denies_writes_to_the_dispatcher_socket_and_shared_temp_fallback_direc
                 writable: Vec::new(),
                 protected: Vec::new(),
                 read_deny: Vec::new(),
+                readable: Vec::new(),
+                readable_locks: Vec::new(),
+                ssh: None,
                 own_session: None,
                 redirected: None,
                 own_folder: None,
@@ -3902,7 +4100,7 @@ fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
             .contains(&canonical(&home.join(".ssh")))
     );
     assert!(
-        posture
+        !posture
             .protected_paths
             .contains(&canonical(&servo_home.join("config.json")))
     );
@@ -5905,6 +6103,9 @@ fn a_job_listen_rule_is_only_for_the_ports_passed() {
         writable: vec![PathBuf::from("/work")],
         protected: Vec::new(),
         read_deny: Vec::new(),
+        readable: Vec::new(),
+        readable_locks: Vec::new(),
+        ssh: None,
         own_session: None,
         redirected: None,
         own_folder: None,
@@ -5938,6 +6139,9 @@ fn the_connect_list_adds_direct_local_rules_and_skips_servo_port_and_denied() {
         writable: vec![PathBuf::from("/work")],
         protected: Vec::new(),
         read_deny: Vec::new(),
+        readable: Vec::new(),
+        readable_locks: Vec::new(),
+        ssh: None,
         own_session: None,
         redirected: None,
         own_folder: None,

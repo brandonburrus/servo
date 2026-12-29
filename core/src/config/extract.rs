@@ -1298,6 +1298,16 @@ fn append(path: &KeyPath, suffix: &[&str]) -> KeyPath {
     result
 }
 
+/// The network mode when none is set. Host rules mean nothing in an open network, so whoever
+/// wrote one, a project included, limits the network to them.
+fn default_network_mode(network: &NetworkPolicy) -> NetworkMode {
+    if network.allow.is_empty() && network.deny.is_empty() {
+        NetworkMode::Open
+    } else {
+        NetworkMode::Allowlist
+    }
+}
+
 pub(super) fn extract_sandbox(
     merged: &Value,
     origins: &Origins,
@@ -1319,9 +1329,10 @@ pub(super) fn extract_sandbox(
         ));
     }
     let mut network = NetworkPolicy::default();
+    let mut network_mode = None;
     if let Some(block) = sandbox.and_then(|value| value.get("network")) {
         if let Some(mode) = string_field(block, "mode", origins, &key("sandbox.network.mode"))? {
-            network.mode = NetworkMode::parse(&mode).ok_or_else(|| {
+            let parsed = NetworkMode::parse(&mode).ok_or_else(|| {
                 located(
                     origins,
                     &key("sandbox.network.mode"),
@@ -1329,6 +1340,7 @@ pub(super) fn extract_sandbox(
                     "use one of: off, allowlist, open",
                 )
             })?;
+            network_mode = Some(parsed);
         }
         for (field, destination) in [("allow", &mut network.allow), ("deny", &mut network.deny)] {
             let path = key(&format!("sandbox.network.{field}"));
@@ -1402,6 +1414,7 @@ pub(super) fn extract_sandbox(
             }
         }
     }
+    network.mode = network_mode.unwrap_or_else(|| default_network_mode(&network));
     if network.mode == NetworkMode::Open && !network.deny.is_empty() {
         return Err(located(
             origins,

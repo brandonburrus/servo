@@ -837,7 +837,7 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             mode: default_sandbox_mode().to_owned(),
-            network: NetworkPolicy::default(),
+            network: NetworkPolicy::default().with_mode(NetworkMode::Open),
             read_deny: servo_agent_sdk::default_read_deny(),
             env_allow: servo_agent_sdk::default_env_allow(),
         }

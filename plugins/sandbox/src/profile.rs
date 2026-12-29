@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use servo_agent_sdk::{Capabilities, NetworkGrant, NetworkMode, NetworkPolicy};
 
 use crate::grant::DNS_SOCKET;
-use crate::layout::{Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern};
+use crate::layout::{
+    Layout, Only, git_write_patterns, is_shared_temp, project_file_pattern, ssh_patterns,
+};
 
 /// What every spawn's seatbelt profile of one executor is rendered from.
 #[derive(Debug)]
@@ -141,6 +143,27 @@ impl Profile {
                 ));
             }
         }
+        // `ssh` and git read these before they ask for a key. The folder itself can be looked
+        // up, and neither listed nor cloned.
+        if let Some(ssh) = &self.layout.ssh
+            && let Some(text) = ssh.to_str()
+            && let Some(patterns) = ssh_patterns(ssh)
+        {
+            out.push_str(&format!(
+                "(allow file-read-metadata (literal {}))\n",
+                quote(text)
+            ));
+            for pattern in patterns {
+                out.push_str(&format!("(allow file-read* (regex {}))\n", quote(&pattern)));
+            }
+        }
+        // Before what opens the session's own directory, where a command may keep lock files.
+        for pattern in &self.layout.readable_locks {
+            out.push_str(&format!(
+                "(deny file-read* (regex {}) {tagged})\n",
+                quote(pattern)
+            ));
+        }
         // The session's own directory stays readable (its notes and logs are the
         // session's work), though not writable outside its private scratch.
         if let Some(path) = &self.layout.own_session
@@ -173,7 +196,8 @@ impl Profile {
                     let worktree = quote(worktree);
                     filter = format!("(require-all {filter} (require-not (subpath {worktree})))");
                 }
-                out.push_str(&format!("(deny file-write* {filter} {tagged})\n"));
+                // A hard link would be a name of the same file that no rule here matches.
+                out.push_str(&format!("(deny file-write* file-link {filter} {tagged})\n"));
             }
         }
         for path in &self.layout.write_denied_entries {
@@ -194,7 +218,11 @@ impl Profile {
             .chain(own_state)
         {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+                // Links too, which the deny of what holds this closed.
+                out.push_str(&format!(
+                    "(allow file-write* file-link (subpath {}))\n",
+                    quote(text)
+                ));
             }
         }
         // Not to be moved, or swapped for a link that the plugin would then follow.
@@ -368,7 +396,8 @@ impl Profile {
         for link in &only.links {
             rule("allow", "file-read*", "literal", link);
         }
-        for path in self.layout.protected.iter().chain(&self.layout.read_deny) {
+        let kept = self.layout.protected.iter().chain(&self.layout.readable);
+        for path in kept.chain(&self.layout.read_deny) {
             rule("deny", "file-read*", "subpath", path);
         }
         if let Some(path) = &self.layout.own_session {

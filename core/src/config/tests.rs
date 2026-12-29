@@ -5818,6 +5818,36 @@ fn open_network_mode_with_deny_rules_is_refused() {
     assert!(error.hint().contains("allowlist"), "{}", error.hint());
 }
 
+/// The network is open until somebody limits it, and a host rule without a mode is a limit.
+#[test]
+fn the_network_is_open_unless_a_mode_or_a_host_rule_limits_it() {
+    let mode = |user: &str, project: &str| {
+        let dir = tree(&[("home/config.json", user), (".servo.json", project)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let network = load_sandbox_config(&sources)
+            .expect("a config")
+            .sandbox
+            .network;
+        (network.mode, network.allow.len())
+    };
+    let open = "{}";
+    let project = |network: &str| format!(r#"{{"sandbox": {{"network": {network}}}}}"#);
+    assert_eq!(mode(open, "{}"), (NetworkMode::Open, 0));
+    assert_eq!(
+        mode(r#"{"sandbox": {"network": {"connect": [5432]}}}"#, "{}"),
+        (NetworkMode::Open, 0)
+    );
+    let allowed = r#"{"sandbox": {"network": {"allow": ["example.com:443"]}}}"#;
+    assert_eq!(mode(allowed, "{}"), (NetworkMode::Allowlist, 1));
+    let allowed = project(r#"{"allow": ["example.com:443"]}"#);
+    assert_eq!(mode(open, &allowed), (NetworkMode::Allowlist, 1));
+    let denied = project(r#"{"deny": ["example.com"]}"#);
+    assert_eq!(mode(open, &denied), (NetworkMode::Allowlist, 0));
+    let off = project(r#"{"mode": "off"}"#);
+    assert_eq!(mode(open, &off), (NetworkMode::Off, 0));
+}
+
 #[test]
 fn a_project_deny_rule_cannot_combine_with_an_open_network() {
     let dir = tree(&[
