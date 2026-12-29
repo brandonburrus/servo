@@ -15780,3 +15780,155 @@ async fn what_a_session_is_started_as_is_written_with_its_identity() {
         servo_agent_sdk::EventPayload::SessionReadOnly {}
     ));
 }
+
+/// A sink that writes the log the way the store's writer does, so the saved usage
+/// can be read back from the same directory.
+struct FileLog(Arc<Mutex<std::fs::File>>);
+
+impl crate::EventSink for FileLog {
+    fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+        use std::io::Write as _;
+        if !event.is_committed() {
+            return Ok(());
+        }
+        let mut line = serde_json::to_vec(&event).map_err(std::io::Error::other)?;
+        line.push(b'\n');
+        self.0
+            .lock()
+            .expect("no test poisons the lock")
+            .write_all(&line)
+    }
+}
+
+#[tokio::test]
+async fn closing_a_session_saves_what_it_used_beside_its_log() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    let log =
+        std::fs::File::create(session_dir.join(servo_agent_sdk::EVENTS_FILE)).expect("a log file");
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let provider = Plays::new([saying_with_usage("hello", 500)]);
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        provider,
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(FileLog(Arc::new(Mutex::new(log))))),
+    );
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    session
+        .end_with(
+            EndReason::Completed,
+            Some(servo_agent_sdk::AnswerResult::fits(serde_json::json!(null))),
+        )
+        .await
+        .expect("the session ends");
+
+    let log_path = session_dir.join(servo_agent_sdk::EVENTS_FILE);
+    let saved = servo_agent_sdk::usage_file::read_for(&session_dir, &log_path)
+        .expect("its usage is saved for the complete log");
+    let [request] = saved.requests.as_slice() else {
+        panic!("one request: {:?}", saved.requests);
+    };
+    assert_eq!(request.turn, Some(1));
+    assert_eq!(request.round, Some(1));
+    assert_eq!(
+        request
+            .usage
+            .map(|usage| (usage.input_tokens, usage.output_tokens)),
+        Some((500, 1))
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_log_failed_saves_no_usage() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    std::fs::write(servo_agent_sdk::usage_file::path(&session_dir), b"stale")
+        .expect("a stale file");
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        Arc::new(UnusedProvider),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(FailingSink)),
+    );
+    let _ = session.send("hello", &CancellationToken::new()).await;
+    assert!(session.log_failure().is_some());
+    let _ = session.end(EndReason::Completed).await;
+
+    assert!(!servo_agent_sdk::usage_file::path(&session_dir).exists());
+}
+
+#[tokio::test]
+async fn a_close_before_a_turn_saves_the_usage_of_the_log_it_was_resumed_from() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let session_dir = dir.path().join("sess_1");
+    std::fs::create_dir_all(&session_dir).expect("a session directory");
+    let log = session_dir.join(servo_agent_sdk::EVENTS_FILE);
+    std::fs::write(&log, concat!(
+        r#"{"seq":1,"ts":"2026-12-18T10:00:00.000Z","type":"session.created","schema_version":12,"session_id":"sess_1","depth":0,"cwd":"/work","model":"scenario","provider":"mock","api":"chat_completions","executor":"none","servo_version":"0.0.0","plugins":[],"system_prompt_sha256":"abc","system_prompt_blob":"sha256:abc"}"#, "\n",
+        r#"{"seq":2,"ts":"2026-12-18T10:00:01.000Z","type":"turn.started","turn_id":"turn_1"}"#, "\n",
+        r#"{"seq":3,"ts":"2026-12-18T10:00:02.000Z","type":"model.request","turn_id":"turn_1","req_id":"req_1","attempt":1,"provider":"mock","api":"chat_completions","encoder_version":1,"model":"scenario","message_ids":[],"params":{},"system_prompt_sha256":"abc","body_sha256":"def","body_len":10}"#, "\n",
+        r#"{"seq":4,"ts":"2026-12-18T10:00:03.000Z","type":"model.response","req_id":"req_1","msg_id":"msg_2","text":"ok","tool_calls":[],"finish_reason":"stop","usage":{"input_tokens":10,"output_tokens":2},"latency_ms":1,"reply_blob":"sha256:abc","interrupted":false}"#, "\n",
+        r#"{"seq":5,"ts":"2026-12-18T10:00:04.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}"#, "\n"
+    ))
+    .expect("a log");
+    crate::store::save_usage(&session_dir).expect("the original summary");
+    // A resume appends its record before anything else, and then the owner leaves.
+    let mut text = std::fs::read_to_string(&log).expect("the log");
+    text.push_str("{\"seq\":6,\"ts\":\"2026-12-19T10:00:00.000Z\",\"type\":\"session.resumed\",\"schema_version\":12,\"recovered_events\":5,\"dropped_bytes\":0,\"servo_version\":\"0.0.0\",\"system_prompt_sha256\":\"abc\",\"system_prompt_blob\":\"sha256:abc\"}\n");
+    std::fs::write(&log, text).expect("the resumed log");
+    assert!(
+        servo_agent_sdk::usage_file::read_for(&session_dir, &log).is_none(),
+        "the old summary no longer describes the resumed log"
+    );
+
+    let cwd = std::env::temp_dir();
+    let mut set = settings(&cwd);
+    set.session_dir = Some(session_dir.clone());
+    let mut session = Session::start(
+        set,
+        crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", "."),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .await,
+        Arc::new(UnusedProvider),
+        Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+        Emitter::new(Arc::new(DiscardEvents)),
+    );
+    session
+        .end(EndReason::Completed)
+        .await
+        .expect("the session closes");
+
+    let saved = servo_agent_sdk::usage_file::read_for(&session_dir, &log)
+        .expect("the resumed log has a summary again");
+    assert_eq!(saved.requests.len(), 1);
+}

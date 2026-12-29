@@ -13,6 +13,7 @@ mod deleting;
 mod ending;
 mod keeping;
 mod unsaved;
+mod usage;
 
 fn store() -> (tempfile::TempDir, SessionStore) {
     let home = tempfile::tempdir().expect("temp dir");

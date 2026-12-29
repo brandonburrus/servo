@@ -1039,6 +1039,35 @@ fn a_session_whose_children_could_not_be_looked_for_is_not_called_settled() {
     assert!(recovery[0].message.contains(child.as_str()), "{recovery:?}");
 }
 
+#[test]
+fn closing_a_session_below_keeps_its_saved_usage_up_to_date() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let store = SessionStore::new(dir.path().join("store"));
+    let root = logged(&store, None, Vec::new());
+    let request = servo_agent_sdk::CommittedPayload::ModelSideRequest {
+        req_id: servo_agent_sdk::ReqId::from("side_1"),
+        purpose: "title".to_owned(),
+        provider: "openai".to_owned(),
+        model: "gpt-5".to_owned(),
+        finish_reason: servo_agent_sdk::FinishReason::new("stop"),
+        usage: servo_agent_sdk::Usage::new(10, 2, None, None),
+        latency_ms: 1,
+        cache_ttl: None,
+    };
+    let child = logged(&store, Some(&root), vec![turn_started(), request]);
+    link(&store, &root, &child);
+    let child_dir = store.dir(&child).expect("a path");
+    assert!(!servo_agent_sdk::usage_file::path(&child_dir).exists());
+
+    let below = settle_below(&store, &root, &mut Vec::new());
+    settle_descendants(below.nodes);
+
+    let log = child_dir.join(servo_agent_core::EVENTS_FILE);
+    let saved = servo_agent_sdk::usage_file::read_for(&child_dir, &log)
+        .expect("closing the descendant saved its usage");
+    assert_eq!(saved.requests.len(), 1);
+}
+
 /// Once the resumed session has said what it found, the log of the session
 /// below is closed the way a resume closes any log, and the file that kept its
 /// verdicts is let go because the log now has them. The lock is released, and
