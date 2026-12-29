@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 import "./design/window.css";
 import "./design/app.css";
+import "./design/list.css";
+import "./design/sheets.css";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";

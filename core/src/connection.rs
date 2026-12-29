@@ -28,7 +28,7 @@ pub use client::{Answering, Client, Connected, FromHost, HostSaid, lane_named};
 pub use placing::{Asker, Goes, Placing};
 pub use raw::{GREETING, RawHost};
 pub use remote::{RemoteSession, Waited};
-pub use server::{Listener, Server, socket_path};
+pub use server::{Listener, Server, blob_part, socket_path};
 pub use wire::{
     Incoming, Lane, Outbound, Pushed, Reader, WireError, encode_refusal, encode_reply, encode_tell,
     pass_call, pass_reply, pass_tell,

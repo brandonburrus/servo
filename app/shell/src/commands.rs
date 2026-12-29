@@ -5,7 +5,7 @@ use crate::{
     servo::{Said, Servo},
 };
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSFontManager, NSFontTraitMask};
+use objc2_app_kit::{NSFontManager, NSFontTraitMask, NSPasteboard};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::{
@@ -104,6 +104,43 @@ pub async fn choose_folder(app: AppHandle) -> Option<String> {
     .flatten()
 }
 
+/// The files that the owner chooses for a message.
+#[tauri::command]
+pub async fn choose_files(app: AppHandle) -> Vec<String> {
+    let chosen = tauri::async_runtime::spawn_blocking(move || {
+        let chosen = app.dialog().file().blocking_pick_files();
+        chosen.unwrap_or_default().into_iter()
+    });
+    let chosen = chosen.await.into_iter().flatten();
+    let paths = chosen.filter_map(|it| it.into_path().ok());
+    paths.map(|it| it.to_string_lossy().into_owned()).collect()
+}
+
+/// The files that the owner copied, such as in the Finder. Servo reads them, not the page.
+#[tauri::command]
+pub async fn copied_files() -> Vec<String> {
+    let items = NSPasteboard::generalPasteboard().pasteboardItems();
+    let items = items.iter().flat_map(|items| items.iter());
+    let urls = items.filter_map(|item| {
+        let kind = item
+            .types()
+            .iter()
+            .find(|kind| kind.to_string() == "public.file-url")?;
+        Some(item.stringForType(&kind)?.to_string())
+    });
+    urls.filter_map(|url| path_of(&url)).collect()
+}
+
+/// The path in the address of a file. The Finder names files by a number, which leads to the same file.
+fn path_of(url: &str) -> Option<String> {
+    let path = tauri::Url::parse(url).ok()?.to_file_path().ok()?;
+    let path = match path.starts_with("/.file") {
+        true => fs::canonicalize(path).ok()?,
+        false => path,
+    };
+    path.into_os_string().into_string().ok()
+}
+
 /// Open a link in the browser. The page checks it too, but what it shows is not trusted.
 #[tauri::command]
 pub async fn open_link(url: String) -> Answer<()> {
@@ -120,6 +157,15 @@ pub async fn reveal(path: String) -> Answer<()> {
         return Err("This is not a whole path".into());
     }
     open(&["-R", &path])
+}
+
+/// Open a file in the owner's editor for text. Plain `open` would run some files.
+#[tauri::command]
+pub async fn edit(path: String) -> Answer<()> {
+    if !path.starts_with('/') || !std::path::Path::new(&path).is_file() {
+        return Err("There is no such file".into());
+    }
+    open(&["-t", &path])
 }
 
 fn open(arguments: &[&str]) -> Answer<()> {
@@ -201,4 +247,17 @@ pub async fn settings_changed(app: AppHandle) -> Answer<()> {
 #[tauri::command]
 pub async fn quit(app: AppHandle) {
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_of;
+
+    #[test]
+    fn a_copied_file_is_named_by_its_path() {
+        let path = path_of("file:///Users/sam/a%20shot%20%C3%BC.png");
+        assert_eq!(path.as_deref(), Some("/Users/sam/a shot ü.png"));
+        assert_eq!(path_of("https://example.com/a.png"), None);
+        assert_eq!(path_of("file:///.file/id=0.0"), None);
+    }
 }

@@ -1,7 +1,6 @@
 import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { askOf } from "../src/model/ask";
-import { refusal } from "../src/model/conversation";
 import { type Own, ownLists, ownSpaces } from "../src/model/desk";
 import { DOTS, FRONT, SIDE, SWAY_TIME, TURN_TIME, facesAt } from "../src/model/mark";
 import { type Tag, namedIn } from "../src/model/html";
@@ -9,7 +8,7 @@ import { alertOf, destination, isTitle, parse, plain, settled } from "../src/mod
 import { output, spelled, spelledWith } from "../src/model/seen";
 import { linesOf } from "../src/model/server";
 import { type Lists, heldAs, listsOf } from "../src/model/sidebar";
-import { partsOf } from "../src/model/typed";
+import { COMMAND, isShell, partsOf } from "../src/model/typed";
 import * as Words from "../src/model/words";
 
 const row = (
@@ -194,11 +193,11 @@ describe("words", () => {
     expect(Words.folded({})).toBe("");
   });
 
-  test("lines that a terminal runs are not sent", () => {
+  test("a command or a shell line begins the message", () => {
     for (const line of ["/help", "/model opus", "/plugin:skill now", "!ls", "! git status"])
-      expect(refusal(line), line).not.toBeNull();
-    for (const line of ["Read /etc/hosts", "/etc/hosts is wrong", "/a.txt", "/", "!", "/2", "Go! /x"])
-      expect(refusal(line), line).toBeNull();
+      expect(COMMAND.test(line) || isShell(line), line).toBe(true);
+    for (const line of ["Read /etc/hosts", "/etc/hosts is wrong", "/a.txt", "/", "/2", "Go! /x"])
+      expect(COMMAND.test(line) || isShell(line), line).toBe(false);
   });
 });
 

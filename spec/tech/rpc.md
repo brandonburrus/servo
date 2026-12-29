@@ -97,6 +97,7 @@ JSON-RPC 2.0, one message on each line, with the line and piece limits of the
 | `sessions.list` | `cwd?`, `archived?`, `after?`, `limit?` (200) | `sessions`, `more`, and `warnings`. Each has the `meta` of the session, its `branch`, `archived`, `kept`, `ended`, what its work came to until the owner has seen it, and, when it runs, `running` with `state`, `line`, `agents`, `surfaces`, `since`, `event`, the last [notification](visibility.md#notifications) that came due, and `attended`, whether any surface has it in view |
 | `sessions.watch` | none | `sessions` that run now. Then a `sessions.changed` notification with those that `changed` and the IDs `removed`, within 2 seconds of a change |
 | `sessions.read` | `id`, and `before?`, `after?`, or `around?` (a block's ID, or a `seq` from a search), `limit?` | `blocks`, `older`, and `newer`, as [below](#the-conversation-as-blocks), from the log of the session. It starts no host, asks no trust, and runs nothing. What the log of a session that nobody has open leaves unfinished is shown as stopped |
+| `sessions.blob` | `id`, `blob`, `offset?` | A part of a file that was sent in the session, as `blob.read` answers it, from the store. It starts no host |
 | `sessions.open` | `id`, or `new` {`cwd` or `chat: true`, `model?`, `effort?`, `mode?`, `worktree?`}, `as?`, `on_lost?`, `mcp_servers?`, and `answers?` | `opened` {`handle`, `id`, `warnings`, `notes`}, or `needs`, whose `kind` is one of those below |
 | `folders.list` | `path?` | The `folders` inside one, at most 1,000, and which are repositories. Without a path, the listed projects and the home folder. It lists no files, no hidden folders, and nothing in a folder that may not be read. For an app that cannot show the system's own dialog, such as the [web interface](web.md) |
 | `sessions.present` | `handle`, `as`, `in_view` | `{}` |
@@ -194,6 +195,8 @@ A workspace is such a `root` with what the owner calls it.
 - **`workspaces.create`** makes the folder, runs `git init` there when `git` is `true`, without a commit, and trusts it, since
   it is empty. It refuses what is there already with `exists`, and a path in the Servo home or in a folder that may not be read with `denied`.
   Without `git` it refuses a path inside a repository, since the trust would be for that repository.
+- **`workspaces.references`** takes `root` and the `typed` digits, and answers what `complete` does in a session for a `#`, for a message that starts one. It answers at once with
+  what is known, and an app asks again while `reading` is there. A project that is not trusted has none.
 - **`workspaces.pulls`** takes `root` and answers `pulls`, the newest one of each branch: `branch`, `number`, `title`,
   `state` (`draft`, `open`, `merged`, or `closed`), and `url`. The [`github` plugin](github.md#pull-requests-by-branch) looks them up. It is empty when
   the plugin is inactive there. The answer also has `repository`, as `owner/name`, and with no pull requests `why`: `off`, `untrusted`,
@@ -221,6 +224,7 @@ because nothing of the project runs or reaches a model.
 | `folders.trust` | `path`, and the owner's `answer` to what the call before asked | `needs`, as [`sessions.open`](#about-sessions) has it for `trust`. Without it, a session there does not ask. It opens none, so the [first start](mac-app.md#how-it-looks-and-moves) can ask before there is a model |
 | `files.list` | `root`, `path?`, `after?` | One folder's `entries`, at most 1,000, folders first, and `more`. Each has `name`, `kind` (`file`, `folder`, or `link`), `bytes`, and `ignored` or `denied` when it is. `after` is the name that the last page ended with |
 | `files.find` | `root`, `text` | At most 100 `paths` that match, best first, without hidden and ignored ones |
+| `files.attach` | `folder`, `path` | A file for a message, as `name`, `path`, and the `content` that `files.read` has. The path is absolute, begins with `~/`, or starts at `folder`, where the session works or would. It answers for any file that its owner names, since the app is theirs, but not for one that [may not be read](terminal-attachments.md#which-paths-may-be-read), and a text has to be in the folder. It opens nothing else to the app. `path` is from the folder on when the file is in it |
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 

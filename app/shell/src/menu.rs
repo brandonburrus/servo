@@ -84,6 +84,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             "Show or Hide the Side Panel",
             Some("Alt+Cmd+B"),
         )?)
+        .item(&item("changes", "Changes", Some("Cmd+1"))?)
         .item(&item("terminal", "Show or Hide Terminal Sessions", None)?)
         .separator()
         .item(&glass)

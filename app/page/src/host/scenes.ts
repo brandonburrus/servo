@@ -1,7 +1,10 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
 import type { Look, LookChange } from "../model/look";
-import { CHOICES, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { changes } from "./scene-changes";
+import { files } from "./scene-files";
+import { commands } from "./scene-commands";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
 import { SETTINGS } from "./scene-settings";
 
 interface Asked {
@@ -20,6 +23,8 @@ export class SceneHost implements Host {
   private readonly scene: Scene;
 
   constructor() {
+    // A test can say anything that `servo rpc` could.
+    Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
     this.scene = SCENES[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
   }
@@ -36,9 +41,15 @@ export class SceneHost implements Host {
 
   send(line: string) {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
-    if (id === undefined || this.scene.isSilent) return;
+    if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
-      this.say({ id, result: this.answer(method, params) });
+      try {
+        const result = this.answer(method, params);
+        // What has to wait, such as a page that is open, is not answered.
+        if (result !== undefined) this.say({ id, result });
+      } catch (error) {
+        this.say({ id, error: { code: -32000, message: (error as Error).message } });
+      }
       if (method === "session.view.open") this.play();
     });
   }
@@ -71,15 +82,29 @@ export class SceneHost implements Host {
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
       case "session.permission.covers": return { covers: true };
-      default: return {};
+      default: {
+        const name = method.replace(/^session\./, "");
+        const given = ((params as { params?: object }).params ?? params) as { name?: string };
+        if (name === "slash.run") this.isUndoing = given.name === "undo";
+        return files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+      }
     }
   }
+  private isUndoing = false;
+  private asked = 0;
+  private ask = (method: string, params: unknown) => {
+    this.asked -= 1;
+    this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
+  };
+  private changes = changes(this.ask);
+  private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
     const { scene } = this;
     const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
       activity: { phase: scene.isWorking ? "working" : "idle" },
+      commands: COMMANDS,
       model: {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
@@ -105,8 +130,18 @@ export class SceneHost implements Host {
   async chooseFolder() {
     return this.scene.isFirst ? TRUST.root : null;
   }
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops() {
+    return () => {};
+  }
   openLink() {}
   reveal() {}
+  edit() {}
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }

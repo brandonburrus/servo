@@ -65,8 +65,18 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops() {
+    return () => {};
+  }
   openLink() {}
   reveal() {}
+  edit() {}
   picks() {}
   quit() {}
 }

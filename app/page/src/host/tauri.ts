@@ -44,11 +44,24 @@ export class TauriHost implements Host {
   chooseFolder() {
     return invoke<string | null>("choose_folder");
   }
+  chooseFiles() {
+    return invoke<string[]>("choose_files");
+  }
+  copiedFiles() {
+    return invoke<string[]>("copied_files");
+  }
+  drops(heard: (paths: string[]) => void) {
+    const stop = getCurrentWebviewWindow().listen<{ paths: string[] }>("tauri://drag-drop", (it) => heard(it.payload.paths));
+    return () => void stop.then((it) => it());
+  }
   openLink(url: string) {
     void invoke("open_link", { url });
   }
   reveal(path: string) {
     void invoke("reveal", { path });
+  }
+  edit(path: string) {
+    void invoke("edit", { path });
   }
   picks(heard: (name: string) => void) {
     // Only what this window is told, and not what another one is.

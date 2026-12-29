@@ -212,6 +212,14 @@ fn an_app_reads_the_files_of_a_folder_that_was_chosen() {
             let refused = other.call("files.read", read).await;
             assert_eq!(code(&refused), "denied");
             assert!(!refused.to_string().contains("s3cret"));
+            let attach = |path: &str| json!({"folder": project, "path": path});
+            let said = other.call("files.attach", attach("src/main.rs")).await;
+            assert_eq!(said["result"]["name"], "main.rs", "{said}");
+            assert_eq!(said["result"]["content"]["text"], "fn main() {}\n");
+            let refused = other.call("files.attach", attach("key.pem")).await;
+            assert_eq!(code(&refused), "denied");
+            let refused = other.call("files.attach", attach("src")).await;
+            assert_eq!(code(&refused), "invalid", "{refused}");
             let find = json!({"root": project, "text": "ma"});
             let found = other.call("files.find", find).await;
             assert_eq!(found["result"], json!({"paths": ["src/main.rs"]}));
@@ -296,6 +304,12 @@ fn a_project_without_pull_requests_says_why() {
                 let asked = json!({"root": other_project, "number": 7});
                 let said = other.call(method, asked).await;
                 assert_eq!(said["result"]["why"], "untrusted", "{said}");
+            }
+            for root in [&project, &other_project] {
+                let typed = json!({"root": root, "typed": ""});
+                let said = other.call("workspaces.references", typed).await;
+                let none = json!({"absent": true});
+                assert_eq!(said["result"], none, "{said}");
             }
             let said = other.call("workspaces.pulls", json!({"root": root})).await;
             assert_eq!(code(&said), "not_found");

@@ -57,6 +57,7 @@ export class Desk extends Store implements Listener {
   private detail: Detail = { commands: "command", folds: true };
   private conversations = new Map<string, Conversation>();
   private fresh = new Map<string, Conversation>();
+  private commands = new Map<string, Servo.SlashState[]>();
   /** The conversation that was shown last is at the end. */
   private recent: Conversation[] = [];
 
@@ -325,6 +326,32 @@ export class Desk extends Store implements Listener {
     return it;
   }
 
+  /** Do what a command does in the app itself, or have Servo run it. The window sets this. */
+  runs = (at: Conversation, name: string, args: string) => void at.slash.run(name, args);
+  /** Show the session that `at` goes on in. */
+  shown: (next: Conversation, at: Conversation) => void = () => {};
+
+  /** The session that a command changes to, once it is open. */
+  async switches(at: Conversation, to: Servo.SwitchTo): Promise<Conversation> {
+    let next: Conversation | null | undefined;
+    if (to.type === "stored") {
+      const find = () => [...this.rows.keys()].find((id) => id.startsWith(to.id));
+      if (!find()) await this.list();
+      const id = find();
+      next = id ? this.conversation(id) : null;
+    } else {
+      const cwd = to.cwd ?? at.cwd;
+      const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
+      next = Conversation.begun(root, cwd, to.worktree ?? null, this);
+    }
+    if (!next) throw new Problem("That session is not there any more");
+    await next.open();
+    if (next.session) this.takes(next.session);
+    this.shown(next, at);
+    void this.list();
+    return next;
+  }
+
   /** The session that is being written for the project at `root`. */
   newConversation(root: string): Conversation {
     const known = this.fresh.get(root);
@@ -347,7 +374,7 @@ export class Desk extends Store implements Listener {
     this.sees(it);
     it.closeIfIdle();
     const left = this.recent.filter(
-      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening",
+      (one) => one.viewers === 0 && one.stage.is !== "open" && one.stage.is !== "opening" && !one.holdsFiles,
     );
     for (const old of left.slice(0, -MOST_KEPT)) {
       this.recent = this.recent.filter((one) => one !== old);
@@ -377,11 +404,24 @@ export class Desk extends Store implements Listener {
     if (from && this.own.sessions.includes(from)) this.takes(to);
   }
 
+  /** What can be run in it. Before it is open, that is what its project had last. */
+  commandsFor = (it: Conversation) => it.commands ?? this.commands.get(it.root) ?? null;
+  learns(root: string, commands: Servo.SlashState[]) {
+    this.commands.set(root, commands);
+  }
+
   draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
 
+  private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
+
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean {
+    if (!method.startsWith("session.")) return false;
+    const { handle, params: asked } = params as Servo.InSession<unknown>;
+    return this.as(handle)?.asked(method.slice("session.".length), asked, answer) ?? false;
+  }
+
   told(method: string, params: unknown) {
-    const as = (handle: string) =>
-      [...this.conversations.values()].find((it) => it.handle === handle);
+    const { as } = this;
     if (method.startsWith("session.")) {
       const { handle, params: said } = params as Servo.InSession<unknown>;
       return as(handle)?.told(method.slice("session.".length), said);

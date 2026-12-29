@@ -1,0 +1,56 @@
+import type { Conversation } from "./conversation";
+import type { Place } from "./place";
+
+/** What a terminal shows of itself, which the app has no use for. */
+const TERMINALS: Record<string, string> = {
+  theme: "/theme changes the colors of a terminal. The app follows the system.",
+  keybinds: "/keybinds lists the keys of a terminal. The app has its own in the menu bar.",
+  voice: "/voice belongs to the terminal",
+  detach: "Close the window, and the session goes on",
+};
+
+/** Do what `/name` does in the app itself. It answers whether there was anything. */
+export function runsHere(place: Place, at: Conversation, name: string, args: string): boolean {
+  if (args) return false;
+  const said = TERMINALS[name];
+  if (said) {
+    at.slash.sayOf(name, said);
+    return true;
+  }
+  switch (name) {
+    case "new":
+      place.newHere();
+      return true;
+    case "copy": {
+      const reply = at.transcript.lastBlock((it) => (it.kind === "reply" && it.markdown ? it.markdown : undefined));
+      if (reply) void navigator.clipboard.writeText(reply);
+      at.slash.sayOf(name, reply ? "Copied the last reply" : "There is no reply to copy yet");
+      return true;
+    }
+    case "model":
+      place.toMenu("Model");
+      return true;
+    case "effort":
+      place.toMenu("Effort");
+      return true;
+    case "diff":
+      at.showPanel(true);
+      return true;
+    case "undo":
+      at.openUndo();
+      return true;
+    case "usage":
+      at.slash.open({ is: "usage" });
+      return true;
+    case "cost":
+      void at.slash.run("inspect", "cost");
+      return true;
+    case "help":
+      at.slash.sayOf(name, "Type / to see every command. A line that begins with ! runs in a shell.");
+      return true;
+    case "quit":
+      place.quits();
+      return true;
+    default: return false;
+  }
+}

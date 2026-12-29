@@ -30,7 +30,7 @@ export class Settings extends Store implements Listener {
   private refusals = new Map<string, Problem>();
   private writing: Promise<unknown> = Promise.resolve();
   private changes = 0;
-  private asked = 0;
+  private offering = 0;
   private isCounting = false;
   private reading: Promise<void> | null = null;
 
@@ -53,6 +53,10 @@ export class Settings extends Store implements Listener {
     if (this.isCounting) this.readUsage();
   }
   told() {}
+  /** No session is open here that could ask. */
+  asked() {
+    return false;
+  }
   lost() {
     this.reading = null;
   }
@@ -99,9 +103,9 @@ export class Settings extends Store implements Listener {
 
   /** Each is shown once it is there, since asking a provider for its models can take a while. */
   async readModels() {
-    const mine = (this.asked += 1);
+    const mine = (this.offering += 1);
     const show = (take: () => void) => {
-      if (mine !== this.asked) return;
+      if (mine !== this.offering) return;
       take();
       this.changed();
     };

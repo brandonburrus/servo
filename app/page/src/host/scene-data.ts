@@ -61,7 +61,7 @@ const block = <Kind extends Servo.Block["kind"]>(
   last += 1;
   return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
 };
-const user = (message: string) => block("user", { message });
+const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
 const reply = (markdown: string) => block("reply", { markdown });
 const thought = (ms: number, markdown: string) =>
   block("thought", { markdown, took_ms: ms }, { folds: true, counts: { thought_ms: ms }, text: "Thought" });
@@ -263,6 +263,17 @@ export const SCENES: Record<string, Scene> = {
     ],
     queue: [{ id: "q1", text: "Then add it to the changelog", turn_id: "t" }],
   },
+  files: {
+    session: "hooks", cost: 0.12e12, full: 9,
+    blocks: [
+      user("Limit each key to 100 requests a minute, as in @requests.png, and tell the caller when to try again. See @src/ratelimit.rs and #398.", {
+        attachments: [{ blob: "sha256:chart", media_type: "image/svg+xml", name: "requests.png" }],
+        files: [{ path: "src/ratelimit.rs", lines: 19 }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" }],
+      }),
+      reply("Each key now gets 100 requests a minute. A call over the limit is answered with `429` and says in `Retry-After` how long to wait."),
+      end(64_000),
+    ],
+  },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
     blocks: [...RATE, block("thought", { markdown: "**The tests**\n\nThe bucket has to be shared by all workers" }, { state: "live", at: ago(0.1) })],
@@ -394,3 +405,16 @@ export const REVIEWERS: Servo.ReviewerChoices = {
     },
   ],
 };
+
+const slash = (name: string, kind?: string, summary = ""): Servo.SlashState => ({
+  name, summary, usage: "", cancellable: false, echoed: true, ...(kind ? { kind } : {}),
+});
+export const COMMANDS: Servo.SlashState[] = [
+  ...(
+    "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal inspect jobs "
+    + "mcp memory model new permissions plugin provider reload rename sandbox storage undo usage workflows worktree"
+  ).split(" ").map((it) => slash(it)),
+  slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("release-notes", "Skill", "Write the notes from what was merged"),
+  slash("linear:triage", "MCP prompt", "Sort new issues and find duplicates"),
+];

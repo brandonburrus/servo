@@ -26,6 +26,8 @@ type Then<Reply> = (answer: Reply | Problem) => void;
 export interface Listener {
   isReady(): void;
   told(method: string, params: unknown): void;
+  /** Servo asks for something. `false` when nothing here can answer it. */
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean;
   /** What was open is not open any more. */
   lost(): void;
 }
@@ -152,9 +154,16 @@ export class Server extends Store {
     }
     if (message.method !== undefined) {
       if (message.id === undefined) return this.listener?.told(message.method, message.params);
-      // Only a slash command asks these, and this app runs none yet.
-      const error = { code: -32601, message: "This app cannot show that yet" };
-      return this.write({ id: message.id, error });
+      const { id } = message;
+      const mine = this.generation;
+      const answer = (it: object | Problem) => {
+        // The one that asked can be gone by now.
+        if (mine !== this.generation) return;
+        this.write(it instanceof Problem ? { id, error: { code: -32601, message: it.message } } : { id, result: it });
+      };
+      if (!this.listener?.asked(message.method, message.params, answer))
+        answer(new Problem("This app cannot show that yet"));
+      return;
     }
     if (message.id === undefined) return;
     const then = this.waiting.get(message.id);

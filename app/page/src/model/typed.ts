@@ -2,7 +2,7 @@
 export interface Typed {
   from: number;
   to: number;
-  kind: "mark" | "strong" | "emphasized" | "struck" | "code" | "heading" | "quote" | "item";
+  kind: "mark" | "strong" | "emphasized" | "struck" | "code" | "heading" | "quote" | "item" | "command" | "bang" | "shell";
   /** Of a heading, 1 to 6. */
   level?: number;
 }
@@ -11,6 +11,11 @@ export interface Typed {
 const MOST = 20_000;
 
 const W = "[\\p{L}\\p{N}_]";
+/** The name of a command at the start of a message. The path of a file has another slash or a dot. */
+export const COMMAND = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u;
+/** Whether it is a command line for the shell. */
+export const isShell = (text: string) => text.startsWith("!");
+
 const HEADING = /^ {0,3}(#{1,6}) +\S.*$/;
 const QUOTE = /^ {0,3}(>+).*$/;
 const ITEM = /^ *([-*+]|\d{1,9}[.)]) +/;
@@ -26,7 +31,10 @@ const SPANS: [RegExp, Typed["kind"]][] = [
 
 export function partsOf(text: string): Typed[] {
   if (text.length > MOST) return [];
+  if (isShell(text)) return [{ from: 0, to: 1, kind: "bang" }, { from: 1, to: text.length, kind: "shell" }];
   const parts: Typed[] = [];
+  const command = text === "/" ? text : COMMAND.exec(text)?.[0];
+  if (command) parts.push({ from: 0, to: command.length, kind: "command" });
   let fence: string | null = null;
   let at = 0;
   for (const line of text.split(/(?<=\n)/)) {

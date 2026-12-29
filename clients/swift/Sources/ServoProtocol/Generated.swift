@@ -1372,6 +1372,28 @@ extension Servo {
         }
     }
 
+    /// Read a file that the owner attaches to a message, from wherever they have it. What Servo
+    /// keeps from being read is refused, and so is what no message can carry.
+    public struct AttachFile: Codable, Hashable, Sendable {
+        /// The folder that the session works in, or that a new one would.
+        public var folder: Swift.String
+        /// The file: absolute, from `~/` on, or from `folder` on.
+        public var path: Swift.String
+
+        public init(
+            folder: Swift.String,
+            path: Swift.String
+        ) {
+            self.folder = folder
+            self.path = path
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case folder
+            case path
+        }
+    }
+
     /// A file that was sent with a message.
     public struct AttachedFile: Codable, Hashable, Sendable {
         /// Where its bytes are kept.
@@ -9866,12 +9888,12 @@ extension Servo {
     /// What is in a file, when an app can show it.
     public struct FileContent: Codable, Hashable, Sendable {
         public var bytes: Swift.UInt64
-        /// Base64 of a `ContentKind::Picture`.
+        /// Base64 of a `ContentKind::Picture` and every file to upload.
         public var dataB64: Swift.String?
         public var kind: Servo.ContentKind
         /// How many lines the text has.
         public var lines: Swift.UInt64?
-        /// Such as `image/png`, for a `ContentKind::Picture`.
+        /// Such as `image/png`, for a `ContentKind::Picture` and every file to upload.
         public var mediaType: Swift.String?
         /// The hash of its bytes in lower-case hex, for a text or a picture.
         public var sha256: Swift.String?
@@ -10051,6 +10073,32 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             try box.encode(entries, forKey: .entries)
             if more != false { try box.encode(more, forKey: .more) }
+        }
+    }
+
+    /// A file that a message can carry.
+    public struct FileToAttach: Codable, Hashable, Sendable {
+        /// A text, which a message names with an `@`. All others, a PDF and a recording among them,
+        /// have their `media_type` and `data_b64`, to upload.
+        public var content: Servo.FileContent
+        public var name: Swift.String
+        /// Where it is: from the folder on, or absolute for one outside of it.
+        public var path: Swift.String
+
+        public init(
+            content: Servo.FileContent,
+            name: Swift.String,
+            path: Swift.String
+        ) {
+            self.content = content
+            self.name = name
+            self.path = path
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case content
+            case name
+            case path
         }
     }
 
@@ -10252,6 +10300,29 @@ extension Servo {
         private enum CodingKeys: Swift.String, CodingKey {
             case inspect
             case text
+        }
+    }
+
+    /// Find the issues and pull requests that finish a number, as `complete` does in a session, for
+    /// a message that starts one. It answers at once with what is known: an app asks again while
+    /// `reading` says that more is on its way.
+    public struct FindReferences: Codable, Hashable, Sendable {
+        /// As `Workspace::root` has it, or a worktree of one.
+        public var root: Swift.String
+        /// The digits typed after the `#`.
+        public var typed: Swift.String
+
+        public init(
+            root: Swift.String,
+            typed: Swift.String
+        ) {
+            self.root = root
+            self.typed = typed
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case root
+            case typed
         }
     }
 
@@ -21111,6 +21182,45 @@ extension Servo {
         }
     }
 
+    /// Read a file that was sent with a message of a session, without opening it, a part of at most
+    /// 2 MiB at a time.
+    public struct ReadSessionBlob: Codable, Hashable, Sendable {
+        public var blob: Servo.BlobRef
+        public var id: Servo.SessionId
+        /// Where to start, in bytes.
+        public var offset: Swift.UInt64
+
+        public init(
+            blob: Servo.BlobRef,
+            id: Servo.SessionId,
+            offset: Swift.UInt64 = 0
+        ) {
+            self.blob = blob
+            self.id = id
+            self.offset = offset
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case blob
+            case id
+            case offset
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            blob = try box.decode(Servo.BlobRef.self, forKey: .blob)
+            id = try box.decode(Servo.SessionId.self, forKey: .id)
+            offset = try box.decodeIfPresent(Swift.UInt64.self, forKey: .offset) ?? 0
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(blob, forKey: .blob)
+            try box.encode(id, forKey: .id)
+            if offset != 0 { try box.encode(offset, forKey: .offset) }
+        }
+    }
+
     /// Read what the session and everything below it spent.
     public struct ReadSpending: Codable, Hashable, Sendable {
 
@@ -27941,6 +28051,11 @@ extension Servo.RunDoctor: ServoCall {
     public typealias Reply = Servo.DoctorReport
 }
 
+extension Servo.AttachFile: ServoCall {
+    public static let method = "files.attach"
+    public typealias Reply = Servo.FileToAttach
+}
+
 extension Servo.FindFiles: ServoCall {
     public static let method = "files.find"
     public typealias Reply = Servo.FoundFiles
@@ -28161,6 +28276,11 @@ extension Servo.ArchiveSession: ServoCall {
     public typealias Reply = Servo.EmptyResult
 }
 
+extension Servo.ReadSessionBlob: ServoCall {
+    public static let method = "sessions.blob"
+    public typealias Reply = Servo.BlobPart
+}
+
 extension Servo.ReadCard: ServoCall {
     public static let method = "sessions.card"
     public typealias Reply = Servo.SessionCard
@@ -28329,6 +28449,11 @@ extension Servo.ListWorkspaces: ServoCall {
 extension Servo.ListPulls: ServoCall {
     public static let method = "workspaces.pulls"
     public typealias Reply = Servo.BranchPulls
+}
+
+extension Servo.FindReferences: ServoCall {
+    public static let method = "workspaces.references"
+    public typealias Reply = Servo.Completions
 }
 
 extension Servo.SetWorkspace: ServoCall {

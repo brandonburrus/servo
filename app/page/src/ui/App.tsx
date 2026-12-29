@@ -13,6 +13,7 @@ import { Session } from "./Session";
 import { Lights, Sidebar } from "./Sidebar";
 import { StartPage } from "./Start";
 import { places, slip } from "./slip";
+import { UndoDialog } from "./UndoDialog";
 
 const light = matchMedia("(prefers-color-scheme:light)");
 export const useLight = () =>
@@ -38,11 +39,18 @@ export function App({ desk, place, looks, shellAnswered }: {
     before.current = places();
     setShut(next);
   };
-  const [hasPanel, setPanel] = useState(false);
-  const flipPanel = () => {
-    before.current = places();
-    setPanel((it) => !it);
+  // The panel belongs to a conversation. It can open by itself, so what it moves is measured before it is drawn.
+  const at = useSyncExternalStore(place.subscribe, () => place.conversation);
+  const hasPanel = useSyncExternalStore(at ? at.subscribe : nobody, () => !!at?.isPanelOpen);
+  const [isWide, setWide] = useState(false);
+  const drawn = useRef({ at, hasPanel });
+  if (drawn.current.at === at && drawn.current.hasPanel !== hasPanel) before.current ??= places();
+  drawn.current = { at, hasPanel };
+  const panelIs = (is: boolean) => {
+    place.conversation?.showPanel(is);
+    if (!is) setWide(false);
   };
+  const isOver = hasPanel && isWide;
   useLayoutEffect(() => {
     if (before.current) slip(before.current);
     before.current = null;
@@ -69,15 +77,20 @@ export function App({ desk, place, looks, shellAnswered }: {
     const acts: Record<string, () => void> = {
       new: () => place.newHere(), folder: () => void place.chooseFolder(), back: () => place.move(-1),
       forward: () => place.move(1), card: () => place.toCard(), end: () => place.toEnd(),
-      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: flipPanel,
-      terminal: () => desk.toggleTerminal(), active: () => desk.readSettings(),
+      stop: () => place.conversation?.stop(), sidebar: () => shut((it) => !it), panel: () => panelIs(!place.conversation?.isPanelOpen),
+      changes: () => panelIs(true),
       settings: () => desk.takeSettings(),
+      terminal: () => desk.toggleTerminal(), active: () => {
+        desk.readSettings();
+        place.conversation?.changes.touch();
+      },
       quit: () => {
         const { working } = desk;
         if (working.length) setQuits(working);
         else leave();
       },
     };
+    place.quits = acts.quit!;
     desk.host.picks((name) => {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.
@@ -92,10 +105,11 @@ export function App({ desk, place, looks, shellAnswered }: {
     // Before the message field, where Escape stops the turn.
     const close = (it: KeyboardEvent) => {
       const veil = it.key === "Escape" && [...document.querySelectorAll<HTMLElement>(".veil")].at(-1);
-      if (!veil) return;
+      const next = veil || (it.key === "Escape" && inPanel());
+      if (!next) return;
       it.preventDefault();
       it.stopPropagation();
-      veil.click();
+      next.click();
     };
     window.addEventListener("keydown", close, true);
     return () => window.removeEventListener("keydown", close, true);
@@ -118,11 +132,20 @@ export function App({ desk, place, looks, shellAnswered }: {
               <div className={`slot side ${hasSide ? "" : "shut"}`} style={{ flex: "none", position: "relative", zIndex: 2 }}>
                 <Sidebar desk={desk} place={place} hide={() => shut(() => true)} />
               </div>
-              <Main desk={desk} place={place} hasSide={hasSide} show={() => shut(() => false)} {...(hasPanel ? {} : { showPanel: flipPanel })} />
-              <Panel isOpen={hasPanel} hide={flipPanel} />
+              <Main
+                desk={desk} place={place} hasSide={hasSide} isGone={isOver} show={() => shut(() => false)}
+                {...(at && !hasPanel ? { showPanel: () => panelIs(true) } : {})}
+              />
+              {at && (
+                <Panel
+                  key={keyOf(at)} at={at} host={desk.host} isOpen={hasPanel} isWide={isOver} hasSide={hasSide}
+                  flipWide={() => setWide(!isWide)} hide={() => panelIs(false)}
+                />
+              )}
             </div>
           )}
         </div>
+        {at && <UndoDialog key={keyOf(at)} at={at} />}
         {quits && <Quit working={quits} desk={desk} close={() => setQuits(null)} />}
       </div>
       </PlainSpaces.Provider>
@@ -130,17 +153,29 @@ export function App({ desk, place, looks, shellAnswered }: {
   );
 }
 
-function Main({ desk, place, hasSide, show, showPanel }: {
-  desk: Desk; place: Place; hasSide: boolean; show: () => void; showPanel?: () => void;
+const nobody = () => () => {};
+
+/** What Escape closes in the side panel, before it gets to the message field: the picked lines, then the whole window. */
+function inPanel(): HTMLElement | null {
+  const panel = document.querySelector<HTMLElement>(".slot.panel:not(.shut)");
+  const focus = document.activeElement;
+  const isWide = !!panel?.matches(".wide");
+  // The field of a comment closes itself first.
+  if (!panel || focus?.matches(".selbar input") || !(isWide || panel.contains(focus))) return null;
+  return panel.querySelector<HTMLElement>("[data-clear]") ?? (isWide ? panel.querySelector<HTMLElement>("[data-wide]") : null);
+}
+
+function Main({ desk, place, hasSide, isGone, show, showPanel }: {
+  desk: Desk; place: Place; hasSide: boolean; isGone: boolean; show: () => void; showPanel?: () => void;
 }) {
   useStore(place);
   const at = place.conversation;
   const { state } = desk.server;
   useEffect(() => {
-    if (at?.session) localStorage.setItem(LAST, at.session);
+    if (at?.session && !at.isBlank) localStorage.setItem(LAST, at.session);
   });
   return (
-    <main style={{ flex: 1, minWidth: 0, position: "relative" }}>
+    <main className={isGone ? "gone" : ""} style={{ flex: 1, minWidth: 0, position: "relative" }}>
       {state.is === "failed" ? (
         <Page title={state.problem.message} text={state.problem.hint} act="Try again" press={() => void desk.server.start()} />
       ) : at && <Session key={keyOf(at)} at={at} desk={desk} place={place} />}
