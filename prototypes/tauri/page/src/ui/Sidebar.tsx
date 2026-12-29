@@ -266,7 +266,7 @@ function Session({ item, group, y, h, isApart, isOff, isChosen, open }: {
         type="button" className="row" data-id={item.id} aria-current={isChosen} onClick={open} onFocus={over} onBlur={out}
         aria-label={[item.name, isApart && group && `in ${group.name}`, item.mark && MARKS[item.mark][1]].filter(Boolean).join(", ")}
         style={{
-          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 9, padding: "7px 10px",
+          width: "100%", height: "100%", boxSizing: "border-box", borderRadius: 9, padding: "calc((var(--row) - 18px) / 2) 10px",
           display: "flex", gap: 9, alignItems: "flex-start",
         }}
       >

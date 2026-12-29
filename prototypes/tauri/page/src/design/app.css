@@ -11,7 +11,8 @@
 @font-face{font-family:"JetBrains Mono";font-weight:600;font-style:italic;src:url(/fonts/JetBrainsMono-SemiBoldItalic.ttf)}
 
 /* What the canvas leaves open. Both are read by the page, so they change in one place. */
-:root{--row:32px;--think:13px;--think-line:20px}
+:root{--row:30px;--think:16px;--think-line:26px}
+.wsh,.wfo,.wsn{height:var(--row)}
 html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-behavior:none}
 .sv{position:relative;height:100vh;overflow:hidden;color:var(--ink);font-family:var(--ui);font-size:13px;-webkit-font-smoothing:antialiased;cursor:default;user-select:none;-webkit-user-select:none}
 /* The window has its own rim and shadow, and macOS blurs what is behind it. */
@@ -20,6 +21,8 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
 .thk{font-size:var(--think);line-height:var(--think-line)}
+/* The icon was placed for a line of 20. */
+:has(+.thw){transform:translateY(calc((var(--think-line) - 20px) / 2))}
 .gone{opacity:.6}
 .kid.on{flex-direction:column;gap:6px}
 .kidb{display:flex!important;align-items:flex-start;gap:8px;width:100%;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
