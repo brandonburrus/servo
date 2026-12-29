@@ -33,11 +33,11 @@ reply:
   - text: "never asked"
 actions:
   - bin: servo-fixture
-    run: ["-c", "budgeting.limits.requests=3", "run", "--json", "delegate the work"]
+    run: ["-c", "budgeting.limits.requests=3", "run", "--permissions", "all", "--json", "delegate the work"]
   - bin: servo-fixture
-    run: ["-c", "budgeting.limits.requests=3", "run", "-r", "--json", "go on"]
+    run: ["-c", "budgeting.limits.requests=3", "run", "-r", "--permissions", "all", "--json", "go on"]
   - bin: servo-fixture
-    run: ["-c", "budgeting.limits.requests=1", "run", "--json", "delegate the work"]
+    run: ["-c", "budgeting.limits.requests=1", "run", "--permissions", "all", "--json", "delegate the work"]
 expect:
   requests: 4
   processes:

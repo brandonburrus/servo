@@ -698,3 +698,31 @@ fn a_setting_the_preferred_api_does_not_take_names_the_way_back() {
     let error = config("openai", stated, "gpt-6.2-sol").expect_err("no markers");
     assert!(!error.hint().contains("chat_completions"), "{error}");
 }
+
+/// A gateway sends commands only to the maker of the model that has the conversation.
+#[test]
+fn the_small_model_is_of_the_same_maker() {
+    let small = |preset: &str, model: &str| Preset::named(preset).expect("one").small_for(model);
+    assert_eq!(
+        small("openrouter", "anthropic/claude-opus-5.6"),
+        Some("anthropic/claude-haiku-5.5")
+    );
+    assert_eq!(
+        small("openrouter", "openai/gpt-6.2-sol"),
+        Some("openai/gpt-6-luna")
+    );
+    assert_eq!(small("openrouter", "openai/gpt-oss-120b"), None);
+    assert_eq!(small("openrouter", "x-ai/grok-5"), None);
+    assert_eq!(small("opencode", "glm-5.3"), Some("glm-5.3-flash"));
+    assert_eq!(small("anthropic", "claude-haiku-5-5"), None);
+    assert_eq!(small("ollama", "qwen3-coder"), None);
+    for preset in PRESETS {
+        for (of, small) in preset.small {
+            let same = of.split_once('/').is_none_or(|(maker, _)| {
+                small.split_once('/').map(|(maker, _)| maker) == Some(maker)
+            });
+            assert!(same, "{}: {of} and {small}", preset.name);
+            assert_eq!(preset.small_for(small), None, "{}: {small}", preset.name);
+        }
+    }
+}

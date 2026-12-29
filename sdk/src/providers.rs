@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, OfferedModel, OfferedPrice, Result, SecretValue};
+use crate::{Error, OfferedModel, OfferedPrice, PermissionMode, Result, SecretValue};
 
 /// What a surface can do about the providers in the person's config.
 ///
@@ -49,6 +49,18 @@ pub trait ProviderAdmin: Send + Sync + 'static {
     async fn reviewers(&self, used: &[String], also: Option<&str>) -> Result<ReviewerChoices> {
         let _ = (used, also);
         Err(no_setup())
+    }
+
+    /// The models that could review commands once `setup` is added, for a person who sets
+    /// their first provider up. The one that reviews unless they choose comes first, and is
+    /// marked [`fallback`](ReviewerChoice::fallback).
+    ///
+    /// None are given when there is nothing to choose: the config says already how commands
+    /// are allowed, or no enabled plugin can have them reviewed. The default is a host that
+    /// has nothing to offer.
+    async fn first_reviewers(&self, setup: &ProviderSetup) -> Result<ReviewerChoices> {
+        let _ = setup;
+        Ok(ReviewerChoices::default())
     }
 }
 
@@ -190,6 +202,8 @@ pub struct ReviewerChoices {
     pub choices: Vec<ReviewerChoice>,
     /// The same as [`ProviderChoices::keeps_keys`].
     pub keeps_keys: bool,
+    /// Whether a sandbox confines commands here, without which edits are reviewed too.
+    pub sandboxed: bool,
 }
 
 impl ReviewerChoices {
@@ -198,8 +212,11 @@ impl ReviewerChoices {
         Self {
             choices,
             keeps_keys,
+            sandboxed: false,
         }
     }
+
+    with_fields!(with_sandboxed => sandboxed: bool);
 }
 
 /// A model that could review commands, and who is sent them when it does.
@@ -318,6 +335,9 @@ pub struct ProviderSetup {
     /// The model of it that reviews commands from now on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
+    /// The permission mode that new sessions start in from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<PermissionMode>,
 }
 
 impl ProviderSetup {
@@ -337,6 +357,7 @@ impl ProviderSetup {
         with_default_model => default_model: Option<String>,
         with_default_effort => default_effort: Option<String>,
         with_reviewer => reviewer: Option<String>,
+        with_permissions => permissions: Option<PermissionMode>,
     );
 }
 
@@ -408,6 +429,8 @@ pub struct ProviderSetUp {
     pub name: String,
     /// The model to go on with in the session, and its effort, when one was chosen.
     pub model: Option<crate::ModelPick>,
+    /// What to say once the session is there.
+    pub said: Option<String>,
 }
 
 impl ProviderSetUp {
@@ -416,8 +439,11 @@ impl ProviderSetUp {
         Self {
             name: name.into(),
             model,
+            said: None,
         }
     }
+
+    with_fields!(with_said => said: Option<String>);
 }
 
 /// The refusal of a surface that cannot set a provider up.

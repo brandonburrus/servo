@@ -151,7 +151,7 @@ when there is nobody to ask. See
 ```jsonc title="~/.servo/config.json"
 {
   "permissions": {
-    "mode": "all",
+    "mode": "auto",
     "commands": {
       "rm": "deny",
       "git push": "ask",
@@ -170,7 +170,7 @@ when there is nobody to ask. See
 
 | Key | User-only | Type | Default | Meaning | Applies |
 |---|---|---|---|---|---|
-| `mode` | No, narrows only | `all` \| `auto` \| `manual` | `"all"` | What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else. | after `/reload` |
+| `mode` | No, narrows only | `all` \| `auto` \| `manual` | `"auto"` | What happens to a command no entry decides. `all` runs it, `auto` has a model review it, and `manual` asks you first. A project can choose `manual`, and nothing else. | after `/reload` |
 | `commands` | No, narrows only | object | `{}` | What happens to the commands a glob names: `allow`, `ask`, or `deny`. `"git push": "ask"` covers `git push` and whatever follows it, and `*` matches any characters. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
 | `files` | No, narrows only | object | `{}` | What happens to the files a glob names. `allow`, `ask`, or `deny` covers writing them, and an object with `read`, `write`, or both says each. `*` stays within one part of a path and `**` crosses them. A relative glob starts at the root of the checkout, and `~/` at your home directory. When several entries match, the strictest wins. A project can add `ask` and `deny` entries, but not `allow`. | after `/reload` |
 | `read_only_commands` | No, narrows only | boolean | `true` | Whether `auto` and `manual` run a short built-in list of commands that cannot change anything, such as `ls` and `git status`, without asking. A project can turn it off, but not back on. | after `/reload` |
@@ -216,7 +216,7 @@ wins across files. A project may:
 - add `auto.flag` entries;
 - set `read_only_commands` to `false`.
 
-A project `allow` entry, `auto` as its mode, `all` over a stricter one, `auto.allow`, or `read_only_commands: true` over your
+A project `allow` entry, `auto` as its mode, `all` over a stricter one or over the default, `auto.allow`, or `read_only_commands: true` over your
 `false` is a configuration error that names the file and key, whether or not the
 project is trusted. The restrictions of an untrusted project apply too, unless
 you decline trust with `trust.deny_behavior: "no_config"`, which skips all of the

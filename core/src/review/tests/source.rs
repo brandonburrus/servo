@@ -10,9 +10,9 @@ use servo_agent_sdk::{
 };
 
 use super::*;
-use crate::config::{Sources, load};
+use crate::config::{CHOSEN_BY_SERVO, Sources, load};
 use crate::permissions::Permissions;
-use crate::provider::{ChatCompletionsFactory, SystemOneFactory};
+use crate::provider::{ChatCompletionsFactory, MessagesFactory, SystemOneFactory};
 use crate::{Emitter, EventSink};
 
 const KEY: &str = "sk-of-the-reviewer";
@@ -353,4 +353,103 @@ fn a_nested_run_is_handed_the_calling_sessions_reviewer() {
     assert_eq!(nested.history().flags(), 1);
     let report = nested.report(false).reviewer.expect("a reviewer");
     assert_eq!(report.model, "jev/set");
+}
+
+/// What an owner of an Anthropic key has who sets nothing but a model.
+fn unset(prices: Value) -> ConfiguredProviders {
+    providers(&json!({
+        "model": {"default": "mine/claude-opus-5-6"},
+        "providers": {
+            "mine": {"preset": "anthropic", "api_key_env": "K", "models": prices},
+        },
+    }))
+}
+
+fn messages(providers: ConfiguredProviders) -> ConfiguredProviders {
+    providers.with_factories([Arc::new(MessagesFactory) as Arc<dyn ProviderFactory>])
+}
+
+#[test]
+fn the_model_that_sessions_start_on_backs_the_small_one_up() {
+    let own = source(messages(unset(json!({}))));
+    let started = own.start(None).expect("it starts");
+    assert_eq!(started.judges.in_use().choice.model, "claude-haiku-5-5");
+    assert_eq!(started.chosen_by, CHOSEN_BY_SERVO);
+    let main = own.providers.config().reviewer.clone().expect("one");
+    let standbys = own.standbys(&main);
+    let names: Vec<_> = standbys.iter().map(|standby| &*standby.name).collect();
+    assert_eq!(names, ["mine/claude-opus-5-6"]);
+
+    let handed = own.hand_on(None).expect("a reviewer");
+    assert_eq!(
+        handed.reviewer().stands_in_for.map(|main| main.id),
+        Some("claude-opus-5-6".to_owned())
+    );
+}
+
+/// With a limit on cost only a model with a price can review.
+#[test]
+fn the_small_model_gives_way_where_only_the_main_one_has_a_price() {
+    let priced = json!({
+        "claude-opus-5-6": {"pricing": {"input_per_mtok": 4, "output_per_mtok": 20}},
+    });
+    let mut own = source(messages(unset(priced)));
+    own.limits_cost = true;
+    let started = own.start(None).expect("it starts");
+    assert_eq!(started.judges.in_use().choice.model, "claude-opus-5-6");
+    let report = own.describe(None).expect("a report");
+    assert_eq!(report.model, "mine/claude-opus-5-6");
+}
+
+/// Nobody set a mode, so a missing key costs questions and not the session.
+#[test]
+fn the_default_mode_asks_where_nothing_can_review() {
+    let without_key = || {
+        providers(&json!({
+            "model": {"default": "main/big", "permissions": "bare/jev-1.13"},
+        }))
+    };
+    let permissions = permissions(without_key());
+    assert_eq!(permissions.report(false).mode, PermissionMode::Auto);
+    let error = permissions.ready().expect_err("no key");
+    assert!(error.to_string().contains("NONE"), "{error}");
+    assert!(permissions.asks_instead());
+    assert_eq!(permissions.report(false).mode, PermissionMode::Manual);
+    permissions.ready().expect("manual needs no reviewer");
+
+    let next = without_key();
+    let config = next.config().permissions.clone();
+    permissions
+        .check_review(&config, &source(next))
+        .expect("a reload goes on asking");
+
+    let able = providers(&json!({"model": {"default": "main/big"}}));
+    permissions.configure(&able.config().permissions);
+    permissions.review_with(source(able));
+    permissions.ready().expect("it can review now");
+    assert!(!permissions.asks_instead());
+    assert_eq!(permissions.report(false).mode, PermissionMode::Auto);
+}
+
+/// The first message waits for the keychain already, and says so.
+#[test]
+fn a_start_does_not_wait_for_the_stored_key_that_the_session_shares() {
+    let stored = |permissions: Value| {
+        let config = providers(&json!({
+            "model": {"default": "mine/claude-opus-5-6"},
+            "providers": {"mine": {"preset": "anthropic"}},
+            "permissions": permissions,
+        }));
+        self::permissions(messages(config))
+    };
+    let by_default = stored(json!({}));
+    by_default.ready().expect("nothing was read");
+    assert_eq!(by_default.report(false).mode, PermissionMode::Auto);
+    // There is no keychain here, which the first command finds out.
+    by_default.reviewing().expect_err("no store");
+    assert!(by_default.asks_instead());
+
+    stored(json!({"mode": "auto"}))
+        .ready()
+        .expect_err("whoever set it is told at once");
 }

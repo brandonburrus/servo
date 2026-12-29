@@ -16,6 +16,8 @@ pub(super) fn priced(more: &Value) -> Workspace {
     let workspace = Workspace::new();
     let mut config = json!({
         "sandbox": {"mode": "none"},
+        // Reviews would add to each sum.
+        "permissions": {"mode": "all"},
         "providers": {"mock": {"models": {"scenario": {
             "pricing": {"input_per_mtok": 10, "output_per_mtok": 10},
         }}}},

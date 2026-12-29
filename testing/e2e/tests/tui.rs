@@ -5458,6 +5458,14 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
 fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_children() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     std::fs::write(scratch.path().join("key.txt"), "scenario-key").expect("a key file");
+    // The line the model writes can't be read, which a reviewer would have it write anew.
+    let servo = scratch.path().join(".servo");
+    std::fs::create_dir(&servo).expect("a home");
+    std::fs::write(
+        servo.join("config.json"),
+        r#"{"permissions":{"mode":"all"}}"#,
+    )
+    .expect("a config");
     let scrubbed = || Assert {
         body_not: Some("scenario-key".to_owned()),
         ..Assert::default()
@@ -5546,7 +5554,7 @@ fn compaction_config(home: &Path, compaction: &str) {
     std::fs::write(
         home.join(".servo/config.json"),
         format!(
-            r#"{{"compaction": {compaction},
+            r#"{{"compaction": {compaction}, "permissions": {{"mode": "all"}},
                 "providers": {{"mock": {{"models": {{"scenario": {{"context_window": 2}}}}}}}}}}"#
         ),
     )
@@ -7358,10 +7366,10 @@ fn a_line_sends_the_model_the_skill_and_the_file_it_names() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
-/// Clearing starts over without losing the conversation: the new screen is empty,
-/// and it says which session it left and how to come back to it.
+/// Clearing starts over without losing the conversation: the new screen says nothing of
+/// the session that was left, which is kept.
 #[test]
-fn clear_starts_over_and_names_the_session_it_leaves() {
+fn clear_starts_over_and_keeps_the_session_it_leaves() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![saying("the first answer")]);
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -7371,19 +7379,15 @@ fn clear_starts_over_and_names_the_session_it_leaves() {
     finished(&mut surface);
 
     surface.type_at("/clear\r");
-    surface.wait_for("The previous session is");
-    surface.wait_for("opens it again");
     surface.wait_until_gone("the first answer");
+    let kept = only_session(scratch.path());
+    let screen = surface.screen.text();
+    assert!(!screen.contains(&kept), "{screen}");
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 
-    let kept = only_session(scratch.path());
-    let screen = surface.screen.text();
-    assert!(
-        screen.contains(&kept) && screen.contains("/resume"),
-        "the note names the session that was kept: {kept}\n{screen}"
-    );
+    assert_eq!(only_session(scratch.path()), kept);
 }
 
 /// The session that was cleared goes on closing behind the one that took its place, for as
@@ -7430,7 +7434,6 @@ fn a_session_closes_behind_the_one_that_took_its_place() {
     let first = only_session(scratch.path());
 
     surface.type_at("/clear\r");
-    surface.wait_for("opens it again");
     surface.wait_for("Closing the previous session");
     surface.type_at("second question\r");
     surface.wait_for("the second answer");
@@ -8219,10 +8222,10 @@ fn a_command_before_the_first_prompt_runs_in_the_worktree_the_prompt_goes_to() {
 }
 
 /// A session in which the person only ran commands is a session that went well: it
-/// leaves with success, as one that ran no turn does, and clearing it names the
-/// session it kept, because the commands were committed.
+/// leaves with success, as one that ran no turn does, and so does the one that takes its
+/// place when it is cleared.
 #[test]
-fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
+fn a_session_of_only_commands_exits_cleanly_and_can_be_cleared() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
@@ -8243,7 +8246,7 @@ fn a_session_of_only_commands_exits_cleanly_and_is_named_when_cleared() {
     surface.wait_for("\u{2713}");
     finished(&mut surface);
     surface.type_at("/clear\r");
-    surface.wait_for("The previous session is");
+    surface.wait_until_gone("againnow");
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }

@@ -511,3 +511,23 @@ async fn what_cannot_be_kept_is_said() {
         )
     );
 }
+
+/// A small model that nobody named may not be there for this account, which no second try
+/// changes.
+#[tokio::test]
+async fn any_failure_of_a_guess_moves_on() {
+    let refuses = || {
+        Speaks::new([Err(Error::Invalid(
+            "this account has no such model".to_owned(),
+        ))])
+    };
+    let backup = || vec![standby(named(deciding(Some(0.9), 0.5), "jev"))];
+    let chosen = Judges::new(ordinary(&refuses(), false), backup());
+    let (answer, ..) = ask_all(&chosen, request(two())).await;
+    answer.expect_err("the owner chose it, so they are told");
+
+    let guessed = Judges::new(ordinary(&refuses(), false), backup()).on_a_guess(true);
+    let (answer, logged, _) = ask_all(&guessed, request(two())).await;
+    answer.expect("the backup answers");
+    assert_eq!(asked_of(&logged), ["jev"]);
+}

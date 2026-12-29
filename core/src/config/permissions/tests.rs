@@ -100,14 +100,39 @@ fn the_owner_chooses_a_mode_in_the_user_file() {
     assert_eq!(permissions.project_mode, None);
 }
 
+/// What an owner who says nothing of permissions has.
+fn unset() -> PermissionsConfig {
+    PermissionsConfig {
+        mode: PermissionMode::Auto,
+        ..PermissionsConfig::default()
+    }
+}
+
+#[test]
+fn only_the_default_mode_gives_way_when_nothing_can_review() {
+    let without = |user: Value| {
+        let mut permissions = Checkout::new(&user, &[]).loaded();
+        permissions.without_reviewer();
+        permissions.mode
+    };
+    assert_eq!(without(json!({})), PermissionMode::All);
+    assert_eq!(without(json!({"mode": "auto"})), PermissionMode::Auto);
+    assert_eq!(without(json!({"mode": "manual"})), PermissionMode::Manual);
+}
+
+/// The two are read apart, and only one of them knows which plugins are on.
+#[test]
+fn a_mode_that_nobody_set_narrows_nothing() {
+    let mut own = unset();
+    own.without_reviewer();
+    own.narrow(unset());
+    assert_eq!(own.mode, PermissionMode::All);
+}
+
 #[test]
 fn a_config_that_sets_no_permission_reads_as_the_default() {
     for user in [json!({}), json!({"approval": {"headless": "never"}})] {
-        assert_eq!(
-            Checkout::new(&user, &[]).loaded(),
-            PermissionsConfig::default(),
-            "{user}"
-        );
+        assert_eq!(Checkout::new(&user, &[]).loaded(), unset(), "{user}");
     }
 }
 
@@ -439,13 +464,16 @@ fn a_project_that_asks_for_the_mode_in_force_does_not_become_its_source() {
         "the first file that asks for it is the one named"
     );
 
-    let loose = Checkout::new(&json!({}), &[("", json!({"mode": "all"}))]);
+    let own = json!({"mode": "all"});
+    let loose = Checkout::new(&own, &[("", own.clone())]);
     let permissions = loose.loaded();
-    assert_eq!(permissions.mode_source, PermissionModeSource::Default);
     assert_eq!(
         permissions.project_mode,
         Some((PermissionMode::All, loose.project("")))
     );
+    // A project cannot turn off the reviews of an owner who set no mode.
+    let error = Checkout::new(&json!({}), &[("", own)]).refused();
+    assert!(error.problem().contains("looser than auto"), "{error}");
 }
 
 #[test]
@@ -775,7 +803,7 @@ fn a_project_whose_config_is_ignored_whole_restricts_nothing() {
 
     let (config, skipped) = load_with_report(&checkout.sources, None).expect("loads");
 
-    assert_eq!(config.permissions, PermissionsConfig::default());
+    assert_eq!(config.permissions, unset());
     assert_eq!(
         skipped[0].keys(),
         [
@@ -787,7 +815,7 @@ fn a_project_whose_config_is_ignored_whole_restricts_nothing() {
     let settings = diagnose(&mut checkout.sources.clone())
         .settings
         .expect("settings");
-    assert_eq!(settings.permissions, PermissionsConfig::default());
+    assert_eq!(settings.permissions, unset());
 }
 
 #[test]
