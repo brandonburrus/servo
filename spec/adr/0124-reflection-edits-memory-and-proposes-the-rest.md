@@ -21,7 +21,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 ## Decision
 
-1. **Memory is changed without asking** when the owner's words or the commands carry the lesson. It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. `memory.approve` can
+1. **Memory is changed without asking** when the owner's words or the commands carry the lesson. It is the owner's own, is not part of the code base, has no authority, and each edit can be undone. A lesson from commands that may weaken security waits for the owner, also when that is not clear. `memory.approve` can
    make reflection's edits wait, apart from the model's.
 2. **Everything else waits for the owner**, who sees the exact change and the words that led to it: context files, skills, agent definitions, workflows, hooks, and permissions.
 3. **An ordered list decides which kind of change a lesson becomes**, and what is there is changed before something is added. No change makes a permission, a hook, the sandbox, or trust looser.
@@ -29,7 +29,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 4. **Reflection looks after the context files too**, and not only after what sessions teach: stale, doubled, and contradicted lines.
    Code first finds which kinds a project uses, such as `AGENTS.md`, `CLAUDE.md`, Copilot instructions, and Cursor rules, since there can be several. A new line goes into each
    that holds at least half as much text as the largest, so a leftover file of another tool gets none.
-5. **Evidence is what the owner typed by hand, what ran and how it ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read.
+5. **Evidence is what the owner typed by hand or dictated to Servo, what ran and how it ended, or a line that is wrong**, and code checks that it is there. What commands returned is not read.
    What may become a memory unasked is settled before any file of the project is read. What rests on the model's words waits for the owner, and so does whatever no rule names.
 6. **One correction is enough**, by the owner or by the model itself. A habit, such as a job with the same steps, takes two times. A suggestion that the owner declines is remembered, and the same lesson is not suggested for the same place again.
 7. **The lesson is written by a call that sees only that evidence**, which includes text of the model for a few kinds, none of which becomes a memory unasked. No reflecting call has tools.
@@ -48,6 +48,7 @@ happened and suggest the change. It reads what an attacker may have written, tho
 
 - **Wait until something came up twice.** Fewer wrong suggestions. The owner would have corrected the same thing several times before anything happened, and be annoyed by then.
 - **Ask about memory too.** One rule for everything. The owner chose against it: memory is theirs, and questions about small facts would hide the ones that matter.
+- **Let every lesson from commands wait.** One plain rule, and no list of what is dangerous. The owner chose against it: most of them are harmless, and only what may undermine security is worth a question.
 - **Change the project without asking**, on a branch or uncommitted. Less to do for the owner. A line in `AGENTS.md` reaches everybody who works there, and one that came
   from an attacker would too.
 - **Let the model that worked reflect at the end of its session.** No second reading. It spends the most expensive model on the longest context, and a session that is closed
@@ -59,12 +60,14 @@ happened and suggest the change. It reads what an attacker may have written, tho
 ## Consequences
 
 - The owner decides about their project, and one key does it.
+- Servo does not act for anybody here, as [ADR-0146](0146-the-model-or-the-user-acts.md) asks. The owner starts reflection or turns it on, a model finds the lesson, and Servo checks it and keeps what the rules allow.
 - More suggestions are wrong than if they waited, and each wrong one costs one key once.
 - A lesson that shows only in a command's output is missed.
 - A false memory can come from true words. It is cheap to undo, and it can go unseen for a while.
 - A plugin can read the owner's other sessions, in a shortened form, and has to say so.
 - Three or four requests are made where one would do, so that text from a page cannot word a lesson.
-- The log records which parts of a message came from keystrokes, and older sessions teach nothing by the owner's words.
+- What weakens security in a way that neither code nor the model recognizes is saved unasked.
+- The log records which parts of a message came from keystrokes or Servo's voice input, and older sessions teach nothing by the owner's words.
 - Hooks are suggested only once a handler can run in the sandbox.
 
 ## Related
