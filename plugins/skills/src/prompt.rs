@@ -2,7 +2,7 @@
 //! nothing of its instructions.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
 use crate::catalog::Catalog;
 use crate::skill::one_line;
@@ -22,21 +22,27 @@ Skills are instructions for particular kinds of task. When a task matches one be
 #[derive(Debug)]
 pub(crate) struct SkillsIndex {
     text: String,
+    entries: Vec<PromptEntry>,
 }
 
 impl SkillsIndex {
     pub(crate) fn new(catalog: &Catalog) -> Option<Self> {
-        let lines: Vec<String> = catalog
+        let entries: Vec<PromptEntry> = catalog
             .skills
             .iter()
             .filter(|skill| skill.model_invocable)
-            .map(|skill| format!("- {}: {}", skill.name, one_line(&skill.description)))
+            .map(|skill| {
+                let line = format!("- {}: {}", skill.name, one_line(&skill.description));
+                PromptEntry::line("skill", skill.name.to_string(), line)
+            })
             .collect();
-        if lines.is_empty() {
+        if entries.is_empty() {
             return None;
         }
+        let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
         Some(Self {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
+            entries,
         })
     }
 }
@@ -52,7 +58,7 @@ impl PromptContribution for SkillsIndex {
     }
 
     async fn render(&self, _: &PromptEnv) -> Option<PromptBlock> {
-        Some(PromptBlock::new(self.text.clone()))
+        Some(PromptBlock::new(self.text.clone()).with_entries(self.entries.clone()))
     }
 }
 

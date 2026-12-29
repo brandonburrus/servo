@@ -47,6 +47,52 @@ pub struct PromptBlock {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instructions: Vec<InstructionSource>,
+    /// The things the text names one by one, such as skills. A session that goes on
+    /// while they change tells its model about those alone. `None` for a block that
+    /// is one piece, which is told again whole when any of it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<PromptEntry>>,
+}
+
+/// One of the things a [`PromptBlock`] names, such as a skill or a context file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct PromptEntry {
+    /// What it is, in the singular and in the model's words, such as `skill`.
+    pub kind: String,
+    /// What tells it from the others of its kind in the block.
+    pub name: String,
+    /// What the block says of it.
+    pub text: String,
+    /// Whether the text is a document of its own, not a line of a list.
+    #[serde(default)]
+    pub document: bool,
+}
+
+impl PromptEntry {
+    /// One line of a list.
+    #[must_use]
+    pub fn line(kind: impl Into<String>, name: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            name: name.into(),
+            text: text.into(),
+            document: false,
+        }
+    }
+
+    /// A text that stands alone, with its own heading.
+    #[must_use]
+    pub fn document(
+        kind: impl Into<String>,
+        name: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
+        Self {
+            document: true,
+            ..Self::line(kind, name, text)
+        }
+    }
 }
 
 impl PromptBlock {
@@ -56,7 +102,16 @@ impl PromptBlock {
         Self {
             text: text.into(),
             instructions: Vec::new(),
+            entries: None,
         }
+    }
+
+    /// The block, saying which things its text names. Text that belongs to none of
+    /// them, such as an introduction, is not told again when it changes.
+    #[must_use]
+    pub fn with_entries(mut self, entries: Vec<PromptEntry>) -> Self {
+        self.entries = Some(entries);
+        self
     }
 
     /// The block, naming the instruction files it loaded.

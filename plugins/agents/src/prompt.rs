@@ -1,7 +1,7 @@
 //! The definitions block of the system prompt: each one by name and description.
 
 use async_trait::async_trait;
-use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEnv};
+use servo_agent_sdk::{PromptBlock, PromptContribution, PromptEntry, PromptEnv};
 
 use crate::catalog::Catalog;
 
@@ -18,17 +18,26 @@ const INTRODUCTION: &str = "`agent start` takes `--agent <name>` with one of the
 #[derive(Debug)]
 pub(crate) struct DefinitionIndex {
     text: String,
+    entries: Vec<PromptEntry>,
 }
 
 impl DefinitionIndex {
     pub(crate) fn new(catalog: &Catalog) -> Option<Self> {
-        let lines: Vec<String> = catalog
+        let entries: Vec<PromptEntry> = catalog
             .definitions
             .iter()
-            .map(|definition| format!("- {}: {}", definition.name, brief(&definition.description)))
+            .map(|definition| {
+                let line = format!("- {}: {}", definition.name, brief(&definition.description));
+                PromptEntry::line("agent definition", definition.name.to_string(), line)
+            })
             .collect();
-        (!lines.is_empty()).then(|| Self {
+        if entries.is_empty() {
+            return None;
+        }
+        let lines: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
+        Some(Self {
             text: format!("{INTRODUCTION}\n\n{}", lines.join("\n")),
+            entries,
         })
     }
 }
@@ -54,7 +63,7 @@ impl PromptContribution for DefinitionIndex {
 
     async fn render(&self, env: &PromptEnv) -> Option<PromptBlock> {
         env.offers("agent")
-            .then(|| PromptBlock::new(self.text.clone()))
+            .then(|| PromptBlock::new(self.text.clone()).with_entries(self.entries.clone()))
     }
 }
 

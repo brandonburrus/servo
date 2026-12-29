@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_agent_sdk::protocol::PromptEnv;
-use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution};
+use servo_agent_sdk::{InstructionSource, PromptBlock, PromptContribution, PromptEntry};
 
 use crate::Config;
 use crate::files::{self, Excerpt, Seen};
@@ -71,6 +71,17 @@ impl PromptContribution for RootFiles {
         found
             .iter()
             .for_each(|(label, excerpt)| out.push_str(&section(label, excerpt)));
+        let entries = own
+            .iter()
+            .chain(&found)
+            .map(|(label, excerpt)| {
+                PromptEntry::document(
+                    "context file",
+                    label.clone(),
+                    section(label, excerpt).trim().to_owned(),
+                )
+            })
+            .collect();
         let loaded = own
             .iter()
             .chain(&found)
@@ -85,7 +96,11 @@ impl PromptContribution for RootFiles {
                  the first time it touches that directory.\n",
             );
         }
-        Some(PromptBlock::new(out).with_instructions(loaded))
+        Some(
+            PromptBlock::new(out)
+                .with_instructions(loaded)
+                .with_entries(entries),
+        )
     }
 }
 
@@ -111,6 +126,7 @@ impl PromptContribution for Rules {
         }
         let mut out = String::from("# Repository rules\n");
         let mut inlined = Vec::new();
+        let mut entries = Vec::new();
         for rule in rules
             .iter()
             .filter(|rule| matches!(rule.mode, Mode::Always))
@@ -121,34 +137,51 @@ impl PromptContribution for Rules {
                 InstructionSource::new(rule.path.clone(), "rules", "rule", rule.body_total)
                     .with_truncated(excerpt.truncated()),
             );
-            out.push_str(&section(&rule.path, &excerpt));
+            let text = section(&rule.path, &excerpt);
+            out.push_str(&text);
+            entries.push(PromptEntry::document(
+                "rule",
+                rule.path.clone(),
+                text.trim().to_owned(),
+            ));
         }
-        let listed: Vec<String> = rules
+        let listed: Vec<(&str, String)> = rules
             .iter()
             .filter_map(|rule| match &rule.mode {
-                Mode::Described(text) => Some(format!("- {}: {}", rule.path, shorten(text))),
-                Mode::Manual => Some(format!("- {} (manual)", rule.path)),
+                Mode::Described(text) => Some((
+                    rule.path.as_str(),
+                    format!("- {}: {}", rule.path, shorten(text)),
+                )),
+                Mode::Manual => Some((rule.path.as_str(), format!("- {} (manual)", rule.path))),
                 Mode::Always | Mode::Glob(_) => None,
             })
             .chain(problems.iter().map(|problem| {
-                format!(
+                let line = format!(
                     "- {} (unreadable: {})",
                     problem.path,
                     shorten(&problem.reason)
-                )
+                );
+                (problem.path.as_str(), line)
             }))
             .collect();
         if !listed.is_empty() {
             out.push_str("\nRules to read with `cat` when they apply:\n");
-            out.push_str(&listed.join("\n"));
-            out.push('\n');
+            for (path, line) in listed {
+                out.push_str(&line);
+                out.push('\n');
+                entries.push(PromptEntry::line("rule", path, line));
+            }
         }
         if rules.iter().any(|rule| matches!(rule.mode, Mode::Glob(_))) {
             out.push_str(
                 "\nRules scoped to file patterns are attached to a command's output the first time it touches a matching path.\n",
             );
         }
-        Some(PromptBlock::new(out).with_instructions(inlined))
+        Some(
+            PromptBlock::new(out)
+                .with_instructions(inlined)
+                .with_entries(entries),
+        )
     }
 }
 

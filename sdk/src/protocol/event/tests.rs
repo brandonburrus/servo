@@ -65,6 +65,7 @@ fn a_user_message_that_opened_its_turn_is_not_steered() {
 #[test]
 fn a_developer_message_round_trips_as_its_own_event() {
     let payload = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_2"),
         content: "a job settled".to_owned(),
         trigger: None,
@@ -89,6 +90,7 @@ fn a_developer_message_round_trips_as_its_own_event() {
 #[test]
 fn a_wake_trigger_round_trips_and_is_absent_when_none() {
     let payload = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_3"),
         content: "the job settled".to_owned(),
         trigger: Some(WakeTrigger::BackgroundJobs { count: 2 }),
@@ -105,6 +107,7 @@ fn a_wake_trigger_round_trips_and_is_absent_when_none() {
         payload
     );
     let plain = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_4"),
         content: "not a wake".to_owned(),
         trigger: None,
@@ -170,6 +173,7 @@ fn an_unknown_wake_trigger_keeps_its_kind_and_metadata() {
     );
 
     let payload = EventPayload::DeveloperMessage {
+        prompt_changes: Vec::new(),
         msg_id: MsgId::from("msg_5"),
         content: "a newer trigger spoke".to_owned(),
         steered: false,
@@ -656,6 +660,7 @@ fn a_reaped_record_with_a_session_that_is_not_an_id_is_refused() {
 #[test]
 fn a_resume_event_round_trips() {
     let payload = EventPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: EVENT_SCHEMA_VERSION,
         recovered_events: 12,
         dropped_bytes: 0,
@@ -714,6 +719,7 @@ fn reasoning_effort_events_round_trip_and_omit_when_unset() {
 #[test]
 fn resume_records_an_effort_override_and_model_request_records_effort() {
     let resume = EventPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: EVENT_SCHEMA_VERSION,
         recovered_events: 0,
         dropped_bytes: 0,
@@ -782,6 +788,7 @@ fn resume_records_an_effort_override_and_model_request_records_effort() {
 #[test]
 fn a_resume_event_keeps_the_model_override() {
     let payload = EventPayload::SessionResumed {
+        system_prompt_layout: None,
         schema_version: EVENT_SCHEMA_VERSION,
         recovered_events: 3,
         dropped_bytes: 17,
