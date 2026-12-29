@@ -174,8 +174,11 @@ fn said(text: &str) -> Reply {
 }
 
 /// `permissions` in a config that runs commands with no sandbox, which is what
-/// every system can do.
-fn unconfined(permissions: Value) -> Value {
+/// every system can do. Only the entries decide where it names no mode.
+fn unconfined(mut permissions: Value) -> Value {
+    if permissions.get("mode").is_none() {
+        permissions["mode"] = json!("all");
+    }
     json!({"sandbox": {"mode": "none"}, "permissions": permissions})
 }
 
@@ -242,6 +245,25 @@ fn an_entry_holds_for_a_command_wherever_the_line_puts_it() {
             ("echo 'unterminated", Refused("could not be read")),
         ],
     );
+}
+
+/// Nothing is set here, so only Servo's own list stands in the way. `sudo -n` never asks
+/// for a password, should a line get through.
+#[test]
+fn a_harmful_command_is_refused_with_nothing_set_until_the_owner_names_it() {
+    let lines = ["touch first && sudo -n true", "job start -- sudo -n true"];
+    let world = World::new(&unconfined(json!({})), &lines);
+    let ran = world.servo(&["run", "go"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    assert!(!world.has("first"), "nothing on the line ran");
+    for result in world.results().iter().take(2) {
+        assert!(result.contains("administrator rights"), "{result}");
+    }
+
+    let config = unconfined(json!({"commands": {"sudo": "allow"}}));
+    let world = World::new(&config, &lines[..1]);
+    world.servo(&["run", "go"]);
+    assert!(world.has("first"), "the line ran");
 }
 
 #[test]

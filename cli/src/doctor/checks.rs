@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use servo_agent_core::{
-    ConfigDiagnosis, ConfigError, ConfigLayerDiagnosis, ConfigLayerState, DEFAULT_SANDBOX_MODE,
-    KeySource, LocalLog, PluginDiagnosis, PluginError, ProjectTrustGate, RoleDiagnosis, Sources,
-    TrustStore, in_repository,
+    CHOSEN_BY_SERVO, ConfigDiagnosis, ConfigError, ConfigLayerDiagnosis, ConfigLayerState,
+    DEFAULT_SANDBOX_MODE, KeySource, LocalLog, PluginDiagnosis, PluginError, ProjectTrustGate,
+    RoleDiagnosis, Sources, TrustStore, in_repository,
 };
 #[cfg(test)]
 use servo_agent_core::{ConfigDiagnosisSettings, ProviderDiagnosis, ResolvedModel};
@@ -889,7 +889,13 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             if count == 1 { "entry" } else { "entries" }
         )
     };
-    let mode = permissions.mode.as_str();
+    let auto = permissions.mode == servo_agent_sdk::PermissionMode::Auto;
+    let mode = match (&settings.reviewer, permissions.mode_is_default()) {
+        // What a session comes to when nobody set the mode and nothing can review.
+        (None, true) if auto => servo_agent_sdk::PermissionMode::Manual,
+        _ => permissions.mode,
+    }
+    .as_str();
     let mut summary = if commands + files == 0 {
         format!("mode {mode}, no entries")
     } else {
@@ -899,16 +905,14 @@ pub(crate) fn permissions_check(diagnosis: &ConfigDiagnosis) -> CheckResult {
             entries(files, "file")
         )
     };
-    let reviewer = settings
-        .reviewer
-        .as_ref()
-        .filter(|_| permissions.mode == servo_agent_sdk::PermissionMode::Auto);
+    let reviewer = settings.reviewer.as_ref().filter(|_| auto);
     if let Some(reviewer) = reviewer {
         let model = &reviewer.model;
-        summary.push_str(&format!(
-            ", reviewed by {}/{} from {}",
-            model.provider, model.id, reviewer.chosen_by
-        ));
+        summary.push_str(&format!(", reviewed by {}/{}", model.provider, model.id));
+        // A choice of Servo's own names no setting to look at.
+        if reviewer.chosen_by != CHOSEN_BY_SERVO {
+            summary.push_str(&format!(" from {}", reviewer.chosen_by));
+        }
     }
     let words_only = files > 0 && !enforced;
     if words_only {

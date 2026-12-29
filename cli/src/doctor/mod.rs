@@ -50,7 +50,7 @@ fn report_on(mode: DoctorArgs, sources: &Sources) -> Result<(String, u8), Fail> 
 
 /// Make every check over `sources`.
 pub(crate) fn examine(sources: &mut Sources) -> DoctorReport {
-    let config = diagnose_config(sources);
+    let mut config = diagnose_config(sources);
     let plugin_diagnosis = config.settings.as_ref().map(|settings| {
         crate::blocking::block_on(diagnose_plugins(
             &crate::plugins::builtins(),
@@ -60,6 +60,11 @@ pub(crate) fn examine(sources: &mut Sources) -> DoctorReport {
             &crate::app::host_context(sources),
         ))
     });
+    if let (Some(settings), Some(plugins)) = (&mut config.settings, &plugin_diagnosis)
+        && !plugins.reviews
+    {
+        settings.permissions.without_reviewer();
+    }
     let repository_root = if servo_agent_core::in_repository(&sources.cwd) {
         ProjectRoot::resolve(&sources.cwd)
             .ok()

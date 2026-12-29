@@ -158,6 +158,8 @@ pub(crate) struct Reading {
     pub(crate) redirects: Vec<Redirect>,
     /// The functions the line defines.
     pub(crate) functions: Vec<String>,
+    /// A function that pipes itself into itself, which never ends.
+    pub(crate) copies_itself: Option<String>,
     /// The line sets a variable.
     pub(crate) assigns: bool,
     /// Why nobody can say everything the line runs.

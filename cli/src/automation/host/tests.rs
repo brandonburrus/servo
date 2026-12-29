@@ -210,7 +210,11 @@ fn what_a_run_would_come_to_follows_the_config_and_the_project() {
         what_a_run_would_come_to_follows_the_config_and_the_project";
     crate::host::tests::at_home(test, |root| async move {
         let request = RunRequest::new(root.join("project"));
+        // The owner's default mode is `auto`, which no run gets without its file saying so.
         let outlook = Runs.outlook(&request).await.expect("it could start");
+        assert_eq!(outlook.permissions, PermissionMode::Manual);
+        let everything = request.clone().with_permissions(Some(PermissionMode::All));
+        let outlook = Runs.outlook(&everything).await.expect("it could start");
         assert_eq!(outlook.permissions, PermissionMode::All);
         assert_eq!(outlook.model, "mock/scenario");
         assert!(!outlook.priced);
@@ -229,7 +233,7 @@ fn what_a_run_would_come_to_follows_the_config_and_the_project() {
         // A project may be stricter, and what it needs trust for is refused without it.
         let config = root.join("project/.servo.json");
         std::fs::write(&config, r#"{"permissions": {"mode": "manual"}}"#).expect("written");
-        let outlook = Runs.outlook(&request).await.expect("it could start");
+        let outlook = Runs.outlook(&everything).await.expect("it could start");
         assert_eq!(outlook.permissions, PermissionMode::Manual);
         let hooks = r#"{"hooks": {"handlers": [{"event": "tool_before", "type": "command",
             "command": "/bin/true"}]}}"#;

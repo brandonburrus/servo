@@ -106,6 +106,9 @@ pub(crate) struct Standby {
 pub(crate) struct Judges {
     main: Judge,
     standbys: Vec<Standby>,
+    /// Nobody named the first one, so the provider may not serve it to this account: any
+    /// failure of it moves on to the next.
+    guessed: bool,
     in_use: Mutex<Option<Judge>>,
 }
 
@@ -127,8 +130,18 @@ impl Judges {
                 .into_iter()
                 .filter(|standby| standby.name != main_name)
                 .collect(),
+            guessed: false,
             in_use: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn on_a_guess(self, guessed: bool) -> Self {
+        Self { guessed, ..self }
+    }
+
+    /// Whether another model is asked when `failed` fails with `error`.
+    fn moves_on(&self, failed: &Judge, error: &Error) -> bool {
+        error.is_retryable() || (self.guessed && failed.name() == self.main.name())
     }
 
     /// The one that is asked next.
@@ -196,7 +209,7 @@ impl Decider for Asking<'_> {
         let first = self.judges.in_use();
         let others = self.judges.others(&first);
         let error = match self.one(&first, !others.is_empty()).decide(&request).await {
-            Err(error) if error.is_retryable() && !others.is_empty() => error,
+            Err(error) if self.judges.moves_on(&first, &error) && !others.is_empty() => error,
             answered => return answered,
         };
         let mut unusable = Vec::new();

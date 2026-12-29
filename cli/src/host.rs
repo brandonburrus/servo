@@ -47,7 +47,7 @@ use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
 use hosted::Hosted;
-pub(crate) use hosted::Own;
+pub(crate) use hosted::{Own, TOLD_FILE};
 use keep::{Beside, Kept};
 pub(crate) use library::{Library, unseen};
 use moving::{Mover, Next};

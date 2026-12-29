@@ -37,6 +37,7 @@ fn rule(glob: &str, verdict: PermissionVerdict) -> CommandRule {
         glob: CommandGlob::parse(glob).expect("a glob"),
         verdict,
         source: Some("config.json".to_owned()),
+        from_project: false,
     }
 }
 

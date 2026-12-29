@@ -176,10 +176,15 @@ Ask the model to change it, or edit the file in `~/.servo/automations/`.
 
 ## Decide what happens without you
 
-A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, a run gets `manual`
-unless its file says `permissions: auto`. With that, a [model reviews](/docs/use/permissions/) the commands
-that no rule decides, so a run can push a fix without asking you. The page names the model before you turn
-the automation on, and what the reviews cost counts toward the run.
+A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, which is the default, a
+run gets `manual`, because you did not choose a reviewing model for work that nobody watches. It then asks
+about each command that no rule allows. For a run that should not wait, allow the commands it needs, or
+put one of these in its file:
+
+- `permissions: auto` has a [model review](/docs/use/permissions/) the commands that no rule decides, so a
+  run can push a fix without asking you. The page names the model before you turn the automation on, and
+  what the reviews cost counts toward the run.
+- `permissions: all` asks nothing.
 
 When a run needs an answer, it stops there and Servo notifies you. Open the session and answer, and
 it goes on. After 24 hours the answer is no. Change that with `on_ask`:

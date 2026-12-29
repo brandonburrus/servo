@@ -888,6 +888,12 @@ impl ConfiguredProviders {
         })
     }
 
+    /// Whether the key of `reviewer` is in the secret store, found without reading it.
+    pub(crate) fn key_is_stored(&self, reviewer: &ReviewerModel) -> bool {
+        let endpoint = self.config.resolve_reviewer(reviewer, &self.env);
+        endpoint.is_ok_and(|endpoint| matches!(endpoint.key, KeySource::Secret(_)))
+    }
+
     /// The model `reviewer` names, ready to be asked. Its key is read here, so that one
     /// that is missing is found before the first question.
     ///

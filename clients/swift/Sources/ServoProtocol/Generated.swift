@@ -106,6 +106,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -117,6 +119,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -126,6 +129,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -137,6 +141,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }
@@ -2688,6 +2693,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -2699,6 +2706,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -2708,6 +2716,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -2719,6 +2728,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }
@@ -14842,6 +14852,8 @@ extension Servo {
 
     /// What decides a session's commands right now.
     public struct PermissionReport: Codable, Hashable, Sendable {
+        /// What Servo refuses by itself in every mode, one kind of command each.
+        public var alwaysRefused: [Swift.String]
         /// What the owner allowed for this session.
         public var answers: [Servo.PermissionPattern]
         public var entries: [Servo.PermissionEntry]
@@ -14861,6 +14873,7 @@ extension Servo {
         public var reviewer: Servo.ReviewerReport?
 
         public init(
+            alwaysRefused: [Swift.String] = [],
             answers: [Servo.PermissionPattern] = [],
             entries: [Servo.PermissionEntry] = [],
             filesEnforced: Swift.Bool,
@@ -14871,6 +14884,7 @@ extension Servo {
             readOnlyCommands: [Swift.String] = [],
             reviewer: Servo.ReviewerReport? = nil
         ) {
+            self.alwaysRefused = alwaysRefused
             self.answers = answers
             self.entries = entries
             self.filesEnforced = filesEnforced
@@ -14883,6 +14897,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case alwaysRefused = "always_refused"
             case answers
             case entries
             case filesEnforced = "files_enforced"
@@ -14896,6 +14911,7 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            alwaysRefused = try box.decodeIfPresent([Swift.String].self, forKey: .alwaysRefused) ?? []
             answers = try box.decodeIfPresent([Servo.PermissionPattern].self, forKey: .answers) ?? []
             entries = try box.decodeIfPresent([Servo.PermissionEntry].self, forKey: .entries) ?? []
             filesEnforced = try box.decode(Swift.Bool.self, forKey: .filesEnforced)
@@ -14909,6 +14925,7 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            if alwaysRefused != [] { try box.encode(alwaysRefused, forKey: .alwaysRefused) }
             if answers != [] { try box.encode(answers, forKey: .answers) }
             if entries != [] { try box.encode(entries, forKey: .entries) }
             try box.encode(filesEnforced, forKey: .filesEnforced)

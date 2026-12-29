@@ -14,7 +14,7 @@ subset rule, and baseline procedure are in
 
 The harness is implemented: the Harbor installed-agent adapter installs the
 musl `servo` binary in each task container, runs
-`servo run --no-stream --json -`, and writes an atomic JSON report. The fixed
+`servo run --permissions all --no-stream --json -`, and writes an atomic JSON report. The fixed
 10-task subset and the three-task smoke subset are committed. The `Lint` CI job
 runs the harness's ruff checks and unit tests through `task invariants`. No
 workflow runs tasks against a model. Recording the first live

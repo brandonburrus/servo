@@ -102,16 +102,7 @@ impl ReviewSource {
         let config = self.providers.config();
         let auto = self.policy(parent);
         let (model, cutoff) = match parent {
-            Some(parent) => {
-                let model = ReviewerModel {
-                    model: ResolvedModel {
-                        provider: parent.provider.clone(),
-                        id: parent.model.clone(),
-                    },
-                    chosen_by: INHERITED.to_owned(),
-                };
-                (model, parent.flag_above.and_then(Cutoff::new))
-            }
+            Some(parent) => (parent.reviewer(), parent.flag_above.and_then(Cutoff::new)),
             None => (
                 config.reviewer.clone().ok_or_else(|| {
                     Error::Invalid(
@@ -123,6 +114,7 @@ impl ReviewSource {
                 None,
             ),
         };
+        let model = self.affordable(model);
         let role = &model.chosen_by;
         let named = format!("{}/{}", model.model.provider, model.model.id);
         if !self.counts_cost(&model.model) {
@@ -142,7 +134,8 @@ impl ReviewSource {
             ))
         })?;
         Ok(Reviewing {
-            judges: Judges::new(judge, self.standbys(&model)),
+            judges: Judges::new(judge, self.standbys(&model))
+                .on_a_guess(model.stands_in_for.is_some()),
             reviewer,
             undo_checks: Arc::clone(&self.undo_checks),
             chosen_by: model.chosen_by,
@@ -150,18 +143,50 @@ impl ReviewSource {
         })
     }
 
-    /// The backups of `model`, each made ready when it is needed.
+    /// Whether the reviewer needs only the stored key that the session's own model needs
+    /// too, which is read with the first message and says there when it is missing.
+    pub(crate) fn shares_a_stored_key(&self) -> bool {
+        let config = self.providers.config();
+        let Some(reviewer) = config.reviewer.clone() else {
+            return false;
+        };
+        let reviewer = self.affordable(reviewer);
+        self.reviewer.is_some()
+            && self.counts_cost(&reviewer.model)
+            && reviewer.model.provider == config.model.provider
+            && self.providers.key_is_stored(&reviewer)
+    }
+
+    /// `reviewer`, or the model that Servo's choice stands in for when a cost limit is set
+    /// and only that one has a price.
+    fn affordable(&self, reviewer: ReviewerModel) -> ReviewerModel {
+        match reviewer.stands_in_for {
+            Some(main) if !self.counts_cost(&reviewer.model) => ReviewerModel {
+                model: main,
+                chosen_by: reviewer.chosen_by,
+                stands_in_for: None,
+            },
+            _ => reviewer,
+        }
+    }
+
+    /// The backups of `model`, each made ready when it is needed. After those of a model
+    /// that Servo chose come the one it stands in for, and the backups of that.
     fn standbys(&self, model: &ReviewerModel) -> Vec<Standby> {
         let config = self.providers.config();
-        let main = &model.model;
-        let backups = config.backups.of(&main.provider, &main.id).iter();
-        backups
+        let backups_of = |model: &ResolvedModel| config.backups.of(&model.provider, &model.id);
+        let main = model.stands_in_for.iter();
+        let main = main.flat_map(|main| std::iter::once(main).chain(backups_of(main)));
+        backups_of(&model.model)
+            .iter()
+            .chain(main)
             .map(|backup| {
                 let source = self.clone();
                 let named = format!("{}/{}", backup.provider, backup.id);
                 let backup = ReviewerModel {
                     model: backup.clone(),
                     chosen_by: model.chosen_by.clone(),
+                    stands_in_for: None,
                 };
                 Standby {
                     name: named,
@@ -186,19 +211,13 @@ impl ReviewSource {
     pub(crate) fn describe(&self, parent: Option<&InheritedReview>) -> Option<ReviewerReport> {
         let config = self.providers.config();
         let mut report = ReviewerReport::default();
-        let (model, chosen_by) = match parent {
-            Some(parent) => (
-                ResolvedModel {
-                    provider: parent.provider.clone(),
-                    id: parent.model.clone(),
-                },
-                INHERITED.to_owned(),
-            ),
-            None => {
-                let reviewer = config.reviewer.as_ref()?;
-                (reviewer.model.clone(), reviewer.chosen_by.clone())
-            }
+        let reviewer = match parent {
+            Some(parent) => parent.reviewer(),
+            None => config.reviewer.clone()?,
         };
+        let ReviewerModel {
+            model, chosen_by, ..
+        } = self.affordable(reviewer);
         report.model = format!("{}/{}", model.provider, model.id);
         report.chosen_by = chosen_by;
         if self.reviewer.is_none() {
@@ -243,12 +262,14 @@ impl ReviewSource {
             return Some(parent.clone());
         }
         let config = self.providers.config();
-        let model = &config.reviewer.as_ref()?.model;
+        let reviewer = self.affordable(config.reviewer.clone()?);
+        let model = &reviewer.model;
         let (cutoff, set) = config.flag_above(model);
         let entries = |entries: &[ReviewPolicy]| entries.iter().map(InheritedPolicy::of).collect();
         Some(InheritedReview {
             provider: model.provider.clone(),
             model: model.id.clone(),
+            stands_in_for: reviewer.stands_in_for.as_ref().map(|main| main.id.clone()),
             flag_above: set.then(|| cutoff.get()),
             context: config.permissions.auto.context,
             allow: entries(&config.permissions.auto.allow),
@@ -266,6 +287,9 @@ impl ReviewSource {
 pub(crate) struct InheritedReview {
     provider: String,
     model: String,
+    /// The model of the same provider that Servo chose `model` in the place of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stands_in_for: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     flag_above: Option<f64>,
     context: ReviewContext,
@@ -331,6 +355,18 @@ struct InheritedRefusal {
 }
 
 impl InheritedReview {
+    fn reviewer(&self) -> ReviewerModel {
+        let of_provider = |id: &String| ResolvedModel {
+            provider: self.provider.clone(),
+            id: id.clone(),
+        };
+        ReviewerModel {
+            model: of_provider(&self.model),
+            chosen_by: INHERITED.to_owned(),
+            stands_in_for: self.stands_in_for.as_ref().map(of_provider),
+        }
+    }
+
     fn auto(&self) -> AutoConfig {
         AutoConfig {
             context: self.context,

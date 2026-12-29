@@ -173,7 +173,7 @@ fn counting_again_says_whether_the_words_changed() {
 }
 
 fn left(going: Going, title: Option<&str>, resting: bool, named: bool) -> Option<String> {
-    going.left(&SessionId::new("ses_1"), title, resting, named)
+    going.left(title, resting, named)
 }
 
 #[test]
@@ -196,15 +196,12 @@ fn a_session_that_is_left_is_said_to_go_on_with_what_it_does() {
 }
 
 #[test]
-fn a_session_left_with_nothing_to_count_is_not_said_to_rest() {
+fn a_session_left_with_nothing_to_count_is_named_only_when_it_is_not_done() {
     let nothing = Going::default();
     assert_eq!(
         left(nothing, Some("Rate limiter"), false, true).as_deref(),
         Some("Rate limiter is not done yet.")
     );
-    assert_eq!(
-        left(nothing, Some("Rate limiter"), true, false).as_deref(),
-        Some("The previous session is ses_1; /resume ses_1 opens it again.")
-    );
+    assert_eq!(left(nothing, Some("Rate limiter"), true, false), None);
     assert_eq!(left(nothing, Some("Rate limiter"), true, true), None);
 }

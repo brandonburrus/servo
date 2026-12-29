@@ -46,6 +46,7 @@ impl SmallModel {
         let model = ReviewerModel {
             model: model.clone(),
             chosen_by: chosen_by.to_owned(),
+            stands_in_for: None,
         };
         Self { providers, model }
     }
@@ -110,6 +111,7 @@ impl SmallModel {
                 let model = ReviewerModel {
                     model: backup.clone(),
                     chosen_by: self.model.chosen_by.clone(),
+                    stands_in_for: None,
                 };
                 Standby {
                     name: named(backup),

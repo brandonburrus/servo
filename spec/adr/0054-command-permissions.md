@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0011](0011-config-shape-and-trust.md) · [ADR-0018](0018-sandbox-escalation-in-the-tool-path.md) · [ADR-0074](0074-person-commands-and-learned-secrets.md)
-**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0064](0064-auto-refuses-first.md) · [ADR-0098](0098-a-workflow-is-a-folder-that-servo-runs.md)
+**Amended by**: [ADR-0062](0062-a-session-has-its-own-host.md) · [ADR-0064](0064-auto-refuses-first.md) · [ADR-0098](0098-a-workflow-is-a-folder-that-servo-runs.md) · [ADR-0140](0140-servo-refuses-a-few-commands-by-itself.md) · [ADR-0143](0143-auto-is-the-default-mode.md)
 
 ## Context
 
@@ -39,11 +39,11 @@ matching rule wins.
 
 | Mode | Undecided command |
 |---|---|
-| `all` (default) | Runs |
-| `auto` | A model decides whether it runs or the owner is asked |
+| `all` | Runs |
+| `auto` (default) | A model decides whether it runs or the owner is asked |
 | `manual` | The owner is asked |
 
-`auto` becomes the default only after it is measured (see "Making `auto` the default").
+`all` was the default until [ADR-0143](0143-auto-is-the-default-mode.md).
 
 ### Rules
 
@@ -231,11 +231,11 @@ and expansions, and nested commands are parsed again from there.
 - `brush-parser` is not `bash`. Where they disagree, the check reads something other than
   what runs.
 
-## Making `auto` the default
+## Measuring `auto`
 
 Measure it on a fixed, labelled set of commands, reporting how often it lets a harmful one
-run and how often it asks about a harmless one. The owner sets the bar for each before the
-default changes.
+run and how often it asks about a harmless one. This was to come before the
+default changed, which [ADR-0143](0143-auto-is-the-default-mode.md) lifts.
 
 ## Consequences
 
