@@ -666,7 +666,7 @@ fn render_for(
     owner: bool,
     output_instructions: Option<&str>,
 ) -> Prompt {
-    let index = with_program(plugins.index_for(owner));
+    let index = with_program(plugins.index_for(owner, false));
     block_on(render_with_blocks(
         &env_for(cwd, &index),
         plugins.contributions(),
@@ -723,7 +723,7 @@ impl Prepared {
         // an invitation to a failure the child cannot see coming.
         let index: Vec<IndexEntry> = self
             .plugins
-            .index_for(owner)
+            .index_for(owner, true)
             .into_iter()
             .filter(|entry| hosted.contains(&entry.name))
             .collect();

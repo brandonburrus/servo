@@ -14,6 +14,7 @@ mod limits;
 mod listing;
 mod log;
 mod manage;
+mod notify;
 mod schedule;
 mod settings;
 mod slash;
@@ -80,6 +81,7 @@ impl Plugin for AutomationsPlugin {
             SlashCommandOptions::new().topic(HelpTopic::Background),
         );
         registry.command(Arc::new(command::AutomationCommand::new(automations)));
+        registry.command(Arc::new(notify::Notify::new(Arc::clone(&self.host))));
         Ok(())
     }
 

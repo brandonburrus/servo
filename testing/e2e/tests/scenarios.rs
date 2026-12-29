@@ -465,7 +465,7 @@ fn an_approved_rerun_is_limited_to_the_configured_roots() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_sandboxed_command_cannot_reach_the_pasteboard_or_the_keychain() {
+fn a_sandboxed_command_cannot_reach_the_pasteboard_the_keychain_or_another_app() {
     servo_agent_e2e::common::run("sandbox-mach-services");
 }
 

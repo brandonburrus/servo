@@ -120,3 +120,44 @@ async fn a_reload_goes_on_asking_in_a_session_that_a_surface_has_open() {
     assert!(asks(true));
     assert!(!asks(false), "an agent asks through the session above it");
 }
+
+/// A command that only a run of an automation has.
+struct Notifies;
+
+#[async_trait::async_trait]
+impl Command for Notifies {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("notify", "Tell the owner.", "usage: notify")
+    }
+
+    fn automation_only(&self) -> bool {
+        true
+    }
+
+    async fn invoke(&self, _: Invocation, _: CommandIo) -> PluginResult<i32> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn only_a_session_that_an_automation_started_has_what_is_for_its_run() {
+    let notifies: Arc<dyn Command> = Arc::new(Notifies);
+    let offered = RegisteredCommand::from_command("core", 0, notifies.spec(), notifies);
+    let top = |automation: bool| Role::Top {
+        owner: false,
+        run_as: None,
+        limited: false,
+        read_only: None,
+        automation,
+    };
+    assert_eq!(top(true).commands(vec![offered.clone()], false).len(), 1);
+    assert!(top(false).commands(vec![offered.clone()], false).is_empty());
+
+    let agent = Role::Child {
+        base: None,
+        scope: Scope::Names(vec!["notify".to_owned()]),
+        no_tools: false,
+        agent: None,
+    };
+    assert!(agent.commands(vec![offered], false).is_empty());
+}
