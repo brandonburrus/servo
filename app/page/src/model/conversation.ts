@@ -398,7 +398,7 @@ export class Conversation extends Store {
   closeIfIdle() {
     const { handle } = this;
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
-    if (this.asks.length || this.outbox.length || this.queue.length) return;
+    if (this.asks.length || this.outbox.length || this.queue.length || this.undo) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -514,14 +514,15 @@ export class Conversation extends Store {
   /** Open the dialog that puts files back, at the state before `message` when it is given. */
   openUndo(message: string | null = null) {
     if (this.undo) return;
-    this.undo = new Undo(this.inSession, message, (said, isDone) => {
+    const undo = new Undo(this.inSession, message, (said, isDone) => {
       this.undo = null;
       if (isDone) this.filesChanged();
       if (said instanceof Problem) this.fail(said);
-      else if (said) this.say(new Problem(said, undefined, isDone ? "done" : "warning"));
+      else if (said) this.say(isDone ? undo.report(said) : new Problem(said, undefined, "warning"));
       else this.changed();
     });
-    void this.undo.run();
+    this.undo = undo;
+    void undo.run();
     this.changed();
   }
 

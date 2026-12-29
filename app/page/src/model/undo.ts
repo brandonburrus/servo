@@ -42,6 +42,8 @@ interface Page {
   close: Answering;
 }
 
+export const filesOf = (count: number) => (count === 1 ? "1 file" : `${count} files`);
+
 const browserOf = (it: Servo.ShownContent | null | undefined) => (it?.type === "browser" ? it.browser : null);
 
 /** Quotation marks, and what a long message ends with, are Servo's. */
@@ -134,6 +136,16 @@ export class Undo extends Store {
     this.list?.close({});
     this.changed();
     this.over(said, isDone);
+  }
+
+  /** What was done, in a line, and what Servo said beside the list of files. */
+  report(said: string): Problem {
+    const [first, ...others] = said.split(/\n\s*\n/u);
+    const count = this.outcome instanceof Problem ? 0 : (this.outcome?.files.length ?? 0);
+    const rest = others.filter((it) => !it.startsWith("- ")).join(" ");
+    const line = first!.startsWith("Restored") && count
+      ? `Put ${filesOf(count)} back to before “${this.chosen!.name}”` : first!;
+    return new Problem(line, rest || undefined, "done");
   }
 
   // What Servo shows and asks

@@ -129,6 +129,14 @@ export interface Picked {
   side: "before" | "after" | null;
 }
 
+/** From `a` as far towards `b` as its own hunk goes. What is between two hunks was not shown, so it can't be sent. */
+export function reach(diff: Diff, a: number, b: number, side: Picked["side"]): Picked {
+  const { lines } = diff;
+  let end = b;
+  while (lines[end] && lines[end]!.part !== lines[a]!.part) end += end > a ? -1 : 1;
+  return { a, b: end, side };
+}
+
 export const isPicked = (it: Line, picked: Picked | null, column: "before" | "after" | null) =>
   !!picked && it.at >= Math.min(picked.a, picked.b) && it.at <= Math.max(picked.a, picked.b) &&
   (picked.side === null || (picked.side === column && (it.side === "both" || it.side === column)));
