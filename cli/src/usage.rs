@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use servo_agent_core::{
     ConfigOverride, EVENTS_FILE, SESSION_ENV, SessionStore, Sources, StoreError,
@@ -238,6 +238,34 @@ fn kept_beside(store: &SessionStore) -> (Vec<KeptUsage>, Option<Unreadable>) {
     (kept.usage, Some(unread(why)))
 }
 
+/// Leave a summary beside the log of each session that was read whole, so the next
+/// report can read it instead. The store may be read-only, and a session may be open
+/// or changing, so nothing here reports a failure.
+fn remember_usage(store: &SessionStore, from_log: &[String]) {
+    const MOST_WRITERS: usize = 8;
+    if from_log.is_empty() {
+        return;
+    }
+    let next = AtomicUsize::new(0);
+    let writers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MOST_WRITERS)
+        .min(from_log.len());
+    std::thread::scope(|scope| {
+        for _ in 0..writers {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(id) = from_log.get(at) else {
+                        break;
+                    };
+                    let _ = store.save_usage_if_closed(&SessionId::from(id.clone()));
+                }
+            });
+        }
+    });
+}
+
 /// What `servo usage` says: the report for stdout, and what it passed over.
 struct Said {
     stdout: String,
@@ -279,6 +307,7 @@ fn say(
         prices,
     );
 
+    remember_usage(store, &outcome.from_log);
     let report = outcome.report.with_skipped(gathered.skipped);
     let mut warnings = gathered.warnings;
     // The one session a person asked for cannot be passed over: an empty
@@ -352,8 +381,11 @@ pub(crate) fn stream(
         since: None,
         cache_visible: true,
     };
-    let read = report_while(&query, prices, goes_on).report;
-    let read = read.with_skipped(gathered.skipped);
+    let outcome = report_while(&query, prices, goes_on);
+    if !stop.load(Ordering::Relaxed) {
+        remember_usage(store, &outcome.from_log);
+    }
+    let read = outcome.report.with_skipped(gathered.skipped);
     if !stop.load(Ordering::Relaxed) {
         tell(Ok(UsageNews::Report(
             told(&read).with_unplaced(gathered.gone),
@@ -381,6 +413,7 @@ pub(crate) fn cost_of(store: &SessionStore, id: &SessionId, prices: &PriceTable)
         cache_visible: true,
     };
     let outcome = report(&query, prices);
+    remember_usage(store, &outcome.from_log);
     let whole = outcome.unreadable.is_empty() && outcome.report.unpriced_requests() == 0;
     whole.then(|| outcome.report.total().cost_units())?
 }

@@ -353,6 +353,15 @@ impl Transcript {
                     change.session_changed = true;
                 }
             }
+            EventPayload::PromptRenewed {
+                system_prompt_sha256,
+                ..
+            } => {
+                if let Some(session) = self.session.as_mut() {
+                    session.system_prompt_sha256 = system_prompt_sha256.clone();
+                    change.session_changed = true;
+                }
+            }
             EventPayload::ReasoningChanged { reasoning_effort } => {
                 if let Some(session) = self.session.as_mut() {
                     session.reasoning_effort = reasoning_effort.clone();

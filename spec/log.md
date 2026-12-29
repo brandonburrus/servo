@@ -6,6 +6,10 @@
   a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
   ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service
   reads the commits of a run from its checkout. The owner approved the screens.
+- A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,
+  [ADR-0142](adr/0142-a-session-keeps-its-prompt-and-is-told-what-changed.md)), and its model is told the difference in one message. Before, every session
+  that was reloaded or resumed paid for its whole conversation again, and lost its earlier thinking on Claude. By owner decision the person sees this
+  only in `/inspect`, and an open session still looks for changes only at a reload. DeepSeek V4.1 Flash followed each change, a reversed `AGENTS.md` rule too; Claude and GPT were not tried.
 - Servo [refuses a few commands by itself](tech/permissions.md#commands-servo-always-refuses) in every mode, such as `sudo` and `rm -rf /`
   (`F208`, [ADR-0140](adr/0140-servo-refuses-a-few-commands-by-itself.md)), by owner decision. An entry of the owner's that spells one out takes it back.
 - `auto` is the [default permission mode](tech/auto-permissions.md#when-auto-is-only-the-default) (`F209`, [ADR-0143](adr/0143-auto-is-the-default-mode.md)), by owner

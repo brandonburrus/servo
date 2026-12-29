@@ -295,9 +295,17 @@ impl SessionStore {
         let open = Arc::new(open);
         let last = open.events().last().and_then(Event::seq);
         let event = Event::committed(last.map_or(1, |seq| seq + 1), utc_now(), payload);
-        open.append_only()
+        let written = open
+            .append_only()
             .write(event)
-            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error))
+            .map_err(|error| StoreError::io(&open.dir().join(EVENTS_FILE), error));
+        match &written {
+            Ok(()) => {
+                let _ = save_usage(open.dir());
+            }
+            Err(_) => discard_usage(open.dir()),
+        }
+        written
     }
 
     /// Keep the session `id` from running a turn for as long as the answer is held, or
@@ -779,7 +787,7 @@ impl SessionStore {
         })
     }
 
-    fn try_lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
+    pub(super) fn try_lock(&self, id: &SessionId, dir: &Path) -> Result<SessionLock, StoreError> {
         let path = dir.join(LOCK_FILE);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);

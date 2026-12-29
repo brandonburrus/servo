@@ -108,7 +108,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0098 | [A workflow is a folder that Servo runs, and its steps are agents of the session](0098-a-workflow-is-a-folder-that-servo-runs.md) | Proposed, amends 0043, 0054 | 2026-12-25 |
 | 0099 | [A GitHub reference is resolved through gh by a plugin, and its text is data](0099-github-references-resolve-through-gh.md) | Accepted, amends 0043, amended by 0110 | 2026-12-25 |
 | 0100 | [A side question outlives its sidebar, in memory only](0100-a-side-question-outlives-its-sidebar.md) | Accepted, amends 0032 | 2026-12-26 |
-| 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023 | 2026-12-26 |
+| 0101 | [A config change made in a session applies at once](0101-a-change-made-in-a-session-applies-at-once.md) | Accepted, amends 0023, amended by 0142 | 2026-12-26 |
 | 0102 | [A configured hook can give the model text and keep a turn going](0102-hooks-that-steer-the-model.md) | Accepted, amends 0003, 0040 | 2026-12-26 |
 | 0103 | [Plugins are installed as packages in the formats of other agents](0103-packages-in-the-formats-of-other-agents.md) | Accepted, amends 0002 | 2026-12-26 |
 | 0104 | [An automation can let a model decide permissions](0104-an-automation-can-use-auto.md) | Accepted, amends 0083 | 2026-12-26 |
@@ -147,4 +147,5 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0137 | [Servo draws the mermaid kinds that the renderer does not](0137-servo-draws-the-kinds-the-renderer-does-not.md) | Accepted, amends 0070 | 2026-12-28 |
 | 0139 | [Menus look for a project's trust files where the last search found them](0139-menus-look-where-the-last-search-found-the-files.md) | Accepted, amends 0097 | 2026-12-28 |
 | 0140 | [Servo refuses a few commands by itself, in every mode](0140-servo-refuses-a-few-commands-by-itself.md) | Accepted, amends 0054 | 2026-12-28 |
+| 0142 | [A session keeps its system prompt and tells the model what changed](0142-a-session-keeps-its-prompt-and-is-told-what-changed.md) | Accepted, amends 0101 | 2026-12-28 |
 | 0143 | [auto is the default permission mode, and a small model reviews when nobody chose one](0143-auto-is-the-default-mode.md) | Accepted, amends 0054, 0064 | 2026-12-28 |

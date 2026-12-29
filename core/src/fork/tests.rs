@@ -51,6 +51,7 @@ fn log(shape: &str) -> Vec<Event> {
                     queue_id: None,
                 },
                 'd' => CommittedPayload::DeveloperMessage {
+                    prompt_changes: Vec::new(),
                     msg_id: MsgId::from(format!("msg_{index}")),
                     content: "wake".to_owned(),
                     trigger: None,

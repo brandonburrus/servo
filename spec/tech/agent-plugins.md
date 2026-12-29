@@ -73,7 +73,7 @@ its own.
 - Without a terminal, and without `--yes`, `add` and `update` change nothing and exit `2`. All three are refused under `SERVO_BASH`.
 
 **In a session it is there at once.** `/plugin add` ends with the reload that every change made in a session gets. While a turn runs
-the reload waits for its end, and the answer says so. The changed system prompt starts a new cached prefix.
+the reload waits for its end, and the answer says so. The model is told [what is new](agent-loop.md#a-prompt-that-changes) before the next message.
 
 **npm and Bun packages are fetched only after a question of their own.** A package whose `package.json` has `dependencies`, and that came
 without a `node_modules`, needs them. Its programs would otherwise fail or fetch code at each start.
