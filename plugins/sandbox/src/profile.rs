@@ -157,6 +157,14 @@ impl Profile {
                 out.push_str(&format!("(deny file-write* (literal {}))\n", quote(text)));
             }
         }
+        for path in self.layout.caches.marked() {
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!(
+                    "(deny file-write-xattr (literal {}))\n",
+                    quote(text)
+                ));
+            }
+        }
         // Before the protections, so that the later rule wins over a grant.
         for path in grant.iter().flat_map(|grant| &grant.write) {
             out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(path)));

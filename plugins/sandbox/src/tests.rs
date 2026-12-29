@@ -6421,6 +6421,10 @@ async fn one_grant_is_enough_to_fetch_a_crate() {
     let (status, denials) = run_granted(&executor, &work, &lock, None).await;
     assert!(!status.success());
     assert_eq!(denials, []);
+    let mark = format!("/usr/bin/xattr -w a b {}/registry", cargo.display());
+    let (status, denials) = run_granted(&executor, &work, &mark, None).await;
+    assert!(!status.success());
+    assert_eq!(denials, []);
 
     let fetch = format!(
         "{lock}; cd {} && mkdir -p registry/src/a && echo 1 > registry/src/a/lib.rs",
@@ -6489,12 +6493,18 @@ async fn probe_real_cargo() {
         "cloned",
         "itoa = { git = \"https://github.com/dtolnay/itoa\" }",
     );
-    let status = std::process::Command::new("cargo")
-        .arg("fetch")
-        .current_dir(&have)
-        .status()
-        .expect("fetch");
-    assert!(status.success());
+    let has_clone = project(
+        "has-clone",
+        "ryu = { git = \"https://github.com/dtolnay/ryu\" }",
+    );
+    for folder in [&have, &has_clone] {
+        let status = std::process::Command::new("cargo")
+            .arg("fetch")
+            .current_dir(folder)
+            .status()
+            .expect("fetch");
+        assert!(status.success());
+    }
     let executor = MacosExecutorFactory.create(&context).expect("executor");
     let run = async |name: &str, folder: &Path, line: &str, grant: Option<Grant>| {
         let line = format!(
@@ -6517,6 +6527,15 @@ async fn probe_real_cargo() {
     };
     run("have", &have, "cargo build", None).await;
     run("have-again", &have, "touch src/lib.rs; cargo build", None).await;
+    run("broken", &have, "echo oops > src/lib.rs; cargo build", None).await;
+    run("has-clone", &has_clone, "cargo build", None).await;
+    run(
+        "clone-broken",
+        &has_clone,
+        "echo oops > src/lib.rs; cargo build",
+        None,
+    )
+    .await;
     let grant = run("new", &new, "cargo build", None).await;
     run("new-granted", &new, "cargo build", grant).await;
     run("new-after", &new, "touch src/lib.rs; cargo build", None).await;

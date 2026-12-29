@@ -87,6 +87,12 @@ impl Caches {
         cargo.flat_map(|cargo| CARGO_NOTES.map(|name| cargo.join(name)))
     }
 
+    /// The folders that Cargo marks at each build as not worth a backup. It goes on without.
+    pub(crate) fn marked(&self) -> impl Iterator<Item = PathBuf> {
+        let cargo = self.cargo.iter();
+        cargo.flat_map(|cargo| [CARGO_REGISTRY, CARGO_CLONES].map(|name| cargo.join(name)))
+    }
+
     /// What a command that was refused a write to `path` needs, when it fetches a crate: all of
     /// it at once, so that it is asked about once. Never the rest of Cargo's home, which holds
     /// programs. `Some(None)` is for one that comes from a git repository, whose configuration
