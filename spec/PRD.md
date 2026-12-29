@@ -58,8 +58,8 @@ support headless runs, inspection, evaluation, and other frontends. See the
 drawn in — a terminal system with no browser or mobile conventions, because those are
 the only surfaces that ship.
 
-macOS workspace containment is the default on macOS, with network off by
-default; a command the sandbox refused can be run once more with the owner's
+macOS workspace containment is the default on macOS, with the network
+open by default; a command the sandbox refused can be run once more with the owner's
 approval (`F36`). On an owner-capable interactive surface the model can ask the
 owner one question through the core `ask-user` command (`F29`): free-form text or
 single-select/multi-select choices, with an optional title. The answer is

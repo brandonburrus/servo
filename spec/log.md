@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- Commands in the macOS sandbox [read most of what Servo keeps](tech/executors.md#macos-containment) and have the network by default (`F213`,
+  [ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)), by owner decision, because nearly every question was about a harmless read. They still write only in the project
+  and read no key, login, or socket. **Breaking**: `sandbox.network.mode` is `open` and not `off` where nobody set it, and host rules without a mode mean `allowlist`.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
   decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
   Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,

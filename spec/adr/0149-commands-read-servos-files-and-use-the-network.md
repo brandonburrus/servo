@@ -1,0 +1,57 @@
+---
+type: Architecture Decision Record
+title: "ADR-0149: A sandboxed command reads Servo's own files, and the network is open by default"
+description: The macOS sandbox keeps commands from writing outside the project and from reading keys and logins. It no longer hides Servo's config and history, or closes the network unless somebody asks for that.
+tags: [spec, adr, sandbox, security]
+status: stable
+generated: { by: "claude-code/1.0", at: "2026-12-29T00:00:00Z" }
+---
+
+# ADR-0149: A sandboxed command reads Servo's own files, and the network is open by default
+
+**Status**: Accepted
+**Date**: 2026-12-29
+**Deciders**: @brandonburrus
+**Amends**: [ADR-0015](0015-macos-containment-policy-and-egress.md), [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md)
+
+## Context
+
+The sandbox interrupted the owner often, for commands that did no harm. In 44 of the owner's sessions, 8 commands were asked about. A read was refused
+in 6 of them: 4 read Servo's own files, such as its config or an automation, and 2 read `~/.ssh/config`, which git does before it looks up a host.
+Without a network, nothing could be installed or fetched either.
+
+By [the security position](../SECURITY.md#when-servo-may-interrupt), a question that is nearly always answered yes is a defect.
+
+## Decision
+
+The owner chose this from three proposals, with its risk named: **a misled command can send any file that it can read to a stranger.**
+
+1. **A command reads what Servo keeps, unless it holds a secret or reaches a running session.** So config, trust records, sessions, usage, history,
+   logs, automations, and memory are readable. Stored secrets, sockets, locks, deleted sessions, and the data of Agent Plugins stay closed.
+2. **It writes none of it**, whatever it is granted, because Servo acts on these files outside the sandbox.
+3. **Of `~/.ssh` it reads `config`, `known_hosts`, and public keys.** Private keys stay closed, so Git over SSH is still asked about.
+4. **The network mode is `open` when nobody set one.** Host rules without a mode mean `allowlist`, for a project's too, since they would
+   mean nothing in an open network.
+5. **`sandbox.read_deny` can close again** what the first and the third point opened.
+6. **The script of an automation reads and reaches no more than before.** It runs with nobody there, on what strangers wrote.
+
+## Alternatives Considered
+
+- **Open the reads only.** Nearly all of the questions go, and nothing can be sent. Installing and fetching would still be refused.
+- **Allow a list of package registries.** Every list lacks somebody's host, programs that know no proxy fail, and a registry takes uploads too.
+- **Close only Servo's config and memory.** The config was the file asked about first.
+- **Open `~/.ssh` whole.** Git over SSH would work, and so would sending the keys.
+
+## Consequences
+
+- Reading and sending are both open, so what `read_deny` and the protected paths name is all that keeps a file from leaving. A login
+  that is kept elsewhere, such as a browser's cookies, can be read and sent.
+- A command can read the memory and the sessions of other projects.
+- A command can listen on a port and reach local servers without a question, as `open` always allowed. The rules of
+  [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) hold in `off` and `allowlist`.
+- A run of an automation has the network too.
+- Whoever wants the earlier network sets `sandbox.network.mode` to `off`. A project can do so for itself.
+
+## Related
+
+- Deliverable `F213` · [Executors](../tech/executors.md#macos-containment) · [Security](../SECURITY.md)

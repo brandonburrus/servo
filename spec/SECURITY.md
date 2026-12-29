@@ -58,8 +58,10 @@ Breaking one of these is a vulnerability.
 **With the sandbox, which is the default on macOS**, for every program that a command of the model starts:
 
 - **It writes only** in the project, its own temporary folder, and the git data that a linked worktree needs.
-- **It cannot read** the common credential stores, shell histories, Servo's own secrets and config, or the environment of other programs.
-- **It has no direct network** unless the owner opened it. Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
+- **It cannot read** private SSH and GPG keys, keychains, the common credential stores, shell histories, the secrets that Servo stores, or the environment of other programs.
+- **It cannot change Servo's config**, trust records, or anything else in Servo's home that Servo acts on, though it can read most of it.
+- **It reaches no more of the network than the owner or the project allows.** The network is open by default ([ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)).
+  Servo's own commands, such as a call to an approved MCP server, run outside the sandbox.
 - **More access is for one run**, and only with the owner's approval, given then or in advance.
 
 **Without a sandbox**, which today means every platform but macOS, a command can do whatever the owner's account can. Permission rules still catch
@@ -110,7 +112,7 @@ A new one is added here, with what it protects:
 | Trust this project? | Programs and instructions that a repository brings | Once for each repository, again when its config or an agent definition changes or it has a skill with a new name, and at each start after a no |
 | Approve this MCP server? | A program that runs outside the sandbox | Once for each definition |
 | Run again with more access? | The sandbox's limits | When a command was refused and failed |
-| Let this job listen on a port? | The sandbox's limits: other programs of this computer can reach the job | Once for each port in a session or a project, and never for a port in the owner's config |
+| Let this job listen on a port? | The sandbox's limits: other programs of this computer can reach the job | Once for each port in a session or a project, and never for a port in the owner's config. Never in an open network, which is the default |
 | Run this line without the sandbox? | A stored secret that a `!` line reads | Each time the owner types such a line |
 | Answer this MCP server? | What the owner tells a server, or opens for it | Each time a server asks |
 | Go on with the backup model? | The conversation, which another provider would get | Only when the owner set the switch to ask |
@@ -130,9 +132,11 @@ A new one is added here, with what it protects:
 ## What the owner still carries
 
 - **Code from the session that the owner runs.** A build script or a test that the model wrote is not contained once the owner runs it in their own terminal.
-- **Reading is broad.** Apart from the places listed above, a command can read the owner's files, and what it prints goes to the model provider.
+- **Reading is broad, and the network is open.** Apart from the places listed above, a command can read the owner's files, other sessions and memory included.
+  What it prints goes to the model provider, and a misled command can send what it reads to anyone. A folder in `sandbox.read_deny` is closed,
+  and `sandbox.network.mode` set to `off` or `allowlist` keeps files from leaving that way.
 - **Hooks and MCP servers have the owner's full rights** once approved, network included.
-- **Choosing less protection.** `sandbox.mode: "none"`, an open network, and broad approval lists do what they say.
+- **Choosing less protection.** `sandbox.mode: "none"`, a shorter `sandbox.read_deny`, and broad approval lists do what they say.
 
 ## What counts as a vulnerability
 

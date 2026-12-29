@@ -206,7 +206,7 @@ A workspace is such a `root` with what the owner calls it.
   Neither call changes anything at GitHub.
 - **They are kept in `~/.servo/workspaces.json`**, by root, with the fields of a later version kept. `icon` and `color` are
   names that only the app knows, of at most 40 letters, digits, dots, and dashes. It shows the default for one that it doesn't know.
-- **The file is one of the [protected paths](executors.md)**, so that no sandboxed command can give a folder
+- **No sandboxed command can [write the file](executors.md#macos-containment)**, so that none can give a folder
   the name of another.
 - **`workspaces.changed`** follows a change of a name, a look, or a grant to every process that called `workspaces.list`, within
   2 seconds. A session that starts in a new project is told of by `sessions.changed`, whose rows have `root` too.

@@ -144,9 +144,8 @@ It moved from 8080 when the proxy was replaced.
   main repository lists that worktree, as for [trust](config.md), so a folder with a made-up `.git` file cannot claim another's notes. The
   host decides this, and `project.json` is compared with the whole path. Outside git it is the folder, and a project the owner [declined to trust](config.md) has no memory at all. When that path is gone,
   `/memory` offers to move the notes to the project that is open.
-- **`~/.servo/plugins` is among the sandbox's [protected paths](executors.md#macos-containment)**, for reading too. Under the
-  `macos` sandbox a command reaches memory through `memory` only, and one project's session cannot read the notes of another. **Without a
-  sandbox, as on Linux until `F39`, that is not so**: a command can then read and write these files as the owner can.
+- **`~/.servo/plugins` can be read and not written in the [sandbox](executors.md#macos-containment)**. Under the `macos` sandbox a command changes memory through
+  `memory` only. It can read the files, those of other projects included. **Without a sandbox, as on Linux until `F39`**, a command can also write them, as the owner can.
 - **Files are `0600`**, are replaced whole, and are changed under a lock, so two sessions cannot mix their writes.
 - **Limits:** 4 KiB for a note, 500 notes for a project, and 100 for every project. A save past that is refused, and says to remove or join some.
   [Storage](storage.md) trimming never touches memory.
@@ -323,7 +322,7 @@ from a `bash` call, where `memory` is.
 | A misled session pushes notes out of the list | It can only give points to others, and each note once. A mark needs words that the owner typed, one for each session. The owner's own notes and marks come first, a search finds the rest, and `/memory` shows what is not listed |
 | A stranger who can start an automation reads or writes notes | No run writes. Only a time or the owner starts one today, and one that a stranger can start is to get no notes |
 | A note carries a secret to every later session | A secret that Servo knows refuses the save. One it does not know can be saved, though the help forbids it |
-| A repository's script reads or changes notes | The `memory` command works only with the words on the model's own line. The `macos` sandbox closes the folder itself. **Without a sandbox nothing does** |
+| A repository's script reads or changes notes | The `memory` command works only with the words on the model's own line. The `macos` sandbox keeps the files themselves from being written, and not from being read. **Without a sandbox nothing does** |
 | A pull request that the owner checks out leaves a note | It has to mislead the model, as any page does, or make a command fail and pass in the narrow way that [reflection](reflection.md#what-may-become-a-memory) saves unasked. The note names its branch, whose name the other side chose. **It stays when the branch is dropped** |
 | Invisible or terminal characters in a note | They are removed when it is saved, and again when it is read, since the owner's editor is not Servo's |
 | A note talks the model past a permission | It cannot change one. In the mode `all` without rules, nothing is checked, so nothing else stands between a misled model and a command |
@@ -333,7 +332,7 @@ from a `bash` call, where `memory` is.
 | Part | Where |
 |---|---|
 | Text that a plugin adds at the start of a conversation: at the first message, and at the turn after it was removed. The host adds it when the conversation holds none of that plugin's | [`OpeningText`](plugin-system.md#hooks) |
-| `plugins` among the protected names of the Servo home | [Containment](executors.md#macos-containment) |
+| `plugins` among the names of the Servo home that no command writes | [Containment](executors.md#macos-containment) |
 | The project's identity: its main checkout, and whether the owner declined to trust it | `HostContext` in the SDK |
 | What started the work: the owner, an agent, a `servo run` that a command started, an automation, or a message from outside | `SessionOps::work_origin` |
 | `Command::model_only`, for a here-document too | [Permissions](permissions.md) |
@@ -363,7 +362,7 @@ declined, or removed a note. The `memory` plugin registers it, commands and page
 | Projects | Two worktrees of one repository; a `.git` file that names a repository which does not list it; two clones; outside git; a folder that was moved |
 | Approval | Each kind of change by the model, and with reflection by it, at each value; nobody there; another value while some wait; changed while it is on screen |
 | Scripts | A script that saves, reads, or removes; the same words on the line and in a script; an argument from a variable; a loop; a job, and a call that became one |
-| Sandbox | Under `macos`, a command that reads or writes the folder is refused, also through a link |
+| Sandbox | Under `macos`, a command that writes to the folder is refused, also through a link, and one that reads it is not |
 | Transcript | One save or one read alone, one among commands, a line that does something else too, a failed one, and one that waits, at both levels of verbosity |
 | Hand edits | A file without front matter, a broken one, and one that the owner added |
 | End to end | One session saves, the next has the line and reads the note, and `/memory` undoes it |
