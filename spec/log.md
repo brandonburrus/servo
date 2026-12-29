@@ -1,5 +1,10 @@
 # Log
 
+## 2026-12-29
+
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
+
 ## 2026-12-28
 
 - Auto-merge hands over a failed check [while others still run](tech/auto-merge.md#while-checks-run), and holds the commits until all are done. Then the model
