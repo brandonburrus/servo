@@ -3,7 +3,7 @@
 Measures how good Servo is with a real model. It answers three questions:
 
 - Is Servo better than OpenCode, with the same model?
-- Do memory, goals, and subagents help, compared with the same work without them?
+- Do memory, goals, subagents, and workflows help, compared with the same work without them?
 - Did a change to Servo make it better or worse?
 
 What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/quality.md#testing-strategy).
@@ -13,7 +13,7 @@ What is measured, and why, is in [`spec/tech/quality.md`](../../spec/tech/qualit
 | `public` | 18 of Terminal-Bench 4.1, listed in `tasks.txt` | OpenCode and Servo |
 | `memory` | 12, and 3 guards | Memory off and on |
 | `goals` | 2 so far | A message and `/goal` |
-| `wide` | 4 so far | Subagents off, on, and asked for |
+| `wide` | 4 so far | Subagents off, on, and asked for, and a workflow |
 
 ## Run it on GitHub
 

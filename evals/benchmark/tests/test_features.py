@@ -331,26 +331,25 @@ def test_a_goal_goes_on_where_a_message_stops(
 
 
 @needs_servo
-def test_a_workflow_that_the_model_wrote_runs_with_nobody_there(
+def test_the_workflow_does_its_parts_with_nobody_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("STANDIN_KEY", "a-key-of-the-stand-in")
-    steps = "".join(f"\n## Part {n}\n\nWrite the file part{n}.txt\n" for n in (1, 2))
-    text = f"---\nname: parts\ndescription: Two parts\n---\n\n# Both\n- steps: in parallel\n{steps}"
-    start = (
-        f"mkdir -p $TMPDIR/parts && cat > $TMPDIR/parts/WORKFLOW.md <<'E'\n{text}E\n"
-        "workflow start $TMPDIR/parts"
-    )
 
     def brain(request: dict) -> str | Bash:
-        asked = texts(request, "user")
-        if any("Write both parts" in each for each in asked):
-            return "Done." if texts(request, "tool") else Bash(start)
+        asked = "\n".join(texts(request, "user"))
+        done = texts(request, "tool")
+        if "Start the workflow" in asked:
+            start = f"workflow start {wide.WORKFLOW} 'task=Write both parts'"
+            return "Done." if done else Bash(start)
+        if "Split this work" in asked:
+            plan = "workflow finish 'parts=write part1.txt' 'parts=write part2.txt'"
+            return "Planned." if done else Bash(plan)
         for number in (1, 2):
-            if any(f"Write the file part{number}.txt" in each for each in asked):
-                done = texts(request, "tool")
-                return "Done." if done else Bash(f"echo {number} > part{number}.txt")
-        return "Two parts"
+            if f"write part{number}.txt" in asked and "Do this part" in asked:
+                line = f"echo x > part{number}.txt && workflow finish found=done"
+                return "Done." if done else Bash(line)
+        return "Checked."
 
     def check(outcome: Outcome) -> Score:
         found = [(outcome.workspace / f"part{n}.txt").is_file() for n in (1, 2)]
@@ -359,7 +358,7 @@ def test_a_workflow_that_the_model_wrote_runs_with_nobody_there(
     def build(workspace: Path) -> None:
         write_files(workspace, {"README.md": "x"})
 
-    task = Task("parts", ("Write both parts",), build, check, timeout_s=60)
+    task = Task("parts", ("Write both parts.",), build, check, timeout_s=60)
     arms = tuple(arm for arm in wide.SUITE.arms if arm.name in ("on", "workflow"))
     model = StandIn(brain)
     records, _ = run_all(
@@ -371,7 +370,8 @@ def test_a_workflow_that_the_model_wrote_runs_with_nobody_there(
     model.close()
     assert [record["error"] for record in records] == [None, None]
     assert [record["score"] for record in records] == [0, 1]
-    assert records[1]["sessions"] == 3
+    # The session, the plan, two parts, and the check.
+    assert records[1]["sessions"] == 5
 
 
 @needs_servo

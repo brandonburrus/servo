@@ -173,6 +173,42 @@ TASKS = (
     ),
 )
 
+WORKFLOW = "split-and-check"
+WORKFLOW_TEXT = f"""---
+name: {WORKFLOW}
+description: Split work into parts, do them at the same time, and check the whole
+inputs:
+  task (text): All that is asked for
+---
+
+# Plan
+- outputs: parts (list)
+
+Split this work into two to six parts that can be done at the same time, each in files of its own.
+For each part, say everything that whoever does it has to know. A small task is one part.
+
+{{{{task}}}}
+
+# Work
+- for each: part in Plan.parts
+- outputs: found (text)
+
+Do this part, and nothing else. When something has to be put together from all parts, such as one
+file with all answers, leave that file alone and give what belongs in it as your result.
+
+{{{{part}}}}
+
+The whole work, which others do the rest of: {{{{task}}}}
+
+# Check
+
+These parts were done: {{{{Work.found}}}}
+
+Put together what is still in parts, look whether everything that was asked for is there and right,
+and finish what is not. This was asked for:
+
+{{{{task}}}}
+"""
 NO_WORKFLOWS = {"workflows": {"disabled": True}}
 
 SUITE = Suite(
@@ -186,11 +222,12 @@ SUITE = Suite(
             NO_WORKFLOWS,
             after="Split the work over several agents that work at the same time.",
         ),
-        # A start by the model asks the user, and nobody is there.
+        # The user's own, because one that the model writes is never started with nobody there.
         Arm(
             "workflow",
             {"permissions": {"mode": "all", "commands": {"workflow start": "allow"}}},
-            after="Write a workflow for this work and run it.",
+            after=f"Start the workflow {WORKFLOW} for it, with all of this as its task.",
+            home={f"workflows/{WORKFLOW}/WORKFLOW.md": WORKFLOW_TEXT},
         ),
     ),
     repeats=4,

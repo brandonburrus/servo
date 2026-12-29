@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from servo_bench.features.model import Outcome, Trial, read_json
+from servo_bench.features.model import Outcome, Trial, read_json, write_files
 from servo_bench.features.place import Place
 from servo_bench.features.rpc import App, RpcError
 from servo_bench.usage import NUMBERS, read_usage
@@ -74,6 +74,7 @@ def prepare(trial: Trial, place: Place, config: Mapping[str, Any]) -> None:
     for folder in (place.work, place.home, place.root / "user"):
         folder.mkdir(parents=True)
     (place.home / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    write_files(place.home, trial.arm.home)
     trial.task.build(place.work)
     git(place.work, "init", "--quiet", "--initial-branch", "main")
     git(place.work, "add", "--all")

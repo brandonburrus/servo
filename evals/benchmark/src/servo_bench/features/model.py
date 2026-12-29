@@ -58,6 +58,8 @@ class Arm:
     # What the user says before and after the task.
     before: str = ""
     after: str = ""
+    # Files of the user's own, in the Servo home.
+    home: Mapping[str, str] = field(default_factory=dict)
 
     def says(self, prompt: str) -> str:
         return " ".join(part for part in (self.before, prompt, self.after) if part)
