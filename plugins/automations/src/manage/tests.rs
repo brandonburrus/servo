@@ -331,14 +331,14 @@ async fn whoever_starts_servo_is_told_once_what_ran_since_the_last_start() {
     log("2026-12-27T08:00", By::Time, Outcome::Completed);
     assert_eq!(
         told("2026-12-27T09:00"),
-        "1 automation ran since last time · /automation"
+        "1 automation ran since last time. See it with /automation"
     );
     assert_eq!(told("2026-12-27T09:01"), "");
 
     log("2026-12-27T10:00", By::Time, Outcome::Failed);
     assert_eq!(
         told("2026-12-27T11:00"),
-        "1 automation ran since last time, it did not finish · /automation"
+        "1 automation ran since last time, it did not finish. See it with /automation"
     );
     // One that was started by hand was no news, and one that was skipped did not run.
     log("2026-12-27T12:00", By::Owner, Outcome::Completed);
@@ -348,7 +348,7 @@ async fn whoever_starts_servo_is_told_once_what_ran_since_the_last_start() {
     log("2026-12-27T14:10", By::Time, Outcome::Stopped);
     assert_eq!(
         told("2026-12-27T15:00"),
-        "2 automation runs since last time, 1 did not finish · /automation"
+        "2 automation runs since last time, 1 did not finish. See them with /automation"
     );
 }
 

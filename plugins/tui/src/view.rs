@@ -3184,7 +3184,7 @@ fn draw_unseen(frame: &mut Frame<'_>, area: Rect, unseen: usize, palette: &Palet
     // and says nothing of following when it has none.
     let full = keys
         .first(KeyAction::Follow)
-        .map(|key| format!("{rows} · {} to follow", key.caps().join("+")));
+        .map(|key| format!("{rows}, {} to follow", key.caps().join("+")));
     let body = match full {
         Some(full) if 2 + cells(&full) <= width => full,
         _ => rows,
@@ -3990,7 +3990,7 @@ fn dock_section(
 }
 
 /// What is said ahead of a line that nothing sends by itself.
-const UNSENT: &str = "Not sent · ";
+const UNSENT: &str = "Not sent: ";
 
 /// The lines that were left unsent. They are not next in anything, so each one says so
 /// itself, where the words of a narrow row are still read.
@@ -4546,7 +4546,7 @@ fn approval_startup(
             page(KeyAction::ApprovalPageUp),
             page(KeyAction::ApprovalPageDown),
         ) {
-            (Some(up), Some(down)) => format!(" · {up}/{down} scroll"),
+            (Some(up), Some(down)) => format!(", {up}/{down} to scroll"),
             _ => String::new(),
         };
         format!("Lines {first}-{last} of {total}{paging}")
@@ -5362,7 +5362,7 @@ fn open_title(open: Open) -> String {
     };
     match open.files {
         0 => what.to_owned(),
-        files => format!("{what} · {}", counted_files(files)),
+        files => format!("{what} with {}", counted_files(files)),
     }
 }
 
