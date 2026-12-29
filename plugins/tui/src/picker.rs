@@ -371,7 +371,7 @@ pub(crate) fn keys_of(typing: bool) -> [KeyAction; 3] {
 }
 
 /// The keys the box answers to, on its top edge so that no row of the box is spent
-/// saying what to do with it: `↑↓ choose · Enter select · Esc cancel` until a person
+/// saying what to do with it: `↑↓ choose   Enter select   Esc cancel` until a person
 /// moves one.
 pub(crate) fn keys_line(keymap: &Keymap, typing: bool) -> String {
     let first = |action: KeyAction| keymap.first(action).map(|key| key.caps().join("+"));
@@ -384,7 +384,7 @@ pub(crate) fn keys_line(keymap: &Keymap, typing: bool) -> String {
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
-    .join(" \u{b7} ")
+    .join("   ")
 }
 
 /// How a box names the keys that move through it on its top edge: `\u{2191}\u{2193}` while

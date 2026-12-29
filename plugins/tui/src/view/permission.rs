@@ -284,7 +284,7 @@ fn progress(view: &View<'_>, read: Read, total: usize) -> String {
         page(KeyAction::ApprovalPageUp),
         page(KeyAction::ApprovalPageDown),
     ) {
-        (Some(up), Some(down)) => format!(" · {up}/{down} scroll"),
+        (Some(up), Some(down)) => format!(", {up}/{down} to scroll"),
         _ => String::new(),
     };
     format!(

@@ -451,7 +451,7 @@ async fn a_queued_agent_is_watched_once_it_starts() {
     let mut surface = Surface::over(&tree).await;
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is added to its task, which waits for a slot \u{b7} the task of late")
+        .until("A message is added to its task, which waits for a slot: the task of late")
         .await;
     surface.type_line("and the tests");
     surface.until("Added to the task late waits to start").await;
@@ -502,7 +502,7 @@ async fn a_refused_message_says_why_and_comes_back_to_the_field() {
     surface.go_to("1");
     surface.press(KeyCode::Enter);
     surface
-        .until("A message is refused while its limit holds \u{b7} 5 of 5 requests used")
+        .until("A message is refused while its limit holds: 5 of 5 requests used")
         .await;
     surface.type_line("go on");
     let frame = surface
@@ -528,7 +528,7 @@ async fn a_message_refused_after_its_conversation_was_left_is_quoted() {
     surface.type_line("hello");
     surface.press(KeyCode::Esc);
     surface
-        .until("Not sent to reviewer: it is open somewhere else \u{b7} hello")
+        .until("Not sent to reviewer: it is open somewhere else. You wrote: hello")
         .await;
 }
 

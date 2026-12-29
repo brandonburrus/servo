@@ -4,6 +4,8 @@
 
 - The [evals](tech/quality.md#testing-strategy) measure memory, goals, and subagents on against off (`F214`), and the benchmark is Servo against OpenCode on 18 tasks of
   Terminal-Bench 4.1 with DeepSeek V4.1 Flash, by owner decision. Both replace ten tasks of Terminal-Bench 2.0 that never had a result. No result is recorded yet.
+- The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
+  names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
