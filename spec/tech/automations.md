@@ -507,6 +507,11 @@ outside. A message with terms is refused as `busy` while anything is at work. Th
   owner can. What is left is that the owner sees each run in the lists. The docs say this before
   they say how to turn one on there.
 - **A run can send what it reads.** Its commands have the [network of any session](executors.md#macos-containment), open by default. A check script has none.
+- **A run that a stranger can have a say in has no network** ([ADR-0149](../adr/0149-commands-read-servos-files-and-use-the-network.md)), by owner
+  decision, whatever the owner's config allows. That is each run of an automation with `by: anyone` or a script with `hosts`, and each run
+  whose item, or the issue or pull request that it is about, is by somebody who cannot write to the repository (`RunItem::by_stranger`), also when its words
+  were left out, since the run could fetch them. `RunTerms::offline` carries it, so a run that goes on after a crash is held to it, its agents are too, and the network is back
+  once the run is over. A person can still allow a command to run outside the sandbox. Where there is no sandbox, nothing holds a command to it.
 - **What a stranger wrote is the main danger**: a comment, a web page that a script read, a commit
   message. It is marked, the sandbox and the owner's rules hold, only people who can write count by
   default, nothing allowed earlier carries over, and the day has a limit.

@@ -34,22 +34,31 @@ The owner chose this from three proposals, with its risk named: **a misled comma
    mean nothing in an open network.
 5. **`sandbox.read_deny` can close again** what the first and the third point opened.
 6. **The script of an automation reads and reaches no more than before.** It runs with nobody there, on what strangers wrote.
+7. **A run that a stranger can have a say in has no network**, whatever the config allows. It is the one case where somebody else chooses what the
+   model reads, and nobody watches.
+8. **Package caches can be written while the network is open.** Each tool gets a cache in Servo's home that nothing outside the sandbox uses. Cargo fills its own.
+9. **`read_deny` names more by default**: the logins of more tools, the histories of prompts, and the folders of browsers.
 
 ## Alternatives Considered
 
 - **Open the reads only.** Nearly all of the questions go, and nothing can be sent. Installing and fetching would still be refused.
 - **Allow a list of package registries.** Every list lacks somebody's host, programs that know no proxy fail, and a registry takes uploads too.
 - **Close only Servo's config and memory.** The config was the file asked about first.
+- **Open the owner's package caches**, such as `~/.npm`. An MCP server that starts with `npx` runs what it finds there, outside the sandbox.
+- **Give Cargo a home of its own too.** A project built with two homes compiles everything again at each change between them.
+- **Close the network for every automation.** Most are started by the owner's own schedule or repository, and need `gh`.
 - **Open `~/.ssh` whole.** Git over SSH would work, and so would sending the keys.
 
 ## Consequences
 
 - Reading and sending are both open, so what `read_deny` and the protected paths name is all that keeps a file from leaving. A login
-  that is kept elsewhere, such as a browser's cookies, can be read and sent.
+  that is kept elsewhere can be read and sent.
 - A command can read the memory and the sessions of other projects.
 - A command can listen on a port and reach local servers without a question, as `open` always allowed. The rules of
   [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) hold in `off` and `allowlist`.
-- A run of an automation has the network too.
+- A run of an automation has the network too, unless a stranger can have a say in it. Such a run cannot push, comment, or install by itself.
+- A command can change the crate sources that a later `cargo build` of the owner's compiles.
+- What writes elsewhere is still asked about: pnpm, Gradle, Maven, and whatever installs a program, such as `cargo install`.
 - Whoever wants the earlier network sets `sandbox.network.mode` to `off`. A project can do so for itself.
 
 ## Related

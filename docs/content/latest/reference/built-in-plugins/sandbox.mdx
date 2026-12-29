@@ -46,7 +46,7 @@ The generated profile starts from `(deny default)` and then allows:
   for both reads and writes;
 - writing the workspace, the current command's private session scratch
   directory `<session>/tmp/` (exported as `TMPDIR`), linked-worktree Git history
-  where a commit needs it, and `/dev/null`. Other temporary directories,
+  where a commit needs it, [package caches](#package-caches), and `/dev/null`. Other temporary directories,
   including shared `/private/tmp`, and `/dev/tty` are not writable;
 - process creation, signalling only processes in the same sandbox, and the
   system services commands need to start: `sysctl-read` and a fixed
@@ -82,18 +82,10 @@ These can be read and never written, whatever a rerun grants:
 A hard link to one of them is refused too. An entry of `sandbox.read_deny` that names one,
 or `~/.ssh`, closes it for reading. The session's own directory stays readable.
 
-In `automations`, `state.json`, `log`, and `checks` are protected. Commands can read the automations and their
-scripts beside them, but can't write them.
-
-`sandbox.read_deny` adds read-denied credential and history paths, defaulting to
-`~/.aws`, `~/.azure`, `~/.boto`, `~/.cargo/credentials`,
-`~/.cargo/credentials.toml`, `~/.config/doctl`, `~/.config/gcloud`,
-`~/.config/gh`, `~/.config/heroku`, `~/.config/hub`, `~/.config/op`,
-`~/.config/pip/pip.conf`, `~/.docker/config.json`, `~/.git-credentials`,
-`~/.kube`, `~/.my.cnf`, `~/.netrc`, `~/.npmrc`, `~/.pgpass`, `~/.pypirc`,
-`~/.s3cfg`, `~/.bash_history`, `~/.zsh_history`, `~/.sh_history`, and
-`~/.local/share/fish/fish_history`. Setting it replaces those defaults; project
-layers append, and protected paths remain denied whatever the list says.
+`sandbox.read_deny` adds read-denied paths. The
+[defaults](/reference/configuration/sandbox-and-permissions/#sandbox) are credential files,
+shell and prompt histories, and the folders of common browsers. Setting it replaces those
+defaults; project layers append, and protected paths remain denied whatever the list says.
 
 A `read_deny` path, anything under it, and the folders above it cannot be moved
 or removed, though a command can still write to it in place where writes are
@@ -129,6 +121,33 @@ of its directory or a folder above it, because commands would then write whereve
 the link leads. Links in `/`, such as `/tmp` and `/var`, do not count. Remove a
 link you did not make. If you moved the directory yourself, start a new session
 where it is now.
+
+### Package caches
+
+While the network mode is `open`, commands can also write what a package manager keeps of
+its downloads. No other mode, no read-only session, and no
+[run that starts without a network](/reference/built-in-plugins/automations/#what-a-run-gets) gets this.
+
+| Tool | Where it writes | Set through |
+|---|---|---|
+| Cargo | `registry`, `git`, and its cache locks in `~/.cargo` | |
+| npm, npx | `<servo_home>/package-cache/npm` | `npm_config_cache` |
+| pip | `<servo_home>/package-cache/pip` | `PIP_CACHE_DIR` |
+| uv, uvx | `<servo_home>/package-cache/uv` | `UV_CACHE_DIR` |
+| Go | `<servo_home>/package-cache/go/pkg/mod` and `go-build` | `GOMODCACHE`, `GOCACHE` |
+| Bun | `<servo_home>/package-cache/bun` | `BUN_INSTALL_CACHE_DIR` |
+| Deno | `<servo_home>/package-cache/deno` | `DENO_DIR` |
+
+All sessions share `package-cache`, and nothing outside the sandbox uses it. The usual cache
+of each tool, such as `~/.npm`, stays read-only, because an MCP server that starts with `npx`
+runs what it finds there. You can delete the folder at any time.
+
+Cargo has no cache of its own in the sandbox. A command can therefore change the sources of a
+crate in `~/.cargo/registry` that you build later outside the sandbox. `~/.cargo/bin` and
+`~/.cargo/config.toml` stay closed for writing.
+
+A cache that is a symbolic link stays closed. pnpm, Gradle, Maven, and tools that install
+programs for you, such as `cargo install`, write elsewhere, so Servo asks for them.
 
 ### Git metadata
 
