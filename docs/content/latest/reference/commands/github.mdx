@@ -1,0 +1,60 @@
+---
+title: servo github
+description: "Sign in to GitHub from a shell, see who is signed in, or sign out."
+order: 42
+---
+
+`servo github` signs you in to GitHub without [`gh`](https://cli.github.com). Servo uses the sign-in for
+[issues and pull requests in a prompt](/reference/built-in-plugins/github/) and for [auto-merge](/docs/use/auto-merge/). In
+a session, [`/github`](/reference/slash-commands/github/) does the same.
+
+## Synopsis
+
+```text
+servo github [status] [--json]
+servo github sign-in
+servo github sign-out
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `status`, the default | Shows whose login Servo uses for `github.com`: its own sign-in, or the one of `gh` |
+| `sign-in` | Prints a code, waits until you entered it on GitHub, and keeps the sign-in in your system keychain |
+| `sign-out` | Forgets Servo's sign-in on this computer. `gh` stays signed in |
+
+```text
+$ servo github sign-in
+Enter this code on https://github.com/login/device:
+
+    WDJB-MJHT   ✓ Copied to your clipboard
+
+Enter only a code that Servo shows you.
+
+✓ Signed in as @octocat
+```
+
+A code works for 15 minutes, and `Ctrl+C` stops waiting. After signing in,
+[choose the repositories](/docs/customize/github/#choose-repositories) that Servo may use.
+
+## JSON
+
+`status --json` prints one object:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | `1` |
+| `host` | string | `github.com` |
+| `via` | string | `servo`, `gh`, or `none` |
+| `login` | string or `null` | The name of the account. It is `null` when nobody is signed in or `gh` doesn't say it |
+
+## Errors
+
+It exits `1` when a code ran out or was refused, GitHub can't be reached, or there is no keychain to keep the sign-in in.
+With the `github` plugin off it exits `2`. A command the model runs can't use `servo github`.
+
+## Related
+
+- [Connect GitHub](/docs/customize/github/)
+- [GitHub plugin](/reference/built-in-plugins/github/)
