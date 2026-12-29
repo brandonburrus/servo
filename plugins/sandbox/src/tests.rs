@@ -6456,3 +6456,69 @@ async fn found_on(executor: &Arc<dyn Executor>, ports: &[u16]) -> servo_agent_sd
         .await
         .expect("the server listens")
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn probe_real_cargo() {
+    let home = normalized(Path::new(&std::env::var("HOME").expect("home")));
+    let root = home_scratch("probe");
+    let work = normalized(root.path());
+    let mut context = ExecutorContext::new(
+        work.clone(),
+        Some(home.clone()),
+        Some(work.join("servo-home")),
+        None,
+        work.join("tmp"),
+    )
+    .with_reads_denials(true);
+    context.policy = policy(NetworkMode::Open, &[], &[]);
+    let project = |name: &str, dependency: &str| {
+        let folder = work.join(name);
+        std::fs::create_dir_all(folder.join("src")).expect("folder");
+        std::fs::write(folder.join("src/lib.rs"), "").expect("lib");
+        std::fs::write(
+            folder.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\n{dependency}\n"),
+        )
+        .expect("manifest");
+        folder
+    };
+    let have = project("have", "itoa = \"=0.4.8\"");
+    let new = project("new", "roman = \"0.1.6\"\nfastrand = \"=1.9.0\"");
+    let cloned = project(
+        "cloned",
+        "itoa = { git = \"https://github.com/dtolnay/itoa\" }",
+    );
+    let status = std::process::Command::new("cargo")
+        .arg("fetch")
+        .current_dir(&have)
+        .status()
+        .expect("fetch");
+    assert!(status.success());
+    let executor = MacosExecutorFactory.create(&context).expect("executor");
+    let run = async |name: &str, folder: &Path, line: &str, grant: Option<Grant>| {
+        let line = format!(
+            "export PATH={0}/.cargo/bin:/usr/bin:/bin:$PATH HOME={0}; {line} > {1}/out-{name} 2>&1",
+            home.display(),
+            work.display()
+        );
+        let begun = std::time::Instant::now();
+        let (status, denials) = run_granted(&executor, folder, &line, grant).await;
+        println!("== {name}: {status:?} in {:?}", begun.elapsed());
+        let output = std::fs::read_to_string(work.join(format!("out-{name}"))).expect("output");
+        println!("{output}");
+        for denial in &denials {
+            println!("   {} {}", denial.operation, denial.target);
+        }
+        let offered = executor.grant_for(&denials);
+        println!("   offers {offered:?}");
+        offered.map(Grant::Capabilities)
+    };
+    run("have", &have, "cargo build", None).await;
+    run("have-again", &have, "touch src/lib.rs; cargo build", None).await;
+    let grant = run("new", &new, "cargo build", None).await;
+    run("new-granted", &new, "cargo build", grant).await;
+    run("new-after", &new, "touch src/lib.rs; cargo build", None).await;
+    let grant = run("cloned", &cloned, "cargo build", None).await;
+    run("cloned-granted", &cloned, "cargo build", grant).await;
+}
