@@ -19,12 +19,12 @@ pub(crate) enum Asked {
 
 /// The words that turn something on, and what each is for.
 pub(crate) const WORDS: [(&str, &str); 6] = [
-    ("conflicts", "Fix merge conflicts"),
-    ("ci", "Fix failed checks"),
-    ("comments", "Fix review comments"),
-    ("resolve", "Resolve a comment once it's fixed"),
-    ("reply", "Reply with what was done"),
-    ("all", "Every fix, with resolve and reply"),
+    ("conflicts", "Wake it for conflicts and an outdated branch"),
+    ("ci", "Wake it for failed checks"),
+    ("comments", "Wake it for review comments"),
+    ("resolve", "Let it resolve comments"),
+    ("reply", "Let it reply to comments"),
+    ("all", "All of these"),
 ];
 
 /// The first words that ask for something else than to start, and what each is for.

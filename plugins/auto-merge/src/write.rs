@@ -92,16 +92,12 @@ impl Writer {
             .map(drop)
     }
 
-    /// Have GitHub merge the base branch into the pull request, if its last commit is `head`.
-    pub(crate) async fn update(&self, number: u64, head: &str) -> Result<(), Refusal> {
-        let path = format!("pulls/{number}/update-branch");
-        self.request(
-            GitHubMethod::Put,
-            &path,
-            json!({ "expected_head_sha": head }),
-        )
-        .await
-        .map(drop)
+    /// Have GitHub Actions run a job again that failed.
+    pub(crate) async fn rerun(&self, job: u64) -> Result<(), Refusal> {
+        let path = format!("actions/jobs/{job}/rerun");
+        self.request(GitHubMethod::Post, &path, json!({}))
+            .await
+            .map(drop)
     }
 
     /// Open a pull request for `branch`, and say its number.

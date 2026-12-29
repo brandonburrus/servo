@@ -44,26 +44,24 @@ fn form(settings: Settings, gh: bool) -> PageForm {
         ". Needs gh, which is not installed"
     };
     let switches = vec![
-        FormSwitch::new("Fix merge conflicts", settings.conflicts),
-        FormSwitch::new("Fix failed checks", settings.ci),
-        FormSwitch::new("Fix review comments", settings.comments),
+        FormSwitch::new("Wake it for failed checks", settings.ci),
+        FormSwitch::new("Wake it for review comments", settings.comments),
         FormSwitch::new(
-            format!("Resolve a comment once it's fixed{posts}"),
-            settings.resolve,
-        )
-        .with_under(Some(2)),
+            "Wake it for merge conflicts and an outdated branch",
+            settings.conflicts,
+        ),
+        FormSwitch::new(format!("Let it resolve comments{posts}"), settings.resolve),
         FormSwitch::new(
-            format!("Reply with what was done (posts as you){posts}"),
+            format!("Let it reply to comments (posts as you){posts}"),
             settings.reply,
-        )
-        .with_under(Some(2)),
+        ),
     ];
     let levels = Merge::ALL.map(|merge| {
         let level = FormLevel::new(merge.name(), merge.tone(), merge.note());
         match merge {
             Merge::Auto => level.with_also(
-                "It still asks if it resolved a person's comment",
-                vec![2, 3],
+                "It still asks if the model resolved a person's comment",
+                vec![3],
             ),
             _ => level,
         }
@@ -75,9 +73,9 @@ fn form(settings: Settings, gh: bool) -> PageForm {
 fn filled(on: &[bool], level: usize) -> Settings {
     let on = |at: usize| on.get(at).copied().unwrap_or(false);
     Settings {
-        conflicts: on(0),
-        ci: on(1),
-        comments: on(2),
+        ci: on(0),
+        comments: on(1),
+        conflicts: on(2),
         resolve: on(3),
         reply: on(4),
         merge: Merge::ALL.get(level).copied().unwrap_or_default(),

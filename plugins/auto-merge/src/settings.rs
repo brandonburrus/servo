@@ -58,12 +58,13 @@ impl Merge {
         match self {
             Self::None => "Servo tells you once everything is ready and doesn't merge",
             Self::Ask => "Servo asks you once everything is ready and merges the PR for you",
-            Self::Auto => "Servo merges once everything is ready, without asking",
+            Self::Auto => "Servo merges once everything is ready",
         }
     }
 }
 
-/// What Servo does about a pull request.
+/// What wakes the model for a pull request, what it may post in a turn that Servo starts, and
+/// who merges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Settings {
     pub(crate) conflicts: bool,
@@ -81,7 +82,7 @@ impl Default for Settings {
             ci: true,
             comments: true,
             resolve: true,
-            reply: false,
+            reply: true,
             merge: Merge::Ask,
         }
     }
@@ -98,22 +99,13 @@ impl Settings {
         merge: Merge::None,
     };
 
-    /// Whether a comment is resolved once it is fixed.
-    pub(crate) const fn resolves(self) -> bool {
-        self.comments && self.resolve
-    }
-
-    /// Whether a comment is answered once it is fixed.
-    pub(crate) const fn replies(self) -> bool {
-        self.comments && self.reply
-    }
-
-    /// What it does, for a sentence that ends with it: `fixes failed checks, doesn't merge`.
+    /// What it does, for a sentence that ends with it: `looks after failed checks, doesn't
+    /// merge`.
     pub(crate) fn says(self) -> String {
-        let fixes: Vec<&str> = [
-            (self.conflicts, "merge conflicts"),
+        let sees: Vec<&str> = [
             (self.ci, "failed checks"),
             (self.comments, "review comments"),
+            (self.conflicts, "conflicts"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -123,12 +115,11 @@ impl Settings {
             Merge::Ask => "asks before merging",
             Merge::Auto => "merges once it is ready",
         };
-        match fixes.as_slice() {
+        match sees.as_slice() {
             [] => merges.to_owned(),
-            [one] => format!("fixes {one}, {merges}"),
-            [first, last] => format!("fixes {first} and {last}, {merges}"),
-            [first, middle @ .., last] => {
-                format!("fixes {first}, {} and {last}, {merges}", middle.join(", "))
+            [one] => format!("looks after {one}, {merges}"),
+            [first @ .., last] => {
+                format!("looks after {} and {last}, {merges}", first.join(", "))
             }
         }
     }
@@ -139,13 +130,13 @@ impl Settings {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Limits {
-    /// How many fixes Servo makes before it pauses.
+    /// How many pushes the model makes in turns that Servo started, before it pauses.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(crate) fixes: u32,
-    /// What its fixes may cost together, in US dollars.
+    /// What the turns that Servo starts may cost together, in US dollars.
     #[cfg_attr(feature = "schema", schemars(range(min = 0)))]
     pub(crate) cost: f64,
-    /// How many times it tries to fix the same check.
+    /// How many times the model tries to fix the same check.
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub(crate) same_check: u32,
 }
@@ -165,20 +156,22 @@ impl Default for Limits {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Raw {
-    /// Whether Servo fixes merge conflicts of a pull request that auto-merge is on for.
+    /// Whether Servo wakes the model for a merge conflict of a pull request that auto-merge is
+    /// on for, and for a branch that has to be up to date before it can merge.
     #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
     conflicts: Option<bool>,
-    /// Whether it fixes failed checks.
+    /// Whether it wakes the model for failed checks.
     #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
     ci: Option<bool>,
-    /// Whether it fixes review comments.
+    /// Whether it wakes the model for review comments.
     #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
     comments: Option<bool>,
-    /// Whether it resolves a review comment once it is fixed.
+    /// Whether the model may resolve review comments in the turns that Servo starts.
     #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
     resolve: Option<bool>,
-    /// Whether it replies to a review comment with what was done.
-    #[cfg_attr(feature = "schema", schemars(extend("default" = false)))]
+    /// Whether the model may reply to review comments in the turns that Servo starts. The replies are posted
+    /// under your name.
+    #[cfg_attr(feature = "schema", schemars(extend("default" = true)))]
     reply: Option<bool>,
     /// Whether it leaves the merge to you, asks you first, or merges by itself.
     #[cfg_attr(feature = "schema", schemars(extend("default" = "ask")))]

@@ -45,11 +45,24 @@ pub(crate) struct New {
 }
 
 impl New {
-    /// The files that decide what GitHub's checks do.
-    pub(crate) fn workflows(&self) -> impl Iterator<Item = &String> {
-        self.files
+    /// What to say before a merge when they change a file that decides what GitHub's checks do.
+    pub(crate) fn changes_checks(&self) -> Option<String> {
+        let files: Vec<&String> = self
+            .files
             .iter()
             .filter(|file| file.starts_with(".github/"))
+            .collect();
+        match files.as_slice() {
+            [] => None,
+            [one] => Some(format!(
+                "It changes {}, which decides what the checks do",
+                crate::pull::line(one, 80)
+            )),
+            many => Some(format!(
+                "It changes {} files in .github/, which decide what the checks do",
+                many.len()
+            )),
+        }
     }
 
     pub(crate) fn has_lfs(&self) -> bool {
@@ -102,8 +115,8 @@ pub(crate) enum Compared {
     /// GitHub has more.
     Behind,
     New(New),
-    /// Each has commits that the other lacks.
-    Apart,
+    /// Each has commits that the other lacks. These are the project's.
+    Apart(New),
     /// The project has no such branch.
     Gone,
 }
@@ -319,7 +332,7 @@ impl Store {
                 return Ok(Compared::Behind);
             }
             if !self.is_within(onto, &tip).await {
-                return Ok(Compared::Apart);
+                return self.added(tip, &known).await.map(Compared::Apart);
             }
         } else if self.is_within(&tip, &base).await {
             return Ok(Compared::Same);
@@ -416,6 +429,24 @@ impl Store {
             Err(_) => return Vec::new(),
         };
         printed.lines().skip(1).map(str::to_owned).collect()
+    }
+
+    /// Whether GitHub's `base` has commits that `tip` lacks, and that merge into it without a
+    /// conflict.
+    pub(crate) async fn lacks(&self, tip: &str, base: &str) -> Result<bool, Failed> {
+        let base = self.tip(base).await?;
+        Ok(!self.is_within(&base, tip).await && self.conflicts(tip, &base).await.is_empty())
+    }
+
+    /// The commits up to `tip` that are neither in `before` nor in `base`, all of which GitHub
+    /// had when it was asked.
+    pub(crate) async fn since(&self, tip: &str, before: &str, base: &str) -> Result<New, Failed> {
+        let mut known = vec![base];
+        // One that was replaced on GitHub may never have been here.
+        if self.has(before).await {
+            known.push(before);
+        }
+        self.added(tip.to_owned(), &known).await
     }
 
     /// What `branch` changes against `base`, as they are on GitHub.
