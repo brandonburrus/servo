@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-settings-changed"
+description = "Enables the settings_changed command without any pre-configured scope."
+commands.allow = ["settings_changed"]
+
+[[permission]]
+identifier = "deny-settings-changed"
+description = "Denies the settings_changed command without any pre-configured scope."
+commands.deny = ["settings_changed"]

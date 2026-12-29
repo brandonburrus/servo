@@ -9,6 +9,8 @@ export interface Scene {
   isWorking?: boolean;
   /** It never answers, as while it starts. */
   isSilent?: boolean;
+  /** Nothing is set up yet. */
+  isFirst?: boolean;
   needs?: Servo.Need;
   queue?: Servo.QueuedInput[];
   cost?: number;
@@ -59,7 +61,7 @@ const block = <Kind extends Servo.Block["kind"]>(
   last += 1;
   return { id: `${last}.0`, order: last * 4096, state: "done", text: "", kind, ...it, ...common } as unknown as Servo.Block;
 };
-const user = (message: string) => block("user", { message });
+const user = (message: string, more: Partial<Said<"user">> = {}) => block("user", { message, ...more });
 const reply = (markdown: string) => block("reply", { markdown });
 const thought = (ms: number, markdown: string) =>
   block("thought", { markdown, took_ms: ms }, { folds: true, counts: { thought_ms: ms }, text: "Thought" });
@@ -221,6 +223,15 @@ fn main() {
 <script>alert("no")</script>`;
 
 export const SCENES: Record<string, Scene> = {
+  first: { session: "none", blocks: [], isFirst: true },
+  refused: {
+    session: "hooks",
+    blocks: [
+      user("Tell the owner of a webhook when we stop trying to deliver it."),
+      block("failure", { cause: "invalid_key", provider: "anthropic", model: "claude-opus-5-6", hint: "Check the key, or set another one" }, { text: "Anthropic refused the key" }),
+      block("turn_end", { reason: "error" }, {}),
+    ],
+  },
   thought: {
     session: "hooks", cost: 0.46e12, full: 12,
     blocks: [
@@ -251,6 +262,17 @@ export const SCENES: Record<string, Scene> = {
       command("Running the integration tests", "cargo test -p api --test limits", { ran: "running" }, { state: "live", folds: false, at: ago(0.7) }),
     ],
     queue: [{ id: "q1", text: "Then add it to the changelog", turn_id: "t" }],
+  },
+  files: {
+    session: "hooks", cost: 0.12e12, full: 9,
+    blocks: [
+      user("Limit each key to 100 requests a minute, as in @requests.png, and tell the caller when to try again. See @src/ratelimit.rs and #398.", {
+        attachments: [{ blob: "sha256:chart", media_type: "image/svg+xml", name: "requests.png" }],
+        files: [{ path: "src/ratelimit.rs", lines: 19 }, { path: "#398", kind: "issue", state: "open", title: "One client can take all the workers" }],
+      }),
+      reply("Each key now gets 100 requests a minute. A call over the limit is answered with `429` and says in `Retry-After` how long to wait."),
+      end(64_000),
+    ],
   },
   thinking: {
     session: "rate", cost: 1.84e12, full: 38, isWorking: true,
@@ -346,3 +368,53 @@ export const MODELS: Servo.ModelOffers = {
     },
   ],
 };
+
+// The first start
+
+const provider = (name: string, title: string, more: Partial<Servo.ProviderChoice> = {}): Servo.ProviderChoice => ({
+  name, title, preset: name, base_url: `https://api.${name}.com/v1`, key_env: [`${name.toUpperCase()}_API_KEY`], ...more,
+});
+export const CHOICES: Servo.ProviderChoices = {
+  keeps_keys: true,
+  providers: [
+    provider("anthropic", "Anthropic", { key_env_set: ["ANTHROPIC_API_KEY"] }),
+    provider("openai", "OpenAI"), provider("google", "Google"), provider("openrouter", "OpenRouter"),
+    provider("ollama", "Ollama", { local: true, running: true, key_env: [], base_url: "http://localhost:11434/v1" }),
+    provider("xai", "xAI"), provider("mistral", "Mistral"), provider("deepseek", "DeepSeek"),
+    provider("groq", "Groq"), provider("typesafe", "TypeSafe"),
+    provider("acme", "Acme AI", { preset: null, untested: true, api: "chat_completions", base_url: "https://${ACME_REGION}.acme.example/v1", key_env: ["ACME_REGION", "ACME_KEY"] }),
+  ],
+};
+export const CONFIGURED: Servo.ProviderList = {
+  needs_setup: false,
+  providers: [{ name: "anthropic", title: "Anthropic", preset: "anthropic", api: "messages", key: "from ANTHROPIC_API_KEY, set" }],
+};
+export const TRUST: Servo.TrustNeed = {
+  root: root("api"), digest: "d", opens_without: false, keys: ["model", "hooks.handlers"],
+  files: [".servo.json", ".mcp.json", ".servo/skills/release-notes/SKILL.md", ".servo/skills/review/SKILL.md", ".servo/agents/reviewer.md"],
+};
+const price = (input: number, output: number) => ({ input_micros: input * 1e6, output_micros: output * 1e6, conversation_micros: 0 });
+export const REVIEWERS: Servo.ReviewerChoices = {
+  keeps_keys: true, sandboxed: true,
+  choices: [
+    { model: "anthropic/claude-haiku-5-5", title: "Haiku 5.5", provider: "Anthropic", fallback: true, price: price(0.1, 0.5), receives: ["Anthropic"] },
+    { model: "anthropic/claude-opus-5-6", title: "Opus 5.6", provider: "Anthropic", price: price(4, 20), receives: ["Anthropic"] },
+    {
+      model: "typesafe/jev-1.16", title: "Jev 1.16", provider: "TypeSafe", decides: true, price: price(0.04, 0.1), receives: ["TypeSafe"],
+      new_to: ["TypeSafe"], setup: provider("typesafe", "TypeSafe"),
+    },
+  ],
+};
+
+const slash = (name: string, kind?: string, summary = ""): Servo.SlashState => ({
+  name, summary, usage: "", cancellable: false, echoed: true, ...(kind ? { kind } : {}),
+});
+export const COMMANDS: Servo.SlashState[] = [
+  ...(
+    "agents auto-merge automation branch btw changelog compact config copy cost diff effort fork github goal inspect jobs "
+    + "mcp memory model new permissions plugin provider reload rename sandbox storage undo usage workflows worktree"
+  ).split(" ").map((it) => slash(it)),
+  slash("create-pr", "Skill", "Open a pull request with a short summary"),
+  slash("release-notes", "Skill", "Write the notes from what was merged"),
+  slash("linear:triage", "MCP prompt", "Sort new issues and find duplicates"),
+];

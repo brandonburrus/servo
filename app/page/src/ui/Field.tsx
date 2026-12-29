@@ -1,12 +1,18 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
+import type { How, Name } from "../model/names";
 import { partsOf } from "../model/typed";
 
 const CLASSES = {
   mark: "mk2", strong: "mb", emphasized: "mi", struck: "ms", code: "mc", heading: "mh", quote: "mq", item: "ml",
+  command: "cmd2", bang: "bang", shell: "mcode", name: "at",
 } as const;
 
 export interface FieldHandle {
   focus(): void;
+  /** Put `text` in place of all there is, with the caret at `at`, as one step that can be undone. */
+  write(text: string, at: number): void;
+  /** Put words where the caret is, apart from those around it. */
+  insert(words: string): void;
 }
 
 /** What is typed, without the break that only gives an empty last line its room. */
@@ -21,8 +27,8 @@ function textOf(root: Node): string {
 }
 
 /** Draw `text` with its Markdown. Its marks stay, so what is seen is what is sent. */
-function draw(root: HTMLElement, text: string) {
-  const parts = partsOf(text);
+function draw(root: HTMLElement, text: string, names: Name[]) {
+  const parts = [...partsOf(text), ...names.map((it) => ({ from: it.from, to: it.to, kind: "name", level: undefined }) as const)];
   const cuts = [...new Set([0, text.length, ...parts.flatMap((it) => [it.from, it.to])])].sort((a, b) => a - b);
   const nodes: Node[] = [];
   for (let at = 0; at + 1 < cuts.length; at += 1) {
@@ -82,8 +88,18 @@ interface Step {
   at: [number, number];
 }
 
-export function Field({ text, hint, change, press, handle }: {
-  text: string; hint: string; change: (text: string) => void;
+const keyOf = (names: Name[]) => names.map((it) => `${it.from}-${it.to}`).join();
+
+export function Field({ text, hint, list, named, change, moved, press, pasted, handle }: {
+  text: string; hint: string; change: (text: string, caret: number, how: How | "undone") => void;
+  /** What the text names, to color it. */
+  named: (text: string) => Name[];
+  /** Whether what is pasted was taken as something else than its words. */
+  pasted: (data: DataTransfer) => boolean;
+  /** The list that is open for it, by the ID of its element. */
+  list?: string | undefined;
+  /** The caret went elsewhere, or nowhere when some text is selected. */
+  moved: (caret: number) => void;
   /** Whether the key was taken. */
   press: (event: React.KeyboardEvent) => boolean;
   handle: Ref<FieldHandle>;
@@ -96,7 +112,34 @@ export function Field({ text, hint, change, press, handle }: {
   const next = useRef<Step[]>([]);
   const lastTyped = useRef(0);
 
+  const drawn = useRef("");
+  const caret = useRef<[number, number] | null>(null);
+  const paint = (now: string) => {
+    const names = named(now);
+    draw(own.current!, now, names);
+    drawn.current = keyOf(names);
+  };
+
+  const last = useRef({ moved, edit: (_: string, __: [number, number]) => {} });
   useImperativeHandle(handle, () => ({
+    write(now, at) {
+      own.current!.focus();
+      lastTyped.current = 0;
+      last.current.edit(now, [at, at]);
+    },
+    insert(words) {
+      const was = shown.current ?? "";
+      const [from, to] = caret.current ?? [was.length, was.length];
+      const before = was.slice(0, from);
+      const after = was.slice(to);
+      const isApart = /^\s/u.test(after);
+      const now = before + (/\S$/u.test(before) ? " " : "") + (isApart ? words.trimEnd() : words);
+      const at = now.length + (isApart ? 1 : 0);
+      own.current!.focus();
+      lastTyped.current = 0;
+      last.current.edit(now + after, [at, at]);
+      lastTyped.current = 0;
+    },
     focus() {
       own.current!.focus();
       const end = shown.current?.length ?? 0;
@@ -105,23 +148,43 @@ export function Field({ text, hint, change, press, handle }: {
   }));
   useLayoutEffect(() => {
     if (text === shown.current) return;
-    draw(own.current!, text);
+    paint(text);
     const isActive = document.activeElement === own.current;
     shown.current = text;
+    caret.current = null;
     if (isActive) select(own.current!, text.length, text.length);
   }, [text]);
+  // A name gets its color once it is known to be one.
+  const names = keyOf(named(text));
+  useLayoutEffect(() => {
+    if (names === drawn.current || isComposing.current || text !== shown.current) return;
+    const at = document.activeElement === own.current ? selection(own.current!) : null;
+    paint(text);
+    if (at) select(own.current!, ...at);
+  }, [names]);
   useEffect(() => {
     past.current = [];
     next.current = [];
+    const look = () => {
+      if (isComposing.current || document.activeElement !== own.current) return;
+      const at = selection(own.current!);
+      // What is typed says so itself, right after this.
+      if (at) caret.current = at;
+      if (at && textOf(own.current!) === shown.current) last.current.moved(at[0] === at[1] ? at[0] : -1);
+    };
+    document.addEventListener("selectionchange", look);
+    return () => document.removeEventListener("selectionchange", look);
   }, []);
 
-  const show = (now: string, at: [number, number]) => {
-    draw(own.current!, now);
-    select(own.current!, ...at);
+  const show = (now: string, at: [number, number], how: How | "undone") => {
     shown.current = now;
-    change(now);
+    caret.current = at;
+    // It says first what became of the names.
+    change(now, at[1], how);
+    paint(now);
+    select(own.current!, ...at);
   };
-  const edit = (now: string, at: [number, number]) => {
+  const edit = (now: string, at: [number, number], how: How = "typed") => {
     const root = own.current!;
     const was = shown.current ?? "";
     if (now === was) return;
@@ -130,34 +193,38 @@ export function Field({ text, hint, change, press, handle }: {
       past.current.push({ text: was, at: [Math.min(at[0], was.length), Math.min(at[0], was.length)] });
     lastTyped.current = performance.now();
     next.current = [];
-    show(now, at);
-    const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
+    show(now, at, how);
+    const line = getSelection()?.getRangeAt(0).getBoundingClientRect();
     const box = root.getBoundingClientRect();
-    if (caret?.height && caret.bottom > box.bottom) root.scrollTop += caret.bottom - box.bottom + 6;
+    if (line?.height && line.bottom > box.bottom) root.scrollTop += line.bottom - box.bottom + 6;
   };
+  last.current = { moved, edit };
   const typed = () => {
     if (isComposing.current) return;
     const now = textOf(own.current!);
     edit(now, selection(own.current!) ?? [now.length, now.length]);
   };
   // WebKit's own way of adding a line leaves a second break and the caret before it.
-  const insert = (what: string) => {
+  const insert = (what: string, how?: How) => {
     const was = shown.current ?? "";
     const [from, to] = selection(own.current!) ?? [was.length, was.length];
-    edit(was.slice(0, from) + what + was.slice(to), [from + what.length, from + what.length]);
+    // What is pasted is a step of its own.
+    if (how) lastTyped.current = 0;
+    edit(was.slice(0, from) + what + was.slice(to), [from + what.length, from + what.length], how);
+    if (how) lastTyped.current = 0;
   };
   const go = (from: Step[], to: Step[]) => {
     const step = from.pop();
     if (!step) return;
     to.push({ text: shown.current ?? "", at: selection(own.current!) ?? [0, 0] });
     lastTyped.current = 0;
-    show(step.text, step.at);
+    show(step.text, step.at, "undone");
   };
 
   return (
     <div
       ref={own} className="mdin" contentEditable="plaintext-only" suppressContentEditableWarning role="textbox"
-      aria-multiline aria-label="Message" aria-placeholder={hint} data-ph={hint} spellCheck={false}
+      aria-multiline aria-label="Message" {...(list ? { "aria-controls": list, "aria-expanded": true } : {})} aria-placeholder={hint} data-ph={hint} spellCheck={false}
       style={{ userSelect: "text", WebkitUserSelect: "text" }}
       onInput={typed}
       onCompositionStart={() => { isComposing.current = true; }}
@@ -177,7 +244,7 @@ export function Field({ text, hint, change, press, handle }: {
       }}
       onPaste={(event) => {
         event.preventDefault();
-        insert(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+        if (!pasted(event.clipboardData)) insert(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"), "pasted");
       }}
     />
   );

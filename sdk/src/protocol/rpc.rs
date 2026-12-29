@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "schema")]
 use super::connection::Piece;
-use super::connection::{Call, DetailText, FoundRows, GivenServer, OnLost, Running, Tell};
+use super::connection::{
+    BlobPart, Call, DetailText, FoundRows, GivenServer, OnLost, ReadBlob, Running, Tell,
+};
+use crate::Completions;
 use crate::admin::ConfigChange;
 use crate::changes::FileDiff;
 use crate::library::{Deleted, Deletion, UsageReport};
@@ -19,7 +22,7 @@ use crate::offers::ModelOffers;
 use crate::protocol::{EmptyResult, PermissionMode, ReasoningEffort, SessionId, SessionMeta};
 use crate::providers::{
     ConfiguredProvider, ProviderAdded, ProviderChecked, ProviderChoices, ProviderRemoved,
-    ProviderSetup,
+    ProviderSetup, ReviewerChoices, SetupKey,
 };
 use crate::storage::{StorageReport, TrimReport, TrimRequest};
 use crate::view::{BlockPage, ReadBlocks};
@@ -75,10 +78,11 @@ pub use voice::{
     VoiceFile, VoiceFiles, VoiceLevel, VoiceProgress, VoiceState, VoiceText, VoiceWarned,
 };
 pub use workspaces::{
-    BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent, FileEntry,
-    FileList, FilesChanged, FindFiles, FolderList, FolderRoot, FoundFiles, ListFiles, ListFolders,
-    ListPulls, ListWorkspaces, ListedFolder, NoPulls, OpenFolder, PullState, ReadFile,
-    SetWorkspace, WatchFiles, Workspace, Workspaces, WorkspacesChanged,
+    AttachFile, BranchPull, BranchPulls, ContentKind, CreateWorkspace, EntryKind, FileContent,
+    FileEntry, FileList, FileToAttach, FilesChanged, FindFiles, FindReferences, FolderList,
+    FolderRoot, FoundFiles, ListFiles, ListFolders, ListPulls, ListWorkspaces, ListedFolder,
+    NoPulls, OpenFolder, PullState, ReadFile, SetWorkspace, WatchFiles, Workspace, Workspaces,
+    WorkspacesChanged,
 };
 
 /// The version of this protocol, which is apart from that of the session connection. It moves
@@ -153,6 +157,7 @@ methods! {
         ListSessions => "sessions.list" -> SessionList,
         WatchSessions => "sessions.watch" -> RunningSessions,
         ReadSession => "sessions.read" -> BlockPage,
+        ReadSessionBlob => "sessions.blob" -> BlobPart,
         OpenSession => "sessions.open" -> Opening,
         PresentSession => "sessions.present" -> EmptyResult,
         CloseSession => "sessions.close" -> EmptyResult,
@@ -177,6 +182,8 @@ methods! {
         ListChoices => "providers.presets" -> ProviderChoices,
         CheckProvider => "providers.check" -> ProviderChecked,
         AddProvider => "providers.add" -> ProviderAdded,
+        SetProviderKey => "providers.set_key" -> ProviderChecked,
+        ListReviewers => "providers.reviewers" -> ReviewerChoices,
         RemoveProvider => "providers.remove" -> ProviderRemoved,
         TestProvider => "providers.test" -> ProviderTested,
         ListModels => "models.list" -> ModelOffers,
@@ -187,15 +194,18 @@ methods! {
         ListPulls => "workspaces.pulls" -> BranchPulls,
         ListOpenPulls => "pulls.list" -> OpenPulls,
         ReadPull => "pulls.read" -> PullAnswer,
+        FindReferences => "workspaces.references" -> Completions,
         ReadGitHub => "github.status" -> GitHubStanding,
         SignInToGitHub => "github.sign_in" -> GitHubCode,
         CancelGitHubSignIn => "github.cancel" -> EmptyResult,
         SignOutOfGitHub => "github.sign_out" -> EmptyResult,
         ListFolders => "folders.list" -> FolderList,
         OpenFolder => "folders.open" -> FolderRoot,
+        TrustFolder => "folders.trust" -> FolderTrust,
         ListFiles => "files.list" -> FileList,
         FindFiles => "files.find" -> FoundFiles,
         ReadFile => "files.read" -> FileContent,
+        AttachFile => "files.attach" -> FileToAttach,
         WatchFiles => "files.watch" -> EmptyResult,
         ListSettings => "config.list" -> Settings,
         ReadAppSettings => "config.app" -> AppSettings,
@@ -909,6 +919,43 @@ impl TrustNeed {
     );
 }
 
+/// Settle whether the project of a folder is trusted, before any session is opened there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct TrustFolder {
+    pub path: PathBuf,
+    /// What the owner said to the [`FolderTrust::needs`] of the call before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<TrustAnswer>,
+}
+
+impl TrustFolder {
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, answer: None }
+    }
+
+    with_fields!(with_answer => answer: Option<TrustAnswer>);
+}
+
+/// What came of [`TrustFolder`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FolderTrust {
+    /// What the owner has to be asked. Without it a session can be opened there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<TrustNeed>,
+}
+
+impl FolderTrust {
+    #[must_use]
+    pub fn new(needs: Option<TrustNeed>) -> Self {
+        Self { needs }
+    }
+}
+
 /// A host of another version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -989,6 +1036,24 @@ impl ReadSession {
     #[must_use]
     pub fn new(id: SessionId, blocks: ReadBlocks) -> Self {
         Self { id, blocks }
+    }
+}
+
+/// Read a file that was sent with a message of a session, without opening it, a part of at most
+/// 2 MiB at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ReadSessionBlob {
+    pub id: SessionId,
+    #[serde(flatten)]
+    pub part: ReadBlob,
+}
+
+impl ReadSessionBlob {
+    #[must_use]
+    pub fn new(id: SessionId, part: ReadBlob) -> Self {
+        Self { id, part }
     }
 }
 
@@ -1176,6 +1241,47 @@ pub struct AddProvider {
 impl AddProvider {
     #[must_use]
     pub fn new(setup: ProviderSetup) -> Self {
+        Self { setup }
+    }
+}
+
+/// Give a configured provider another key, once the provider has taken it. Nothing is written
+/// when it refuses the key or does not answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct SetProviderKey {
+    /// What the config calls the provider.
+    pub name: String,
+    pub key: SetupKey,
+}
+
+impl SetProviderKey {
+    #[must_use]
+    pub fn new(name: impl Into<String>, key: SetupKey) -> Self {
+        Self {
+            name: name.into(),
+            key,
+        }
+    }
+}
+
+/// List the models that could review commands in the permission mode `auto`. It writes
+/// nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct ListReviewers {
+    /// The first provider, which is not added yet, with the model that new sessions will
+    /// start on. The answer then has no choices when there is nothing to choose: the config
+    /// says already how commands are allowed, or nothing can review them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<ProviderSetup>,
+}
+
+impl ListReviewers {
+    #[must_use]
+    pub fn new(setup: Option<ProviderSetup>) -> Self {
         Self { setup }
     }
 }

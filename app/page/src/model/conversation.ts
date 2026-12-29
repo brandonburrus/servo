@@ -1,11 +1,20 @@
 import type * as Servo from "servo-protocol";
+import { type Attached, Attachments, type Given } from "./attach";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
+import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
+import type { How } from "./names";
+import type { Named } from "./mentions";
+import { fitting } from "./offers";
+import { Pictures } from "./pictures";
 import { Problem } from "./server";
+import { Slash } from "./slash";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { COMMAND, isShell } from "./typed";
+import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
 
 export type Stage =
@@ -27,13 +36,18 @@ export const otherWay = (way: Way): Way => (way === "steer" ? "queue" : "steer")
 interface Letter {
   id: string;
   text: string;
+  /** What the owner typed for it, when that is not the text. */
+  line?: string;
+  own?: Attachments;
   way: Way;
+  attached: Attachments;
 }
 
 /** A message that is on its way. `waits` is what it waits for during a turn, and null when it begins one. */
 export interface Sending {
   id: string;
   text: string;
+  files: Attached[];
   waits: "Now" | "Next" | null;
 }
 
@@ -73,6 +87,46 @@ export class Conversation extends Store {
   chosen: Chosen = {};
   draft: string;
 
+  private readonly inSession: Asks = {
+    ask: async (method, params) => this.server.askIn(await this.open(), method, params),
+  };
+  readonly changes = new Changes(this.inSession);
+  agents: Servo.AgentInfo[] = [];
+  /** What can be run here, once Servo said so. */
+  commands: Servo.SlashState[] | null = null;
+  /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
+  panel: boolean | null = null;
+  private hasChanged = false;
+  private looksForChanges: ReturnType<typeof setTimeout> | null = null;
+  /** The dialog that puts files back, while it is open. */
+  undo: Undo | null = null;
+  /** The commands behind those dialogs that have not ended, the oldest first. Servo runs one at a time. */
+  private undoing: { undo: Undo; over: Promise<void> }[] = [];
+  /** The slash command that runs, and the dialogs of it. */
+  readonly slash = new Slash({
+    ask: this.inSession.ask,
+    ended: () => this.closeIfIdle(),
+    free: () => Promise.all(this.undoing.map((it) => it.over)),
+    fails: (problem, line) => {
+      if (line && !this.draft) this.comesBack(line, this.ofCommand ?? this.noneYet());
+      if (this.stage.is !== "needs") this.fail(problem);
+    },
+    fill: (text) => {
+      if (!this.draft) this.write(text);
+    },
+    submit: (text, line) => {
+      (this.goesOnIn ?? this).post(text, this.usualWay, this.ofCommand ?? this.noneYet(), line);
+      this.goesOnIn = null;
+    },
+    switches: async (to) => {
+      const next = await this.desk.switches(this, to);
+      this.goesOnIn = next;
+      return { id: next.session!, cwd: next.cwd };
+    },
+  });
+  /** The session that the running command changed to. What it sends goes there. */
+  private goesOnIn: Conversation | null = null;
+
   handle: string | null = null;
   viewers = 0;
   private storedModel: string | null = null;
@@ -84,11 +138,19 @@ export class Conversation extends Store {
   private hasView = false;
   /** How many messages the owner sent from here. */
   sentCount = 0;
+  /** The provider whose key the owner is changing. */
+  fixes: string | null = null;
+  /** The key was changed, so trying again is what comes next. */
+  hasNewKey = false;
   /** A turn that failed is being tried again. */
   private isTrying = false;
   private movedFrom: string | null = null;
   private lastAsked = -Infinity;
   private asksLater: ReturnType<typeof setTimeout> | null = null;
+
+  private beganHere = false;
+  /** Where a command wants a new session to work. */
+  private worktree: Servo.WorktreeChoice | null = null;
 
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
@@ -97,7 +159,23 @@ export class Conversation extends Store {
 
   static fresh(root: string, desk: Desk): Conversation {
     const it = new Conversation(desk, root, root);
-    it.draft = desk.draftOf(desk.draftKey(it));
+    it.restore(desk.draftOf(desk.draftKey(it)));
+    return it;
+  }
+
+  /** One that begins without a message, as a command asks for it. */
+  static begun(root: string, cwd: string, worktree: Servo.WorktreeChoice | null, desk: Desk): Conversation {
+    const it = new Conversation(desk, cwd, root);
+    it.worktree = worktree;
+    return it;
+  }
+
+  /** The conversation of an agent, which is only read. */
+  static ofAgent(session: string, at: Conversation): Conversation {
+    const it = new Conversation(at.desk, at.cwd, at.root);
+    it.session = session;
+    it.stage = { is: "stored" };
+    it.transcript.detail = at.transcript.detail;
     return it;
   }
 
@@ -108,7 +186,7 @@ export class Conversation extends Store {
     it.branch = row.branch ?? null;
     it.storedModel = `${row.provider}/${row.model}`;
     it.stage = { is: "stored" };
-    it.draft = desk.draftOf(row.id);
+    it.restore(desk.draftOf(row.id));
     return it;
   }
 
@@ -121,8 +199,17 @@ export class Conversation extends Store {
   get isWorking() {
     return this.activity?.phase === "working";
   }
+  /** The question that the field answers. */
+  get answering(): Question | null {
+    const question = this.asks[0]?.question;
+    return question?.takesWords ? question : null;
+  }
   get isNew() {
     return this.stage.is === "new";
+  }
+  /** Nothing was said in it yet, also when a command had it opened already. */
+  get isBlank() {
+    return this.isNew || (this.beganHere && this.transcript.isEmpty && !this.sending.length);
   }
   get turnBegan(): number | null {
     return this.isWorking ? (this.activity?.turn_started_at_ms ?? null) : null;
@@ -134,10 +221,27 @@ export class Conversation extends Store {
     return known.length ? known.reduce((a, b) => a + b, 0) : null;
   }
 
-  write(text: string) {
+  write(text: string, how: How | "undone" = "typed") {
+    this.attachments.edited(this.draft, text, how);
+    this.wrote(text);
+  }
+  private wrote(text: string) {
     this.draft = text;
-    this.desk.keepDraft(this.desk.draftKey(this), text);
+    this.keepDraft();
     this.changed();
+    // A name that is still being typed is not asked for.
+    clearTimeout(this.looking);
+    this.looking = setTimeout(() => this.lookUp(), 200);
+  }
+  private lookUp() {
+    if (this.server.state.is === "ready") void this.attachments.look(this.draft);
+  }
+  private restore(text: string) {
+    this.attachments.edited("", text, "back");
+    this.draft = text;
+  }
+  private keepDraft() {
+    this.desk.keepDraft(this.desk.draftKey(this), this.attachments.forDisk(this.draft));
   }
 
   say(notice: Problem | null) {
@@ -155,6 +259,7 @@ export class Conversation extends Store {
   /** Bring what is shown up to date. It starts no host. */
   look() {
     const { session } = this;
+    this.lookUp();
     if (this.stage.is !== "stored" || !session) return;
     if (this.desk.isRunning(session)) return void this.open().catch(() => {});
     this.server.call("sessions.read", { id: session }, (it) => {
@@ -226,6 +331,7 @@ export class Conversation extends Store {
 
   private async reallyOpen(answers?: Servo.Answers): Promise<string> {
     const wasNew = this.isNew;
+    this.beganHere ||= wasNew;
     this.stands({ is: "opening" });
     try {
       const what: Servo.OpenSession = {
@@ -235,7 +341,7 @@ export class Conversation extends Store {
           : {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
-                model: this.chosen.model ?? null,
+                model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
               },
             }),
       };
@@ -324,6 +430,11 @@ export class Conversation extends Store {
     );
   }
 
+  /** Choose a provider first. The session goes on by itself when there is one. */
+  setUp() {
+    this.desk.setUp(this);
+  }
+
   /** Leave the question alone. What waited to be sent goes back to the field. */
   dismissNeed() {
     this.stands({ is: this.session ? "stored" : "new" });
@@ -333,12 +444,11 @@ export class Conversation extends Store {
   moves(id: string, cwd: string | null) {
     if (id === this.session) return;
     this.movedFrom = this.session;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.desk.moved(this, this.session, id);
     this.session = id;
     if (cwd) this.cwd = cwd;
-    this.desk.keepDraft(id, draft);
+    this.keepDraft();
     this.changed();
   }
 
@@ -377,6 +487,7 @@ export class Conversation extends Store {
     this.activity = null;
     this.asks = [];
     this.queue = [];
+    this.slash.drop();
     this.keepUnsent();
   }
 
@@ -384,7 +495,9 @@ export class Conversation extends Store {
   closeIfIdle() {
     const { handle } = this;
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
-    if (this.asks.length || this.outbox.length || this.queue.length) return;
+    // Servo stores no session without a message, so this one would be gone.
+    if (this.isBlank) return;
+    if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -392,7 +505,12 @@ export class Conversation extends Store {
 
   // Hearing
 
+  asked(method: string, params: unknown, answer: Answering): boolean {
+    return this.undoing.some((it) => it.undo.asked(method, params, answer)) || this.slash.asked(method, params, answer);
+  }
+
   told(method: string, params: unknown) {
+    if (this.undoing.some((it) => it.undo.told(method, params)) || this.slash.told(method, params)) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -400,6 +518,7 @@ export class Conversation extends Store {
         this.transcript.put(block);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
+        if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
         return;
       }
       case "view.text": return this.transcript.grow(params as Servo.ViewText);
@@ -427,6 +546,11 @@ export class Conversation extends Store {
       this.title = state.session.title ?? this.title;
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
+    }
+    if (state.agents) this.agents = state.agents.list;
+    if (state.commands) {
+      this.commands = state.commands;
+      this.desk.learns(this.root, state.commands);
     }
     if (state.model) this.model = state.model;
     if (state.permissions) this.mode = state.permissions.mode;
@@ -468,23 +592,212 @@ export class Conversation extends Store {
     );
   }
 
+  // What it changed
+
+  get isPanelOpen() {
+    return this.panel ?? this.hasChanged;
+  }
+  showPanel(is: boolean) {
+    this.panel = is;
+    this.changed();
+  }
+
+  /** Something ran that can have changed files. */
+  filesChanged() {
+    this.changes.touch();
+    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    this.looksForChanges = setTimeout(async () => {
+      const { handle } = this;
+      this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
+      this.looksForChanges = null;
+      if (this.hasChanged) this.changed();
+    }, 500);
+  }
+
+  /** Open the dialog that puts files back, at the state before `message` when it is given. */
+  openUndo(message: string | null = null) {
+    if (this.undo) return;
+    const undo = new Undo(this.inSession, message, (said, isDone) => {
+      this.undo = null;
+      if (isDone) this.filesChanged();
+      if (said instanceof Problem) this.fail(said);
+      else if (said) this.say(isDone ? undo.report(said) : new Problem(said, undefined, "warning"));
+      else this.changed();
+    });
+    this.undo = undo;
+    const before = Promise.all([this.undoing.at(-1)?.over, this.slash.over]);
+    const mine = { undo, over: before.then(() => undo.run()) };
+    this.undoing.push(mine);
+    void mine.over.then(() => {
+      this.undoing = this.undoing.filter((it) => it !== mine);
+    });
+    this.changed();
+  }
+
+  // What goes with the message
+
+  /** What the draft names and what goes with it. */
+  private attachments = this.noneYet();
+  /** Where the field wants the names of files, while it is shown. */
+  putsNames: ((names: string) => void) | null = null;
+  private looking: ReturnType<typeof setTimeout> | undefined;
+
+  private noneYet() {
+    return new Attachments(() => this.server, () => this.cwd, () => this.changed());
+  }
+
+  get attached(): Attached[] {
+    const all = this.attachments.of(this.draft);
+    // An answer is only words, so the files that it names are not read.
+    return this.answering ? all.filter((it) => it.is !== "text") : all;
+  }
+  /** Whether it has something that is nowhere else. */
+  get holdsFiles() {
+    return this.isAttaching || this.attached.some((it) => it.path === null || it.is === "lines");
+  }
+  get attachedCount() {
+    return this.attached.length;
+  }
+  /** What the draft names, to color it. */
+  namedIn = (text: string) => this.attachments.named(text);
+  /** Files are being read for the draft. */
+  get isAttaching() {
+    return this.attachments.isReading;
+  }
+
+  /** Attach what the owner dropped, pasted, or chose. */
+  attach(given: Given[]) {
+    if (!given.length) return;
+    if (this.answering) return this.say(new Problem("An answer can't carry files", "Answer first, then send them in a message.", "warning"));
+    if (isShell(this.draft)) return this.say(new Problem("A shell command can't carry files", "Run it first, then send them in a message.", "warning"));
+    const mine = this.attachments;
+    mine.add(given, () => this.draft, (names) => {
+      // The message can be gone by now, and then they go with the next one.
+      if (mine !== this.attachments) for (const it of mine.of(names)) this.attachments.addAgain(it);
+      if (this.putsNames) this.putsNames(names);
+      else this.write(`${this.draft}${/\S$/u.test(this.draft) ? " " : ""}${names}`);
+    }).then(
+      () => {
+        const way = this.sendsThen;
+        this.sendsThen = null;
+        if (way) this.send(way);
+      },
+      (error: unknown) => {
+        this.sendsThen = null;
+        this.say(Problem.of(error));
+      },
+    );
+    this.changed();
+  }
+  /** The owner sent it while a file was still being read. */
+  private sendsThen: Way | null = null;
+
+  async chooseFiles() {
+    const paths = await this.desk.host.chooseFiles().catch(() => []);
+    this.attach(paths.map((path) => ({ path })));
+  }
+
+  /** The files and agents that `typed` can be a name of, also before a session is open. */
+  async findNames(typed: string): Promise<Named> {
+    const open = await this.complete({ kind: "file", typed });
+    if (open) {
+      const [agents, files] = [true, false].map((is) => (open.rows ?? []).filter((it) => (it.kind === "agent") === is));
+      return {
+        files: files!.map((it) => it.value), agents: agents!.map((it) => ({ name: it.value, note: it.detail ?? "" })),
+        isReading: !!open.reading,
+      };
+    }
+    const agents = this.server.ask("agents.list", { cwd: this.cwd }).then((it) => it.agents, () => []);
+    const { paths } = await this.server.ask("files.find", { root: this.root, text: typed });
+    const under = this.cwd === this.root ? "" : `${this.cwd.slice(this.root.length + 1)}/`;
+    return {
+      files: paths.filter((it) => it.startsWith(under) && it !== under).map((it) => it.slice(under.length)),
+      agents: fitting(await agents, typed, (it) => it.name).map((it) => ({ name: it.name, note: it.description })),
+      isReading: false,
+    };
+  }
+  /** The issues and pull requests that can be named here. */
+  async numbers(): Promise<Servo.Completions> {
+    return (await this.complete({ kind: "reference", typed: "" })) ??
+      this.server.ask("workspaces.references", { root: this.root, typed: "" });
+  }
+
+  detach(it: Attached) {
+    this.write(this.attachments.without(this.draft, it));
+  }
+
+  /** Name lines of a file at the end of the draft, with what the owner says about them. */
+  attachLines({ excerpt, note }: { excerpt: Servo.Excerpt; note?: string }) {
+    const name = this.attachments.addLines(excerpt);
+    // The same lines once more say nothing new, but a note about them does.
+    if (!note && this.attachments.of(this.draft).some((it) => it.tag === name)) return;
+    const said = `${name} ${note ? `${note}\n` : ""}`;
+    this.write(this.draft + (note && this.draft && !this.draft.endsWith("\n") ? "\n" : /\S$/u.test(this.draft) ? " " : "") + said);
+  }
+
   // Saying
+
+  /** Run a slash command. */
+  run(name: string, args = "") {
+    if (this.session) this.desk.takes(this.session);
+    const all = this.desk.commandsFor(this) ?? [];
+    const known = all.find((it) => it.name === name) ?? all.find((it) => it.aliases?.includes(name));
+    this.desk.runs(this, known?.name ?? name, args.trim());
+  }
+
+  /** Run a command line in the session's folder. Servo gets what it prints. */
+  async shell(command: string) {
+    if (this.session) this.desk.takes(this.session);
+    this.sentCount += 1;
+    try {
+      await this.inSession.ask("shell", { command });
+    } catch (error) {
+      if (!this.draft) this.write(`!${command}`);
+      if (this.stage.is !== "needs") this.fail(Problem.of(error));
+    }
+  }
 
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
     const text = this.draft.trim();
-    if (!text) return;
-    const refused = refusal(text);
-    if (refused) return this.say(refused);
+    if (!text || text === "!") return;
+    if (this.isAttaching) {
+      this.sendsThen = way;
+      return;
+    }
+    this.write(this.draft.trimEnd());
+    this.write(text);
+    const own = this.attachments;
+    try {
+      own.loadOf(text);
+    } catch (error) {
+      return this.say(Problem.of(error));
+    }
+    this.attachments = this.noneYet();
+    this.wrote("");
+    if (isShell(text)) return void this.shell(text.slice(1).trim());
+    const command = COMMAND.exec(text)?.[0];
+    if (command) {
+      this.ofCommand = own;
+      return this.run(command.slice(1), text.slice(command.length));
+    }
+    this.post(text, way, own);
+  }
+  /** What the command that ran last was typed with. */
+  private ofCommand: Attachments | null = null;
+
+  /** Send `text`. The conversation shows `line` until Servo shows it. */
+  private post(text: string, way: Way, own: Attachments, line?: string) {
+    if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
-    this.write("");
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way };
+    const attached = line === undefined ? own : own.asArguments(text, line.replace(COMMAND, "").trim());
+    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, attached, ...(line ? { line, own } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text, waits }];
+    this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: attached.of(text), waits }];
     this.changed();
     void this.pump();
   }
@@ -496,6 +809,7 @@ export class Conversation extends Store {
 
   /** Servo shows these itself now. */
   private shown(ids: string[]) {
+    for (const id of ids) if (!this.queue.some((it) => it.id === id)) this.sent.delete(id);
     if (this.sending.some((it) => ids.includes(it.id)))
       this.sending = this.sending.filter((it) => !ids.includes(it.id));
   }
@@ -517,8 +831,9 @@ export class Conversation extends Store {
       for (let letter = this.outbox[0]; letter; letter = this.outbox[0]) {
         const handle = await this.open();
         const steers = this.isWorking && letter.way === "steer";
-        const input = { send_id: letter.id, text: letter.text };
-        await this.server.askIn(handle, steers ? "steer" : "send", input);
+        const load = await this.upload(handle, letter);
+        await this.server.askIn(handle, steers ? "steer" : "send", { send_id: letter.id, text: letter.text, ...load });
+        this.sent.set(letter.id, letter.attached);
         this.outbox.shift();
       }
     } catch (error) {
@@ -533,18 +848,50 @@ export class Conversation extends Store {
     }
   }
 
+  /** What was sent and may still be taken back, by the ID of its message. */
+  private sent = new Map<string, Attachments>();
+  readonly pictures = new Pictures((asked) => this.server.ask("sessions.blob", { id: this.session!, ...asked }));
+
+  /** Give Servo the files of a message. It takes them once, so each time that it is sent they go again. */
+  private async upload(handle: string, { text, attached }: Letter) {
+    await attached.look(text);
+    const { files, excerpts, expand } = attached.loadOf(text);
+    const attachments: string[] = [];
+    for (const it of files) {
+      if (it.data === undefined) {
+        attachments.push(it.staged!);
+        continue;
+      }
+      const taken = await this.server.askIn(handle, "attachment", { name: it.name, data_b64: it.data });
+      attachments.push(taken.attachment_id);
+      this.pictures.put(`sha256:${taken.sha256}`, it);
+    }
+    return {
+      ...(attachments.length ? { attachments } : {}), ...(excerpts.length ? { excerpts } : {}),
+      ...(expand.length ? { expand } : {}),
+    };
+  }
+
   /** Put what was not sent back into the field. */
   private giveBack() {
-    const texts = [...this.outbox.map((it) => it.text), this.draft].filter(Boolean);
+    const { outbox } = this;
     this.outbox = [];
     this.sending = [];
-    this.write(texts.join("\n\n"));
+    for (const it of outbox.reverse()) this.comesBack(it.line ?? it.text, it.own ?? it.attached);
+  }
+  private comesBack(text: string, own: Attachments) {
+    this.wrote(this.attachments.before(this.draft, text, own));
   }
 
   /** Do what the owner chose about the turn that failed. */
   async take(remedy: Remedy) {
     if (!this.failed || this.isTrying) return;
+    if (remedy === "fixKey") {
+      this.fixes = this.failed.provider;
+      return this.changed();
+    }
     this.isTrying = true;
+    this.hasNewKey = false;
     this.read();
     try {
       const handle = await this.open();
@@ -556,6 +903,17 @@ export class Conversation extends Store {
       this.isTrying = false;
       this.read();
     }
+  }
+
+  /** The window for the key was closed, and `isFixed` when there is another one now. */
+  hasFixed(isFixed: boolean) {
+    this.fixes = null;
+    if (isFixed) {
+      this.hasNewKey = true;
+      // An open session reads the key again, and one that is not reads it when it opens.
+      if (this.handle) this.server.callIn(this.handle, "reload", {}, this.heard);
+    }
+    this.changed();
   }
 
   private heard = (it: unknown) => {
@@ -572,7 +930,16 @@ export class Conversation extends Store {
     if (!this.handle) return;
     this.server.callIn(this.handle, "queue.take", { queue_id: id }, (it) => {
       if (it instanceof Problem) return this.fail(it);
-      this.write([it.text, this.draft].filter(Boolean).join("\n\n"));
+      const mine = this.sent.get(id);
+      this.sent.delete(id);
+      if (!mine) {
+        const own = this.noneYet();
+        return this.comesBack(own.took(it), own);
+      }
+      // The files are here, and they are given to Servo again when it is sent.
+      for (const { attachment_id } of it.attachments ?? [])
+        if (this.handle) this.server.callIn(this.handle, "attachment.release", { attachment_id }, () => {});
+      this.comesBack(it.text, mine);
     });
   }
 
@@ -619,6 +986,9 @@ export class Conversation extends Store {
   /** Answer in the owner's own words, which come back when Servo does not take them. */
   replyWith(question: Question, text: string) {
     if (!this.handle) return;
+    if (this.attached.length) {
+      return this.say(new Problem("An answer can't carry files", "Take them out, and send them in a message after the answer.", "warning"));
+    }
     this.write("");
     const reply: Servo.QuestionReply = question.choices.length
       ? { answered_choices: { choices: [], context: text } }
@@ -657,6 +1027,26 @@ export class Conversation extends Store {
     }
   }
 
+  /** How hard its model can think, and how hard it does. */
+  efforts(offers: Servo.ModelOffers | null): { levels: string[]; current: string | null } {
+    const name = (this.isNew ? this.chosen.model : null) ?? this.modelName ?? offers?.current;
+    const known = offers?.providers
+      .flatMap((it) => it.models.map((model) => ({ model, name: `${it.name}/${model.id}` })))
+      .find((it) => it.name === name)?.model;
+    return {
+      levels: (!this.isNew && this.model?.reasoning.supported) || known?.efforts || [],
+      current: (this.isNew ? (this.chosen.effort ?? known?.effort) : this.model?.reasoning.effort) ?? null,
+    };
+  }
+
+  spent = (): Promise<Servo.Spent> => this.inSession.ask("spending", {});
+
+  /** What could be meant by typed words. It answers nothing while no session is open. */
+  async complete(what: Servo.Complete): Promise<Servo.Completions | null> {
+    if (!this.handle || !this.hasView) return null;
+    return this.server.askIn(this.handle, "complete", what).catch(() => null);
+  }
+
   /** The models that this session could ask. */
   offers(): Promise<Servo.ModelOffers> {
     return this.handle && this.hasView
@@ -667,24 +1057,19 @@ export class Conversation extends Store {
   /** Work in another project, before the first message. */
   chooseRoot(root: string) {
     if (!this.isNew || root === this.root) return;
-    const { draft } = this;
     this.desk.keepDraft(this.desk.draftKey(this), "");
     this.root = root;
     this.cwd = root;
     this.chosen = {};
-    this.write(draft || this.desk.draftOf(this.desk.draftKey(this)));
+    this.attachments.moves();
+    if (this.draft) return this.wrote(this.draft);
+    this.restore(this.desk.draftOf(this.desk.draftKey(this)));
+    this.wrote(this.draft);
   }
 }
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
 
-/** Why a line that a terminal runs itself is not sent. The model would get it as a message. */
-export function refusal(text: string): Problem | null {
-  const hint = "or begin with another word to send it as a message.";
-  if (text.startsWith("!") && text.length > 1)
-    return new Problem("The app can't run `!` lines yet", `Run it in a terminal, ${hint}`, "warning");
-  // The path of a file has another slash or a dot.
-  const word = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u.exec(text)?.[0];
-  return word ? new Problem(`The app can't run ${word} yet`, `Use it in a terminal, ${hint}`, "warning") : null;
-}
+/** What can change files, beside the owner. */
+const WRITES = new Set(["command", "shell", "agent", "turn_end"]);

@@ -1,5 +1,6 @@
 import type { Conversation } from "./conversation";
 import type { Desk } from "./desk";
+import { runsHere } from "./own";
 import { Problem } from "./server";
 import { Store } from "./store";
 
@@ -13,11 +14,21 @@ export class Place extends Store {
   fieldCalls = 0;
   cardCalls = 0;
   endCalls = 0;
+  /** The menu under the field that a command opens. */
+  menu: { kind: "Model" | "Effort"; calls: number } | null = null;
+  quits: () => void = () => {};
   private past: Spot[] = [];
   private at = -1;
 
   constructor(readonly desk: Desk) {
     super();
+    desk.settled = (root) => this.new(root);
+    desk.shown = (next, at) => {
+      if (this.conversation === at && next.session) this.open(next.session);
+    };
+    desk.runs = (at, name, args) => {
+      if (!runsHere(this, at, name, args)) void at.slash.run(name, args);
+    };
   }
 
   private get spot(): Spot | null {
@@ -89,6 +100,11 @@ export class Place extends Store {
     this.show(this.find(this.past[next]!)!);
   }
 
+  toMenu(kind: "Model" | "Effort") {
+    this.menu = { kind, calls: (this.menu?.calls ?? 0) + 1 };
+    this.changed();
+  }
+
   toField() {
     this.fieldCalls += 1;
     this.changed();
@@ -104,6 +120,8 @@ export class Place extends Store {
 
   /** Start in a folder that the owner picks. */
   async chooseFolder() {
+    const { first } = this.desk;
+    if (first) return void (first.from || first.choose());
     try {
       const folder = await this.desk.host.chooseFolder();
       if (!folder) return;

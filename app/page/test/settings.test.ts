@@ -1,0 +1,154 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { type Look, Looks, faceOf, rootOf, solidOf } from "../src/model/look";
+import { type Page, type Row, amount, found, pagesOf, since, spent } from "../src/model/pages";
+import { Settings } from "../src/model/settings";
+import { NodeHost, SERVO, World, until } from "./world";
+
+const LOOK: Look = { glass: true, lights: "monotone", theme: "system" };
+const rowOf = (pages: Page[], id: string): Row =>
+  pages.flatMap((it) => it.groups.flatMap((group) => group.rows)).find((it) => it.id === id)!;
+
+describe("how the app looks", () => {
+  test("what was not chosen is what it is by itself", () => {
+    expect([solidOf(LOOK), solidOf({ ...LOOK, glass: false }), solidOf({ ...LOOK, solid: 60 })]).toEqual([45, 80, 60]);
+    const { className, style } = rootOf({ ...LOOK, lights: "rainbow", size: 1.15 }, true);
+    expect(className).toBe("sv k-twins light lt-rain");
+    expect([style["--tz"], style["--cz"], style["--ui"]]).toEqual([1.15, 1, '"Geist",system-ui,sans-serif']);
+  });
+
+  test("a font's name can't end the style it is in", () => {
+    expect(faceOf('A";color:red', "code")).toBe('"A\\";color:red",ui-monospace,monospace');
+    expect(faceOf("San Francisco", "text")).toBe("-apple-system,system-ui,sans-serif");
+  });
+
+  test("a change shows at once, and null takes it back", async () => {
+    const kept: unknown[] = [];
+    const host = { look: async () => LOOK, prefer: (it: unknown) => kept.push(it) };
+    const looks = new Looks(host as never);
+    await looks.start();
+    looks.set({ font: "Charter" });
+    expect(looks.now.font).toBe("Charter");
+    looks.set({ font: null });
+    expect(looks.now).toEqual(LOOK);
+    expect(kept).toEqual([{ font: "Charter" }, { font: null }]);
+  });
+});
+
+describe("budgets", () => {
+  test("days, weeks from Monday, and months are those of UTC", () => {
+    expect(since(new Date("2026-12-27T23:59:00Z"))).toEqual({ day: "2026-12-27", week: "2026-12-21", month: "2026-12-01" });
+    expect(since(new Date("2026-12-28T00:00:00Z")).week).toBe("2026-12-28");
+  });
+  test("it says when a price is missing", () => {
+    const rows = [{ day: "2026-12-26", cost: 5 }, { day: "2026-12-27", cost: 3 }, { day: "2026-12-28", cost: null }];
+    expect(spent(rows as never, "2026-12-27")).toEqual({ cost: 3, isPartial: true });
+    expect(spent(rows as never, "2026-12-29")).toEqual({ cost: 0, isPartial: false });
+  });
+  test("large numbers are read as words", () => {
+    expect([200, 1500, 1e6, 2_500_000].map(amount)).toEqual(["200", "1,500", "1 million", "2.5 million"]);
+  });
+});
+
+/** The window's state against a real `servo rpc`. */
+describe.skipIf(!SERVO)("Servo's settings", { timeout: 30_000 }, () => {
+  const inWorld = (run: (settings: Settings, world: World, pages: () => Page[]) => Promise<void>, env = {}) =>
+    World.with([], "auto", async (world) => {
+      const { SERVO_MODEL: _, ...rest } = world.env;
+      const settings = new Settings(new NodeHost(SERVO!, { ...rest, ...env }, join(world.home, "settings")));
+      try {
+        await settings.start();
+        await until("they are read", () => settings.isRead);
+        await run(settings, world, () => pagesOf(settings, LOOK, () => {}));
+      } finally {
+        await settings.server.leave();
+      }
+    });
+  const configOf = (world: World) => JSON.parse(readFileSync(join(world.home, ".servo/config.json"), "utf8"));
+
+  test("a change shows at once and is in the config", () =>
+    inWorld(async (settings, world, pages) => {
+      const mode = rowOf(pages(), "permissions.mode").control!;
+      if (mode.is !== "segments") throw new Error("not a choice");
+      expect(mode.at).toBe("auto");
+      mode.set("manual");
+      expect(rowOf(pages(), "permissions.mode").control).toMatchObject({ at: "manual" });
+      const cost = rowOf(pages(), "budgeting.limits.cost").control!;
+      if (cost.is !== "menu") throw new Error("not a menu");
+      cost.set("25");
+      settings.setApp("bash_verbosity", "output");
+      await settings.read();
+      expect(configOf(world)).toMatchObject({
+        permissions: { mode: "manual" }, budgeting: { limits: { cost: 25 } },
+        experimental: { app: { bash_verbosity: "output" } },
+      });
+      expect(rowOf(pages(), "app.bash_verbosity").control).toMatchObject({ at: "output" });
+      const again = rowOf(pages(), "budgeting.limits.cost").control!;
+      if (again.is === "menu") again.set("none");
+      await settings.read();
+      expect(configOf(world).budgeting?.limits?.cost).toBeUndefined();
+    }));
+
+  test("a refused change goes back and says why", () =>
+    inWorld(async (settings, _, pages) => {
+      settings.set("permissions.mode", "bogus");
+      await until("it is refused", () => settings.refusal("permissions.mode") !== undefined);
+      await settings.read();
+      const row = rowOf(pages(), "permissions.mode");
+      expect(row.control).toMatchObject({ at: "auto" });
+      expect(row.bad).toContain("not a permission mode");
+      settings.set("permissions.mode", "all");
+      expect(rowOf(pages(), "permissions.mode").bad).toBeUndefined();
+    }));
+
+  test("rules for files keep what they say of the other", () =>
+    inWorld(async (settings, world) => {
+      settings.setRule("commands", "cargo test", "allow");
+      settings.setRule("write", "docs/**", "ask");
+      settings.setRule("read", "docs/**", "deny");
+      await settings.read();
+      expect(configOf(world).permissions).toMatchObject({
+        commands: { "cargo test": "allow" }, files: { "docs/**": { read: "deny", write: "ask" } },
+      });
+      expect(settings.rules).toHaveLength(3);
+      settings.setRule("read", "docs/**", null);
+      settings.setRule("commands", "cargo test", null);
+      await settings.read();
+      expect(configOf(world).permissions.files).toEqual({ "docs/**": "ask" });
+      expect(configOf(world).permissions.commands).toBeUndefined();
+    }));
+
+  test("what a variable decides can't be changed, and says so", () =>
+    inWorld(async (_, __, pages) => {
+      const row = rowOf(pages(), "model.default");
+      expect(row.isFixed).toBe(true);
+      expect(row.help).toContain("SERVO_MODEL");
+    }, { SERVO_MODEL: "mock/scenario" }));
+
+  test("only models that can check commands are offered for that, and who is sent them is said", () =>
+    inWorld(async (settings, world, pages) => {
+      const price = { input_micros: 1, output_micros: 1, conversation_micros: 0 };
+      await settings.readModels();
+      settings.reviewers = [
+        { model: "anthropic/small", title: "Small", provider: "Anthropic", fallback: true, price, receives: ["Anthropic"] },
+        { model: "typesafe/jev-1.16", title: "Jev 1.16", provider: "TypeSafe", decides: true, price, receives: ["TypeSafe"] },
+      ];
+      const row = rowOf(pages(), "model.permissions");
+      if (row.control?.is !== "menu") throw new Error("not a menu");
+      expect(row.control.choices.map((it) => [it.name, it.head])).toEqual([
+        ["Chosen by Servo", undefined], ["Small", "Anthropic"], ["Jev 1.16", "TypeSafe"],
+      ]);
+      expect(row.help).toMatch(/^Now Small\. .*gives its reason\. They are sent to Anthropic/);
+      row.control.set("typesafe/jev-1.16");
+      expect(rowOf(pages(), "model.permissions").help).toMatch(/^It sees .*gives no reason\. They are sent to TypeSafe/);
+      await until("it is kept", () => configOf(world).model?.permissions === "typesafe/jev-1.16");
+    }));
+
+  test("the search finds settings on every page", () =>
+    inWorld(async (_, __, pages) => {
+      expect(found(pages(), " TOKENS ").map((it) => it.name)).toEqual(["Budgets: stop a session at"]);
+      expect(found(pages(), "rainbows")).toEqual([]);
+      expect(found(pages(), "font").flatMap((it) => it.rows.map((row) => row.id))).toContain("mono");
+    }));
+});

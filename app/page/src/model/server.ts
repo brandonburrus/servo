@@ -15,6 +15,9 @@ export class Problem extends Error {
   static gone = () => new Problem("Servo is starting again", undefined, "gone");
 }
 
+/** The app started without what the owner's shell sets. */
+export const SILENT = new Problem("Your login shell didn't answer", "Keys and tools that its startup files set are missing. Open the app again.", "warning");
+
 type AppCalls = Servo.AppCalls;
 type SessionCalls = Servo.SessionCalls;
 type Then<Reply> = (answer: Reply | Problem) => void;
@@ -23,6 +26,8 @@ type Then<Reply> = (answer: Reply | Problem) => void;
 export interface Listener {
   isReady(): void;
   told(method: string, params: unknown): void;
+  /** Servo asks for something. `false` when nothing here can answer it. */
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean;
   /** What was open is not open any more. */
   lost(): void;
 }
@@ -149,9 +154,16 @@ export class Server extends Store {
     }
     if (message.method !== undefined) {
       if (message.id === undefined) return this.listener?.told(message.method, message.params);
-      // Only a slash command asks these, and this app runs none yet.
-      const error = { code: -32601, message: "This app cannot show that yet" };
-      return this.write({ id: message.id, error });
+      const { id } = message;
+      const mine = this.generation;
+      const answer = (it: object | Problem) => {
+        // The one that asked can be gone by now.
+        if (mine !== this.generation) return;
+        this.write(it instanceof Problem ? { id, error: { code: -32601, message: it.message } } : { id, result: it });
+      };
+      if (!this.listener?.asked(message.method, message.params, answer))
+        answer(new Problem("This app cannot show that yet"));
+      return;
     }
     if (message.id === undefined) return;
     const then = this.waiting.get(message.id);
@@ -205,6 +217,35 @@ export class Server extends Store {
     return new Promise<AppCalls[M]["reply"]>((done, fail) =>
       this.call(method, params, (it) => (it instanceof Problem ? fail(it) : done(it))),
     );
+  }
+
+  /** Wait until it answers. */
+  ready(): Promise<Servo.Welcome> {
+    return new Promise((done, fail) => {
+      const look = () => {
+        const { state } = this;
+        if (state.is === "starting") return false;
+        if (state.is === "ready") done(state.welcome);
+        else fail(state.problem);
+        return true;
+      };
+      if (look()) return;
+      const leave = this.subscribe(() => {
+        if (look()) leave();
+      });
+    });
+  }
+
+  /** Ask for something that changes nothing, as soon as it answers, and once more when it ended meanwhile. */
+  async again<M extends keyof AppCalls>(method: M, params: AppCalls[M]["params"]): Promise<AppCalls[M]["reply"]> {
+    await this.ready();
+    try {
+      return await this.ask(method, params);
+    } catch (error) {
+      if (Problem.of(error).code !== "gone") throw error;
+      await this.ready();
+      return this.ask(method, params);
+    }
   }
 
   askIn<M extends keyof SessionCalls>(handle: string, method: M, params: SessionCalls[M]["params"]) {

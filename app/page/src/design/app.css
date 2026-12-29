@@ -20,9 +20,9 @@ html,body,#root{height:100%;overflow:hidden;background:transparent;overscroll-be
 .solid>.win>.base{--ba:1}
 .col>*,.ask,.notice{user-select:text;-webkit-user-select:text}
 .col button,.ask button{user-select:none;-webkit-user-select:none}
-.thk{font-size:var(--think);line-height:var(--think-line)}
+.thk{font-size:calc(var(--think)*var(--tz,1));line-height:calc(var(--think-line)*var(--tz,1))}
 /* The icon was placed for a line of 20. */
-:has(+.thw){transform:translateY(calc((var(--think-line) - 20px) / 2))}
+:has(+.thw){transform:translateY(calc((var(--think-line)*var(--tz,1) - 20px) / 2))}
 .gone{opacity:.6}
 .kid.on{flex-direction:column;gap:6px}
 .kidb{display:flex!important;align-items:flex-start;gap:8px;width:100%;font-size:13px!important;line-height:20px!important;color:var(--dim)!important}
@@ -73,3 +73,57 @@ header>.narrow{display:none!important}
 .md :is(ul,ol){margin:0;padding-left:24px}.md dl{margin:0}.md dt{font-weight:600}.md dd{margin:0 0 .4em 22px}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
+/* The settings are a window of their own, which macOS draws the edge of. */
+.setw.whole{position:absolute;inset:0;display:flex;animation:none;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+.setw .row.pg:hover:not(.on){background:var(--hov)}
+.sets{flex:1;min-height:0;overflow:auto;padding:0 26px 26px;display:flex;flex-direction:column;gap:22px}
+.sets h3{margin:0 14px;font-size:13px;font-weight:600}
+.sets section{display:flex;flex-direction:column;gap:8px}
+.srow .lb{display:block;font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.srow .lb.cd{font:13px/20px var(--code);font-variant-ligatures:none}
+.srow .hp{display:block;font-size:12px;line-height:17px;color:var(--dim);text-wrap:pretty}
+.srow .bd{color:var(--bad)}
+.srow :is(.sw2,.sg,.ch,input):disabled{opacity:.5}
+.setw .srow .ch.lt{display:flex;align-items:center;gap:6px;max-width:260px}
+.setw .srow .ib{margin-right:-6px;color:var(--dim)}.setw .srow .ib:hover{color:var(--ink)}
+.fmenu{position:fixed;border-radius:14px;box-sizing:border-box}
+.fmenu .opts{border-radius:14px}
+.setw .srow .fld{font-variant-ligatures:none;flex:0 1 240px;width:auto!important}
+.srow.adds{flex-wrap:wrap;gap:8px}.srow.adds .fld{flex:1 1 160px}
+.sets .none{margin:40px auto;color:var(--dim)}
+/* The first start, as the design's `desk.css` has it. */
+.sv{--card:rgba(255,255,255,.06)}.sv.light{--card:rgba(255,255,255,.6)}
+.setup{flex:1;min-width:0;overflow-y:auto;scrollbar-width:none;display:grid;grid-template-rows:56px minmax(max-content,1fr) max-content}
+.steps{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;height:56px;padding:0 20px}.steps button:disabled{opacity:1}
+.steps [aria-current]{color:var(--ink)!important;font-weight:600!important}
+.big1{margin:0;font-size:28px;line-height:36px;font-weight:700;letter-spacing:-.01em;text-wrap:balance}.lead{margin:10px 0 0;font-size:15px;line-height:23px;color:var(--dim);text-wrap:balance}
+.pick1{display:flex!important;align-items:center;gap:12px;width:100%;min-height:52px;padding:8px 14px!important;box-sizing:border-box;border-radius:14px;background:var(--card)!important;text-align:left;transition:background-color calc(var(--t)*90ms) linear}.pick1:hover{background:var(--hov)!important}.pick1.on{box-shadow:inset 0 0 0 2px var(--accent)}
+.pick1:disabled{opacity:.55}
+.p1{display:block;font-size:14px;font-weight:600;line-height:20px}.p2{display:block;font-size:12px;line-height:18px;color:var(--dim)}.found{color:var(--ok)}
+.rad1{width:16px;height:16px;box-sizing:border-box;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim);flex:none}.rad1.on{box-shadow:inset 0 0 0 5px var(--accent)}
+.next1{padding:0 0 26px;text-align:center;color:var(--dim);display:flex;justify-content:center;gap:8px;align-items:center;min-height:20px}
+.sv input.well.in1{height:38px;width:100%;box-sizing:border-box;border:0;border-radius:12px;padding:0 14px;font:inherit;color:inherit}
+.sv input.well.in1[type]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.says{display:flex;align-items:flex-start;gap:8px;margin:14px 2px 0;line-height:20px;color:var(--dim)}.says>svg,.says>.dot{margin-top:3px}
+.ch.lg{height:34px;font-size:13px!important;padding:0 20px!important}.ch.go:disabled{opacity:.45}
+.foot1{display:flex;align-items:center;gap:8px;margin-top:20px;color:var(--dim)}.foot1>:first-child{flex:1}.foot1 .ch:not(.go){color:var(--ink)}
+.chkh{margin:0;font-size:12.5px;line-height:18px;font-weight:600;color:var(--dim)}.chkr+.chkr{border-top:1px solid var(--hair)}
+.sv .chkb{display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:8px 0;box-sizing:border-box;text-align:left}
+.chk1{display:flex;align-items:baseline;gap:9px;font-size:14px;line-height:20px;font-weight:600}.chk3{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rec{font-size:12px;font-weight:500;color:var(--ok)}
+.jv{padding:0 0 14px 28px;display:flex;flex-direction:column;gap:12px}.jv p{margin:0;font-size:13px;line-height:20px;color:var(--dim);text-wrap:pretty}.jv b{font-weight:600;color:var(--ink)}
+.mlist{max-height:min(46vh,420px);overflow-y:auto}
+.quit.fix{width:440px}.quit .says{margin:12px 2px 0}
+.card2 button.srow{width:100%}
+/* A few icons of files can't be seen on a light ground, and have another one there. */
+.sv.light .in-dark,.sv:not(.light) .in-light{display:none}
+/* The lines of a file. Each side of a change scrolls by itself, and both go together. */
+.half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
+.ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
+.ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
+.ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
+.ln{-webkit-user-select:none}.ln.s{box-shadow:none}
+span.tx.why:hover{background:none}
+.panel.wide{z-index:3}
+.selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
+.ch:disabled{opacity:.5;pointer-events:none}

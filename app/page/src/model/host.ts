@@ -1,3 +1,5 @@
+import type { Look, LookChange } from "./look";
+
 /**
  * What the page needs from whatever it runs in. The Tauri shell is one, and a page in a browser that
  * reaches `servo rpc` over a socket could be another.
@@ -13,10 +15,27 @@ export interface Host {
   read(file: StoreFile): Promise<string | null>;
   write(file: StoreFile, text: string): Promise<void>;
   chooseFolder(): Promise<string | null>;
+  chooseFiles(): Promise<string[]>;
+  /** The paths of the files that the owner copied, such as in the Finder. */
+  copiedFiles(): Promise<string[]>;
+  /** Hear of files that are dropped on the window, until the answer is called. */
+  drops(heard: (paths: string[]) => void): () => void;
   openLink(url: string): void;
   reveal(path: string): void;
+  /** Open a file in the app that the owner uses for text. It never runs it. */
+  edit(path: string): void;
   /** Hear what the owner picks in the menus of the app, by the names in `App.tsx`. */
   picks(heard: (name: string) => void): void;
+  /** How the app looks now, and from then on whenever that changes. */
+  look(heard: (look: Look) => void): Promise<Look>;
+  /** Keep a change of it, where `null` takes a value back to what it is by itself. */
+  prefer(change: LookChange): void;
+  /** The font families there are, for text and for code. */
+  fonts(): Promise<{ text: string[]; code: string[] }>;
+  /** Open the settings, on `page` if there is one. */
+  openSettings(page?: string): void;
+  /** Servo's settings are not what they were, so what shows sessions reads them again. */
+  settingsChanged(): void;
   /** The page is ready to leave. */
   quit(): void;
 }

@@ -1334,12 +1334,7 @@ impl Served {
             }),
             ReadBlob::METHOD => self.run(id, params, |asked: ReadBlob| async move {
                 let bytes = session.read_blob(&asked.blob).await?;
-                let start = usize::try_from(asked.offset).unwrap_or(usize::MAX);
-                let start = start.min(bytes.len());
-                let end = bytes.len().min(start.saturating_add(BLOB_PART_MOST));
-                let next = (end < bytes.len()).then_some(end as u64);
-                let part = STANDARD.encode(&bytes[start..end]);
-                Ok(BlobPart::new(part, next, bytes.len() as u64))
+                Ok(blob_part(&bytes, asked.offset))
             }),
             ReadModels::METHOD => self.run(id, params, |asked: ReadModels| async move {
                 session.models(asked.refresh).await
@@ -2185,6 +2180,20 @@ impl Drop for NamedFiles<'_> {
             self.files.release(id);
         }
     }
+}
+
+/// The part of a file that starts at `offset`, as large as one answer may be.
+#[must_use]
+pub fn blob_part(bytes: &[u8], offset: u64) -> BlobPart {
+    let start = usize::try_from(offset).unwrap_or(usize::MAX);
+    let start = start.min(bytes.len());
+    let end = bytes.len().min(start.saturating_add(BLOB_PART_MOST));
+    let next = (end < bytes.len()).then_some(end as u64);
+    BlobPart::new(
+        STANDARD.encode(&bytes[start..end]),
+        next,
+        bytes.len() as u64,
+    )
 }
 
 #[cfg(test)]

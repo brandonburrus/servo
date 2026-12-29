@@ -5,7 +5,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 - `page/`: TypeScript and React. `src/model` holds what the app knows and never draws, `src/ui` draws it, and `src/host` is
   the only place that reaches outside of the page. The web interface is meant to use the same page with another `Host`.
-- `shell/`: Rust. The window, the menu bar, and the `servo rpc` process. A Cargo workspace of its own.
+- `shell/`: Rust. The windows, the menu bar, and a `servo rpc` process for each window. A Cargo workspace of its own.
 
 ## Constraints
 
@@ -20,6 +20,7 @@ The Mac app: a [Tauri](https://tauri.app) shell around a page ([spec](../spec/te
 
 ## Working on it
 
-- `npm run dev` in `page/` opens it without Servo. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
+- A setting is a row in `page/src/model/pages.ts`. One of the app alone goes into `Look` in `model/look.ts`, which the shell keeps in `look.json` for all windows.
+- `npm run dev` in `page/` opens it without Servo, and `?settings=<page>` the settings. `?scene=<name>` picks one of `src/host/scene-data.ts`, such as `gfm`.
 - `task mac:test` runs every check. `task mac:build` puts `Servo.app` under `shell/target/release/bundle/macos/`.
 - To try a build without your own sessions, start the program inside `Servo.app` with another `HOME`. `open` starts it in yours.
