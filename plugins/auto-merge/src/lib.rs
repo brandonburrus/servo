@@ -8,6 +8,7 @@
 
 mod act;
 mod adornment;
+mod app;
 mod ask;
 mod brief;
 mod command;
@@ -79,6 +80,10 @@ impl Plugin for AutoMerge {
             SlashCommandOptions::new().topic(HelpTopic::Files),
         );
         registry.prompt_adornment(Arc::new(adornment::Line {
+            hub: Arc::clone(&self.hub),
+            around: around.clone(),
+        }));
+        registry.auto_merge(Arc::new(app::App {
             hub: Arc::clone(&self.hub),
             around: around.clone(),
         }));
