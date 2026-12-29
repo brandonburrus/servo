@@ -59,7 +59,7 @@ fn record(seq: u32, kind: &str, more: &Value) -> Value {
 
 fn stands(root: &Path) -> RunStatus {
     let home = root.join("home/.servo");
-    status(&home, &SessionId::new(STORED)).expect("it is there")
+    status(&home, &SessionId::new(STORED), None).expect("it is there")
 }
 
 /// The records of a run after its first turn, which failed at its limit of cost.
@@ -135,6 +135,75 @@ fn a_run_that_is_over_is_busy_while_its_session_goes_on_unseen() {
     });
 }
 
+/// The session has runs and turns of its own before and after it.
+#[test]
+fn a_run_that_began_with_a_message_is_read_from_there() {
+    let test = "automation::host::tests::a_run_that_began_with_a_message_is_read_from_there";
+    in_throwaway_home(test, &[], |root| {
+        let id = SessionId::new(STORED);
+        assert_eq!(Runs.glance(&id), RunGlance::Gone);
+        store_session(root, STORED, "/elsewhere");
+        write(root, &limited());
+        let run = |seq, turn: &str, more: Value| {
+            let ended = json!({"turn_id": turn, "reason": "completed"});
+            let mut records = vec![
+                record(seq, "run.started", &json!({"limits": {}})),
+                record(seq + 1, "turn.started", &json!({ "turn_id": turn })),
+                record(seq + 2, "turn.finished", &ended),
+            ];
+            if more["ends"] == true {
+                records.push(record(seq + 3, "run.ended", &ended));
+            }
+            records
+        };
+        write(root, &run(7, "turn_2", json!({"ends": true})));
+        write(root, &run(11, "turn_3", json!({})));
+        let home = root.join("home/.servo");
+        let of = |turn: &str| {
+            let status = status(&home, &id, Some(&TurnId::new(turn)));
+            status.expect("it is there").state
+        };
+        assert_eq!(of("turn_2"), RunState::Completed(None));
+        let limit = RunState::Stopped(Some("cost limit reached".to_owned()));
+        assert_eq!(stands(root).state, limit);
+        // It has not ended, and nothing has its session.
+        assert!(
+            matches!(of("turn_3"), RunState::Failed(_)),
+            "{:?}",
+            of("turn_3")
+        );
+        // The log does not have it yet, or never got it.
+        assert!(
+            matches!(of("turn_4"), RunState::Failed(_)),
+            "{:?}",
+            of("turn_4")
+        );
+    });
+}
+
+#[test]
+fn a_run_in_a_session_that_is_there_has_its_model_title_and_folder() {
+    let test = "automation::host::tests::\
+        a_run_in_a_session_that_is_there_has_its_model_title_and_folder";
+    crate::host::tests::at_home(test, |root| async move {
+        let project = root.join("project");
+        let of = |cwd: &Path| {
+            let request = RunRequest::new(cwd).with_model(Some("mock/other".to_owned()));
+            request.with_session(Some(SessionId::new(STORED)))
+        };
+        let error = Runs.outlook(&of(&project)).await.expect_err("it is gone");
+        assert!(error.to_string().contains(STORED), "{error}");
+        store_session(&root, STORED, &project.to_string_lossy());
+        let outlook = Runs.outlook(&of(&project)).await.expect("it could start");
+        assert_eq!(outlook.model, "mock/scenario");
+        assert_eq!(outlook.title.as_deref(), Some("tidy the shed"));
+
+        // The owner approved the folder that the file names, and no other.
+        let error = Runs.outlook(&of(&root)).await.expect_err("it is elsewhere");
+        assert!(error.to_string().contains("works in"), "{error}");
+    });
+}
+
 #[test]
 fn what_a_run_would_come_to_follows_the_config_and_the_project() {
     let test = "automation::host::tests::\
@@ -150,6 +219,12 @@ fn what_a_run_would_come_to_follows_the_config_and_the_project() {
         assert_eq!(outlook.model, "mock/scenario");
         assert!(!outlook.priced);
         assert_eq!(outlook.agent_sha256, None);
+
+        let auto = request.clone().with_permissions(Some(PermissionMode::Auto));
+        let outlook = Runs.outlook(&auto).await.expect("it could start");
+        assert_eq!(outlook.permissions, PermissionMode::Auto);
+        assert!(outlook.reviewer.is_some());
+        assert!(!outlook.small_model.is_empty());
 
         let nobody = request.clone().with_agent(Some("nobody".to_owned()));
         let error = Runs.outlook(&nobody).await.expect_err("there is none");

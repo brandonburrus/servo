@@ -9,6 +9,7 @@ use servo_agent_sdk::{
 };
 
 use super::*;
+use crate::check::github::tests::given_up;
 use crate::desk::tests::Office;
 use crate::log::{By, Line};
 
@@ -368,4 +369,22 @@ async fn a_search_looks_at_names_and_descriptions() {
     assert_eq!(shown.find("NEW"), [0]);
     assert_eq!(shown.find("read the"), [0]);
     assert!(shown.find("other").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_branch_that_it_gave_up_on_stands_first_with_its_tries() {
+    let office = given_up().await;
+    let script = page(&office, &[], &[]).await;
+    let (browser, said) = last_page(&script, 0);
+    assert_eq!(
+        cells(&browser, 0)[..3],
+        ["!", "news", "Gave up on 1 branch"]
+    );
+    assert!(said.starts_with("Gave up: "), "{said}");
+    assert!(said.contains("fix (#7)"), "{said}");
+    assert!(
+        said.contains("#7 Lint failed on run2: gave up after 3 tries"),
+        "{said}"
+    );
+    assert!(said.contains("| try 3   $0.00 -> sess_1"), "{said}");
 }

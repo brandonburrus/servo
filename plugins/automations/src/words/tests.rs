@@ -121,3 +121,51 @@ fn times_of_one_day_have_their_time_each() {
 fn hidden_characters_are_spelled_out() {
     assert_eq!(spelled_out("a\tb\u{1b}\u{202e}"), "a    b<U+001B><U+202E>");
 }
+
+/// What the page says of when it starts and of what a run may do.
+fn github(on: &str, more: &str, outlook: &RunOutlook) -> String {
+    let text = format!(
+        "---\ndescription: Look after ada/news\ncwd: ~/news\non:\n  - github: {{ repo: ada/news, \
+         {on} }}\n{more}---\nLook.\n"
+    );
+    let home = PathBuf::from("/home/me");
+    let read = Automation::parse("news", &text, Some(&home)).expect("an automation");
+    let now = clock(NOW);
+    let mut parts = sections(
+        &read,
+        &[],
+        Some(outlook),
+        Some(&home),
+        now.timestamp(),
+        &now,
+    );
+    parts.retain(|part| !["Task", "What it can cost"].contains(&part.title.as_str()));
+    printed(&parts, &uncolored)
+}
+
+#[test]
+fn one_that_fixes_checks_without_asking_says_so() {
+    let auto = outlook(PermissionMode::Auto).with_reviewer(Some("test/small".to_owned()));
+    let more = "worktree: true\npermissions: auto\ntell: never\n";
+    insta::assert_snapshot!(github("event: ci_failed, mine: true", more, &auto));
+}
+
+#[test]
+fn one_that_a_model_sends_somewhere_says_so() {
+    let manual = outlook(PermissionMode::Manual).with_small_model("test/small".to_owned());
+    let on = "event: commented, by: anyone";
+    insta::assert_snapshot!(github(on, "goes_to: dispatch\n", &manual));
+}
+
+#[test]
+fn one_that_goes_on_says_in_which_session() {
+    let manual = outlook(PermissionMode::Manual).with_title(Some("Release notes".to_owned()));
+    let said = page("goes_to: continue\nsession: sess_1\n", Some(&manual));
+    assert!(said.contains("Your session \"Release notes\""), "{said}");
+    assert!(said.contains("The session's: test/model"), "{said}");
+    let said = page("goes_to: continue\n", Some(&manual));
+    assert!(
+        said.contains("One session, which each run goes on in"),
+        "{said}"
+    );
+}

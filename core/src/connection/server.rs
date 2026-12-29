@@ -1021,6 +1021,8 @@ impl Served {
                         .with_from(sent.from);
                     input.typed = sent.typed;
                     input.send_id = sent.send_id;
+                    input.terms = sent.terms.map(Box::new);
+                    input.beside = sent.beside;
                     let (session, remote) = shared.takes(turn, typed_in);
                     let turn = REMOTE.scope(remote, session.send(input)).await?;
                     shared.place.begun();
@@ -1374,13 +1376,17 @@ impl Served {
                     excerpts,
                     from,
                     send_id,
+                    terms,
+                    beside,
                     ..
                 } = asked.call;
                 let alone = attachments.is_empty()
                     && expand.is_empty()
                     && excerpts.is_empty()
                     && from.is_none()
-                    && send_id.is_none();
+                    && send_id.is_none()
+                    && terms.is_none()
+                    && beside.is_empty();
                 agents::tell(shared, turnstile, agent, text, alone)
             }),
             SteerInput::METHOD => self.run(id, params, |asked: ForAgent<SteerInput>| {

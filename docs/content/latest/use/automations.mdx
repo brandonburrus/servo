@@ -101,6 +101,7 @@ on:
 | Files change | `files: { paths: ["docs/**"] }` |
 | One of your sessions in the folder ends | `session: { ends: true }` |
 | A script finds something | `check: watch-prices.py` |
+| Something happens on GitHub | `github: { repo: owner/name, event: ci_failed }` |
 
 Servo looks every 5 minutes and tells the run what it found. What is there when you turn the automation
 on starts nothing. A run's own commits and files start nothing either, so an automation does not set
@@ -118,6 +119,56 @@ it asks for, and a sandbox keeps it to those. The
 [reference](/reference/built-in-plugins/automations/#check-scripts) says what a script prints and what
 it can use.
 
+## Fix a failed check on GitHub
+
+Say you want somebody to look when a check fails on one of your pull requests:
+
+<Prompt>
+  when CI fails on one of my pull requests in ada/news, fix it and push
+</Prompt>
+
+```yaml
+on:
+  - github: { repo: ada/news, event: ci_failed, mine: true }
+worktree: true
+```
+
+Servo looks with the login of your [GitHub CLI](https://cli.github.com), so run `gh auth login` once
+before. A run gets the names of the failed checks with their links, and works in a worktree of its own
+because of `worktree: true`.
+
+When a run pushed a fix and the checks fail again, the same session gets two more tries. It knows what
+it tried before. After the third failure Servo leaves the branch alone and tells you. It starts again
+once the checks pass, when you push a commit yourself, or when you turn the automation on again.
+
+Four other events start runs:
+
+| You want a run when | Write as `event` |
+|---|---|
+| Your review is asked for | `review_requested` |
+| An issue or pull request is assigned to you | `assigned` |
+| An issue or pull request gets a label | `labeled`, with `label: bug` beside it |
+| Someone comments | `commented` |
+
+Anybody can write on GitHub, and text can try to instruct the model that reads it. A run gets only the
+words of people who can write to the repository. `by: anyone` lifts that, and needs a sandbox.
+
+## Keep runs in one session
+
+Each run starts a new session unless the file says otherwise:
+
+| `goes_to` | A run goes to |
+|---|---|
+| `new` | A session of its own. |
+| `continue` | One session, in which each run goes on. It suits a task that builds on what came before, such as a daily summary. |
+| `dispatch` | The session that knows the matter. A small model picks one of the last 20, a new one, or none. |
+
+With `continue`, `session: <id>` names a session of yours to go on in. While somebody works there, the
+run waits.
+
+A session that goes on keeps all that it has read, so each run in it costs a little more than the one
+before.
+
 ## Change one
 
 Ask the model to change it, or edit the file in `~/.servo/automations/`.
@@ -132,7 +183,12 @@ Ask the model to change it, or edit the file in `~/.servo/automations/`.
 A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, which is the default, a
 run gets `manual`, because you did not choose a reviewing model for work that nobody watches. It then asks
 about each command that no rule allows. For a run that should not wait, allow the commands it needs, or
-put `permissions: all` in its file.
+put one of these in its file:
+
+- `permissions: auto` has a [model review](/docs/use/permissions/) the commands that no rule decides, so a
+  run can push a fix without asking you. The page names the model before you turn the automation on, and
+  what the reviews cost counts toward the run.
+- `permissions: all` asks nothing.
 
 When a run needs an answer, it stops there and Servo notifies you. Open the session and answer, and
 it goes on. After 24 hours the answer is no. Change that with `on_ask`:
@@ -151,7 +207,7 @@ On Linux there is no sandbox yet. Any command that you allow there can also chan
 automations and turn one on. Prefer `permissions: manual`, and read what `servo automation ls` lists.
 </Callout>
 
-Text that strangers write, such as an issue or a web page, can try to instruct the model that reads
+Text that strangers write, such as a web page, can try to instruct the model that reads
 it. Give such a run a small task and few allowed commands.
 
 ## Keep the cost in bounds
@@ -189,6 +245,8 @@ more times runs once. Write `missed: skip` to leave those out.
 | `STATE` is `changed` | The file is not the one you turned on. Run `servo automation enable <name>` to see the difference. |
 | `STATE` is `broken` | A setting cannot be read. `servo automation show <name>` says which one. |
 | `STATE` is `off` after a script failed 5 times in a row | `servo automation test <name>` shows what the script says. Fix it, then turn the automation on again. |
+| `gh is not logged in` | Run `gh auth login`. The automation stays on and tries again every hour. |
+| `Gave up on 1 branch` | The checks of that branch failed after three tries. Open the last run in `/automation` to see what it tried. |
 | A check finds nothing | Run `servo automation test <name>`. `servo automation show <name>` says when it last looked, and what it found. |
 | Nothing starts at its time | Run `servo doctor`. Its `automations` line says whether the service runs. |
 | `systemctl daemon-reload did not work` | This Linux has no systemd session for you, as in many containers. Keep `servo automation serve` running yourself. |
@@ -197,7 +255,8 @@ more times runs once. Write `missed: skip` to leave those out.
 ## Recap
 
 - Ask for an automation in a session, or write one with `servo automation add`.
-- It starts at set times, or when a check finds something new.
+- It starts at set times, or when a check finds something new, also on GitHub.
+- A fix that fails goes back to its session twice, and then Servo tells you.
 - Nothing starts by itself until you have seen all of it and turned it on.
 - Each run is a session that you can open, answer, and stop.
 - A question waits 24 hours, and then the answer is no.

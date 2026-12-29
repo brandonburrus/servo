@@ -38,9 +38,9 @@ use crate::permissions::{GlobCheck, PermissionAnswer, PermissionCheck, Permissio
 use crate::protocol::Excerpt;
 use crate::protocol::{
     ApprovalDecision, ApprovalId, AskParams, AskResult, BlobRef, CallId, ContextUse, EmptyResult,
-    ForkTake, NoticeKind, PermissionId, PermissionMode, PickParams, PickResult, QuestionId,
-    QuestionReply, QueueId, SessionId, StoppedBy, SubmitParams, TurnId, TurnReason, WarnParams,
-    id_type,
+    ForkTake, NoticeKind, OutsideText, PermissionId, PermissionMode, PickParams, PickResult,
+    QuestionId, QuestionReply, QueueId, RunTerms, SessionId, StoppedBy, SubmitParams, TurnId,
+    TurnReason, WarnParams, id_type,
 };
 use crate::sandbox::SandboxPosture;
 use crate::session::{
@@ -606,6 +606,14 @@ pub struct SendInput {
     /// same message again with the same name, and it is sent once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_id: Option<QueueId>,
+    /// What the session is held to for a run that begins with this message: see
+    /// [`Input::terms`](crate::Input::terms). Refused as `busy` while anything is at work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<RunTerms>,
+    /// What is read right after it, as words that are not its sender's: see
+    /// [`Input::beside`](crate::Input::beside).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<OutsideText>,
 }
 
 impl SendInput {
@@ -621,6 +629,8 @@ impl SendInput {
             from: None,
             typed: None,
             send_id: None,
+            terms: None,
+            beside: Vec::new(),
         }
     }
 
@@ -632,6 +642,8 @@ impl SendInput {
         with_from => from: Option<String>,
         with_typed => typed: Option<String>,
         with_send_id => send_id: Option<QueueId>,
+        with_terms => terms: Option<RunTerms>,
+        with_beside => beside: Vec<OutsideText>,
     );
 }
 

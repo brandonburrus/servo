@@ -3250,6 +3250,35 @@ async fn replacing_the_commands_serves_the_new_table_and_refuses_the_old_one() {
 }
 
 #[tokio::test]
+async fn what_is_for_runs_is_hosted_only_while_one_is_at_work() {
+    let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+    dispatcher.keep_for_runs(&registered(vec![Arc::new(Here), Arc::new(Echo)]));
+    let shim = dispatcher.bin().expect("a folder").join("here");
+    let own = dispatcher.bin().expect("a folder").join("echo");
+    let hosts = || (dispatcher.hosts("here"), shim.is_symlink());
+    assert_eq!(hosts(), (false, false));
+
+    // What the session has anyway is not lent, and not taken back.
+    let lent = dispatcher.lend();
+    assert_eq!(lent.len(), 1);
+    assert_eq!(lent[0].name, "here");
+    assert_eq!(hosts(), (true, true));
+    assert_eq!(dispatcher.commands(), ["echo"]);
+    let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+    assert_eq!(exit_of(&frames), 0);
+
+    dispatcher
+        .replace_commands(&registered(vec![Arc::new(Echo)]))
+        .expect("replaced");
+    dispatcher.keep_for_runs(&registered(vec![Arc::new(Here)]));
+    assert_eq!(hosts(), (true, true), "a reload in the middle of it");
+
+    dispatcher.end_loan();
+    assert_eq!(hosts(), (false, false));
+    assert!(dispatcher.hosts("echo") && own.is_symlink());
+}
+
+#[tokio::test]
 async fn a_second_reload_is_refused_until_the_first_is_applied_or_dropped() {
     let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
     let next = registered(vec![Arc::new(Here)]);

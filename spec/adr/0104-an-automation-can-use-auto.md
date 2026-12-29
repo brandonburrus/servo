@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-26T00:00:00Z" }
 
 # ADR-0104: An automation can let a model decide permissions
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-26
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0083](0083-automations-run-from-a-small-service.md)

@@ -1608,6 +1608,7 @@ impl SessionRefresher for CliRefresher {
             api: prepared.config.endpoint.api.clone(),
             executor: prepared.config.sandbox.mode.clone(),
             commands: wired.commands,
+            run_commands: wired.run_commands,
             dispatcher: wired.dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
             name_sources: crate::plugins::name_sources(&prepared.plugins),

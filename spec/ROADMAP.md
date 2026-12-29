@@ -92,7 +92,7 @@ The `Requires` lists and exit gates are in [roadmap/milestones.md](roadmap/miles
 | M12 | Session management | open | none |
 | M13 | Hardening and release | open | `F62`, `F129` |
 | M14 | Mac app | open | `F66`, `F67`, `F86`, `F158` |
-| M15 | Automations | open | `F100` |
+| M15 | Automations | open | none |
 | M16 | Web interface | open | `F71` |
 | M17 | Canvases | open | `F68`, `F164`, `F165` |
 | M18 | Linux app | open | `F160` |
@@ -116,7 +116,6 @@ Every open feature, by priority, with deferred ones last:
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
 | [F86](roadmap/open/e02-cli.md) | Surface entry points | P3 | M14 | `F46`, `F66` |
 | [F158](roadmap/open/e07-desktop.md) | Mac integrations | P3 | M14 | `F66`, `F67` |
-| [F100](roadmap/open/e02-cli.md) | Local automations | P3 | M15 | `F136`, `F91`, `F38` |
 | [F137](roadmap/open/e01-core.md) | Attach over SSH (proposed) | P3 | M15 | `F136` |
 | [F71](roadmap/open/e08-web.md) | Browser surface | P3 | M16 | `F157`, `F36` |
 | [F115](roadmap/open/e03-tui.md) | Diff review (proposed) | P3 | M16 | `F125` |
@@ -156,7 +155,7 @@ Each count links to the file that holds those features:
 | ID | Epic | Open features | Delivered features |
 |---|---|---|---|
 | E1 | Core Agent Harness | [5](roadmap/open/e01-core.md) | [35](roadmap/delivered/e01-core.md) |
-| E2 | CLI | [2](roadmap/open/e02-cli.md) | [25](roadmap/delivered/e02-cli.md) |
+| E2 | CLI | [1](roadmap/open/e02-cli.md) | [26](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [7](roadmap/open/e05-plugins.md) | [29](roadmap/delivered/e05-plugins.md) |
