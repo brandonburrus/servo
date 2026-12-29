@@ -204,7 +204,7 @@
           "description": "The event-log schema version that wrote this record. A resumed run's\n`--json` stream starts here, so it is the stream's schema version too.\nA record written before this field existed reads as schema 1.",
           "type": "integer",
           "format": "uint32",
-          "default": 12,
+          "default": 13,
           "minimum": 0
         },
         "servo_version": {
@@ -1602,6 +1602,13 @@
         "call_id": {
           "$ref": "#/$defs/CallId"
         },
+        "content": {
+          "description": "What the model reads of it, which starts with `Not run:`. A log from before this\nwas written down has none, and there the model read\n`denied by <plugin>: <reason>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "plugin": {
           "description": "The plugin that refused it, by id.",
           "type": "string"
@@ -2569,6 +2576,13 @@
       "description": "What a surface shows of a question beside its words.",
       "type": "object",
       "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "allow_blank": {
           "description": "Whether a free-form answer may be empty or whitespace-only.",
           "type": "boolean"
@@ -2581,6 +2595,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
         },
         "multiple": {
           "type": "boolean",
@@ -2622,6 +2642,13 @@
         },
         "warning": {
           "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
           "type": [
             "string",
             "null"
@@ -2768,6 +2795,17 @@
           "format": "uint64",
           "minimum": 0
         },
+        "automation": {
+          "description": "The automation whose run it is, when one started it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "description": "What started the run, in the words of whoever did.",
           "type": [
@@ -2815,6 +2853,28 @@
             "null"
           ],
           "additionalProperties": true
+        },
+        "permissions": {
+          "description": "The mode of the run, in a session that has one of its own: the stricter of the two\nholds. What the owner allowed in the session before the run does not count in it, and\nneither does what they said there.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tells": {
+          "description": "Which ends the owner is told of. Absent for what their config says.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTells"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "type": {
           "type": "string",
@@ -3473,6 +3533,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "trigger": {
+          "description": "What kind of thing started it, in words that go on from \"it was started by\", such as\n`a failed check on GitHub`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -3634,6 +3701,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "step": {
+          "description": "The step of a workflow that the agent does, as `Test#3`. Its endings go to the run,\nalso when this process no longer has that run.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "system_prompt": {
           "type": [
@@ -3969,6 +4043,13 @@
       "description": "Where a fork works, and what its files started as.",
       "type": "object",
       "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes that were not\ncommitted there. Absent when the branch started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The branch of that worktree.",
           "type": [
@@ -4557,6 +4638,32 @@
           "required": [
             "type",
             "reason"
+          ]
+        },
+        {
+          "description": "The command begins work of its own, such as a workflow, which the owner is asked\nabout in every mode.",
+          "type": "object",
+          "properties": {
+            "about": {
+              "description": "What would begin, a line each.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "question": {
+              "description": "What they are asked.",
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "start"
+            }
+          },
+          "required": [
+            "type",
+            "question",
+            "about"
           ]
         },
         {
@@ -5247,6 +5354,13 @@
               "type": "null"
             }
           ]
+        },
+        "workflow": {
+          "description": "The name of the workflow, when this is a run of one and not an agent. Then `id` is\nthe number of the run among the session's jobs.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5341,6 +5455,27 @@
       "required": [
         "router",
         "models"
+      ]
+    },
+    "RunTells": {
+      "description": "Which ends of a run the owner is told of.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "never"
+          ]
+        },
+        {
+          "description": "Each of them.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "The ones that did not go well.",
+          "type": "string",
+          "const": "problems"
+        }
       ]
     },
     "ServedBy": {

@@ -18,6 +18,7 @@ use crate::verbs::{self, Verb};
 use crate::worktree_cmd::{Ask, on_terminal};
 use crate::{sessions, style};
 
+mod commits;
 pub(crate) mod host;
 mod links;
 mod runner;
@@ -322,7 +323,10 @@ async fn test(
     }
     Err(Fail::new(
         trial.problems.join("\n"),
-        "an automation turns off after 5 failures in a row; this one does not count",
+        match trial.needs_login {
+            true => "run gh auth login. An automation that is on tries again every hour",
+            false => "an automation turns off after 5 failures in a row; this one does not count",
+        },
     )
     .exiting(1))
 }

@@ -287,6 +287,26 @@ fn a_fork_is_told_where_it_works_and_what_its_files_are() {
     );
 }
 
+/// The first commit on its branch can be work that nobody had committed.
+#[test]
+fn a_fork_is_told_when_its_branch_starts_with_uncommitted_changes() {
+    let told = |base: Option<&str>| {
+        let fork = ForkWorkspace::own("/a", "/w", "agents/otter", "abc", ForkedFiles::Now)
+            .with_base(base.map(str::to_owned));
+        let mut transcript = Transcript::new();
+        transcript.apply(&EventPayload::SessionMoved {
+            from: "/a".to_owned(),
+            to: "/w".to_owned(),
+            fork: Some(fork),
+        });
+        transcript.apply(&said("another way"));
+        notes(&transcript).remove(0)
+    };
+    let sentence = "starts with a commit of the changes that were not committed there";
+    assert!(told(Some("def")).contains(sentence));
+    assert!(!told(None).contains(sentence));
+}
+
 /// The files of an earlier turn are the ones the conversation remembers.
 #[test]
 fn a_fork_with_the_files_of_its_turn_is_told_so() {

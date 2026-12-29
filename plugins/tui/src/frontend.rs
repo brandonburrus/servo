@@ -24,12 +24,13 @@ use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use servo_agent_sdk::palette::Palette;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, Delivery, Dictation, EndReason, Error, EventStream, Frontend, FrontendHost,
     FrontendServices, FrontendStart, OpenOptions, Opened, PromptAdornment, ProviderAdmin, Result,
     ResumeOpts, SessionControl, SessionHandle, SessionSurfaces, Sessions, SlashCommandEntry,
-    StatusContribution, StreamItem, TurnOutcome, Warning,
+    SnippetReader, StatusContribution, StreamItem, TurnOutcome, Warning,
 };
 use servo_agent_sdk::{EventPayload, SessionId, TurnId, TurnReason};
 use tokio::time::Instant;
@@ -131,6 +132,10 @@ impl Frontend for Interactive {
 
     fn install_prompt_adornments(&self, adornments: Vec<Arc<dyn PromptAdornment>>) {
         let _ = self.adornments.set(adornments);
+    }
+
+    fn install_snippet_readers(&self, readers: Vec<Arc<dyn SnippetReader>>) {
+        crate::snippets::install(readers);
     }
 
     fn install_statuses(&self, statuses: Vec<Arc<dyn StatusContribution>>) {
@@ -1043,7 +1048,7 @@ impl Attended<'_> {
                     self.refuse(ticket, &error, STEER_AGAIN);
                 }
             }
-            Came::Queue(answer) => self.decided(answer, shown),
+            Came::Queue(answer) => self.decided(*answer, shown),
             Came::Done {
                 done: Err(error),
                 hint,
@@ -1317,6 +1322,7 @@ impl Attended<'_> {
             commands: usize::from(shell) + usize::from(slash),
             agents: app.live_agents,
             jobs: app.background_jobs,
+            workflows: usize::from(app.workflow.is_some()),
         }
     }
 
@@ -1962,23 +1968,28 @@ pub(crate) struct Beside {
     /// The ones waiting for a slot included.
     agents: usize,
     surfaces: Option<usize>,
+    workflow: Option<RunningWorkflow>,
 }
 
 impl Beside {
     pub(crate) fn of(session: &dyn SessionHandle) -> Self {
         let background = session.background();
         let load = session.agent_load();
+        let activity = session.activity();
         Self {
             jobs: background.map_or(0, |background| background.active_ids().len()),
             agents: load.running + load.queued,
-            surfaces: session.activity().surfaces,
+            surfaces: activity.surfaces,
+            workflow: activity.workflow,
         }
     }
 
     /// Have `app` show it. Says whether a count on screen changed.
     pub(crate) fn show(&self, app: &mut App) -> bool {
         app.surfaces = self.surfaces;
-        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents)
+        let workflow = app.workflow != self.workflow;
+        app.workflow.clone_from(&self.workflow);
+        app.set_background_jobs(self.jobs) | app.set_live_agents(self.agents) | workflow
     }
 }
 

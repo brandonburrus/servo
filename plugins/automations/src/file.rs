@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{PermissionMode, ReasoningEffort};
+use servo_agent_sdk::{PermissionMode, ReasoningEffort, SessionId};
 
 use crate::check::Check;
 use crate::limits::Limits;
@@ -17,7 +17,7 @@ const NAME_MAX: usize = 64;
 pub(crate) const FILE_MAX: usize = 64 * 1024;
 
 /// The settings that are left when a file is read, which none of them may be.
-const KNOWN: &str = "description, cwd, on, goes_to, worktree, on_ask, model, effort, agent, \
+const KNOWN: &str = "description, cwd, on, goes_to, session, worktree, on_ask, model, effort, agent, \
                      permissions, limits, missed, and tell";
 
 /// What an automation is, as its file has it.
@@ -31,6 +31,7 @@ pub(crate) struct Automation {
     pub(crate) on: Vec<Schedule>,
     /// What else starts it. It has one of the two at least.
     pub(crate) checks: Vec<Check>,
+    pub(crate) goes_to: GoesTo,
     pub(crate) worktree: bool,
     pub(crate) on_ask: Asking,
     pub(crate) model: Option<String>,
@@ -44,6 +45,20 @@ pub(crate) struct Automation {
     pub(crate) task: String,
     /// The settings that the file has, by name.
     pub(crate) written: Vec<String>,
+}
+
+/// Which session a run has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GoesTo {
+    /// One of its own.
+    #[default]
+    New,
+    /// The one that the first run made.
+    Continue,
+    /// This one of the owner's.
+    Session(SessionId),
+    /// One that a model picks for each item.
+    Dispatch,
 }
 
 /// What becomes of a question that a run asks.
@@ -91,11 +106,7 @@ impl Automation {
         let cwd = text_of(&mut front, "cwd")?.ok_or("cwd is missing")?;
         let cwd = folder(&cwd, home)?;
         let (on, checks) = triggers(front.remove("on"), home)?;
-        match text_of(&mut front, "goes_to")?.as_deref() {
-            None | Some("new") => {}
-            Some(other @ ("continue" | "dispatch")) => return Err(unavailable("goes_to", other)),
-            Some(other) => return Err(format!("goes_to is {other}, and must be new")),
-        }
+        let goes_to = goes_to(&mut front)?;
         let worktree = match front.remove("worktree") {
             None => false,
             Some(Value::Bool(worktree)) => worktree,
@@ -114,11 +125,9 @@ impl Automation {
             .transpose()?;
         let permissions = match text_of(&mut front, "permissions")?.as_deref() {
             None => None,
-            Some("auto") => return Err(unavailable("permissions", "auto")),
-            Some(mode) => Some(
-                PermissionMode::parse(mode)
-                    .ok_or_else(|| format!("permissions is {mode}, and must be all or manual"))?,
-            ),
+            Some(mode) => Some(PermissionMode::parse(mode).ok_or_else(|| {
+                format!("permissions is {mode}, and must be all, auto, or manual")
+            })?),
         };
         let limits = match front.remove("limits") {
             Some(limits) => Limits::read(&limits)?,
@@ -153,6 +162,7 @@ impl Automation {
             cwd,
             on,
             checks,
+            goes_to,
             worktree,
             on_ask,
             model,
@@ -182,8 +192,42 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn unavailable(key: &str, value: &str) -> String {
-    format!("{key}: {value} does not work in this version of Servo")
+/// Where its runs go. A session that is there already has its own settings.
+fn goes_to(front: &mut Map<String, Value>) -> Result<GoesTo, String> {
+    let named = text_of(front, "session")?;
+    let to = match text_of(front, "goes_to")?.as_deref() {
+        None | Some("new") => GoesTo::New,
+        Some("continue") => match &named {
+            Some(session) => GoesTo::Session(session_id(session)?),
+            None => GoesTo::Continue,
+        },
+        Some("dispatch") => GoesTo::Dispatch,
+        Some(other) => {
+            return Err(format!(
+                "goes_to is {other}, and must be new, continue, or dispatch"
+            ));
+        }
+    };
+    if !matches!(to, GoesTo::Session(_)) {
+        return match named {
+            Some(_) => Err("session is only for goes_to: continue".to_owned()),
+            None => Ok(to),
+        };
+    }
+    let own = ["worktree", "model", "effort", "agent"];
+    match own.iter().find(|key| front.contains_key(**key)) {
+        Some(key) => Err(format!("{key} is what the named session has already")),
+        None => Ok(to),
+    }
+}
+
+/// The session that `written` names, by its whole ID.
+fn session_id(written: &str) -> Result<SessionId, String> {
+    let plain = |c: u8| c.is_ascii_alphanumeric() || c == b'-' || c == b'_';
+    match written.len() <= NAME_MAX && written.bytes().all(plain) {
+        true => Ok(SessionId::new(written)),
+        false => Err(format!("session is {written}, which is not a session's ID")),
+    }
 }
 
 /// What starts it.
@@ -215,7 +259,6 @@ fn triggers(on: Option<Value>, home: Option<&Path>) -> Result<(Vec<Schedule>, Ve
             return Err(format!("on: {key} stands alone, without {beside}"));
         }
         times.push(match (key.as_str(), &value) {
-            ("github", _) => return Err(unavailable("on", &key)),
             ("cron", Value::String(line)) => Schedule::cron(line)?,
             ("every", Value::String(every)) => Schedule::every(every)?,
             ("once", Value::String(at)) => Schedule::once(at)?,

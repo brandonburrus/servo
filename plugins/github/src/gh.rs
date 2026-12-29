@@ -39,7 +39,7 @@ impl Default for Gh {
 }
 
 impl Gh {
-    #[cfg(test)]
+    /// The one at this path.
     pub(crate) fn at(program: impl Into<OsString>) -> Self {
         Self {
             program: program.into(),
@@ -288,6 +288,10 @@ fn kind_of(said: &str, code: Option<i32>, host: &str) -> Problem {
     }
     if status == Some(429) || said.to_ascii_lowercase().contains("rate limit") {
         return Problem::RateLimit;
+    }
+    // What GraphQL says of a repository, with a status that says all is well.
+    if said.contains("Could not resolve to a") {
+        return Problem::NoSuch;
     }
     match status {
         // Issues can be turned off, deleted, or behind a sign-in of an organization.

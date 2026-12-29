@@ -21,7 +21,7 @@ fn with_news(id: &str, at: &str) -> HostRecord {
 fn news_of_a_session_is_told_once() {
     let mut told = Told::default();
     assert_eq!(told.look(vec![], None), [""; 0]);
-    let line = "Billing export · Needs you: permission · servo session resume a";
+    let line = "Billing export needs you: permission. Open it with servo session resume a";
     assert_eq!(told.look(vec![with_news("a", "1")], None), [line]);
     assert_eq!(told.look(vec![with_news("a", "1")], None), [""; 0]);
     // A file that could not be read for once does not make old news new.
@@ -40,7 +40,7 @@ fn what_was_there_when_the_terminal_opened_is_not_new() {
     };
     assert_eq!(
         told.look(vec![with_news("a", "1"), untitled], None),
-        ["b · Needs you: permission · servo session resume b"]
+        ["b needs you: permission. Open it with servo session resume b"]
     );
 }
 

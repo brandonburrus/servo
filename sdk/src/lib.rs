@@ -41,6 +41,8 @@ mod admin;
 #[cfg(feature = "plugin")]
 mod agents;
 #[cfg(feature = "plugin")]
+mod assignment;
+#[cfg(feature = "plugin")]
 mod attachment;
 #[cfg(feature = "protocol")]
 mod attention;
@@ -58,6 +60,8 @@ pub mod changes;
 mod command;
 #[cfg(feature = "plugin")]
 mod context;
+#[cfg(feature = "plugin")]
+mod diagram;
 #[cfg(feature = "plugin")]
 mod dictation;
 #[cfg(feature = "protocol")]
@@ -82,12 +86,18 @@ mod hooks;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "plugin")]
+mod hosted;
+#[cfg(feature = "plugin")]
+mod inputs;
+#[cfg(feature = "plugin")]
 mod inspection;
 pub mod json;
 #[cfg(feature = "plugin")]
 pub mod kept;
 #[cfg(feature = "plugin")]
 mod library;
+#[cfg(feature = "plugin")]
+mod lines;
 #[cfg(feature = "plugin")]
 mod manager;
 #[cfg(feature = "plugin")]
@@ -141,6 +151,8 @@ mod session;
 #[cfg(feature = "plugin")]
 pub mod signals;
 #[cfg(feature = "plugin")]
+mod snippet;
+#[cfg(feature = "plugin")]
 mod spend;
 #[cfg(feature = "plugin")]
 pub mod spending;
@@ -167,6 +179,8 @@ pub mod palette;
 pub mod protocol;
 #[cfg(feature = "plugin")]
 mod warning;
+#[cfg(feature = "plugin")]
+mod workflow;
 
 #[cfg(feature = "plugin")]
 pub use futures::stream::BoxStream;
@@ -195,6 +209,8 @@ pub use agents::{
     SKILL_PARENTS, read_only_mark,
 };
 #[cfg(feature = "plugin")]
+pub use assignment::{Assigner, Assignment, HandBackError};
+#[cfg(feature = "plugin")]
 pub use attachment::{
     Attachment, AttachmentError, Input, Kind as AttachmentKind, MAX_BYTES as MAX_ATTACHMENT_BYTES,
 };
@@ -205,8 +221,8 @@ pub use attention::{
 };
 #[cfg(feature = "plugin")]
 pub use automation::{
-    CheckScript, Checked, RunGlance, RunHost, RunItem, RunOutlook, RunRequest, RunState, RunStatus,
-    RunTells, Runner, SeenSession, StartRun, check_variable,
+    CheckScript, Checked, ModelAnswer, RunCommit, RunGlance, RunHost, RunItem, RunOutlook,
+    RunRequest, RunState, RunStatus, Runner, SeenSession, StartRun, check_variable,
 };
 #[cfg(feature = "plugin")]
 pub use background::{
@@ -229,14 +245,16 @@ pub use changes::{
 };
 #[cfg(feature = "plugin")]
 pub use command::{
-    CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation, QuestionHost,
-    SubcommandSpec, TimeoutPaused,
+    Audience, CallTimeout, Command, CommandEffect, CommandIo, CommandSpec, Invocation,
+    QuestionHost, SubcommandSpec, TimeoutPaused,
 };
 #[cfg(feature = "plugin")]
 pub use context::{
     ContextPolicy, EDIT_CONTEXT_POLICY_ID, EditContextPolicy, IDENTITY_CONTEXT_POLICY_ID,
     IdentityContextPolicy, Summary, pinned_ids, removed_ids, summaries,
 };
+#[cfg(feature = "plugin")]
+pub use diagram::{Diagram, DiagramBox, DiagramEnd, DiagramGroup, DiagramLink};
 #[cfg(feature = "plugin")]
 pub use dictation::{Dictation, DictationEvent, RecordMode, Recording};
 #[cfg(feature = "protocol")]
@@ -279,6 +297,10 @@ pub use hooks::{
     UserMessageInput, UserMessagePatch, WarnFn,
 };
 #[cfg(feature = "plugin")]
+pub use hosted::{HostedJob, HostedWork, JobNews, JobPost, JobSpent, JobStop};
+#[cfg(feature = "plugin")]
+pub use inputs::{FilledInputs, FormInput, InputForm, InputTakes};
+#[cfg(feature = "plugin")]
 pub use inspection::{
     InspectedAgent, InspectedStep, SentRequest, SentRequests, SentReview, StepKind,
 };
@@ -289,6 +311,8 @@ pub use library::{
     SessionQuery, Skipped, Stays, StoredList, UsageNews, UsageQuery, UsageReport, UsageRow,
     UsageStream,
 };
+#[cfg(feature = "plugin")]
+pub use lines::{LINE_OUTPUT_MAX, LineOutcome, LineRan, LineTap, PluginLine, StartRequest};
 #[cfg(feature = "plugin")]
 pub use manager::{
     ConfigAdmin, CreateOpts, ForkChanges, ForkFiles, ForkOpts, ForkStart, Forked, ListFilter,
@@ -322,13 +346,13 @@ pub use page_actions::{
 pub use palette::Palette;
 #[cfg(feature = "plugin")]
 pub use paths::{
-    AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE, CREDENTIALS_FILE,
-    DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, EDITOR_SETTINGS_FILE, ENDED_FILE, EVENTS_FILE,
-    GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED, JOBS_DIR, KEPT_FILE,
-    KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE, NETWORK_DENIALS_FILE,
-    OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR, PROJECT_FILE, PROJECT_FILES,
-    PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE, SERVO_HOME_DIR,
-    SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
+    AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, BIN_DIR, BLOBS_DIR, CACHE_DIR, CHATS_DIR, CONFIG_FILE,
+    CREDENTIALS_FILE, DEFAULT_READ_DENY, DELETED_DIR, DROPPED_FILE, EDITOR_SETTINGS_FILE,
+    ENDED_FILE, EVENTS_FILE, GRANTS_FILE, HISTORY_DIR, HOME_PROTECTED, HOME_WRITE_PROTECTED,
+    JOBS_DIR, KEPT_FILE, KEYBINDS_FILE, LOCK_FILE, LOCK_SUFFIX, LOCKS_DIR, LOGS_DIR, META_FILE,
+    NETWORK_DENIALS_FILE, OUTPUTS_DIR, PACKAGES_DATA_DIR, PACKAGES_DIR, PLUGIN_STATE_DIR,
+    PROJECT_FILE, PROJECT_FILES, PROJECT_MCP_FILE, REAPED_FILE, RUN_DIR, SECRETS_FILE, SEEN_FILE,
+    SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_RUN_DIR, SESSION_STATE_DIRS, SESSION_STATE_FILES,
     SESSION_TMP_DIR, SESSION_USAGE_FILE, SESSIONS_DIR, SHARED_CONFIG_FILE, STORAGE_FILE,
     THEMES_DIR, TRUST_FILE, TRUST_FILES_FILE, TURN_LOCK_FILE, UNSAVED_FILE, USAGE_DIR,
     WORKSPACES_FILE, WORKTREES_DIR, attachment_read_denied, default_read_deny, follow_links,
@@ -411,6 +435,8 @@ pub use session::{
     WatchFrom, Watched, WorkOrigin, counts_as_request,
 };
 #[cfg(feature = "plugin")]
+pub use snippet::{Snippet, SnippetInk, SnippetReader, SnippetSpan};
+#[cfg(feature = "plugin")]
 pub use spend::{
     COST_UNITS_PER_USD, LimitReached, Spend, SpendCap, SpendKind, SpendLimit, Spending,
     format_count, format_usd,
@@ -438,3 +464,5 @@ pub use theme::{Code, Ground, Paint, Rgb, Role, Theme, Tone, hex, is_theme_name,
 pub use tokens::{calibration, estimate_tokens, scaled};
 #[cfg(feature = "plugin")]
 pub use update::{AutoUpdates, UpdateAdmin, UpdateCheck};
+#[cfg(feature = "plugin")]
+pub use workflow::{StepAgent, WorkflowHost, WorkflowSupport};

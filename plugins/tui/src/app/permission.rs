@@ -167,6 +167,17 @@ impl Ask {
         self
     }
 
+    /// What would begin, when the question is about that and not about the line: what is
+    /// asked, and what is said of it.
+    pub(crate) fn starts(&self) -> Option<(&str, &[String])> {
+        self.items.iter().find_map(|item| match &item.cause {
+            PermissionCause::Start {
+                question, about, ..
+            } => Some((question.as_str(), about.as_slice())),
+            _ => None,
+        })
+    }
+
     pub(crate) fn read(&self) -> Read {
         self.read.get()
     }
@@ -392,6 +403,7 @@ fn because(cause: &PermissionCause) -> String {
             format!("asked by permission mode {}{}", mode.as_str(), from(source))
         }
         PermissionCause::Guard { reason, .. } => reason.clone(),
+        PermissionCause::Start { .. } => "it starts work of its own".to_owned(),
         PermissionCause::Reviewer {
             reason,
             failed: true,

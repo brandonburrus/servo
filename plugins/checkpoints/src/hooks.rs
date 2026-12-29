@@ -522,7 +522,7 @@ impl UserMessageHook for Prompt {
     }
 
     async fn call(&self, input: UserMessageInput, ctx: &SessionCtx) -> Result<UserMessageAnswer> {
-        let mut text = input.input;
+        let text = input.input;
         ctx.with_state(|state: &mut State| {
             state.spoke = true;
             // Only the message that opened the turn: a line steered in after it is
@@ -536,21 +536,15 @@ impl UserMessageHook for Prompt {
                 None => first_line(&text),
             };
         });
-        // Text from somewhere else is shown to the model as nobody's here, so a note in it
-        // would not be believed: it waits for the owner's next message.
+        // It waits for the owner's own next message: what the files are matters for what they
+        // ask, and not for text from somewhere else.
         if input.from.is_none()
             && ctx.session().is_some()
             && let Some(dir) = ctx.plugin_dir()
             && let Some(note) = Notes::shared().take(&dir)
         {
-            // Appended, never prepended: a surface that recognises a message by how
-            // it begins, as the terminal does a skill's, still does. One that
-            // recognises it by how it ends shows the note too, which is what the
-            // model was told.
-            text.push_str("\n\n");
-            text.push_str(&note);
             return Ok(UserMessageAnswer::Continue {
-                patch: Some(UserMessagePatch::new(text)),
+                patch: Some(UserMessagePatch::new(text).with_note(Some(note))),
             });
         }
         Ok(UserMessageAnswer::unchanged())

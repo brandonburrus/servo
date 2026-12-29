@@ -166,6 +166,7 @@
     }
   },
   "copilot": { "disabled": false },
+  "workflows": { "disabled": false },
   "memory": { "disabled": false },
   "automations": { "disabled": false },
   "budgeting": {

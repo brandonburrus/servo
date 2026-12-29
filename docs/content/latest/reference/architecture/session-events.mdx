@@ -65,8 +65,8 @@ A later committed event captures the result: the parsed reply in `model.response
 and the bounded output in `tool.finished`. Reconnecting to `events.jsonl` never
 replays token deltas or partial command output.
 
-Records name schema version `12` and carry the fields listed in the reference.
-Servo reads versions 1 through 12, upgrading older records on read. Each of these versions
+Records name schema version `13` and carry the fields listed in the reference.
+Servo reads versions 1 through 13, upgrading older records on read. Each of these versions
 changes nothing about how a log of the version before it reads:
 
 | Version | Adds |
@@ -77,6 +77,7 @@ changes nothing about how a log of the version before it reads:
 | 10 | `agent.directed`, `agent.directions`, and the `quiet` of `developer.message` |
 | 11 | `hook.context`, `model.unfinished`, and the `cache_ttl` of `model.side_request` |
 | 12 | `grant.requested`, `grant.resolved`, and `grant.forgotten` |
+| 13 | The question before a workflow starts, and the end of a run as what woke a session |
 
 Credentials are redacted before an event is written.
 
@@ -111,7 +112,7 @@ The default view maps each event to at most one message:
 | `hook.context` | What a configured hook gave the model, or why it kept the turn going, between markers the hook never saw. It has the same role as `agent.report`, because a hook's words are not the owner's. |
 | `agent.directed`, `agent.directions` | The first adds no message. It records that the owner started or messaged an agent past the model, with `/agents`. Before the next request, a `developer.message` names those agents, and `agent.directions` follows as a user message with what the owner told each. |
 | `model.response` | An assistant message with the ordered `blocks` (text, reasoning with any provider `opaque` metadata, and tool calls). |
-| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `denied by <plugin>: <reason>`, where the plugin is `permissions` for a refused permission. |
+| `tool.finished`, `tool.vetoed` | A tool result keyed by call ID, marked as an error when the command failed, a hook vetoed it, or it had no permission to run. A vetoed call reads `Not run: ` and the reason. |
 | `shell.finished` | A user message at the position of the event, `<shell command="…">` around the result, with the id the event carries. A command a person ran has no call to answer, so it is not a tool result. `shell.started` adds no message. |
 | `approval.requested`, `approval.resolved` | No message. These record a request to rerun a refused command; the call's result tells the model what happened. A `permission_request` hook may decide one with `by: "hook"`. |
 | `permission.reviewed`, `permission.requested`, `permission.resolved`, `permission.remembered`, `permission.forgotten`, `permission.mode_changed` | No message. These record whether a line may run, what the session was allowed, and its permission mode. A refused call's `tool.vetoed` tells the model. |
@@ -154,8 +155,10 @@ blob and records its hash and address. A failed reload writes no
 
 ### Developer messages
 
-A `developer.message` encodes in the developer role on `chat_completions` and `responses`,
-and as user text marked as the harness's on the other built-in APIs.
+A `developer.message` encodes in the developer role on `chat_completions` and `responses`.
+The other built-in APIs have no such role, so it is user text between `<harness>` and
+`</harness>` there, and the system prompt ends with what the tags mean. A tag like these in
+your message, in an attached file, or in an agent's answer reaches the model as `<\harness>`.
 
 A background wake carries an optional trigger (`background_jobs`, `wake_time`, or
 `job_output`). The terminal draws it as a primary cyan `↵` activation note, such as

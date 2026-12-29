@@ -936,7 +936,7 @@ async fn a_refusal_is_for_all_who_waited_and_for_nobody_after() {
     keychain.asked(1).await;
     owner.send(None).expect("the prompt is answered");
     let (first, second) = soon(waited).await;
-    let refused = first.expect_err("the owner refused");
+    let refused = first.expect_err("the user refused");
     assert!(refused.to_string().contains("refused"), "{refused}");
     assert_eq!(second.expect_err("so is this one"), refused);
     assert_eq!(keychain.prompts(), 1);

@@ -34,7 +34,7 @@ impl By {
     /// How a person and the model are told.
     pub(crate) fn said(self) -> &'static str {
         match self {
-            Self::Owner => "the owner",
+            Self::Owner => "the user",
             Self::Model => "the model",
             Self::Reflection => "reflection",
         }

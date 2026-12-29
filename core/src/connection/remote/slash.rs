@@ -116,6 +116,8 @@ impl Slash {
             | HostSaid::Ask(..)
             | HostSaid::Pick(..)
             | HostSaid::PickModel(..)
+            | HostSaid::FillIn(..)
+            | HostSaid::ShowAgent(..)
             | HostSaid::Page(..)
             | HostSaid::AskOnPage(..)
             | HostSaid::ChangePage(_)
@@ -233,6 +235,10 @@ impl SlashCommand for StandIn {
 
     fn subcommands(&self) -> Vec<CommandDoc> {
         self.slash.doc.subcommands.clone()
+    }
+
+    fn inputs(&self) -> Vec<String> {
+        self.slash.doc.inputs.clone()
     }
 
     fn help_section(&self) -> Option<HelpSection> {
@@ -539,6 +545,20 @@ fn serve<'a>(
             }
         }
         .boxed(),
+        HostSaid::FillIn(asked, answering) => async move {
+            match services.fill_in(asked.form).await {
+                Ok(filled) => answering.answer(&filled),
+                Err(error) => answering.refuse(&error),
+            }
+        }
+        .boxed(),
+        HostSaid::ShowAgent(shown, answering) => async move {
+            match services.show_agent(&shown.agent).await {
+                Ok(()) => answering.answer(&EmptyResult::new()),
+                Err(error) => answering.refuse(&error),
+            }
+        }
+        .boxed(),
         HostSaid::Page(shown, answering) if shown.open => {
             let page_id = shown.page_id;
             let page = page_of(session, page_id, shown.title, shown.content);
@@ -630,6 +650,7 @@ fn page_of(
             };
             return Page::browser(title, browser, source);
         }
+        ShownContent::Diagram { diagram } => return Page::diagram(title, diagram),
         _ => return Page::text(title, ""),
     };
     let rows = rows.into_iter().enumerate().map(|(at, row)| {

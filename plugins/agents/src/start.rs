@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{
     AgentDefinition, AgentLoad, ChildHandle, ChildSpec, CommandFilter, Error, PluginConfig,
-    ReasoningEffort, Result, SessionOps, SpendLimits,
+    ReasoningEffort, Result, SessionOps, SpendLimits, StepAgent,
 };
 
 use crate::catalog::{Catalog, discover};
 use crate::definition::Definition;
-use crate::settings::Settings;
+use crate::settings::{Dirs, Settings};
 
 /// The options of a start, as they were typed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -246,6 +246,65 @@ impl Agents {
         // One at the depth limit is not offered what it would be refused. A copy of
         // this conversation keeps the prompt it was copied with, `agent` included.
         if !spec.fork && session.depth() + 1 == settings.max_depth {
+            spec.commands = without_agent(spec.commands);
+        }
+        Ok(spec)
+    }
+
+    /// The setup of an agent that does a step of a workflow.
+    pub(crate) fn for_step(mut self, step: &StepAgent) -> Result<ChildSpec> {
+        let settings = &self.settings;
+        if settings.max_depth == 0 {
+            return Err(Error::Invalid(
+                "agents.max_depth is 0, so no agent can be started".to_owned(),
+            ));
+        }
+        let (max_depth, max_running) = (settings.max_depth, settings.max_running);
+        let (limits, unenforced) = (settings.limits, settings.allow_unenforced_read_only);
+        let model = match &step.model {
+            None => None,
+            Some(model) => Some(self.placed(model).map(str::to_owned).ok_or_else(|| {
+                Error::Invalid(format!(
+                    "the model {model} has no provider; write it as provider/model, or set \
+                     agents.models.{model}"
+                ))
+            })?),
+        };
+        let mut spec = match &step.definition {
+            None => {
+                let mut spec = ChildSpec::new("").with_allow_unenforced_read_only(unenforced);
+                spec.model = model;
+                spec
+            }
+            Some(name) => {
+                if let Some(folder) = &step.folder {
+                    let own = discover(&Dirs::only(folder.join("agents")));
+                    if own.find(name).is_some() || own.ignored(name).is_some() {
+                        self.catalog = own;
+                    }
+                }
+                self.defined(name, model)?
+            }
+        };
+        if spec.worktree {
+            return Err(Error::Invalid(format!(
+                "the agent definition {} works in a worktree, which a step has none of",
+                step.definition.as_deref().unwrap_or_default()
+            )));
+        }
+        for skill in &step.skills {
+            if !spec.skills.contains(skill) {
+                spec.skills.push(skill.clone());
+            }
+        }
+        spec.read_only |= step.read_only;
+        if step.effort.is_some() {
+            spec.effort.clone_from(&step.effort);
+        }
+        spec.limits = spec.limits.or(limits);
+        spec.max_depth = max_depth;
+        spec.max_running = Some(max_running);
+        if max_depth == 1 {
             spec.commands = without_agent(spec.commands);
         }
         Ok(spec)

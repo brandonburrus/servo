@@ -26,14 +26,19 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-/// Up to [`LISTED`] paths in backticks, then how many more there were.
+/// Up to [`LISTED`] paths, then how many more there were.
 pub(crate) fn list(paths: &[String]) -> String {
-    let shown = paths
-        .iter()
-        .take(LISTED)
-        .map(|path| clean(path).to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
+    named(paths, clean)
+}
+
+/// The same, each in quotes that nothing in it can end.
+fn quoted(paths: &[String]) -> String {
+    named(paths, |path| format!("{path:?}"))
+}
+
+fn named(paths: &[String], name: impl Fn(&str) -> String) -> String {
+    let shown = paths.iter().take(LISTED).map(|path| name(path));
+    let shown = shown.collect::<Vec<_>>().join(", ");
     match paths.len().saturating_sub(LISTED) {
         0 => shown,
         more => format!("{shown} and {more} more"),
@@ -85,14 +90,15 @@ pub(crate) fn report(label: &str, undone: &Undone) -> String {
     text
 }
 
-/// What the model is told at its next message, in the one line it can act on.
+/// What the model is told with its next message, in the one line it can act on.
 ///
 /// The model's view of the files is whatever it last read or wrote, and an undo
-/// moves the disk out from under it without a tool call to show for it.
+/// moves the disk out from under it without a tool call to show for it. It reads this as
+/// Servo's own words, so the label, which can come from an issue, and the names, which a
+/// command could have chosen, are quoted: nothing in one ends its quote.
 pub(crate) fn note(label: &str, undone: &Undone) -> String {
     let mut text = format!(
-        "[checkpoints: the person ran /undo, and the workspace files were put back to how they were before \"{}\".",
-        clean(label)
+        "The user ran /undo, and the workspace files were put back to how they were before {label:?}.",
     );
     for (name, paths) in [
         ("Changed back", &undone.changed_back),
@@ -100,27 +106,27 @@ pub(crate) fn note(label: &str, undone: &Undone) -> String {
         ("Removed", &undone.removed),
     ] {
         if !paths.is_empty() {
-            text.push_str(&format!(" {name}: {}.", list(paths)));
+            text.push_str(&format!(" {name}: {}.", quoted(paths)));
         }
     }
     if !undone.too_large.is_empty() {
         text.push_str(&format!(
             " Left as they are, because they are too large to restore: {}.",
-            list(&undone.too_large)
+            quoted(&undone.too_large)
         ));
     }
-    text.push_str(" Anything you read or wrote earlier may no longer be on disk as you remember it; read a file again before relying on it.]");
+    text.push_str(" Anything you read or wrote earlier may no longer be on disk as you remember it; read a file again before relying on it.");
     text
 }
 
 /// What the model has not been told yet, by session: an undo leaves it, and the
 /// next user message of that session carries it.
 ///
-/// It is held in memory and not in a file under the session directory. The next
-/// user message is text the model trusts as the person's, so anything that could
+/// It is held in memory and not in a file under the session directory. The model
+/// trusts it as Servo's, so anything that could
 /// write it from a command the model ran, which under an executor that does not
 /// confine writes includes a file here, would let output the model merely read put
-/// words in the person's mouth. An undo and the message after it are in one
+/// words in Servo's mouth. An undo and the message after it are in one
 /// process, so nothing needs to survive one. The price is that a note is lost if
 /// the session ends before the next message.
 ///

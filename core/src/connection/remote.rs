@@ -710,7 +710,8 @@ impl SessionRef for RemoteSession {
         };
         let fanout = &self.log.fanout;
         // One that ran when this surface joined began before the events that it is told.
-        let told = seen.state.activity.as_ref().filter(|_| seen.turn.is_none());
+        let state = seen.state.activity.as_ref();
+        let told = state.filter(|_| seen.turn.is_none());
         let began = told.and_then(|told| told.turn_started_at_ms);
         let ran = began.map(|began| now_ms().saturating_sub(began));
         Activity::default()
@@ -720,6 +721,7 @@ impl SessionRef for RemoteSession {
             .with_turn_started_at_ms(fanout.turn_started_at_ms().or(began))
             .with_last(seen.last.clone())
             .with_surfaces(Some(seen.state.surfaces.unwrap_or(1)))
+            .with_workflow(state.and_then(|state| state.workflow.clone()))
     }
 
     fn standing(&self) -> Standing {
@@ -823,7 +825,9 @@ impl SessionDriver for RemoteSession {
             .with_front(input.front)
             .with_from(input.from)
             .with_typed(input.typed)
-            .with_send_id(input.send_id);
+            .with_send_id(input.send_id)
+            .with_terms(input.terms.map(|terms| *terms))
+            .with_beside(input.beside);
         let sent = message.hand_over(first, sent, |sent| &sent.turn_id).await?;
         self.keep(input.attachments, hashes);
         Ok(sent.turn_id)

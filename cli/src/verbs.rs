@@ -92,11 +92,11 @@ impl Denial {
             ),
             Self::SessionStop => Fail::new(
                 "servo session stop is not available from a bash tool call",
-                "ask a person to stop the session; servo session ls --running lists what runs",
+                "ask the user to stop the session; servo session ls --running lists what runs",
             ),
             Self::SessionSend => Fail::new(
                 "servo session send is not available from a bash tool call",
-                "ask a person to write to the session; an agent of yours reads agent send",
+                "ask the user to write to the session; an agent of yours reads agent send",
             ),
             Self::SessionWait => Fail::new(
                 "servo session wait is not available from a bash tool call",
@@ -104,84 +104,84 @@ impl Denial {
             ),
             Self::Secret => Fail::new(
                 "servo secret is not available from a bash tool call",
-                "ask a person to manage secrets, or use servo run <task>",
+                "ask the user to manage secrets, or use servo run <task>",
             ),
             Self::Trust => Fail::new(
                 "servo trust is not available from a bash tool call",
-                "ask a person to trust or revoke a project",
+                "ask the user to trust or revoke a project",
             ),
             Self::WorktreeRm => Fail::new(
                 "servo worktree rm is not available from a bash tool call",
-                "ask a person to remove worktrees; servo worktree ls lists them",
+                "ask the user to remove worktrees; servo worktree ls lists them",
             ),
             Self::Automation => Fail::new(
                 format!(
                     "servo automation {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "run automation propose or automation enable to ask the person; servo automation ls \
+                "run automation propose or automation enable to ask the user; servo automation ls \
                  lists what there is",
             ),
             Self::PermissionsCheck => Fail::new(
                 "servo permissions is not available from a bash tool call",
-                "ask a person what the permission rules would decide",
+                "ask the user what the permission rules would decide",
             ),
             Self::Provider => Fail::new(
                 format!(
                     "servo provider {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "ask a person to change or test providers; servo provider ls lists them",
+                "ask the user to change or test providers; servo provider ls lists them",
             ),
             Self::SessionFork => Fail::new(
                 "servo session fork is not available from a bash tool call",
-                "ask a person to fork the session, which makes a git worktree for it",
+                "ask the user to fork the session, which makes a git worktree for it",
             ),
             Self::SessionTake => Fail::new(
                 "servo session take is not available from a bash tool call",
-                "ask a person to bring the changes of a fork back",
+                "ask the user to bring the changes of a fork back",
             ),
             Self::SessionMove => Fail::new(
                 "servo session move is not available from a bash tool call",
-                "ask a person to move the session; it decides which files the session gets",
+                "ask the user to move the session; it decides which files the session gets",
             ),
             Self::SessionKeep => Fail::new(
                 "servo session keep is not available from a bash tool call",
-                "ask a person which sessions to keep",
+                "ask the user which sessions to keep",
             ),
             Self::SessionArchive => Fail::new(
                 format!(
                     "servo session {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "ask a person which sessions to archive or bring back",
+                "ask the user which sessions to archive or bring back",
             ),
             Self::SessionRm => Fail::new(
                 "servo session rm is not available from a bash tool call",
-                "ask a person to delete the session",
+                "ask the user to delete the session",
             ),
             Self::SessionExport => Fail::new(
                 "servo session export is not available from a bash tool call",
-                "ask a person to export the session",
+                "ask the user to export the session",
             ),
             Self::SessionSearch => Fail::new(
                 "servo session search is not available from a bash tool call",
-                "ask a person to look through earlier sessions",
+                "ask the user to look through earlier sessions",
             ),
             Self::StorageTrim => Fail::new(
                 "servo storage trim is not available from a bash tool call",
-                "ask a person to free the space; servo storage shows what takes it",
+                "ask the user to free the space; servo storage shows what takes it",
             ),
             Self::Config => Fail::new(
                 "servo config is not available from a bash tool call",
-                "ask a person to read or change the config",
+                "ask the user to read or change the config",
             ),
             Self::PluginToggle => Fail::new(
                 format!(
                     "servo plugin {} is not available from a bash tool call",
                     self.verbs().collect::<Vec<_>>().join("|")
                 ),
-                "ask a person to change plugins; servo plugin ls shows what is on",
+                "ask the user to change plugins; servo plugin ls shows what is on",
             ),
             Self::McpAdmin => {
                 let named: Vec<String> = self
@@ -197,12 +197,12 @@ impl Denial {
                         "{} are not available from a bash tool call",
                         series(&named, "and")
                     ),
-                    "ask a person to change MCP servers; servo mcp ls and servo mcp tools show what is configured",
+                    "ask the user to change MCP servers; servo mcp ls and servo mcp tools show what is configured",
                 )
             }
             Self::Voice => Fail::new(
                 "voice input is not available from a bash tool call",
-                "ask a person to use it, or to remove its model",
+                "ask the user to use it, or to remove its model",
             ),
             Self::Memory => Fail::new(
                 "servo memory is not available from a bash tool call",
@@ -214,7 +214,7 @@ impl Denial {
             ),
             Self::Completions => Fail::new(
                 "servo completions is not available from a bash tool call",
-                "ask a person to set up completions in their shell",
+                "ask the user to set up completions in their shell",
             ),
             Self::Acp => Fail::new(
                 "servo acp is not available from a bash tool call",
@@ -226,15 +226,15 @@ impl Denial {
             ),
             Self::Update => Fail::new(
                 "servo update is not available from a bash tool call",
-                "ask a person to update servo",
+                "ask the user to update servo",
             ),
             Self::Uninstall => Fail::new(
                 "servo uninstall is not available from a bash tool call",
-                "ask a person to remove servo",
+                "ask the user to remove servo",
             ),
             Self::Undocumented => Fail::new(
                 "servo help is not available from a bash tool call",
-                "ask a person to check the command's documentation",
+                "ask the user to check the command's documentation",
             ),
         }
     }
@@ -348,7 +348,7 @@ const PACKAGES: Needs = Needs {
     writes_config: true,
     ..NOTHING
 };
-const SKILL_COMMAND: Needs = Needs {
+const CATALOG: Needs = Needs {
     runtime: true,
     ..PLUGIN_ADMIN
 };
@@ -426,6 +426,10 @@ const SECRETS: Option<Owner> = Some(Owner {
 const SKILLS: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_skills::PLUGIN_ID,
     off: Some("the skills plugin is off, so there are no skills to list or load"),
+});
+const WORKFLOWS: Option<Owner> = Some(Owner {
+    id: servo_agent_plugin_workflows::ID,
+    off: Some("the workflows plugin is off, so there are no workflows to list or check"),
 });
 const MEMORY: Option<Owner> = Some(Owner {
     id: servo_agent_plugin_memory::ID,
@@ -968,8 +972,20 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: |line| args::group(line, "ls", &["json"]),
         help: args::SKILL_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Root,
+        name: "workflow",
+        aliases: &[],
+        topic: HelpTopic::Workflow,
+        access: ALLOWED,
+        parse: |line| args::group(line, "ls", &["json"]),
+        help: args::WORKFLOW_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
         takes: ONLY_JSON,
     },
     Verb {
@@ -1785,7 +1801,7 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: |line| args::json_only(line, |json| Command::Skill(SkillArgs::Ls { json })),
         help: args::SKILL_LS_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
         takes: ONLY_JSON,
     },
@@ -1797,9 +1813,45 @@ pub(crate) const VERBS: &[Verb] = &[
         access: ALLOWED,
         parse: args::skill_load,
         help: args::SKILL_LOAD_HELP,
-        needs: SKILL_COMMAND,
+        needs: CATALOG,
         plugin: SKILLS,
         takes: takes(&[Value::Skill], &[]),
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "ls",
+        aliases: LIST,
+        topic: HelpTopic::WorkflowLs,
+        access: ALLOWED,
+        parse: args::workflow_ls,
+        help: args::WORKFLOW_LS_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: ONLY_JSON,
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "show",
+        aliases: &[],
+        topic: HelpTopic::WorkflowShow,
+        access: ALLOWED,
+        parse: args::workflow_show,
+        help: args::WORKFLOW_SHOW_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[JSON]),
+    },
+    Verb {
+        parent: HelpTopic::Workflow,
+        name: "check",
+        aliases: &[],
+        topic: HelpTopic::WorkflowCheck,
+        access: ALLOWED,
+        parse: args::workflow_check,
+        help: args::WORKFLOW_CHECK_HELP,
+        needs: CATALOG,
+        plugin: WORKFLOWS,
+        takes: takes(&[Value::Workflow], &[JSON]),
     },
     Verb {
         parent: HelpTopic::GitHub,

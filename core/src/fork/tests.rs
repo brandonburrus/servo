@@ -537,6 +537,7 @@ fn refused(call: &str) -> CommittedPayload {
         call_id: CallId::from(call),
         plugin: "guard".to_owned(),
         reason: "not here".to_owned(),
+        content: None,
     }
 }
 

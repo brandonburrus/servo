@@ -37,7 +37,7 @@ Options of start:
   --exclude      leave this job out of `wake all` and `wake any`; for one that runs until
                  it is stopped, such as a development server
   --port N       let this job listen on port N of this computer; up to 4 times. The
-                 owner is asked the first time, unless sandbox.network.listen has it
+                 user is asked the first time, unless sandbox.network.listen has it
 
 Without --wake, a job that ends does not wake you. Use `wake` to wait for jobs that are
 already running, and prefer it over `sleep`. To wait until a server is ready, use
@@ -60,6 +60,9 @@ An agent this session started is a job too, numbered with the others. `job list`
 its label as its name, the kind `agent`, its state, and its age. `job kill` on an agent
 is the same as `agent stop`. An agent has a conversation and not a log, so `job logs`
 refuses one: read it with `agent transcript <id>`.
+
+A run of a workflow is a job too, with the kind `workflow`. `job kill` on it is the same
+as `workflow stop`, and `workflow show` says what it does.
 
 A job's status is `running`, `exited N`, or `killed`. An agent's is `queued`, `running`,
 `finished`, `failed`, `limited`, `stopped`, or `interrupted`.
@@ -232,17 +235,25 @@ impl Command for JobCommand {
             },
             Request::Logs { id, selection } => {
                 let instead = format!("read it with agent transcript {id}");
-                match agents::refuse_log(session.as_ref(), &id, &instead).await {
+                match agents::refuse_log(session.as_ref(), &id, &instead, "see workflow show").await
+                {
                     Ok(()) => manager::logs(&host, &id, selection, &redact).await,
                     Err(error) => Err(error),
                 }
             }
             Request::Kill { id } => match agents::stop(session.as_ref(), &id).await {
-                Ok(Some(agent)) => Ok(format!(
-                    "{} (the same as agent stop {})\n",
-                    agent.state,
-                    safe_text(&agent.id, &redact)
-                )),
+                Ok(Some((agent, left))) => {
+                    let id = safe_text(&agent.id, &redact);
+                    let mut said = format!("{} (the same as agent stop {id})\n", agent.state);
+                    for line in left {
+                        said.push_str(&line);
+                        said.push('\n');
+                    }
+                    Ok(said)
+                }
+                Ok(None) if session.stop_job(&id).await? => {
+                    Ok("stopped (the same as workflow stop)\n".to_owned())
+                }
                 Ok(None) => match manager::kill(&host, &id, invocation.call_id.as_ref()).await {
                     Ok(record) => Ok(format!(
                         "{}: {}\n",

@@ -254,7 +254,7 @@ impl App {
             let is_message = !edited.draft.text.trim().is_empty() && !edited.is_command();
             let (input, line, mentions) = match changed && !kept && is_message {
                 true => {
-                    let mut input = input;
+                    let mut input = *input;
                     input.expand = app.names(&edited.draft);
                     input.text = edited.draft.words();
                     input.attachments = bare;
@@ -272,7 +272,7 @@ impl App {
                         draft: typed,
                         alternate: false,
                     };
-                    (input, line, Vec::new())
+                    (*input, line, Vec::new())
                 }
             };
             Some(Ask::PutBack {

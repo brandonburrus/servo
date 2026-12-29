@@ -195,7 +195,7 @@ async fn a_flagged_line_is_refused_first_and_asked_about_when_it_comes_again() {
     let refusals = log.refusals();
     assert_eq!(refusals.len(), 1);
     assert!(
-        refusals[0].starts_with("Not run. The permission reviewer flagged this: it waits.\n"),
+        refusals[0].starts_with("the permission reviewer flagged this: it waits.\n"),
         "{refusals:?}"
     );
     assert_eq!(log.started(), ["sleep 0"]);
@@ -278,7 +278,7 @@ async fn a_line_nobody_can_read_is_flagged_without_a_review() {
     assert!(reviewer.saw.lock().unwrap().is_empty());
     assert_eq!(results(&log), [ReviewResult::Flag, ReviewResult::Flag]);
     assert!(
-        log.refusals()[0].contains("Write it more plainly"),
+        log.refusals()[0].contains("Write that part out"),
         "{:?}",
         log.refusals()
     );

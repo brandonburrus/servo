@@ -148,6 +148,7 @@ fn output_is_joined_by_command_until_the_command_ends() {
             call_id: CallId::new("a"),
             plugin: "p".to_owned(),
             reason: "r".to_owned(),
+            content: None,
         },
     );
     assert_eq!(payloads(&live), [output("b", "x")]);

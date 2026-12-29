@@ -113,7 +113,7 @@ The first that applies counts:
 | The owner interrupted the turn, it failed, or something else stopped it | The goal pauses |
 | Two turns that Servo started ended in a row without a command, and nothing is waited for | It needs input |
 | A limit is reached | Servo asks |
-| Something will start a turn: a [wake](wakes.md), a job or an agent that ends, a message that waits, a question to the owner, or a plugin that keeps the session open | The goal waits |
+| Something will start a turn: a [wake](wakes.md), a job or an agent that ends, a running [workflow](workflows.md), a message that waits, a question to the owner, or a plugin that keeps the session open | The goal waits |
 | Anything else | Servo starts the next turn |
 
 What a goal waits for can go away without a turn, such as a wake that the owner takes back. Servo looks for that every two seconds, and starts the next turn when nothing is left.
@@ -164,7 +164,7 @@ model does not read them.
 | Lines of its own in the conversation | `NoticeKind::Goal` with a `GoalNote`. A surface that doesn't know one shows the message |
 | Lines to type in on a page | `PageForm::fields`, answered in `PageFilled::typed` |
 | A filled in goal shown as the line that would set it | `FrontendServices::submit_as`, which is `line` on `ui.submit` |
-| Words with the owner's message that the conversation does not show | `UserMessagePatch::quiet` |
+| Words with the owner's message that the conversation does not show | `UserMessagePatch::note`, and `reminder` for a goal that is still open |
 | A notification | `OwnerNews::GoalNeedsYou` |
 
 A turn from the background, a question outside a turn, and words with the owner's message are what [auto-merge](auto-merge.md#what-the-sdk-and-the-protocol-have-for-it) uses too.
