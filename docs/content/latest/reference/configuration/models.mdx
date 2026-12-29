@@ -48,11 +48,17 @@ configured stay where they are.
 ### The reviewer
 
 In the `auto` [permission mode](/reference/configuration/sandbox-and-permissions/#permissions), a model reviews the commands that your
-rules leave open. Servo uses the first of these that you have set:
+rules leave open. Servo uses the first of these that there is:
 
 1. `model.permissions`
 2. `model.decision`
-3. the model that `-m`, `SERVO_MODEL`, or `model.default` names, in that order
+3. the small model beside your default model
+4. your default model, which `-m`, `SERVO_MODEL`, or `model.default` names, in that order
+
+The small model comes from the [built-in provider](#built-in-providers), such as Claude Haiku
+beside Claude Opus. It uses the same key. When it fails, your default model reviews instead, and
+then its backups. There is none for a provider whose `base_url` you changed, or for a model
+family that Servo knows no small model of.
 
 Only your own settings count. A project file cannot set `model.permissions`, and what
 it sets for the other roles, or as `extra_body` for the reviewer's provider, is left

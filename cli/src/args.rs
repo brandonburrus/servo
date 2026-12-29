@@ -4625,7 +4625,7 @@ Options:
                         What happens to a command no entry in
                         permissions.commands decides: `all` runs it, `auto`
                         has a model review it, `manual` needs permission
-                        (default: permissions.mode, else all)
+                        (default: permissions.mode, else auto)
       --on-ask ACTION   When a command needs permission, which nobody can give
                         here: `refuse` it and go on (the default), or `fail` the
                         run at the first one

@@ -64,6 +64,25 @@ pub(super) fn check(
     files.items
 }
 
+/// Whether an entry of the owner's allows writing to `device` by naming it. Only theirs
+/// can allow anything, and one such as `**` was not written about a disk.
+pub(super) fn allows_device(policy: &Policy, around: &Surroundings, device: Option<&str>) -> bool {
+    let Some(device) = device else {
+        return false;
+    };
+    let places = PathPlaces::new(&around.checkout, around.home.as_deref(), &around.writable);
+    policy.files.iter().any(|file| {
+        let rule = &file.rule;
+        rule.verdict == PermissionVerdict::Allow
+            && rule.access == WRITE
+            && rule.pattern.as_str().starts_with("/dev/")
+            && rule
+                .pattern
+                .resolve(&places)
+                .is_ok_and(|matcher| matcher.is_match(Path::new(device)))
+    })
+}
+
 /// Ask about the files a line opens with no command, as `> file` does. There is
 /// no command to ask about, and in `manual` nothing changes a file unasked. A file
 /// that a rule or an answer is about is settled by that.

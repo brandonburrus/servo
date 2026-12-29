@@ -13,7 +13,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
 **Date**: 2026-12-22
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0034](0034-checkpoints-plugin.md) · [ADR-0054](0054-command-permissions.md) · [ADR-0063](0063-provider-apis-and-thinking.md)
-**Amended by**: [ADR-0089](0089-provider-apis-are-built-into-core.md)
+**Amended by**: [ADR-0089](0089-provider-apis-are-built-into-core.md) · [ADR-0143](0143-auto-is-the-default-mode.md)
 
 ## Context
 
@@ -44,7 +44,7 @@ command no rule decides. Three things have changed since:
    latest message, and `max_history` becomes user-only.
 5. **The owner can state a policy in words.** A project can add cautions and nothing else.
 6. **What the reviewer sees can be set**, and includes earlier commands by default.
-7. **`auto` stays opt-in** until it is measured in the harness evals.
+7. **`auto` stays opt-in** until it is measured in the harness evals. ([ADR-0143](0143-auto-is-the-default-mode.md) makes it the default before that.)
 
 [Auto permissions](../tech/auto-permissions.md) is the full contract. The rest of ADR-0054 stands:
 rules come first, the reviewer never sees output or the model's own description, and it never

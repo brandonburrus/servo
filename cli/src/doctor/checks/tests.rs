@@ -49,6 +49,7 @@ fn plugin_diagnosis(store: Option<&str>, enabled: bool) -> PluginDiagnosis {
         errors: Vec::new(),
         warnings: Vec::new(),
         secret_store_id: store.map(str::to_owned),
+        reviews: true,
     }
 }
 
@@ -485,6 +486,7 @@ fn plugin_errors_outrank_plugin_issues_and_are_all_counted() {
         errors: vec![PluginError::new("two secret stores", "disable one")],
         warnings: Vec::new(),
         secret_store_id: None,
+        reviews: true,
     };
 
     let result = plugins_check(Some(&diagnosis));
@@ -1012,6 +1014,7 @@ fn permissions_say_what_holds_and_warn_when_only_a_commands_words_are_checked() 
             id: "jev-1.13".to_owned(),
         },
         chosen_by: "model.permissions".to_owned(),
+        stands_in_for: None,
     });
     let unused = permissions_check(&reviewed);
     assert_eq!(unused.summary, "mode all, no entries");

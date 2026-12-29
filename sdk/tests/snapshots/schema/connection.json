@@ -10126,6 +10126,13 @@
     "PermissionReport": {
       "description": "What decides a session's commands right now.",
       "properties": {
+        "always_refused": {
+          "description": "What Servo refuses by itself in every mode, one kind of command each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "answers": {
           "description": "What the owner allowed for this session.",
           "items": {

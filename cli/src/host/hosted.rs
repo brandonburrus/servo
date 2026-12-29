@@ -1,5 +1,7 @@
 //! The sessions of a terminal, each in a process of its own.
 
+mod new_mode;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -16,6 +18,8 @@ use servo_agent_sdk::{
     StatusContribution, Taken, Warning,
 };
 
+use self::new_mode::NewMode;
+pub(crate) use self::new_mode::TOLD_FILE;
 use super::library::Library;
 use super::news::Told;
 use super::open::{Hosts, Reached};
@@ -66,6 +70,7 @@ pub(crate) struct Hosted {
     /// What it has told of the sessions of other hosts.
     told: Mutex<Told>,
     newer: Daily,
+    new_mode: NewMode,
     updates: Arc<Updates>,
 }
 
@@ -82,6 +87,7 @@ impl Hosted {
             open: Mutex::default(),
             told: Mutex::default(),
             newer: Daily::default(),
+            new_mode: NewMode::default(),
             updates: Arc::new(updates),
         }
     }
@@ -407,14 +413,17 @@ impl SessionControl for Hosted {
     }
 
     async fn news(&self) -> Vec<String> {
-        let newer = self.newer.news(&self.updates);
+        let session = self.open().iter().rev().find_map(Weak::upgrade);
+        let new_mode = self.new_mode.line(self.hosts.home(), session);
+        let newer = self.newer.news(&self.updates).into_iter();
+        let newer = newer.chain(new_mode.await);
         let Some(hosts) = self.hosts.all().await else {
-            return newer.into_iter().collect();
+            return newer.collect();
         };
         let looked_at = self.library.looked_at();
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         let told = told.look(hosts, looked_at.as_ref());
-        newer.into_iter().chain(told).collect()
+        newer.chain(told).collect()
     }
 
     async fn waiting(&self) -> usize {

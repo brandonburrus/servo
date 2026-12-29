@@ -1,6 +1,7 @@
 //! Adding a provider to the user config, and taking one out.
 
 use serde_json::{Map, Value, json};
+use servo_agent_sdk::PermissionMode;
 
 use super::extract::{endpoint_for, routing_from};
 use super::*;
@@ -25,8 +26,10 @@ pub struct NewProvider {
     pub default: bool,
     /// The effort `model` is asked for when a session starts on it.
     pub effort: Option<String>,
-    /// Whether `model` is also the one that reviews commands.
-    pub reviewer: bool,
+    /// The model of it that reviews commands.
+    pub reviewer: Option<String>,
+    /// The permission mode of new sessions, which is written with it.
+    pub permissions: Option<PermissionMode>,
 }
 
 impl NewProvider {
@@ -42,7 +45,8 @@ impl NewProvider {
             model: None,
             default: false,
             effort: None,
-            reviewer: false,
+            reviewer: None,
+            permissions: None,
         }
     }
 
@@ -60,7 +64,7 @@ impl NewProvider {
         set("api_key_env", self.api_key_env.as_deref());
         let effort = self.effort.as_deref();
         if let Some(model) = &self.model
-            && (!(self.default || self.reviewer) || effort.is_some())
+            && (!(self.default || self.reviewer.as_ref() == Some(model)) || effort.is_some())
         {
             let profile = match effort {
                 Some(effort) => json!({ "default_reasoning_effort": effort }),
@@ -151,16 +155,23 @@ pub fn add_provider<E: From<ConfigError>>(
     };
     let entry = provider.entry();
     let mut edits = vec![(key.to_vec(), Some(entry))];
+    let default = provider.model.as_ref().filter(|_| provider.default);
     for (role, chosen) in [
-        ("default", provider.default),
-        ("permissions", provider.reviewer),
+        ("default", default),
+        ("permissions", provider.reviewer.as_ref()),
     ] {
-        if let Some(model) = provider.model.as_ref().filter(|_| chosen) {
+        if let Some(model) = chosen {
             edits.push((
                 vec!["model".to_owned(), role.to_owned()],
                 Some(json!(format!("{}/{model}", provider.name))),
             ));
         }
+    }
+    if let Some(mode) = provider.permissions {
+        edits.push((
+            vec!["permissions".to_owned(), "mode".to_owned()],
+            Some(json!(mode.as_str())),
+        ));
     }
     write::edit_keys_if(path, &edits, |before, after| {
         if before
