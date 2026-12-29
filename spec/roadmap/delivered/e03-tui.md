@@ -27,6 +27,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S385** — Draw command and file completion as part of the prompt field with a seam, bold match, and marked pick.
   - [x] **S386** — Highlight fenced code using the editor scheme’s groups, with keyword italics and no colour fallback.
   - [x] **S387** — Draw `servo run` blocks in matching roles, emitting no escapes on redirected or `NO_COLOR` streams.
+  - [x] **S989** — Draw `servo run` on a terminal as the transcript, with a formatted reply and a last line that says how it went ([spec](../../DESIGN.md#servo-run-stream), [code](../../../plugins/tui/src/view/run.rs), `a_run_reads_as_the_transcript_and_leaves_nothing_that_moves`).
   - [x] **S388** — Show running commands with a four-frame accent spinner settling to success, failure, or stop marks.
   - [x] **S392** — Space every transcript block with exactly one blank page row, excluding band padding.
   - [x] **S393** — Open replies in the turn mark column, showing thought above body with duration and `Ctrl+O` expansion.
@@ -100,7 +101,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S78** — Handle paste as pasted bytes, collapse large pastes behind one purple placeholder, and never treat pasted text as commands. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted))
   - [x] **S79** — Decline tabs in favour of one session per process and limit mouse control to wheel scrolling. ([surfaces](../../tech/surfaces.md#evaluated-and-not-adopted), [ADR-0005](../../adr/0005-process-per-session.md))
   - [x] **S230** — `/copy [n]` copies an earlier model reply as Markdown through the platform clipboard or OSC 52, reporting failures. ([spec](../../tech/surfaces.md))
-  - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session and reporting how to resume it.
+  - [x] **S231** — Make `/clear` alias `/new`, retaining the previous session.
   - [x] **S293** — Expand `@path` file mentions when the surface sends a line, sandboxed, escaped, redacted, and reported inline. ([spec](../../tech/surfaces.md))
   - [x] **S294** — Run leading `!` lines through `SessionHandle::run_shell` outside turns and record them for the model. ([ADR-0030](../../adr/0030-person-run-shell-commands.md))
   - [x] **S295** — Complete file mentions, slash commands, and skills from one popup with stated sources and clear states.
@@ -209,3 +210,5 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S973** — `Ctrl+O` puts a cursor in the conversation that goes from item to item and between the person's messages, opens each by itself, members of a folded line included, and copies one. ([cursor](../../../plugins/tui/src/app/browse.rs), [tests](../../../plugins/tui/src/app/browse/tests.rs))
   - [x] **S974** — A click does what the keys do on every screen, list, question, and hint, and never answers a question about safety. ([spec](../../tech/surfaces.md#mouse), [clicks](../../../plugins/tui/src/app/clicking.rs), [tests](../../../plugins/tui/src/app/clicking/tests.rs))
   - [x] **S975** — Search the whole session from the cursor, the messages that are not loaded included (after `S973`). ([tests](../../../plugins/tui/src/app/browse/tests.rs))
+- [x] **F211 — The mark behind an empty conversation** (P4) ([DESIGN](../../DESIGN.md#the-mark), [logo](../../../plugins/tui/src/logo.rs))
+  - [x] **S999** — Draw the Servo mark in braille dots behind an empty conversation, swaying to show its depth and turning, fainter than `FAINT`, until the first message; leave it out with no colour or fewer than 12 rows of room, and hold it still or turn it off with `tui.logo`. ([tests](../../../plugins/tui/src/logo/tests.rs))

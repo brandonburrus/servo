@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{Presentation, PromptLights, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{Logo, Presentation, PromptLights, Rows, ThinkingVerbosity};
 
 use crate::app::App;
 
@@ -26,6 +26,7 @@ pub(crate) struct Look {
     pub(crate) spelling: bool,
     /// The lights around the prompt.
     pub(crate) lights: PromptLights,
+    pub(crate) logo: Logo,
     /// The most options a completion list shows at once. With none there is no list.
     pub(crate) max_completions: usize,
 }
@@ -55,6 +56,7 @@ impl Look {
             tab: presentation.tab_status,
             spelling: presentation.spelling,
             lights: presentation.prompt_lights,
+            logo: presentation.logo,
             max_completions: presentation.max_completions.into(),
         }
     }

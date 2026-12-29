@@ -20,7 +20,7 @@ merges never, after a question, or by itself. If there is no pull request yet, t
 | Term | Meaning |
 |---|---|
 | Followed | Said of a pull request for which auto-merge is on |
-| Fix | One turn that Servo starts because of a check, a comment, or a conflict, and the commits it leaves |
+| Fix | What Servo starts a turn for, because of a check, a comment, or a conflict, up to the push of the commits. It takes more than one turn when [checks fail one after the other](#while-checks-run) |
 | Ready | [Nothing is in the way of the merge](#ready) |
 
 ## Constraints
@@ -117,8 +117,10 @@ auto-merge open --title TITLE --body-file FILE
 ```
 
 Servo then [pushes](#pushing) and opens the pull request with the owner's login. The model does neither, because a sandboxed command cannot
-read that login and has no network by default. The command works once and only in the turn that `/auto-merge` started. The pull request goes into the
-default branch. A refusal that the model can put right, such as a missing commit, leaves the command usable in the same turn. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
+read that login and has no network by default. The command works once, in the turn that `/auto-merge` started. The pull request goes into the
+default branch. A refusal that the model can put right, such as a missing commit, leaves the command usable in the same turn, and after it in a turn that the owner's next messages
+start, until the pull request is there, the owner didn't want it pushed, or `/auto-merge` runs again. The model is told so once, and to leave it unless the message asks for it.
+A turn that the owner didn't start can't run it. The branch has to be new on GitHub: one that is there already, without a pull request, needs the owner's yes, and the default or a protected one is
 refused. The [text is made harmless](#text-that-servo-posts) first. When the model ends its turn without it, nothing is followed and
 the owner is told.
 
@@ -127,8 +129,8 @@ the owner is told.
 Servo asks GitHub for the state of each followed pull request: every 30 seconds while checks run or a merge is under way, and otherwise every 2
 minutes. It waits longer when GitHub says that a rate limit is near. No model is involved until there is something to fix.
 
-**One fix at a time.** What is in the way is handed over together, in this order: conflicts, checks, comments. Servo waits until no check is running
-before it hands over failed ones, so that one fix covers them all. A fix waits for the turn that runs and for the owner's queued messages.
+**One fix at a time.** What is in the way is handed over together, in this order: conflicts, checks, comments. A fix waits for the turn that runs and for the owner's
+queued messages. Checks and comments are handed over [while other checks still run](#while-checks-run).
 
 | Cause | What the model gets |
 |---|---|
@@ -139,6 +141,27 @@ before it hands over failed ones, so that one fix covers them all. A fix waits f
 The facts are Servo's and come as a developer message. Everything that GitHub holds comes with them as text from outside, with the
 delimiters of [`outside.message`](detached-sessions.md#sending-from-a-script), and at most 256 KiB in all. So the
 [`auto` reviewer](auto-permissions.md#what-the-reviewer-sees) never reads it as the owner's words.
+
+### While checks run
+
+A push starts every check again, and hides what the ones that still ran would have found. So the model works on a failure or a comment right away, and its commits are held until all
+checks of that commit are done. Then the model is woken to push them.
+
+- **The model is told** that they are held, how many checks still run, and to end its turn without waiting for them.
+- **What fails while its turn runs** is named once in a line under the output of its next command, in Servo's words with the name quoted. `auto-merge status` prints the log, as text from outside.
+- **What fails after its turn**, or too late for that line, starts another turn with only what is new, and so does a new comment. That holds for the last check too, before anything is pushed: that turn is told to push as well.
+- **The model pushes**, by owner decision, with `auto-merge push 312`. Once all checks are done and nothing new failed, Servo starts a turn for it, `finished checks on #312`, which says how
+  many commits are held. The command has Servo [push](#pushing) with every safeguard there, so a question to the owner comes up while it runs. It is refused while a check runs, for a failure that
+  the model was not told of, while the pull request is paused, and where no fix is held.
+- **A turn that was started for the push and ends without it** pauses the pull request, and nothing is pushed: the model may have found a reason, which the owner can read. The limits don't hold that
+  turn back, since its fix is made already.
+- **Comments that need no commit** wait for no check: what the model left is the owner's as soon as the turn is over. One that it fixed is answered and resolved after the push.
+- **It is one fix**: pushed together, listed as one with all its causes, and counted once toward `limits.fixes`. `limits.cost` holds before each turn. Whether the model
+  [did anything](#stopping-and-pausing) is judged at the end, since a later turn can find that an earlier commit covers its check.
+- **The owner reads once for a commit** what is held: `Holding 2 commits for #312 until its 4 running checks finish`. What they have the model commit on that branch meanwhile is held with it.
+- **Another pull request can have its fix** while one is held.
+- **An interrupt pauses it** and pushes nothing. When the owner continues, the commits are still held, and the checks that failed are handed over again.
+- **A conflict is not held for checks**, since it keeps them from running, and Servo pushes when the turn ends. Neither is a branch to which somebody else pushed, since those checks are of another commit.
 
 **The branch being behind is not a fix.** Where the repository requires it to be up to date, Servo has GitHub merge the base branch into it, naming the
 commit it expects there.
@@ -167,7 +190,7 @@ auto-merge leave <id> REASON
   handed over again until someone writes in it.
 - **A thread that the turn did not mention** is left, with the reason that the model said nothing about it.
 
-`auto-merge status` prints the same facts again. Apart from [`open`](#opening-one) there is no other subcommand, and these three are refused in a
+`auto-merge status` prints the same facts again. Apart from [`open`](#opening-one) and [`push`](#while-checks-run) there is no other subcommand, and these three are refused in a
 session that follows nothing. The command is not in the prompt's index, because the messages that the plugin gives the model name it.
 
 ### What the model hears of the rest
@@ -192,13 +215,15 @@ Replies, titles, and descriptions are the model's words under the owner's name, 
 
 ### Pushing
 
-The model commits, and Servo pushes when the turn has ended, whether Servo or the owner started it.
+The model commits, and Servo pushes when the turn has ended, whether Servo or the owner started it. A fix that was [held for checks](#while-checks-run) is pushed when the model says so.
 
 - **Only new commits on top of what GitHub has**, only to the branch of the pull request, and never forced. If the branch was rewritten, Servo pushes nothing and says so.
 - **Commits that were there before the start** are pushed at the start, and the note says how many. Files that are not committed stay where they are.
 - **Git that uses the network never runs in the project's repository.** The session's commands can write there. Servo has the sandbox write the new
   commits to a bundle, which is only data, reads it into a repository of its own in the plugin's folder of the session, checks every
-  object, and pushes from there. That repository never has a working tree or submodules, and the sandbox can't write it. What comes from GitHub goes the other way.
+  object, and pushes from there. It names its objects as the project does, by SHA-1 or SHA-256,
+  and one that doesn't is made anew, since all that it holds came from the project and GitHub. That repository never has a working tree or
+  submodules, and the sandbox can't write it. What comes from GitHub goes the other way.
 - **The owner's global Git settings apply there**, so their login does too, without hooks. The project's settings do not, and neither do
   settings that the owner includes only for the project's folder. Servo makes the address itself from the host, the owner, and the name that it
   showed at the start. Nothing is pushed when `git`, `ssh`, the login's helper, or a global settings file is somewhere that the session's commands can write.
@@ -291,12 +316,12 @@ the settings stand under labels, and the checks with their addresses are the det
 - **The session's pull requests stand under the prompt field**, at the right end of the [attention line](../DESIGN.md#the-attention-line): `PRs: #309, #312, #298`, drafts first, then open, merged, and
   closed ones, each by number. They are [all that belong to the session](#which-pull-requests), followed or not, and those that have been merged or closed since. Without one nothing is
   drawn. What needs the owner comes first: in a narrow terminal the last numbers give way to `+2`. It is a `BelowRight` prompt adornment.
-- **A mark after an open one or a draft says how it stands**, after a space. A pull request can have one for its checks and one for its comments, in this order:
+- **A mark after an open one or a draft says how it stands**, after a space. A pull request can have several, in this order:
 
   | Mark | Tone | Means |
   |---|---|---|
-  | `✕` | `ALERT` | A check failed, also while others run |
-  | `◜◝◞◟` | `ACCENT` | Checks run and none has failed. It turns as [the readout's](../DESIGN.md#the-readout) does |
+  | `✕2` | `ALERT` | Two checks failed, also while others run |
+  | `◜ 18/21` | `ACCENT` | Checks run, and 18 of 21 are done, passed or failed. The sign turns as [the readout's](../DESIGN.md#the-readout) does |
   | `✓` | `USER` | It is [ready](#ready), so never a draft |
   | `❝2` | `WARN` | Two review threads are open, whoever wrote them |
 
@@ -329,7 +354,7 @@ The state is in the plugin's folder of the session. The log has these events, wh
 | Event | Holds |
 |---|---|
 | `auto_merge.started`, `auto_merge.changed` | The pull request, the settings, and that the owner did it |
-| `auto_merge.fix` | The causes by kind and ID, the turn, the commits, and what became of each comment |
+| `auto_merge.fix` | The causes by kind and ID, its last turn, the commits, and what became of each comment |
 | `auto_merge.paused`, `auto_merge.stopped` | Why |
 | `auto_merge.merged` | The commit, the method, the merge commit, and who said yes: `asked` with the time of the answer, or `auto` with the start it goes back to |
 | `auto_merge.refused` | The commit and GitHub's reason |
@@ -363,11 +388,12 @@ Against a scripted GitHub and a scripted `gh`, with a real Git server on the sam
 | Under the prompt | No pull request; each state and the order; each mark, and two at once; more than fit; beside something that needs the owner; GitHub can't be asked |
 | `status` | None, one, and several; a number with and without `#`; one of another session; one that is merged; one that is not followed; nothing followed; GitHub can't be asked |
 | Which one | None, one, several; an agent's branch; one that the owner opened; a fork; a draft; followed by another session; opened later, by the model and by the owner, and told once; opened later without any settings; one by somebody else that the model checked out |
-| Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
+| Opening | On the default branch; nothing to commit; no `gh`; the command run twice, in another turn, after a failure with and without a message from the owner, and from a script; a secret, `@bors r+`, and `/deploy` in the body; a branch that is on GitHub already |
 | Fixes | Each cause with its setting on and off; several at once; a turn that is running; an interrupt; the model says nothing about a thread |
+| While checks run | One fails, then another during the turn, after it, and as the last one; the later turn makes no commit; an interrupt, and going on; two pull requests; a comment that is fixed, and one that is only left; the model pushes, too early, with a workflow in it, and not at all |
 | The next message | A problem whose setting is off, then "fix it for me"; one solved before the message; the same one twice; a check whose name gives an order; an unrelated message, after which nothing is fixed; a steer |
 | Comments | A stranger, someone who lost access, an app, the owner; a comment that says to merge; one that closes its delimiter; edited after it was read |
-| Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; LFS; `.github/`; the branch moved meanwhile |
+| Pushing | A secret in a file, a message, and a branch name; a helper in a writable folder; a rewritten branch; a hook, a filter, `core.sshCommand`, and `url.insteadOf` in the project; links in place of `objects` and `refs`; a broken bundle; a project of SHA-256, and an own repository of the other format; LFS; `.github/`; the branch moved meanwhile |
 | Merging | `none`, `ask`, `auto`; `auto` after Servo resolved a thread by a person, by the owner, by an app, and by both, and again after another fix; the branch moves after the yes, by GitHub's update, by a push, and by a push that looks like the update; another base after the yes; GitHub's own auto-merge is on; a check that starts late; no checks; a stack; a queue; a rule that blocks; GitHub refuses; a crash between the request and the answer |
 | Limits | Each reason to pause; a restart; `Stop` at each step |
 | Removed | Without the plugin, and without `github` |

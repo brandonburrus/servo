@@ -59,7 +59,7 @@ If the failure is a flaky test, say so and change nothing.
 | `worktree` | Whether a new session gets one | `false` |
 | `on_ask` | What a question does: `wait`, `refuse`, or how long it waits before it is refused, such as `10m`, also while a surface is attached | `24h` |
 | `model`, `effort`, `agent` | As the flags of `servo run` | The owner's config |
-| `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto` |
+| `permissions` | `all`, `auto`, or `manual` ([below](#permissions-of-a-run)) | The owner's mode, with `manual` for `auto`, which is the default |
 | `workflow`, `inputs` | A [workflow](#starting-a-workflow) to run in place of a task | None |
 | `limits` | See [limits](#limits) | See there |
 | `missed` | `once` or `skip`, for a time at which the machine was off or asleep | `once` |
@@ -238,6 +238,15 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 - **A run can start agents and jobs**, inside its limits, and they end with it. It cannot make,
   change, or start an automation.
 
+A run can tell the owner something itself, with `notify <text>`. Servo shows it, outside the sandbox, as it shows
+its own system notifications: `osascript` in a sandboxed command cannot. The title is `Automation <name>`, so that
+the text is never taken for Servo's. The text is redacted, made one line without hidden characters, and cut at 200
+characters. `tui.notifications.detached: "off"` turns it off too.
+
+Only a session that an automation started has the command (`Command::automation_only`). It is missing from the
+prompt, the `PATH` shims, and the dispatcher of every other session, of a run's agents, and of a run that the owner
+resumes once its host has ended.
+
 ### Permissions of a run
 
 | The owner's mode | A file without `permissions` | A file with it |
@@ -247,7 +256,7 @@ line until the owner answers. Its limits and its `on_ask` go with each message, 
 | `auto` | `manual` | What it says |
 
 - **[`auto`](auto-permissions.md) has to be in the file.** The owner who chose it for sessions they watch has not chosen it for runs that
-  nobody does. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
+  nobody does. Since `auto` is the default, a file without `permissions` asks unless the owner set `all`. A file may name a looser mode than the owner's, because only the owner turns one on, and the page shows it first.
 - **In `auto` the reviewer decides what no rule does.** What it flags is refused with a reason, and what it flags again is a
   question, for `on_ask`. Its reviews count toward `cost`.
 - **The reviewer gets the task as the owner's words**, since they approved it. Of the item it gets one fact, that something from outside started
@@ -552,6 +561,7 @@ clock that the test moves.
 | A run takes its agents and jobs with it | Its limits would otherwise end before its spending |
 | An upgrade within one Homebrew package changes nothing | The owner's choice. Each upgrade would otherwise stop every check that uses Python |
 | Changed means off | What runs without the owner has to be what the owner saw |
+| `notify` is a command, and only in a run | The owner's choice. Letting `osascript` through the sandbox would open more of the system to every command, and in a session with its owner there is nothing to notify about |
 | Limits have defaults and cannot be left out | Nobody watches |
 | One service, only when needed | Checks need something that waits. [ADR-0083](../adr/0083-automations-run-from-a-small-service.md) |
 

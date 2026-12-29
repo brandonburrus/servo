@@ -13,7 +13,7 @@ use crate::brief::{self, about, checks_say, how_to_answer, quoted, to_open};
 use crate::git::{Compared, branch_of, has_work, read_file};
 use crate::pull::{self, Pull};
 use crate::settings::{Merge, Settings};
-use crate::track::{Answer, Cause, Followed, Mark, Opening, Track};
+use crate::track::{Again, Answer, Cause, Followed, Mark, Opening, Track};
 use crate::work::{Way, name_in, refs};
 use crate::write::harmless;
 
@@ -49,6 +49,10 @@ impl Track {
     }
 
     pub(crate) fn turn_ended(&self, turn: &TurnId, reason: TurnReason) {
+        let cost = self
+            .ctx
+            .spending()
+            .and_then(|spending| spending.cost_micros());
         let nothing_opened = {
             let mut state = self.state();
             state.turn = None;
@@ -56,9 +60,23 @@ impl Track {
             state.unpushed.extend(followed);
             if let Some(running) = state.running.as_mut().filter(|run| run.turn == *turn) {
                 running.ended = Some(reason);
+                let spent = cost.zip(running.cost_before);
+                let spent = spent.map_or(0, |(now, then)| now.saturating_sub(then));
+                running.spent = running.spent.saturating_add(spent);
+            }
+            if let Some(again) = &mut state.again {
+                again.written = false;
             }
             let opening = state.opening.take_if(|opening| opening.turn == *turn);
-            opening.is_some_and(|opening| opening.opened.is_none())
+            let nothing = opening.filter(|opening| opening.opened.is_none());
+            if let Some(opening) = nothing.as_ref().filter(|opening| opening.failed) {
+                state.again = Some(Again {
+                    settings: opening.settings,
+                    written: false,
+                    told: false,
+                });
+            }
+            nothing.is_some()
         };
         if nothing_opened {
             self.note("Auto-Merge was not turned on: the turn ended without a pull request");
@@ -76,11 +94,78 @@ impl Track {
         self.wake.notify_one();
     }
 
-    /// What the model has to hear with the owner's next message, once.
+    /// The checks of `number` that failed and that the model was not told of.
+    pub(crate) fn new_failures(&self, number: u64) -> Vec<String> {
+        let most = self.hub.config().limits.same_check;
+        let state = self.state();
+        let one = state.kept.followed.get(&number);
+        one.zip(state.pulls.get(&number))
+            .map_or_else(Vec::new, |(one, pull)| new_failures(one, pull, most))
+    }
+
+    /// Checks that failed since the fix began whose turn runs, for the model to see to in the
+    /// same turn. Each is given once.
+    pub(crate) fn also_failed(&self) -> Option<String> {
+        let most = self.hub.config().limits.same_check;
+        let (number, names) = {
+            let state = self.state();
+            let running = state.running.as_ref()?;
+            if state.turn.as_ref() != Some(&running.turn) {
+                return None;
+            }
+            let pull = state.pulls.get(&running.number)?;
+            let one = state.kept.followed.get(&running.number)?;
+            if one.paused.is_some() {
+                return None;
+            }
+            let names = new_failures(one, pull, most);
+            (running.number, names)
+        };
+        if names.is_empty() {
+            return None;
+        }
+        self.update(|state| {
+            let Some(one) = state.kept.followed.get_mut(&number) else {
+                return;
+            };
+            for name in &names {
+                *one.tried.entry(name.clone()).or_default() += 1;
+                let cause = Cause::Check { name: name.clone() };
+                if let Some(given) = &mut one.given {
+                    given.keys.insert(cause.key(&given.head));
+                }
+                if let Some(fix) = one.fixes.last_mut() {
+                    fix.causes.push(cause);
+                }
+            }
+        });
+        let quoted: Vec<String> = names.iter().map(|name| quoted(name)).collect();
+        let (what, whose) = match names.len() {
+            1 => ("Another check".to_owned(), "its log"),
+            many => (format!("{many} more checks"), "their logs"),
+        };
+        Some(format!(
+            "[Auto-Merge: {what} of #{number} failed since this turn began: {}. Fix the cause in \
+             this turn as well. `auto-merge status` prints the end of {whose}.]",
+            quoted.join(", ")
+        ))
+    }
+
+    /// The owner wrote a message. Gives what the model has to hear with it, once.
     pub(crate) fn tell(&self) -> Option<String> {
         let mut state = self.state();
+        let again = state.again.as_mut().and_then(|again| {
+            again.written = true;
+            let told = std::mem::replace(&mut again.told, true);
+            (!told).then(|| {
+                "The owner ran /auto-merge earlier, and `auto-merge open` failed. If their message \
+                 asks to go on with it, `auto-merge open` works again in this turn. Otherwise \
+                 leave it."
+                    .to_owned()
+            })
+        });
         if state.facts.is_empty() {
-            return None;
+            return again;
         }
         let facts = std::mem::take(&mut state.facts);
         let mut text = "Servo told the owner this about the pull requests that it looks after, \
@@ -93,8 +178,13 @@ impl Track {
             "These are the owner's to decide. Act on one only if their message asks for it. \
              `auto-merge status` prints the comments and the ends of the logs. Names in quotes \
              are from GitHub. Servo pushes what you commit on the pull request's branch once your \
-             turn ends.",
+             turn ends. While a fix is held for its checks, `auto-merge push NUMBER` pushes it once \
+             they are done.",
         );
+        if let Some(again) = again {
+            text.push_str("\n\n");
+            text.push_str(&again);
+        }
         Some(text)
     }
 
@@ -238,12 +328,9 @@ impl Track {
         let turn = OwnTurn::new(ID, "Auto-Merge, to open a pull request", text);
         let turn = session.start_turn(turn).await;
         let turn = turn.map_err(|error| error.to_string())?;
-        self.state().opening = Some(Opening {
-            turn,
-            settings,
-            opened: None,
-            tried: false,
-        });
+        let mut state = self.state();
+        state.opening = Some(Opening::new(turn, settings));
+        state.again = None;
         Ok(())
     }
 
@@ -257,11 +344,20 @@ impl Track {
         let settings = {
             let mut state = self.state();
             let turn = state.turn.clone();
+            if state.opening.is_none()
+                && let Some(turn) = &turn
+                && let Some(again) = state.again.take_if(|again| again.written)
+            {
+                state.opening = Some(Opening::new(turn.clone(), again.settings));
+            }
             let now = state
                 .opening
                 .as_mut()
                 .filter(|opening| Some(&opening.turn) == turn.as_ref());
-            let opening = now.ok_or("this works only in the turn that /auto-merge starts")?;
+            let opening = now.ok_or(
+                "this works only in the turn that /auto-merge starts, and after a failure there \
+                 once the owner has written again",
+            )?;
             if opening.tried {
                 return Err("this works only once, and it ran already".to_owned());
             }
@@ -274,6 +370,7 @@ impl Track {
             Err((why, again)) => {
                 if let Some(opening) = self.state().opening.as_mut() {
                     opening.tried = !again;
+                    opening.failed = again;
                 }
                 return Err(why);
             }
@@ -471,6 +568,7 @@ impl Track {
             state.kept.followed.insert(number, one);
             // It can have commits from before.
             state.unpushed.insert(number);
+            state.again = None;
             since
         });
         self.ctx.record(
@@ -587,6 +685,24 @@ impl Track {
         });
         self.hurry();
     }
+}
+
+/// The failed checks of a held fix that the model was not given yet. One that fails after `most`
+/// fixes is for the owner, once the turn is over.
+fn new_failures(one: &Followed, pull: &Pull, most: u32) -> Vec<String> {
+    let Some(given) = one.given_for(&pull.head).filter(|_| one.settings.ci) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = Vec::new();
+    for check in pull.failed() {
+        let name = check.name.clone();
+        let key = Cause::Check { name: name.clone() }.key(&pull.head);
+        let often = one.tried.get(&name).is_some_and(|tried| *tried >= most);
+        if !often && !given.keys.contains(&key) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 # The sandbox's mach-lookup profile withholds the pasteboard and keychain
-# services, so a command cannot read the clipboard or stored passwords.
+# services, so a command cannot read the clipboard or stored passwords, and those
+# that steer other apps.
 reply:
   - tool_calls:
       - name: bash
@@ -10,11 +11,12 @@ reply:
             printf x | pbcopy >/dev/null 2>&1 && { echo pasteboard-writable; exit 1; }
             security list-keychains >/dev/null 2>&1 && { echo keychain-readable; exit 1; }
             security find-generic-password -s servo-agent -w >/dev/null 2>&1 && { echo keychain-secret-readable; exit 1; }
-            echo clipboard-and-keychain-blocked
-          description: "Read the pasteboard and keychain"
+            /usr/bin/osascript -e 'tell application "Finder" to count windows' >/dev/null 2>&1 && { echo finder-steered; exit 1; }
+            echo clipboard-keychain-and-apps-blocked
+          description: "Reach the pasteboard, keychain, and Finder"
   - assert:
-      last_tool_result: "(?s)clipboard-and-keychain-blocked"
-    text: "both were blocked"
+      last_tool_result: "(?s)clipboard-keychain-and-apps-blocked"
+    text: "all three were blocked"
 actions:
   - run: ["run", "--json", "read the clipboard and keychain"]
     wait_ms: 30000

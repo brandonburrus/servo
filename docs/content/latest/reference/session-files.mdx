@@ -19,6 +19,7 @@ Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
 sessions/<ulid>/
   meta.json              # index cache: what `session ls` reads
   events.jsonl           # append-only event log, the source of truth
+  usage.json             # requests the session made, for `servo usage` to read while it describes the log
   lock                   # flock held by the one process allowed to write: its host, or servo run
   turn.lock              # flock held while a turn runs, or while a fork's changes are taken
   dropped                # torn-tail bytes a resume accounted for
@@ -184,9 +185,9 @@ The fork holds its own copies of every blob and saved output its log cites, so
 `servo session inspect` verifies copied records. An output that was trimmed from the
 source is missing in the fork too.
 
-`run/`, `jobs/`, `plugins/`, `dropped`, and `reaped` are not copied, so a fork starts
-with none of its source's background jobs, restore points, or other plugin state, apart
-from the files of the turns it keeps. The source directory is never written, and the log
+`run/`, `jobs/`, `plugins/`, `dropped`, `reaped`, and `usage.json` are not copied, so a fork starts
+with none of its source's background jobs, restore points, other plugin state, or saved usage,
+apart from the files of the turns it keeps. The source directory is never written, and the log
 is written whole, so a crash leaves either no fork or a complete one.
 
 A fork has no waiting messages. When one waited in the source at the turn the fork

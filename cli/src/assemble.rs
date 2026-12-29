@@ -153,6 +153,7 @@ impl DescendantOpen {
             if self.rewrite {
                 open.forget_reaped();
             }
+            let _ = open.save_usage();
         }
         Some(self.children)
     }
@@ -940,23 +941,33 @@ async fn settle_refresh_within(refresh: Option<tokio::task::JoinHandle<()>>, gra
 }
 
 /// Get the reviewer of the mode `auto` ready when the session is in it, so that a key
-/// that is missing is found now and not at the first command.
-async fn ready_to_review(permissions: &Arc<Permissions>) -> Result<(), Fail> {
-    let permissions = Arc::clone(permissions);
+/// that is missing is found now and not at the first command. Where nobody chose the mode
+/// and somebody is there to answer, it warns that Servo asks about commands instead.
+async fn ready_to_review(
+    permissions: &Arc<Permissions>,
+    asks: bool,
+) -> Result<Option<Warning>, Fail> {
+    let held = Arc::clone(permissions);
     // It can wait for the keychain.
-    tokio::task::spawn_blocking(move || permissions.ready())
+    let ready = tokio::task::spawn_blocking(move || held.ready())
         .await
         .map_err(|error| Error::Other(error.to_string()))
-        .flatten()
-        .map_err(|error| {
-            Fail::new(
-                match error {
-                    Error::Invalid(problem) => problem,
-                    other => other.to_string(),
-                },
-                "fix it, or start with --permissions manual or --permissions all",
-            )
-        })
+        .flatten();
+    let problem = match ready {
+        Ok(()) => return Ok(None),
+        Err(Error::Invalid(problem)) => problem,
+        Err(other) => other.to_string(),
+    };
+    if asks && permissions.asks_instead() {
+        return Ok(Some(Warning::new(
+            format!("no model can check commands, so Servo asks you about them: {problem}"),
+            "fix it, or choose a mode with /permissions",
+        )));
+    }
+    Err(Fail::new(
+        problem,
+        "fix it, or start with --permissions manual or --permissions all",
+    ))
 }
 
 /// Where the session at the top of an agent's lineage works, when that is not where the
@@ -1129,6 +1140,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             run_as: run_as_role,
             limited: !limits.is_empty(),
             read_only: read_only.then(|| read_only_note(!enforced)),
+            automation: automation.is_some(),
         },
     };
 
@@ -1273,7 +1285,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             )
         })?;
     }
-    ready_to_review(&permissions).await?;
+    warnings.extend(ready_to_review(&permissions, asks).await?);
     // What the session was started with says it of an agent.
     if read_only && resumed.is_none() && !recorded_read_only {
         session.record_read_only();

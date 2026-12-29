@@ -225,6 +225,7 @@ impl Run<'_> {
 
     async fn stop(&self, numbers: Vec<u64>) -> Said<()> {
         let on: Vec<u64> = self.track.state().kept.followed.keys().copied().collect();
+        self.track.state().again = None;
         if on.is_empty() {
             return Err("Auto-Merge is not on for any pull request".to_owned());
         }

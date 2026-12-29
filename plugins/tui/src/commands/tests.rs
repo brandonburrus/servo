@@ -24,8 +24,6 @@ use servo_agent_sdk::{CreateOpts, ResumeOpts, ResumeTarget};
 #[derive(Debug, Default)]
 struct Fake {
     busy: bool,
-    /// Whether a turn has finished, which is what there is to come back to.
-    finished: bool,
     /// The directory the session says it works in.
     cwd: Option<std::path::PathBuf>,
 }
@@ -33,14 +31,6 @@ struct Fake {
 impl Fake {
     fn ready() -> Arc<Self> {
         Arc::new(Self::default())
-    }
-
-    /// An idle session with a turn behind it, so there is something to come back to.
-    fn worked() -> Arc<Self> {
-        Arc::new(Self {
-            finished: true,
-            ..Self::default()
-        })
     }
 
     fn mid_turn() -> Arc<Self> {
@@ -96,8 +86,7 @@ impl SessionDriver for Fake {
     }
 
     async fn watch(&self, _from: WatchFrom) -> Result<Watched> {
-        let page = HistoryPage::new(Vec::new(), self.finished);
-        let moment = Moment::new(page, u64::from(self.finished));
+        let moment = Moment::new(HistoryPage::new(Vec::new(), false), 0);
         Ok(Watched::new(moment, futures::stream::empty().boxed()))
     }
 
@@ -989,39 +978,21 @@ async fn a_new_session_starts_where_the_session_works() {
     );
 }
 
-/// `/clear` is `/new` under the name a person reaches for to start over: the
-/// session that held the conversation is kept and named, so clearing the screen
-/// never costs one. A session that never ran a turn has nothing to come back to.
+/// `/clear` is `/new` under the name a person reaches for to start over. It says nothing of
+/// the session it leaves, which `/sessions` lists.
 #[tokio::test]
-async fn clearing_starts_a_new_session_and_names_the_one_it_leaves() {
+async fn clearing_starts_a_new_session_and_says_nothing() {
     let commands = builtins();
     let clear = named(&commands, "clear").expect("`/clear` is a command");
     assert_eq!(clear.name(), "new", "the same command under another name");
 
-    let manager = Arc::new(Manager::opening(&[]));
-    let surface = Said::over(manager.clone());
-    clear
-        .run("", &surface, Fake::worked())
-        .await
-        .expect("a clear is not an error");
-    assert_eq!(surface.switched(), vec!["fake".to_owned()]);
-    assert_eq!(
-        surface.said(),
-        vec!["The previous session is fake; /resume fake opens it again.".to_owned()]
-    );
-
-    let manager = Arc::new(Manager::opening(&[]));
-    let surface = Said::over(manager.clone());
+    let surface = Said::over(Arc::new(Manager::opening(&[])));
     clear
         .run("", &surface, Fake::ready())
         .await
         .expect("a clear is not an error");
     assert_eq!(surface.switched(), vec!["fake".to_owned()]);
-    assert!(
-        surface.said().is_empty(),
-        "a session that ran nothing is not worth naming: {:?}",
-        surface.said()
-    );
+    assert!(surface.said().is_empty(), "{:?}", surface.said());
 }
 
 /// `/copy` takes the number of a reply and nothing else, and says what is wrong

@@ -49,6 +49,9 @@ how many of them did not finish. It goes away when you send a message.
 By default Servo notifies you when a run has a question, fails, or stops at a limit. To hear about
 each run, add `tell: always` to the file.
 
+A run can also notify you with words of its own. Say so in the task, such as "notify me if a build is
+red".
+
 ## Write one yourself
 
 ```sh
@@ -126,8 +129,10 @@ Ask the model to change it, or edit the file in `~/.servo/automations/`.
 
 ## Decide what happens without you
 
-A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, a run gets `manual`,
-because you did not choose a reviewing model for work that nobody watches.
+A run uses your own permission mode, rules, and sandbox. If your mode is `auto`, which is the default, a
+run gets `manual`, because you did not choose a reviewing model for work that nobody watches. It then asks
+about each command that no rule allows. For a run that should not wait, allow the commands it needs, or
+put `permissions: all` in its file.
 
 When a run needs an answer, it stops there and Servo notifies you. Open the session and answer, and
 it goes on. After 24 hours the answer is no. Change that with `on_ask`:

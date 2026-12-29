@@ -1176,6 +1176,7 @@ fn pinned_keys() -> Vec<(&'static str, Value, Expected, ConfigApply)> {
         ("tui.spelling", json!(false), UserOnly("tui.spelling"), Reload),
         ("tui.prompt_lights", json!("x"), UserOnly("tui.prompt_lights"), Reload),
         ("tui.key_names", json!("x"), UserOnly("tui.key_names"), Reload),
+        ("tui.logo", json!("x"), UserOnly("tui.logo"), Reload),
         ("tui.max_completions", json!(0), UserOnly("tui.max_completions"), Reload),
         ("tui.components", json!({}), Project, Reload),
         ("tui.components.titleline", json!({}), Project, Reload),

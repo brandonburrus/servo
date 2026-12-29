@@ -23,7 +23,7 @@ pub(crate) fn run(
     overrides: &[ConfigOverride],
 ) -> Result<u8, Fail> {
     let sources = app::sources_for(verb.needs, overrides)?;
-    let config = load_permissions_config(&sources).map_err(app::fail_from)?;
+    let mut config = load_permissions_config(&sources).map_err(app::fail_from)?;
     let setup = load_sandbox_config(&sources).map_err(app::fail_from)?;
     let set = plugins::register(
         &setup.plugins,
@@ -32,6 +32,9 @@ pub(crate) fn run(
         verb.needs.plugin_set()?,
     )
     .map_err(app::fail_plugin)?;
+    if set.contributions().reviewers().is_empty() {
+        config.without_reviewer();
+    }
     let (confined, mut writable) = sandbox::containment(&sources, &setup, &set)?;
     writable.push(std::env::temp_dir());
     // An MCP command says what a tool does only once its server is started.

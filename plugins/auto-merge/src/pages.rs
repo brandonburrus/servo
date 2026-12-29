@@ -111,10 +111,9 @@ fn action(id: &str, key: char, label: &str) -> PageAction {
 fn list(state: &State, limits: Limits) -> Page {
     let pulls = in_order(state);
     let lines = pulls.iter().map(|pull| {
-        let marks: Vec<String> = Mark::of(pull).into_iter().map(Mark::sign).collect();
         let mark = Mark::of(pull).first().copied();
         let tone = mark.map_or(Role::Faint, Mark::tone);
-        let mark = BrowserCell::new(marks.first().cloned().unwrap_or_default(), tone);
+        let mark = BrowserCell::new(mark.map_or("", Mark::sign), tone);
         let row = BrowserRow::new(format!("#{} {}", pull.number, pull.title), mark, vec![0])
             .with_id(pull.number.to_string())
             // Beside the titles there is room for one word.

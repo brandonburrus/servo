@@ -24,7 +24,7 @@ use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, EditingMode, KeyNames, PromptAdornment, PromptLights, SlashCommandEntry,
+    CommandLevel, EditingMode, KeyNames, Logo, PromptAdornment, PromptLights, SlashCommandEntry,
     SubmitWhileRunning, ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::library::Skipped;
@@ -546,6 +546,9 @@ pub struct Presentation {
     /// The lights around the prompt.
     #[serde(default)]
     pub prompt_lights: PromptLights,
+    /// What an empty conversation has behind it.
+    #[serde(default)]
+    pub logo: Logo,
     /// The most options a completion list shows at once, or 0 for no list.
     #[serde(default = "most_completions")]
     pub max_completions: u8,
@@ -611,6 +614,7 @@ impl Default for Presentation {
             prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
+            logo: Logo::default(),
             rows: Rows::default(),
         }
     }
@@ -633,6 +637,7 @@ impl Presentation {
         with_prompt_lights => prompt_lights: PromptLights,
         with_max_completions => max_completions: u8,
         with_key_names => key_names: KeyNames,
+        with_logo => logo: Logo,
         with_rows => rows: Rows,
     );
 }

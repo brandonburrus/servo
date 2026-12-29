@@ -1,0 +1,27 @@
+---
+source: plugins/tui/src/setup/tests.rs
+expression: band(&desk)
+---
+ ╭ Add a provider › Anthropic › Permissions › Jev 1.16 ───────────────────────╮
+ │ TypeSafe will receive your commands                                        │
+ │ TypeSafe gets the following:                                               │
+ │ • Each command that no rule decides                                        │
+ │ • What you typed                                                           │
+ │ • Facts about the project, such as its folder and branch                   │
+ │ • The earlier commands, and whether they ran                               │
+ │ Known secrets are removed. Command output and the model's replies are      │
+ │ never sent.                                                                │
+ │                                                                            │
+ │ Continue                                                                   │
+ │ Go back                                                                    │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ │                                                                            │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+                                                         Enter Choose  Esc Back

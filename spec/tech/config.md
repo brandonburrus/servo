@@ -243,7 +243,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   default to empty. `permissions.approval` is user-only. See
   [executors](executors.md#escalation-on-denial).
 
-  `permissions.mode` (`all` by default, or `manual`), `permissions.commands` (a map from a
+  `permissions.mode` (`auto` by default, `manual`, or `all`), `permissions.commands` (a map from a
   command glob to `allow`, `ask`, or `deny`), `permissions.files` (a map from a path glob to one of
   those, which covers writing, or to `{read, write}`), and `permissions.read_only_commands`
   (default `true`) decide whether a command may run ([permissions](permissions.md)). The user file
@@ -300,6 +300,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   - `tui.diff_tint`: how a person reads changes is theirs alone
   - `tui.start`: where a person starts is theirs alone
   - `tui.notifications`: what appears on a person's screen is theirs alone
+  - `tui.logo`: what moves on a person's screen is theirs to say
   - `session.output_instructions`: how the model writes to a person is theirs to say, and a project has its `AGENTS.md`
   - `session.on_disconnect` and `session.on_ask_detached`: what becomes of a session and of its questions is the person's to say, not the project's
   - `theme`: the surface draws once per process, so one theme holds for every workspace it opens
@@ -342,6 +343,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `tui.spelling` | `true` | Whether [misspelled words](surfaces.md#doubtful-words) of a message are marked. User-only, and [unreleased](#experimental-settings) |
   | `tui.tab_status` | `true` | Whether the [terminal's tab](../DESIGN.md#the-tab) says how the session stands. User-only, and [unreleased](#experimental-settings) |
   | `tui.prompt_lights` | `monotone` | The [lights around the prompt](../DESIGN.md#prompt-lights): `none`, `monotone` or `rainbow`. User-only, and [unreleased](#experimental-settings) |
+  | `tui.logo` | `moving` | What an empty conversation has behind it: `moving`, `still`, or `off` ([the mark](../DESIGN.md#the-mark)). User-only, and [unreleased](#experimental-settings) |
   | `tui.key_names` | `auto` | How the terminal names keys: `auto` is `symbols` on macOS and `words` elsewhere. User-only |
   | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
   | `tui.components` | | The [title line and the status line](title-and-status-rows.md) |

@@ -832,6 +832,18 @@ const TUI: Node = Node::Object(&[
         Node::OneOf(&["none", "monotone", "rainbow"]),
     ),
     entry(
+        "logo",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""moving""#),
+            "What a new session shows behind the empty conversation until the first message. \
+             `moving` is the Servo mark, swaying and turning. `still` is the mark in one pose. \
+             `off` is nothing.",
+        ),
+        Node::OneOf(&["moving", "still", "off"]),
+    ),
+    entry(
         "key_names",
         UserOnly,
         Reload,
@@ -999,7 +1011,10 @@ const MODEL: Node = Node::Object(&[
         UserOnly,
         Reload,
         doc(
-            Text("your own `model.decision`, then your default model"),
+            Text(
+                "your own `model.decision`, then the small model of your default model's \
+                 provider, then your default model",
+            ),
             "The model that reviews commands when `permissions.mode` is `auto`. It takes a \
              decision model too. What a project file sets for the other roles is not used \
              for this.",
@@ -1573,7 +1588,7 @@ const PERMISSIONS: Node = Node::Object(&[
         NarrowOnly,
         Reload,
         doc(
-            Json(r#""all""#),
+            Json(r#""auto""#),
             "What happens to a command no entry decides. `all` runs it, `auto` \
              has a model review it, and `manual` asks you first. A project can choose \
              `manual`, and nothing else.",

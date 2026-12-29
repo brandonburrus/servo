@@ -14,6 +14,7 @@ with `Registry::command`.
 pub trait Command: Send + Sync {
     fn spec(&self) -> CommandSpec;
     fn requires_owner(&self) -> bool { false }
+    fn automation_only(&self) -> bool { false }
     fn starts(&self, argv: &[String]) -> Option<usize> { None }
     async fn effect(&self, argv: &[String]) -> CommandEffect { CommandEffect::Acts }
     fn honors_read_only(&self) -> bool { false }
@@ -29,6 +30,10 @@ A headless or child session has no owner, so it omits the command from its
 prompt index, `PATH` shims, and dispatcher catalog, and a direct invocation is
 refused. Owner capability is an explicit frontend capability, independent of
 approval policy. The core `ask-user` command is owner-only.
+
+`automation_only` marks a command that is offered only in a session that an
+automation started. Every other session, and each agent of a run, omits it in the
+same places. `notify` is one.
 
 `starts` and `effect` tell the permission check about a command; see
 [What a command says about permission](#what-a-command-says-about-permission).

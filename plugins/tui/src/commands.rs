@@ -15,7 +15,7 @@ use servo_agent_sdk::resume::{self, Named};
 use servo_agent_sdk::{
     BuildInfo, CommandDoc, Completion, ConfigAdmin, Error, FrontendServices, HelpTopic, ListFilter,
     ModelNames, NoticeKind, PickItem, Result, SessionHandle, SessionId, SessionMeta, SlashCommand,
-    SlashCommandEntry, SlashCommandOptions, ThemeList, Warning, WatchFrom,
+    SlashCommandEntry, SlashCommandOptions, ThemeList, Warning,
 };
 
 pub(crate) mod stored;
@@ -567,7 +567,7 @@ impl SlashCommand for New {
     fn details(&self) -> &str {
         "Starts a session with a log of its own in this directory.\n\n\
          - Nothing is carried over: the model starts from an empty conversation\n\
-         - The session you leave is kept and named on the new screen, so `/resume` brings it back"
+         - The session you leave is kept, and `/resume` brings it back"
     }
 
     async fn run(
@@ -576,28 +576,12 @@ impl SlashCommand for New {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        // Asked before the switch, because the session is put away by it. One that
-        // committed nothing has no log to come back to, and is not named: a session
-        // that only ran commands for the person committed those.
-        let watched = session.watch(WatchFrom::Newest(1)).await;
-        let previous = watched
-            .is_ok_and(|watched| watched.moment.position > 0)
-            .then(|| session.id());
         // Where the session works, which a worktree or a resume can move away from
         // where the surface was started.
         let dir = session.cwd().map_or_else(here, Ok)?;
         services
             .switch_to(SwitchTo::New(NewSession::default().with_cwd(dir)))
             .await?;
-        // One that goes on without this surface is named with what goes on in it, and that is
-        // looked up when it is left.
-        let stays = session.activity().surfaces.is_some();
-        if let Some(id) = previous.filter(|_| !stays) {
-            services.notice(
-                NoticeKind::Feedback,
-                &format!("The previous session is {id}; /resume {id} opens it again."),
-            );
-        }
         Ok(())
     }
 }

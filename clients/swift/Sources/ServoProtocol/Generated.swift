@@ -106,6 +106,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -117,6 +119,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -126,6 +129,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -137,6 +141,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }
@@ -2682,6 +2687,8 @@ extension Servo {
         public var key: Servo.SetupKey?
         /// What the config calls it.
         public var name: Swift.String
+        /// The permission mode that new sessions start in from now on.
+        public var permissions: Servo.PermissionMode?
         public var preset: Swift.String?
         /// The model of it that reviews commands from now on.
         public var reviewer: Swift.String?
@@ -2693,6 +2700,7 @@ extension Servo {
             defaultModel: Swift.String? = nil,
             key: Servo.SetupKey? = nil,
             name: Swift.String,
+            permissions: Servo.PermissionMode? = nil,
             preset: Swift.String? = nil,
             reviewer: Swift.String? = nil
         ) {
@@ -2702,6 +2710,7 @@ extension Servo {
             self.defaultModel = defaultModel
             self.key = key
             self.name = name
+            self.permissions = permissions
             self.preset = preset
             self.reviewer = reviewer
         }
@@ -2713,6 +2722,7 @@ extension Servo {
             case defaultModel = "default_model"
             case key
             case name
+            case permissions
             case preset
             case reviewer
         }
@@ -5278,6 +5288,7 @@ extension Servo {
             case modelChanged(ModelChanged)
             case modelBackupSkipped(ModelBackupSkipped)
             case sessionReloaded(SessionReloaded)
+            case promptRenewed(PromptRenewed)
             case reasoningChanged(ReasoningChanged)
             case sessionRenamed(SessionRenamed)
             case sessionMoved(SessionMoved)
@@ -5397,6 +5408,9 @@ extension Servo {
                 /// was recorded, and for an agent's.
                 public var source: Servo.SessionSource?
                 public var systemPromptBlob: Servo.BlobRef
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5417,6 +5431,7 @@ extension Servo {
                     sessionId: Servo.SessionId,
                     source: Servo.SessionSource? = nil,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
@@ -5436,6 +5451,7 @@ extension Servo {
                     self.sessionId = sessionId
                     self.source = source
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5457,6 +5473,7 @@ extension Servo {
                     case sessionId = "session_id"
                     case source
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5479,6 +5496,7 @@ extension Servo {
                     sessionId = try box.decode(Servo.SessionId.self, forKey: .sessionId)
                     source = try box.decodeIfPresent(Servo.SessionSource.self, forKey: .source)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5501,6 +5519,7 @@ extension Servo {
                     try box.encode(sessionId, forKey: .sessionId)
                     try box.encodeIfPresent(source, forKey: .source)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                 }
             }
@@ -5525,6 +5544,9 @@ extension Servo {
                 public var schemaVersion: Swift.Int
                 public var servoVersion: Swift.String
                 public var systemPromptBlob: Servo.BlobRef
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5536,6 +5558,7 @@ extension Servo {
                     schemaVersion: Swift.Int = 12,
                     servoVersion: Swift.String,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.droppedBytes = droppedBytes
@@ -5546,6 +5569,7 @@ extension Servo {
                     self.schemaVersion = schemaVersion
                     self.servoVersion = servoVersion
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5558,6 +5582,7 @@ extension Servo {
                     case schemaVersion = "schema_version"
                     case servoVersion = "servo_version"
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5571,6 +5596,7 @@ extension Servo {
                     schemaVersion = try box.decodeIfPresent(Swift.Int.self, forKey: .schemaVersion) ?? 12
                     servoVersion = try box.decode(Swift.String.self, forKey: .servoVersion)
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5584,6 +5610,7 @@ extension Servo {
                     if schemaVersion != 12 { try box.encode(schemaVersion, forKey: .schemaVersion) }
                     try box.encode(servoVersion, forKey: .servoVersion)
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
                 }
             }
@@ -5665,9 +5692,13 @@ extension Servo {
                 /// `reasoning.changed` after it, so a log never holds the reload
                 /// without the withdrawal.
                 public var reasoningEffortCleared: Swift.Bool
-                /// The new rendered prompt's blob.
+                /// That prompt's blob.
                 public var systemPromptBlob: Servo.BlobRef
-                /// The new rendered prompt's sha256.
+                /// What the prompt was put together from. Absent where a reader finds it in an
+                /// earlier record of the same prompt, and in a log written before it was kept.
+                public var systemPromptLayout: Servo.PromptLayout?
+                /// The sha256 of the prompt the session goes on with, which is the one it had
+                /// where the model can be told what changed instead.
                 public var systemPromptSha256: Servo.Sha256Hex
 
                 public init(
@@ -5676,6 +5707,7 @@ extension Servo {
                     plugins: [Servo.PluginRef],
                     reasoningEffortCleared: Swift.Bool = false,
                     systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout? = nil,
                     systemPromptSha256: Servo.Sha256Hex
                 ) {
                     self.api = api
@@ -5683,6 +5715,7 @@ extension Servo {
                     self.plugins = plugins
                     self.reasoningEffortCleared = reasoningEffortCleared
                     self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
                     self.systemPromptSha256 = systemPromptSha256
                 }
 
@@ -5692,6 +5725,7 @@ extension Servo {
                     case plugins
                     case reasoningEffortCleared = "reasoning_effort_cleared"
                     case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
                     case systemPromptSha256 = "system_prompt_sha256"
                 }
 
@@ -5702,6 +5736,7 @@ extension Servo {
                     plugins = try box.decode([Servo.PluginRef].self, forKey: .plugins)
                     reasoningEffortCleared = try box.decodeIfPresent(Swift.Bool.self, forKey: .reasoningEffortCleared) ?? false
                     systemPromptBlob = try box.decode(Servo.BlobRef.self, forKey: .systemPromptBlob)
+                    systemPromptLayout = try box.decodeIfPresent(Servo.PromptLayout.self, forKey: .systemPromptLayout)
                     systemPromptSha256 = try box.decode(Servo.Sha256Hex.self, forKey: .systemPromptSha256)
                 }
 
@@ -5712,7 +5747,30 @@ extension Servo {
                     try box.encode(plugins, forKey: .plugins)
                     if reasoningEffortCleared != false { try box.encode(reasoningEffortCleared, forKey: .reasoningEffortCleared) }
                     try box.encode(systemPromptBlob, forKey: .systemPromptBlob)
+                    try box.encodeIfPresent(systemPromptLayout, forKey: .systemPromptLayout)
                     try box.encode(systemPromptSha256, forKey: .systemPromptSha256)
+                }
+            }
+
+            public struct PromptRenewed: Codable, Hashable, Sendable {
+                public var systemPromptBlob: Servo.BlobRef
+                public var systemPromptLayout: Servo.PromptLayout
+                public var systemPromptSha256: Servo.Sha256Hex
+
+                public init(
+                    systemPromptBlob: Servo.BlobRef,
+                    systemPromptLayout: Servo.PromptLayout,
+                    systemPromptSha256: Servo.Sha256Hex
+                ) {
+                    self.systemPromptBlob = systemPromptBlob
+                    self.systemPromptLayout = systemPromptLayout
+                    self.systemPromptSha256 = systemPromptSha256
+                }
+
+                private enum CodingKeys: Swift.String, CodingKey {
+                    case systemPromptBlob = "system_prompt_blob"
+                    case systemPromptLayout = "system_prompt_layout"
+                    case systemPromptSha256 = "system_prompt_sha256"
                 }
             }
 
@@ -6067,6 +6125,8 @@ extension Servo {
             public struct DeveloperMessage: Codable, Hashable, Sendable {
                 public var content: Swift.String
                 public var msgId: Servo.MsgId
+                /// What it says is no longer as the system prompt has it.
+                public var promptChanges: [Servo.PromptPart]
                 /// Whether only the model needs it, because the owner sees what it says in another
                 /// way. A surface shows no line for it.
                 public var quiet: Swift.Bool
@@ -6078,12 +6138,14 @@ extension Servo {
                 public init(
                     content: Swift.String,
                     msgId: Servo.MsgId,
+                    promptChanges: [Servo.PromptPart] = [],
                     quiet: Swift.Bool = false,
                     steered: Swift.Bool = false,
                     trigger: Servo.WakeTrigger? = nil
                 ) {
                     self.content = content
                     self.msgId = msgId
+                    self.promptChanges = promptChanges
                     self.quiet = quiet
                     self.steered = steered
                     self.trigger = trigger
@@ -6092,6 +6154,7 @@ extension Servo {
                 private enum CodingKeys: Swift.String, CodingKey {
                     case content
                     case msgId = "msg_id"
+                    case promptChanges = "prompt_changes"
                     case quiet
                     case steered
                     case trigger
@@ -6101,6 +6164,7 @@ extension Servo {
                     let box = try decoder.container(keyedBy: CodingKeys.self)
                     content = try box.decode(Swift.String.self, forKey: .content)
                     msgId = try box.decode(Servo.MsgId.self, forKey: .msgId)
+                    promptChanges = try box.decodeIfPresent([Servo.PromptPart].self, forKey: .promptChanges) ?? []
                     quiet = try box.decodeIfPresent(Swift.Bool.self, forKey: .quiet) ?? false
                     steered = try box.decodeIfPresent(Swift.Bool.self, forKey: .steered) ?? false
                     trigger = try box.decodeIfPresent(Servo.WakeTrigger.self, forKey: .trigger)
@@ -6110,6 +6174,7 @@ extension Servo {
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode(content, forKey: .content)
                     try box.encode(msgId, forKey: .msgId)
+                    if promptChanges != [] { try box.encode(promptChanges, forKey: .promptChanges) }
                     if quiet != false { try box.encode(quiet, forKey: .quiet) }
                     if steered != false { try box.encode(steered, forKey: .steered) }
                     try box.encodeIfPresent(trigger, forKey: .trigger)
@@ -8252,6 +8317,7 @@ extension Servo {
                 case "model.changed": self = .modelChanged(try ModelChanged(from: decoder))
                 case "model.backup_skipped": self = .modelBackupSkipped(try ModelBackupSkipped(from: decoder))
                 case "session.reloaded": self = .sessionReloaded(try SessionReloaded(from: decoder))
+                case "prompt.renewed": self = .promptRenewed(try PromptRenewed(from: decoder))
                 case "reasoning.changed": self = .reasoningChanged(try ReasoningChanged(from: decoder))
                 case "session.renamed": self = .sessionRenamed(try SessionRenamed(from: decoder))
                 case "session.moved": self = .sessionMoved(try SessionMoved(from: decoder))
@@ -8345,6 +8411,10 @@ extension Servo {
                 case .sessionReloaded(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
                     try box.encode("session.reloaded", forKey: .type)
+                    try it.encode(to: encoder)
+                case .promptRenewed(let it):
+                    var box = encoder.container(keyedBy: CodingKeys.self)
+                    try box.encode("prompt.renewed", forKey: .type)
                     try it.encode(to: encoder)
                 case .reasoningChanged(let it):
                     var box = encoder.container(keyedBy: CodingKeys.self)
@@ -11377,6 +11447,36 @@ extension Servo {
             var box = encoder.container(keyedBy: CodingKeys.self)
             if project != [] { try box.encode(project, forKey: .project) }
             if session != [] { try box.encode(session, forKey: .session) }
+        }
+    }
+
+    /// What an empty conversation has behind it.
+    public enum Logo: RawRepresentable, Codable, Hashable, Sendable {
+        /// The mark, swaying and turning.
+        case moving
+        /// The mark in one pose.
+        case still
+        /// Nothing.
+        case off
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "moving": self = .moving
+            case "still": self = .still
+            case "off": self = .off
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .moving: "moving"
+            case .still: "still"
+            case .off: "off"
+            case .newer(let word): word
+            }
         }
     }
 
@@ -14872,6 +14972,8 @@ extension Servo {
 
     /// What decides a session's commands right now.
     public struct PermissionReport: Codable, Hashable, Sendable {
+        /// What Servo refuses by itself in every mode, one kind of command each.
+        public var alwaysRefused: [Swift.String]
         /// What the owner allowed for this session.
         public var answers: [Servo.PermissionPattern]
         public var entries: [Servo.PermissionEntry]
@@ -14891,6 +14993,7 @@ extension Servo {
         public var reviewer: Servo.ReviewerReport?
 
         public init(
+            alwaysRefused: [Swift.String] = [],
             answers: [Servo.PermissionPattern] = [],
             entries: [Servo.PermissionEntry] = [],
             filesEnforced: Swift.Bool,
@@ -14901,6 +15004,7 @@ extension Servo {
             readOnlyCommands: [Swift.String] = [],
             reviewer: Servo.ReviewerReport? = nil
         ) {
+            self.alwaysRefused = alwaysRefused
             self.answers = answers
             self.entries = entries
             self.filesEnforced = filesEnforced
@@ -14913,6 +15017,7 @@ extension Servo {
         }
 
         private enum CodingKeys: Swift.String, CodingKey {
+            case alwaysRefused = "always_refused"
             case answers
             case entries
             case filesEnforced = "files_enforced"
@@ -14926,6 +15031,7 @@ extension Servo {
 
         public init(from decoder: any Decoder) throws {
             let box = try decoder.container(keyedBy: CodingKeys.self)
+            alwaysRefused = try box.decodeIfPresent([Swift.String].self, forKey: .alwaysRefused) ?? []
             answers = try box.decodeIfPresent([Servo.PermissionPattern].self, forKey: .answers) ?? []
             entries = try box.decodeIfPresent([Servo.PermissionEntry].self, forKey: .entries) ?? []
             filesEnforced = try box.decode(Swift.Bool.self, forKey: .filesEnforced)
@@ -14939,6 +15045,7 @@ extension Servo {
 
         public func encode(to encoder: any Encoder) throws {
             var box = encoder.container(keyedBy: CodingKeys.self)
+            if alwaysRefused != [] { try box.encode(alwaysRefused, forKey: .alwaysRefused) }
             if answers != [] { try box.encode(answers, forKey: .answers) }
             if entries != [] { try box.encode(entries, forKey: .entries) }
             try box.encode(filesEnforced, forKey: .filesEnforced)
@@ -15298,6 +15405,8 @@ extension Servo {
         public var editingMode: Servo.EditingMode
         /// How the keys that the surface teaches are named.
         public var keyNames: Servo.KeyNames
+        /// What an empty conversation has behind it.
+        public var logo: Servo.Logo
         /// The most options a completion list shows at once, or 0 for no list.
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
@@ -15327,6 +15436,7 @@ extension Servo {
             diffTint: Swift.Bool = true,
             editingMode: Servo.EditingMode,
             keyNames: Servo.KeyNames = Servo.KeyNames.auto,
+            logo: Servo.Logo = Servo.Logo.moving,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
             motion: Swift.Bool = true,
@@ -15343,6 +15453,7 @@ extension Servo {
             self.diffTint = diffTint
             self.editingMode = editingMode
             self.keyNames = keyNames
+            self.logo = logo
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
             self.motion = motion
@@ -15361,6 +15472,7 @@ extension Servo {
             case diffTint = "diff_tint"
             case editingMode = "editing_mode"
             case keyNames = "key_names"
+            case logo
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
             case motion
@@ -15380,6 +15492,7 @@ extension Servo {
             diffTint = try box.decodeIfPresent(Swift.Bool.self, forKey: .diffTint) ?? true
             editingMode = try box.decode(Servo.EditingMode.self, forKey: .editingMode)
             keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
+            logo = try box.decodeIfPresent(Servo.Logo.self, forKey: .logo) ?? Servo.Logo.moving
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
             motion = try box.decodeIfPresent(Swift.Bool.self, forKey: .motion) ?? true
@@ -15399,6 +15512,7 @@ extension Servo {
             if diffTint != true { try box.encode(diffTint, forKey: .diffTint) }
             try box.encode(editingMode, forKey: .editingMode)
             if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
+            if logo != Servo.Logo.moving { try box.encode(logo, forKey: .logo) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
             if motion != true { try box.encode(motion, forKey: .motion) }
@@ -15614,6 +15728,32 @@ extension Servo {
         }
     }
 
+    /// What a system prompt was put together from.
+    public struct PromptLayout: Codable, Hashable, Sendable {
+        /// The directory the prompt names as the one to work in.
+        public var cwd: Swift.String
+        /// What the model can be told a change of.
+        public var parts: [Servo.PromptPart]
+        /// Where each contribution's block stands in the text.
+        public var sections: [Servo.PromptSection]
+
+        public init(
+            cwd: Swift.String,
+            parts: [Servo.PromptPart],
+            sections: [Servo.PromptSection]
+        ) {
+            self.cwd = cwd
+            self.parts = parts
+            self.sections = sections
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case cwd
+            case parts
+            case sections
+        }
+    }
+
     /// The lights that go around the border of the terminal's prompt.
     public enum PromptLights: RawRepresentable, Codable, Hashable, Sendable {
         /// A plain border.
@@ -15641,6 +15781,38 @@ extension Servo {
             case .rainbow: "rainbow"
             case .newer(let word): word
             }
+        }
+    }
+
+    /// One thing a system prompt says, by the hash of how it says it.
+    public struct PromptPart: Codable, Hashable, Sendable {
+        /// The contribution it is in, such as `skills.index`.
+        public var block: Swift.String
+        /// The first 16 hex digits of the text's sha256, or `entries` for a block whose
+        /// text is told apart by its entries. Absent when it is no longer there.
+        public var hash: Swift.String?
+        /// What it is, such as `skill`. Absent for the block itself.
+        public var kind: Swift.String?
+        /// What tells it from the others of its kind. For a block, how its text begins.
+        public var name: Swift.String
+
+        public init(
+            block: Swift.String,
+            hash: Swift.String? = nil,
+            kind: Swift.String? = nil,
+            name: Swift.String
+        ) {
+            self.block = block
+            self.hash = hash
+            self.kind = kind
+            self.name = name
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case block
+            case hash
+            case kind
+            case name
         }
     }
 
@@ -15750,7 +15922,7 @@ extension Servo {
         }
     }
 
-    /// Where one contribution's block stands in `PromptReport::text`.
+    /// Where one contribution's block stands in a system prompt.
     ///
     /// Built with `PromptSection::new`: the struct is `#[non_exhaustive]` so that a
     /// field added later does not stop a frontend from compiling.

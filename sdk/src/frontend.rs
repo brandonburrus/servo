@@ -355,6 +355,42 @@ impl PromptLights {
     }
 }
 
+/// What an empty conversation has behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Logo {
+    /// The mark, swaying and turning.
+    #[default]
+    Moving,
+    /// The mark in one pose.
+    Still,
+    /// Nothing.
+    Off,
+}
+
+impl Logo {
+    /// Every way.
+    pub const ALL: [Self; 3] = [Self::Moving, Self::Still, Self::Off];
+
+    /// The way a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|logo| logo.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Moving => "moving",
+            Self::Still => "still",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure

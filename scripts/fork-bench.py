@@ -122,7 +122,7 @@ def one(servo, root, env, files):
     forked = [name_of(number * files // IN_FORK + 1) for number in range(IN_FORK)]
     with Editor(changed) as model:
         env = env | {"SERVO_BASE_URL": model.base_url()}
-        said = tui.output([*servo, "run", "--json", tui.PROMPT], root, env)
+        said = tui.output([*servo, "run", "--permissions", "all", "--json", tui.PROMPT], root, env)
     events = [json.loads(line) for line in said.splitlines()]
     session = events[0]["session_id"]
     taken = {"snapshot_ms": snapshot_ms(env["SERVO_HOME"], session, events)}

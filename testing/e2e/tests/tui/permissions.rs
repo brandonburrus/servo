@@ -358,7 +358,7 @@ pub(super) fn always_writes_an_entry_and_keeps_the_files_comments() {
 #[test]
 pub(super) fn a_key_and_a_flag_choose_the_mode_and_the_status_row_shows_it() {
     let world = World::new(
-        "{\"sandbox\": {\"mode\": \"none\"}}",
+        r#"{"sandbox": {"mode": "none"}, "permissions": {"mode": "all"}}"#,
         vec![
             runs("touch started; sleep 3"),
             runs("touch made"),

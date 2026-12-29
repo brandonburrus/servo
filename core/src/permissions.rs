@@ -21,6 +21,7 @@ mod find;
 #[cfg(feature = "fuzz")]
 mod fuzz;
 mod git;
+mod harmful;
 mod history;
 mod inherit;
 mod line;

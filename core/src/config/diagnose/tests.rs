@@ -189,7 +189,8 @@ fn each_role_reports_the_key_of_the_provider_it_resolves_to() {
                 "other".to_owned(),
                 Some(KeySource::Secret("provider/other".to_owned()))
             ),
-            ("decision".to_owned(), "main".to_owned(), main),
+            ("decision".to_owned(), "main".to_owned(), main.clone()),
+            ("permissions".to_owned(), "main".to_owned(), main),
         ]
     );
     let settings = diagnosis.settings.expect("settings");
@@ -224,7 +225,7 @@ fn a_role_that_names_no_usable_provider_is_reported_and_left_out() {
             .iter()
             .map(|role| role.role.as_str())
             .collect::<Vec<_>>(),
-        ["default", "decision"]
+        ["default", "decision", "permissions"]
     );
 }
 

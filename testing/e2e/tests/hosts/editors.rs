@@ -656,7 +656,7 @@ fn the_menus_show_and_set_what_the_session_has() {
             .unwrap_or_else(|| panic!("no {id} in {options:#}"))
     };
     let options = &ready["configOptions"];
-    assert_eq!(menu(options, "mode")["currentValue"], "all", "{options:#}");
+    assert_eq!(menu(options, "mode")["currentValue"], "auto", "{options:#}");
     let model = menu(options, "model")["currentValue"].clone();
     assert!(model.as_str().expect("a name").contains('/'), "{options:#}");
     let set = json!({"sessionId": id, "configId": "mode", "value": "manual"});
