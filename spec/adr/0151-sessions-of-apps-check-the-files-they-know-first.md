@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0149: Sessions of apps check the files they know first"
+title: "ADR-0151: Sessions of apps check the files they know first"
 description: Each session that an app opens may use the kept list of a project's trust files, as the first session of a terminal does.
 tags: [spec, adr, config, security, performance]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 ---
 
-# ADR-0149: Sessions of apps check the files they know first
+# ADR-0151: Sessions of apps check the files they know first
 
 **Status**: Accepted
 **Date**: 2026-12-28

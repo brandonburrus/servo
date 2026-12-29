@@ -141,7 +141,7 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0131 | [A trusted project's skills are trusted by name](0131-skills-are-trusted-by-name.md) | Accepted, amends 0043, 0072, 0105 | 2026-12-28 |
 | 0132 | [Editors reach Servo through a translator that holds no session](0132-editors-reach-servo-through-a-translator.md) | Proposed | 2026-12-28 |
 | 0133 | [The owner can have updates installed without being asked](0133-the-owner-can-have-updates-installed.md) | Accepted | 2026-12-28 |
-| 0134 | [A start checks the files it knows first, and searches the project once it is ready](0134-a-start-checks-the-files-it-knows-first.md) | Accepted, amends 0043, 0097, amended by 0149 | 2026-12-28 |
+| 0134 | [A start checks the files it knows first, and searches the project once it is ready](0134-a-start-checks-the-files-it-knows-first.md) | Accepted, amends 0043, 0097, amended by 0151 | 2026-12-28 |
 | 0135 | [A goal is met when a second model says so, asked only when the first one claims it](0135-a-goal-is-judged-by-a-second-model.md) | Accepted | 2026-12-28 |
 | 0136 | [Terminals in the Mac app are the owner's, and Servo sees nothing of them](0136-terminals-in-the-mac-app-are-the-owners.md) | Proposed | 2026-12-28 |
 | 0137 | [Servo draws the mermaid kinds that the renderer does not](0137-servo-draws-the-kinds-the-renderer-does-not.md) | Accepted, amends 0070 | 2026-12-28 |
@@ -154,4 +154,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0145 | [A pull request may merge without the newest main, and CodeQL runs at night](0145-main-tests-what-was-merged-together.md) | Accepted, amends 0091 | 2026-12-29 |
 | 0147 | [In auto-merge the model looks after the pull request, and Servo watches, guards, and merges](0147-the-model-looks-after-its-pull-request.md) | Accepted, supersedes 0122, amends 0144 | 2026-12-29 |
 | 0148 | [A diagram's label with no room beside its line is listed under the drawing](0148-a-label-without-room-is-listed.md) | Accepted, amends 0070 | 2026-12-29 |
-| 0149 | [Sessions of apps check the files they know first](0149-sessions-of-apps-check-the-files-they-know-first.md) | Accepted, amends 0134 | 2026-12-28 |
+| 0151 | [Sessions of apps check the files they know first](0151-sessions-of-apps-check-the-files-they-know-first.md) | Accepted, amends 0134 | 2026-12-28 |
