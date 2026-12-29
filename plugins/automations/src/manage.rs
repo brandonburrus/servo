@@ -16,7 +16,7 @@ use crate::check::{Check, Last};
 use crate::desk::{Desk, Kept, Standing, Start, upcoming};
 use crate::file::{Automation, check_name};
 use crate::log::{By, Line, Outcome};
-use crate::state::{Approved, Day, Entry, State, StateError, Store};
+use crate::state::{Approved, Day, Entry, State, StateError, Store, TRIES};
 use crate::words::{Paint, changes, clock, note, past, printed, program, sections, time};
 
 /// What the page says to an owner whose first automation it is.
@@ -36,6 +36,7 @@ on:
   # - git: { branch: main }
   # - files: { paths: [\"docs/**\"] }
   # - session: { ends: true }
+  # - github: { repo: owner/name, event: ci_failed, mine: true }
   # - check: watch-prices.py
 limits: { cost: 2, day_cost: 10, day_runs: 20, time: 1h }
 ---
@@ -55,6 +56,8 @@ pub struct Proposal {
     text: String,
     /// The scripts of its checks, with what runs them.
     pub(crate) scripts: Scripts,
+    /// The program that has the login on GitHub, when a check needs that.
+    pub(crate) gh: Option<PathBuf>,
     outlook: RunOutlook,
     /// Whether an earlier version is on meanwhile.
     runs_on: bool,
@@ -131,13 +134,47 @@ impl Listed {
     /// The last run, or what kept one from starting.
     pub(crate) fn last(&self) -> Option<&Line> {
         let mut log = self.log.iter();
-        log.find(|line| line.outcome != Outcome::Ignored)
+        log.find(|line| !matches!(line.outcome, Outcome::Ignored | Outcome::GaveUp))
+    }
+
+    /// What keeps it from doing all of its work while it is on, in a few words for a list.
+    pub(crate) fn trouble(&self) -> Option<String> {
+        if !matches!(self.standing, Standing::On(_)) {
+            return None;
+        }
+        let login = self.checked.as_ref().map(|(_, last)| last);
+        if let Some(why) = login.and_then(Last::login) {
+            return Some(why.to_owned());
+        }
+        match self.entry.given_up().count() {
+            0 => None,
+            1 => Some("Gave up on 1 branch".to_owned()),
+            count => Some(format!("Gave up on {count} branches")),
+        }
+    }
+
+    /// The branches that it leaves alone now, in words.
+    pub(crate) fn gave_up(&self) -> Option<String> {
+        let names: Vec<_> = self
+            .entry
+            .given_up()
+            .map(|tries| tries.fix.name())
+            .collect();
+        let (branches, fail, them) = match names.as_slice() {
+            [] => return None,
+            [one] => (one.clone(), "fails", "It starts"),
+            _ => (names.join(", "), "fail", "They start"),
+        };
+        Some(format!(
+            "{branches} still {fail} after {TRIES} tries. {them} again once the checks pass, you push a \
+             commit, or you turn the automation on again"
+        ))
     }
 
     /// Whether it does nothing until the owner looks at it.
     pub(crate) fn needs_owner(&self) -> bool {
         let stopped = matches!(&self.standing, Standing::Changed(..) | Standing::Broken(_));
-        stopped || self.entry.runs.iter().any(|run| run.needs_you)
+        stopped || self.trouble().is_some() || self.entry.runs.iter().any(|run| run.needs_you)
     }
 }
 
@@ -234,6 +271,7 @@ impl Automations {
             let runner = runner.map_err(|error| format!("{file} cannot run: {error}"))?;
             scripts.insert(file.clone(), script::Approved { text, runner });
         }
+        let gh = self.gh_of(&automation).await?;
         let state = self.state()?;
         let entry = state.automations.get(name);
         let approved = entry.and_then(|entry| entry.approved.as_ref());
@@ -317,10 +355,21 @@ impl Automations {
             name: name.to_owned(),
             text,
             scripts,
+            gh,
             outlook,
             runs_on,
             page: QuestionPage::new(path, automation.description, parts),
         })
+    }
+
+    /// The program that has the owner's login on GitHub, if `automation` needs that.
+    pub(crate) async fn gh_of(&self, automation: &Automation) -> Result<Option<PathBuf>, String> {
+        let mut checks = automation.checks.iter();
+        if checks.all(|check| check.github().is_none()) {
+            return Ok(None);
+        }
+        let found = self.desk.host.gh(&automation.cwd).await;
+        found.map(Some).map_err(|error| error.to_string())
     }
 
     /// Ask the owner about what is saved as `name`: a change to it, when there is one.
@@ -433,6 +482,7 @@ impl Automations {
             text: proposal.text.clone(),
             agent_sha256: proposal.outlook.agent_sha256.clone(),
             scripts: proposal.scripts.clone(),
+            gh: proposal.gh.clone(),
         };
         self.desk.turn_on(name, approved, now).map_err(said)?;
         // After it is on, because a service that finds none that is on goes away.
@@ -878,6 +928,9 @@ pub(crate) fn last(listed: &Listed, now: &ZonedDateTime) -> Option<String> {
 
 /// When it runs next, or why it does not.
 pub(crate) fn next(listed: &Listed, now: &ZonedDateTime) -> String {
+    if let Some(trouble) = listed.trouble() {
+        return trouble;
+    }
     match &listed.standing {
         Standing::On(automation) => match listed.next.first() {
             Some(at) => time(at, now),

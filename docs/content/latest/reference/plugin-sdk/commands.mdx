@@ -31,8 +31,8 @@ prompt index, `PATH` shims, and dispatcher catalog, and a direct invocation is
 refused. Owner capability is an explicit frontend capability, independent of
 approval policy. The core `ask-user` command is owner-only.
 
-`automation_only` marks a command that is offered only in a session that an
-automation started. Every other session, and each agent of a run, omits it in the
+`automation_only` marks a command that is offered only to the run of an automation: in
+the session that it started, or until the run ends in one that it goes on in. Every other session, and each agent of a run, omits it in the
 same places. `notify` is one.
 
 `starts` and `effect` tell the permission check about a command; see

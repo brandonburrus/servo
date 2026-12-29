@@ -12,12 +12,14 @@ use servo_agent_sdk::{
 };
 
 use crate::check::Check;
+use crate::check::github::Event;
 use crate::check::script::Script;
 use crate::desk::upcoming;
-use crate::file::{Asking, Automation, Missed, Tell};
+use crate::file::{Asking, Automation, GoesTo, Missed, Tell};
 use crate::limits::dollars;
 use crate::manage::Shown;
 use crate::schedule::{Schedule, spelled};
+use crate::state::TRIES;
 
 /// Gives a text the color of a role. Nothing that is written to be read by a program or by the
 /// model has one.
@@ -202,6 +204,20 @@ pub(crate) fn commands(automation: &Automation, outlook: Option<&RunOutlook>) ->
             false => warning("Commands", all),
         };
     }
+    if mode.or(automation.permissions) == Some(PermissionMode::Auto) {
+        let first = "A model reviews what no rule decides, so it can push without asking you. \
+                     What it flags is refused";
+        return warning(
+            "Commands",
+            match automation.on_ask {
+                Asking::Refuse => format!("{first}, because nobody is there to ask"),
+                on_ask => format!(
+                    "{first}, and asked of you if the run insists. {}",
+                    asks(on_ask)
+                ),
+            },
+        );
+    }
     if mode.or(automation.permissions).is_none() {
         // The owner's own mode, which is not known here.
         let asked = asks(automation.on_ask);
@@ -246,19 +262,23 @@ fn set(
         true => own.push(line),
         false => left.push(line),
     };
-    say(
-        "worktree",
-        field(
-            "Session",
-            match automation.worktree {
-                true => "A new one for each run, in a worktree of its own",
-                false => "A new one for each run, without a worktree",
-            },
-        ),
-    );
+    let session = match (&automation.goes_to, automation.worktree) {
+        (GoesTo::New, true) => Some("A new one for each run, in a worktree of its own"),
+        (GoesTo::New, false) => Some("A new one for each run, without a worktree"),
+        // Where it goes is said with when it starts, and a session that is there has its place.
+        (GoesTo::Session(_), _) => None,
+        (_, true) => Some("A new one gets a worktree of its own"),
+        (_, false) => Some("A new one gets no worktree"),
+    };
+    if let Some(session) = session {
+        say("worktree", field("Session", session));
+    }
     let model = outlook.map(|outlook| outlook.model.as_str());
     let model = match (&automation.model, model) {
         (Some(model), _) => model.clone(),
+        (None, Some(model)) if matches!(automation.goes_to, GoesTo::Session(_)) => {
+            format!("The session's: {model}")
+        }
         (None, Some(model)) => format!("Yours: {model}"),
         (None, None) => "Yours".to_owned(),
     };
@@ -273,10 +293,74 @@ fn set(
     let tells = match automation.tell {
         Tell::Always => "About each run, problems, and questions",
         Tell::Problems => "About problems and questions",
+        Tell::Never if is_fixing(automation) => "About questions, and when it gives up on a branch",
         Tell::Never => "About questions only",
     };
     say("tell", field("Tells you", tells));
     (own, left)
+}
+
+/// Whether it runs for checks that fail on GitHub.
+fn is_fixing(automation: &Automation) -> bool {
+    let mut watched = automation.checks.iter().filter_map(Check::github);
+    watched.any(|watch| watch.event == Event::CiFailed)
+}
+
+/// Where its runs go, unless each has a session of its own.
+pub(crate) fn goes_to(automation: &Automation, outlook: Option<&RunOutlook>) -> Vec<QuestionLine> {
+    match &automation.goes_to {
+        GoesTo::New => Vec::new(),
+        GoesTo::Continue => vec![field(
+            "Goes to",
+            "One session, which each run goes on in. It keeps all that earlier runs read",
+        )],
+        GoesTo::Session(session) => {
+            let title = outlook.and_then(|outlook| outlook.title.clone());
+            let title = title.unwrap_or_else(|| session.to_string());
+            vec![warning(
+                "Goes to",
+                format!(
+                    "Your session \"{title}\". A run there follows the stricter permissions of \
+                     the two"
+                ),
+            )]
+        }
+        GoesTo::Dispatch => {
+            let model = outlook.map(|outlook| outlook.small_model.as_str());
+            let model = model.filter(|model| !model.is_empty());
+            vec![
+                field(
+                    "Goes to",
+                    "A small model picks: one of its last 20 sessions, a new one, or none",
+                ),
+                field(
+                    "Picked by",
+                    format!(
+                        "{}, at most 100 times a day",
+                        model.unwrap_or("Your model for summaries")
+                    ),
+                ),
+            ]
+        }
+    }
+}
+
+/// Who reviews the commands of its runs, and whose text those get.
+pub(crate) fn trusts(automation: &Automation, outlook: Option<&RunOutlook>) -> Vec<QuestionLine> {
+    let mut lines = Vec::new();
+    if let Some(reviewer) = outlook.and_then(|outlook| outlook.reviewer.as_ref()) {
+        let reviewer = format!("{reviewer}. It counts toward the cost");
+        lines.push(field("Reviewer", reviewer));
+    }
+    let watched: Vec<_> = automation.checks.iter().filter_map(Check::github).collect();
+    if watched.iter().any(|watch| watch.anyone) {
+        let anyone = "Anyone on GitHub, so a stranger can write to this run";
+        lines.push(warning("Text from", anyone));
+    } else if !watched.is_empty() {
+        let writers = "Only people who can write to the repository";
+        lines.push(field("Text from", writers));
+    }
+    lines
 }
 
 /// The same settings, as one list.
@@ -331,12 +415,23 @@ pub(crate) fn sections(
         "Project",
         "Its AGENTS.md, skills, config, and hooks apply, as they are at the time",
     ));
+    let fixing = is_fixing(automation);
+    let mut others = automation.checks.iter();
+    let others = others.any(|check| check.github().is_none_or(|w| w.event != Event::CiFailed));
     if !automation.checks.is_empty() {
         may.push(field(
             "What it gets",
-            "The title, text, and link of what was found, marked as not from you",
+            match others {
+                true => "The title, text, and link of what was found, marked as not from you",
+                false => "The names of the failed checks and a link, marked as not from you",
+            },
         ));
     }
+    let mut trusts = trusts(automation, outlook);
+    if outlook.is_some_and(|outlook| outlook.reviewer.is_some()) {
+        may.insert(2, trusts.remove(0));
+    }
+    may.extend(trusts);
 
     let mut starts = Vec::new();
     if !automation.on.is_empty() {
@@ -346,12 +441,36 @@ pub(crate) fn sections(
         starts.push(field("If missed", missed));
     }
     if !automation.checks.is_empty() {
-        let checks: Vec<_> = automation.checks.iter().map(Check::words).collect();
-        starts.push(field("Checks", checks.join("; ")));
+        let checks = automation.checks.iter().map(|check| match check.github() {
+            Some(_) => format!("{}, with the login of your gh", check.words()),
+            None => check.words(),
+        });
+        starts.push(field("Checks", checks.collect::<Vec<_>>().join("; ")));
         starts.push(field(
             "Starts",
-            "One run for each new thing it finds. What is there at first starts nothing, and \
-             neither does what an automation did",
+            match others {
+                true => {
+                    "One run for each new thing it finds. What is there at first starts nothing, \
+                     and neither does what an automation did"
+                }
+                false => {
+                    "One run for each commit that fails. What has failed already starts nothing"
+                }
+            },
+        ));
+    }
+    starts.extend(goes_to(automation, outlook));
+    if fixing {
+        starts.push(field(
+            "If it fails",
+            format!(
+                "After a run pushed a fix, the same session gets {} more tries. Then it leaves \
+                 the branch alone and tells you",
+                match TRIES - 1 {
+                    2 => "two".to_owned(),
+                    more => more.to_string(),
+                }
+            ),
         ));
     }
 

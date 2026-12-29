@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use servo_agent_sdk::PermissionMode;
+use servo_agent_sdk::{PermissionMode, SessionId};
 
-use super::{Asking, Automation, Missed, Tell, check_name};
+use super::{Asking, Automation, GoesTo, Missed, Tell, check_name};
 use crate::limits::Limits;
 
 /// A file with these lines more in its settings.
@@ -77,18 +77,31 @@ fn a_setting_that_is_wrong_is_named() {
 }
 
 #[test]
-fn a_setting_that_this_version_does_not_have_says_so() {
-    for more in [
-        "goes_to: dispatch\n",
-        "goes_to: continue\n",
-        "permissions: auto\n",
+fn where_a_run_goes_is_read() {
+    let to = |more: &str| parse(&file(more)).map(|read| read.goes_to);
+    assert_eq!(to(""), Ok(GoesTo::New));
+    assert_eq!(to("goes_to: new\n"), Ok(GoesTo::New));
+    assert_eq!(to("goes_to: continue\nmodel: a/b\n"), Ok(GoesTo::Continue));
+    assert_eq!(to("goes_to: dispatch\n"), Ok(GoesTo::Dispatch));
+    let session = GoesTo::Session(SessionId::from("sess_1".to_owned()));
+    assert_eq!(to("goes_to: continue\nsession: sess_1\n"), Ok(session));
+    let auto = parse(&file("permissions: auto\n")).expect("it is one");
+    assert_eq!(auto.permissions, Some(PermissionMode::Auto));
+
+    let named = "goes_to: continue\nsession: sess_1\n";
+    for (more, expected) in [
+        ("session: sess_1\n".to_owned(), "session is only for"),
+        (
+            "goes_to: dispatch\nsession: sess_1\n".to_owned(),
+            "session is only for",
+        ),
+        ("goes_to: continue\nsession: ../a\n".to_owned(), "session"),
+        (format!("{named}model: a/b\n"), "model"),
+        (format!("{named}worktree: true\n"), "worktree"),
     ] {
-        let error = parse(&file(more)).expect_err(more);
-        assert!(error.contains("does not work in this version"), "{error}");
+        let error = to(&more).expect_err(&more);
+        assert!(error.contains(expected), "{more}: {error}");
     }
-    let github = "---\ndescription: a\ncwd: /a\non:\n  - github: { repo: a/b }\n---\nTask\n";
-    let error = parse(github).expect_err("not a time");
-    assert_eq!(error, "on: github does not work in this version of Servo");
 }
 
 #[test]
