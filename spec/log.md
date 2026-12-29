@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- [`servo run`](DESIGN.md#servo-run-stream) looks like the transcript on a terminal (`S989`), from a mock the owner approved. Pipes, files, and `--json` get
+  what they got.
 - A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
   still has something going is named with it, as before.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and

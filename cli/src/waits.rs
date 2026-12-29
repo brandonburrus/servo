@@ -3,7 +3,6 @@
 //! A surface shows that in its status row. A command without one would stand still
 //! without a word, such as behind the keychain prompt of another servo.
 
-use std::io::Write as _;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -25,8 +24,7 @@ impl Waits {
     /// Say what any of `statuses` waits for its owner with.
     pub(crate) fn say(statuses: Vec<Arc<dyn StatusContribution>>) -> Self {
         Self::tell(statuses, LOOK, |line| {
-            // Not `eprintln`, which panics once stderr is gone.
-            let _ = writeln!(std::io::stderr(), "{}", style::stderr(line));
+            style::say(style::stderr(line));
         })
     }
 
