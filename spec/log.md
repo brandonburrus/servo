@@ -4,9 +4,6 @@ This file is closed. A new entry goes in a file of its own under [log/](log/inde
 
 ## 2026-12-29
 
-- A session can start, check, and read a [workflow that it wrote in its temporary folder](tech/workflows.md), which was refused because that folder is among Servo's own
-  files. One of a project that is not trusted is refused with that reason, and not as one that does not exist.
-- A question of a plugin [is not waited for in a run that nobody watches](tech/auto-merge.md), so a workflow whose check finds something is refused at once there.
 - [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
   guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
   is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
