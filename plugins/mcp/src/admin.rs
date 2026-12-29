@@ -17,7 +17,7 @@ use crate::packaged;
 use crate::project_file;
 
 /// How long a listing waits for one server before reporting it as failed.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How one configured server stands, as a listing shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +391,17 @@ pub async fn login(
     secrets: &SecretsHandle,
     announce: &(dyn Fn(&str) + Sync),
 ) -> Result<Vec<String>, McpError> {
+    login_by(resolved, name, secrets, &open_browser, announce).await
+}
+
+/// [`login`] with `open_browser` to take the address, and to say whether it did.
+pub async fn login_by(
+    resolved: &Resolved,
+    name: &str,
+    secrets: &SecretsHandle,
+    open_browser: &(dyn Fn(&str) -> bool + Sync),
+    announce: &(dyn Fn(&str) + Sync),
+) -> Result<Vec<String>, McpError> {
     in_use(resolved, name)?;
     let entry = &resolved.servers[name];
     if !entry.approved {
@@ -416,7 +427,7 @@ pub async fn login(
         oauth,
         secrets,
         http,
-        open_browser: &open_browser,
+        open_browser,
         announce,
     })
     .await?;
@@ -428,12 +439,9 @@ pub async fn login(
 /// The URL comes from a server's metadata, so only `http` and `https` are opened:
 /// anything else handed to `open` could launch an application.
 fn open_browser(url: &str) -> bool {
-    let Ok(parsed) = Url::parse(url) else {
+    let Some(parsed) = page(url) else {
         return false;
     };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return false;
-    }
     let program = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -455,6 +463,12 @@ fn open_browser(url: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// `url` as an address that a browser may be given.
+pub(crate) fn page(url: &str) -> Option<Url> {
+    let parsed = Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then_some(parsed)
 }
 
 /// Delete the stored login of the configured server called `name` and keep its entry;

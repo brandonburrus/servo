@@ -136,7 +136,8 @@ impl OwnWork {
         calls.send(Call::Apply { reply: None }).map_err(|_| over())
     }
 
-    /// Put `question` to the owner, and wait for what becomes of it.
+    /// Put `question` to the owner, and wait for what becomes of it. `None` when nobody is there
+    /// to answer, as in a headless run.
     pub(crate) async fn ask(
         &self,
         question: QuestionRequest,
@@ -150,6 +151,9 @@ impl OwnWork {
             return Err(Error::Invalid(
                 "only a command can ask the user for a secret".to_owned(),
             ));
+        }
+        if !owner.asks_now() {
+            return Ok(None);
         }
         question.question = redaction.redact_text(&question.question);
         question.title = question.title.map(|title| redaction.redact_text(&title));

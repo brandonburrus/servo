@@ -2,7 +2,8 @@
 //! is installed or not.
 
 use servo_agent_sdk::packages::{
-    PackageAbout, PackageGrant, PackageListing, PackagePart, PackageState, PackageVariable,
+    PackageAbout, PackageGrant, PackageListing, PackagePart, PackageSkipped, PackageState,
+    PackageVariable,
 };
 use servo_agent_sdk::{BrowserCell, BrowserRow, PageAction, PageKey, PagePart, Role};
 
@@ -320,13 +321,13 @@ pub(super) fn named(about: &PackageAbout) -> Vec<PagePart> {
     std::iter::once(head).chain(description).collect()
 }
 
-pub(super) fn left_out(skipped: &[(String, String)]) -> Vec<PagePart> {
+pub(super) fn left_out(skipped: &[PackageSkipped]) -> Vec<PagePart> {
     if skipped.is_empty() {
         return Vec::new();
     }
-    let these = skipped.iter().map(|(what, why)| PagePart::Field {
+    let these = skipped.iter().map(|part| PagePart::Field {
         name: String::new(),
-        value: format!("{what}: {why}"),
+        value: format!("{}: {}", part.what, part.why),
         tone: Role::Dim,
     });
     let head = heading("Not loaded", Role::Dim);

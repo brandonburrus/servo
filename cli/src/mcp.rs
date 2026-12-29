@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use servo_agent_core::{
-    ConfigOverride, LoadedConfig, ProjectContent, ProjectTrustGate, Sources, TrustError,
+    ConfigOverride, LoadedConfig, PluginSet, ProjectContent, ProjectTrustGate, Sources, TrustError,
     TrustStore, edit_plugin_setting, plugin_config,
 };
 use servo_agent_plugin_mcp::{
@@ -29,7 +29,7 @@ use crate::app;
 use crate::args::{Fail, McpArgs};
 use crate::out::{self, Out};
 use crate::table::{Gives, column};
-use crate::verbs::{Needs, Verb};
+use crate::verbs::{Load, Needs, Verb};
 use crate::waits::Waits;
 use crate::{plugins, style, table};
 
@@ -73,29 +73,45 @@ struct Loaded {
 /// listing still answers there and says what it left out; a write to that project is
 /// refused by core when it is asked for.
 fn load(verb: &Verb, sources: &Sources) -> Result<Loaded, Fail> {
-    let mut sources = sources.clone().with_project_config(verb.needs.policy()?);
+    let sources = sources.clone().with_project_config(verb.needs.policy()?);
+    let known = known(sources, verb.needs.plugin_set()?)?;
+    Ok(Loaded {
+        needs: verb.needs,
+        sources: known.sources,
+        resolved: known.resolved,
+        secrets: known.secrets,
+        skipped: known.skipped,
+        _waits: Waits::say(plugins::statuses(&known.plugins)),
+    })
+}
+
+/// The servers of a config, and what a look at them needs.
+pub(crate) struct Known {
+    pub(crate) sources: Sources,
+    pub(crate) resolved: Resolved,
+    pub(crate) secrets: SecretsHandle,
+    /// Project config that was left out because the project is not trusted.
+    pub(crate) skipped: Vec<ProjectTrustGate>,
+    pub(crate) plugins: PluginSet,
+}
+
+pub(crate) fn known(mut sources: Sources, load: Load) -> Result<Known, Fail> {
     let read = LoadedConfig::read_reviewed(&mut sources).map_err(app::fail_from)?;
     let setup = read.prompt_setup();
     let host = app::host_context(&sources);
     let resolved =
         resolve(&plugin_config(&setup.plugins, "mcp", &host)).map_err(|error| fail(&error))?;
-    let set = plugins::register(
-        &setup.plugins,
-        &setup.pricing,
-        &sources,
-        verb.needs.plugin_set()?,
-    )
-    .map_err(app::fail_plugin)?;
+    let set = plugins::register(&setup.plugins, &setup.pricing, &sources, load)
+        .map_err(app::fail_plugin)?;
     let slot = SecretsSlot::new();
     slot.provide(set.secret_store());
     let secrets = slot.handle();
-    Ok(Loaded {
-        needs: verb.needs,
+    Ok(Known {
         sources,
         resolved,
         secrets,
         skipped: read.skipped().to_vec(),
-        _waits: Waits::say(plugins::statuses(&set)),
+        plugins: set,
     })
 }
 
@@ -151,7 +167,7 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
     } else {
         write!(out, "{}", table(&rows)).map_err(write_error)?;
     }
-    for root in untrusted(loaded) {
+    for root in untrusted(&loaded.skipped, &loaded.resolved) {
         writeln!(
             err,
             "{}",
@@ -180,9 +196,9 @@ fn ls(loaded: &Loaded, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> 
 }
 
 /// The untrusted projects whose MCP servers were left out, from config or `.mcp.json`.
-fn untrusted(loaded: &Loaded) -> BTreeSet<String> {
-    let gates = loaded.skipped.iter().filter(|gate| defines_servers(gate));
-    let file = loaded.resolved.project_file.untrusted.as_deref();
+pub(crate) fn untrusted(skipped: &[ProjectTrustGate], resolved: &Resolved) -> BTreeSet<String> {
+    let gates = skipped.iter().filter(|gate| defines_servers(gate));
+    let file = resolved.project_file.untrusted.as_deref();
     gates
         .map(|gate| gate.root().to_string())
         .chain(
@@ -361,7 +377,7 @@ fn login(
 }
 
 fn approve(loaded: &Loaded, name: &str, out: &mut dyn Write) -> Result<u8, Fail> {
-    if let Some(root) = untrusted(loaded).first() {
+    if let Some(root) = untrusted(&loaded.skipped, &loaded.resolved).first() {
         return Err(Fail::new(
             format!("the project at {root} is not trusted, so its MCP servers are not loaded"),
             format!("run servo trust grant in {root}, then approve {name} again"),
