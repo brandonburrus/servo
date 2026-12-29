@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
+  ([ADR-0148](adr/0148-a-label-without-room-is-listed.md), `S1007`), and a sequence diagram may have a participant called `Opt`. Both showed their source before.
 - The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
   `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
 - In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
