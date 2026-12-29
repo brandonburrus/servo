@@ -1135,7 +1135,7 @@ fn the_owner_watches_messages_and_stops_an_agent_the_model_started() {
     assert!(
         words
             .iter()
-            .any(|text| text.contains("stopped by the owner")),
+            .any(|text| text.contains("stopped by the user")),
         "{words:?}"
     );
 
@@ -5189,9 +5189,14 @@ fn a_held_prompt_behind_an_undo_is_sent_once_the_files_are_back() {
         let readme = || std::fs::read_to_string(project.join("README")).expect("the file");
         if restored {
             surface.wait_for("the second attempt");
-            let sent = last_message(&mock.requests()[2]).1;
-            assert!(sent.starts_with("try another way"), "{sent}");
-            assert!(sent.contains("the person ran /undo"), "{sent}");
+            let request = &mock.requests()[2];
+            assert_eq!(
+                told(request, "user").last().expect("a line"),
+                "try another way"
+            );
+            let (role, note) = last_message(request);
+            assert_eq!(role, "developer");
+            assert!(note.starts_with("The user ran /undo"), "{note}");
             assert_eq!(readme(), "hello\n");
         } else {
             surface.wait_for("1 message was not sent");
@@ -8907,7 +8912,7 @@ fn undo_restores_the_files_a_turn_changed_and_names_what_it_restored() {
         running("printf 'changed\\n' > README && printf 'made\\n' > new.txt"),
         saying("the readme is edited"),
         // After the undo, the model's next message carries what moved.
-        asserting("noted", body("the person ran /undo", None)),
+        asserting("noted", body("The user ran /undo", None)),
     ]);
     let mut surface = Surface::start_in(&repo, &home, &[], &mock);
     surface.trust_the_project();

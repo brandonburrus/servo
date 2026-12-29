@@ -166,7 +166,8 @@ the last record copied).
 | `source` | The folder the source worked in. |
 | `worktree` | The top of the fork's own worktree. Absent, with the next two, when it has none. |
 | `branch` | The branch of that worktree. |
-| `start` | The commit the branch started at, which holds what was uncommitted in the source. |
+| `start` | The commit the branch started at. |
+| `base` | The commit the source was at, when `start` is a commit of what was uncommitted there. Absent when the branch started at the source's commit. |
 | `files` | `turn`: a copy of the source's files as the turn it was forked at left them. `now`: a copy of the source's files as they were when the fork was made. `here`: none of its own, because it works in `source`. |
 
 A fork with a worktree also has a `session.moved` record, whose `to` is its folder.

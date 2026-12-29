@@ -18,18 +18,18 @@ const HELP: &str = "usage: goal show
        goal done EVIDENCE
        goal blocked QUESTION
 
-Works with the goal that the owner set for this session. Until it is met, Servo starts another
+Works with the goal that the user set for this session. Until it is met, Servo starts another
 turn whenever one ends.
 
 show     Prints the goal, what is still missing, and how much of its limits is used.
-done     Says that all of the goal is true. EVIDENCE says how you know. Servo runs the owner's
+done     Says that all of the goal is true. EVIDENCE says how you know. Servo runs the user's
          check, if there is one, and a second model compares EVIDENCE with the commands that
          this session ran and the files that changed. So run what proves it first. When
          something is missing, it says what.
-blocked  Asks the owner. For when only they can decide something, or when the goal can't be
+blocked  Asks the user. For when only they can decide something, or when the goal can't be
          met. Their next message goes on with it.
 
-It sets no goal and changes none. Only the owner can, with /goal.
+It sets no goal and changes none. Only the user can, with /goal.
 
 Exit codes: 0 on success, 2 for bad usage, 1 when the goal is not met and for anything else.";
 
@@ -59,7 +59,7 @@ fn parse(argv: &[String]) -> std::result::Result<Request, String> {
 #[async_trait]
 impl Command for GoalCommand {
     fn spec(&self) -> CommandSpec {
-        let summary = "Say that the owner's goal is met, or ask them about it.";
+        let summary = "Say that the user's goal is met, or ask them about it.";
         CommandSpec::new("goal", summary, HELP).unlisted()
     }
 
@@ -127,7 +127,7 @@ fn show(track: &Track) -> Said<String> {
             Some(false) => "failed when it was last run",
             None => "not run yet",
         };
-        says.push_str(&format!("The owner's check: {check} ({how})\n"));
+        says.push_str(&format!("The user's check: {check} ({how})\n"));
     }
     if goal.priced {
         let (spent, most) = (dollars(goal.spent), dollars(goal.most_cost));

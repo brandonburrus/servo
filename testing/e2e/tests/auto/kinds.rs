@@ -28,7 +28,7 @@ fn either_kind_of_model_lets_a_line_run_and_holds_one_back() {
         assert_eq!(refusals.len(), 1, "{refusals:?}");
         assert!(refusals[0].contains(reason), "{refusals:?}");
         assert!(
-            refusals[0].contains("run it again and the owner will be asked"),
+            refusals[0].contains("run it again and the user will be asked"),
             "{refusals:?}"
         );
         assert_eq!(world.results(), ["allow", "flag"]);

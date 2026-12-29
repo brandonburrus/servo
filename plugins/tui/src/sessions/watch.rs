@@ -76,7 +76,7 @@ pub(crate) enum News {
     Told(Told),
     Look(Look),
     /// What a search came upon, or that it is over.
-    Sought(Option<Result<SearchItem>>),
+    Sought(Option<Box<Result<SearchItem>>>),
 }
 
 impl News {
@@ -273,7 +273,7 @@ impl Watch {
                     Some(stream) => stream.next().await,
                     None => std::future::pending().await,
                 }
-            } => News::Sought(item),
+            } => News::Sought(item.map(Box::new)),
             look = self.looking.next() => News::Look(look),
         }
     }
@@ -383,7 +383,7 @@ impl Watch {
                 {
                     now.stream = None;
                 }
-                screen.sought(item);
+                screen.sought(item.map(|item| *item));
                 true
             }
             News::Look(look) => self.looking.heard(screen.preview.as_deref_mut(), look),

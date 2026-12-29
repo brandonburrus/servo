@@ -1244,12 +1244,12 @@ fn a_refusal_nothing_else_records_leaves_a_line() {
     inside.apply(Asking::push().event());
     inside.apply(refused(
         ApprovalBy::Policy,
-        Some("servo ended before the owner answered"),
+        Some("servo ended before the user answered"),
     ));
     assert_eq!(
         notes(&inside),
         [format!(
-            "Servo refused this: {line} (servo ended before the owner answered)"
+            "Servo refused this: {line} (servo ended before the user answered)"
         )]
     );
 }
@@ -1326,11 +1326,13 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
         PermissionDecision::Deny,
         ApprovalBy::User,
     ));
-    let reason = "the owner refused `git push origin main`: use the fork. Nothing on the line ran";
+    let reason = "the user refused `git push origin main`: use the fork";
+    let told = "Not run: the user refused `git push origin main`: use the fork.";
     app.apply(event(CommittedPayload::ToolVetoed {
         call_id: "call_1".into(),
         plugin: servo_agent_sdk::PERMISSIONS_ID.to_owned(),
         reason: reason.to_owned(),
+        content: Some(told.to_owned()),
     }));
     let said = app.blocks.iter().find_map(|block| match block {
         Block::Failure { problem, hint } => Some((problem.clone(), hint.clone())),
@@ -1339,7 +1341,7 @@ fn a_refused_call_says_what_was_refused_and_by_what() {
     assert_eq!(
         said,
         Some((
-            reason.to_owned(),
+            told.to_owned(),
             "/permissions shows what decides each command".to_owned()
         ))
     );

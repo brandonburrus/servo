@@ -127,8 +127,8 @@ async fn the_owners_next_message_carries_what_they_were_told() {
     assert_eq!(patch.input, "fix it for me");
     assert!(
         patch
-            .context
-            .expect("facts")
+            .note
+            .expect("facts, as Servo's words")
             .contains("Act on one only if their message asks")
     );
     let answer = UserMessageHook::call(&own, mine, &ctx).await.expect("fine");

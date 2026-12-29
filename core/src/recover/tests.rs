@@ -390,7 +390,7 @@ fn permission_refused(id: &str) -> CommittedPayload {
         permission_id: PermissionId::from(id),
         answer: PermissionDecision::Deny,
         by: ApprovalBy::Policy,
-        reason: Some("servo ended before the owner answered".to_owned()),
+        reason: Some("servo ended before the user answered".to_owned()),
     }
 }
 
@@ -421,6 +421,7 @@ fn a_line_that_was_waiting_for_permission_is_refused_as_never_started() {
             call_id: CallId::from("call_1"),
             plugin: "permissions".to_owned(),
             reason: UNANSWERED_PERMISSION_NOTE.to_owned(),
+            content: Some("Not run: servo ended before the user answered.".to_owned()),
         }
     );
     assert_eq!(
@@ -553,6 +554,7 @@ fn a_vetoed_call_is_not_answered_a_second_time() {
                 call_id: CallId::from("call_a"),
                 plugin: "guard".to_owned(),
                 reason: "no".to_owned(),
+                content: None,
             },
         ),
     ];

@@ -23,6 +23,8 @@ comments open. The model in turn didn't know that the branch was out of date, or
 
 ## Decision
 
+This is [ADR-0146](0146-the-model-or-the-user-acts.md) for auto-merge: the model or the owner acts, and Servo tells the model what it needs to know.
+
 1. **The model looks after the pull request.** It fixes, commits, merges the base branch, pushes, replies, resolves, and has a flaky check run again. Servo carries out what touches
    GitHub, by a command of the model's that works in every turn while auto-merge is on, the owner's turns included.
 2. **Servo watches, and wakes the model for what is new**, once for each thing. It judges no turn. It compares what GitHub has with what it saw last, so it makes no difference who pushed, or how.
@@ -56,4 +58,4 @@ comments open. The model in turn didn't know that the branch was out of date, or
 
 ## Related
 
-[Auto-merge](../tech/auto-merge.md) · [Signing in](../tech/github.md#signing-in)
+[ADR-0146](0146-the-model-or-the-user-acts.md) · [Auto-merge](../tech/auto-merge.md) · [Signing in](../tech/github.md#signing-in)

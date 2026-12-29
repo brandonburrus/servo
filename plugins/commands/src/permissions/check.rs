@@ -90,6 +90,9 @@ fn because(cause: Option<&PermissionCause>) -> String {
             format!("The mode is {}, and no rule names it", mode(*by).0)
         }
         Some(PermissionCause::Guard { reason, .. }) => plain(reason),
+        Some(PermissionCause::Start { .. }) => {
+            "It starts work of its own, which Servo asks about in every mode".to_owned()
+        }
         _ => "It only reads, or changes nothing but the session".to_owned(),
     }
 }

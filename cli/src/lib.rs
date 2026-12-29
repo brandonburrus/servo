@@ -64,6 +64,8 @@ mod verbs;
 mod version;
 mod voice_cmd;
 mod waits;
+mod workflow_cmd;
+mod workflows;
 mod worktree;
 mod worktree_cmd;
 
@@ -386,6 +388,10 @@ fn dispatch(program: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -
             Err(fail) => usage(fail),
         },
         Command::Skill(skill_args) => match skills::run(skill_args, access, verb, &overrides) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Workflow(args) => match workflow_cmd::run(&args, verb, &overrides) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
@@ -841,6 +847,9 @@ fn surface(
     chosen
         .frontend
         .install_prompt_adornments(chosen.prompt_adornments);
+    chosen
+        .frontend
+        .install_snippet_readers(chosen.snippet_readers);
     let own = host::Own::of(&chosen.commands, &chosen.statuses);
     chosen.frontend.install_statuses(chosen.statuses);
     chosen.frontend.install_dictations(chosen.dictations);

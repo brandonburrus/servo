@@ -9,6 +9,9 @@ use std::task::{Context, Poll};
 use servo_agent_sdk::{Command, CommandIo, Invocation};
 use tokio::io::AsyncWrite;
 
+use crate::catalog::discover;
+use crate::command::{Audience, Form, SkillCommand};
+use crate::settings::Dirs;
 use crate::slash::wrapped;
 
 /// What `command`, the `skill` command the model has in a session, loads as `name`, in the same
@@ -40,6 +43,23 @@ pub async fn preload(command: &dyn Command, name: &str) -> Result<String, String
         .strip_prefix("error: ")
         .unwrap_or(problem)
         .to_owned())
+}
+
+/// What the skill `name` in the folder `dir` says, in the same block as [`preload`], or `None`
+/// when there is none of that name.
+///
+/// # Errors
+///
+/// Why the skill could not be loaded, as a phrase.
+pub async fn preload_from(dir: PathBuf, name: &str) -> Option<Result<String, String>> {
+    let catalog = discover(&Dirs::only(dir.clone()));
+    if catalog.skills.iter().any(|skill| skill.name == name) {
+        let command = SkillCommand::new(Arc::new(catalog), Audience::Model, Form::Model);
+        return Some(preload(&command, name).await);
+    }
+    let broken = catalog.skipped.into_iter();
+    let mut broken = broken.filter(|skipped| skipped.dir == dir.join(name));
+    broken.next().map(|skipped| Err(skipped.problem))
 }
 
 /// A sink that can be read back, since `CommandIo` takes its writers by value.

@@ -81,12 +81,12 @@ async fn the_note_says_what_is_at_work_and_nothing_a_definition_wrote() {
     );
     assert_eq!(
         note.text,
-        "The owner's message names these agents, and you do the delegating. Give each the part \
+        "The user's message names these agents, and you do the delegating. Give each the part \
          of the message meant for it, when that part is due, with what it needs to know from \
          this conversation. If the message has no task for one, take the task from the \
-         conversation, or ask the owner when there is none.\n\
+         conversation, or ask the user when there is none.\n\
          - @reviewer: agent 1 is running. To go on with its work, message it with: agent send 1 \
-         \"<message>\". It is named 2 times, because the owner wants 2 separate agents of it, \
+         \"<message>\". It is named 2 times, because the user wants 2 separate agents of it, \
          each with its own part. Start a new one with: agent start --agent reviewer \"<task>\"\n\
          - @idle: none is running. Start a new one with: agent start --agent idle \"<task>\"\n\
          - @busy: agents 2 and 3 are running. To go on with the work of one, message it with: \

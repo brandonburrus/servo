@@ -210,7 +210,7 @@ mock. Only what is described here reads or writes.
 
 `forked_from`, on `session.created` and in `meta.json`, has `workspace`: `source`, the folder the source
 worked in; `worktree`, the root of the fork's own; `branch`; `start`, the commit the fork started at;
-and `files`, which is `turn`, `now`, or `here`. A fork put in a worktree also logs
+`base`, the source's `HEAD` when `start` is a commit of what was uncommitted there; and `files`, which is `turn`, `now`, or `here`. A fork put in a worktree also logs
 `session.moved` with that record as `fork`, so its model is told in the same words after every resume, and
 a fork of it is told where that one works. `fork.taken`, in the fork's log, holds the `snapshot` that was
 taken, the checkout it went `to`, and the `files`, and `fork.untaken` reverses the last one that stands. A fork

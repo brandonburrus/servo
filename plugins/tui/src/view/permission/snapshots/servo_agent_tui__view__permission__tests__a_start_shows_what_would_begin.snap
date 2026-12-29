@@ -1,0 +1,22 @@
+---
+source: plugins/tui/src/view/permission/tests.rs
+expression: "boxed(&drawn(&mut app, 80, 30))"
+---
+╭─ Start the workflow convert? ──────────────────────────────────────────────╮
+│ Rewrite each file in modern JavaScript                                     │
+│                                                                            │
+│ folder = src                                                               │
+│                                                                            │
+│ Find                                                                       │
+│ Convert (for each file in Find, 4 at once)                                 │
+│   Rewrite                                                                  │
+│   Test                                                                     │
+│ Limits: $5.00                                                              │
+│                                                                            │
+│ No                                                                         │
+│ Once                                                                       │
+│ This session                                                               │
+│ Always                                                                     │
+│                                                                            │
+│ Tab to give the model a reason.                                            │
+╰────────────────────────────────────────────────────────────────────────────╯

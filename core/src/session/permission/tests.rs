@@ -348,10 +348,7 @@ async fn a_refusal_stops_the_whole_line_and_the_model_is_told_why() {
     answered(&mut session, &log, vec![no]).await;
 
     assert!(log.started().is_empty(), "nothing on the line ran");
-    assert_eq!(
-        log.refusals(),
-        ["the owner refused `printf x`: use echo. Nothing on the line ran"]
-    );
+    assert_eq!(log.refusals(), ["the user refused `printf x`: use echo"]);
 }
 
 #[tokio::test]
@@ -367,10 +364,7 @@ async fn a_deny_entry_refuses_without_a_question_in_every_mode() {
         assert!(log.questions().is_empty());
         assert_eq!(
             log.refusals(),
-            [
-                "`printf x` is refused by the entry \"printf\" in config.json. Nothing on the \
-                 line ran"
-            ]
+            ["`printf x` is refused by the entry \"printf\" in config.json"]
         );
     }
 }
@@ -391,8 +385,8 @@ async fn with_nobody_to_ask_a_question_is_a_refusal() {
     assert_eq!(
         log.refusals(),
         [
-            "`sleep 0` needs the owner's permission (permission mode manual), and nobody can \
-             give it in this session. Nothing on the line ran"
+            "`sleep 0` needs the user's permission (permission mode manual), and nobody can \
+             give it in this session"
         ]
     );
 }
@@ -901,7 +895,7 @@ async fn a_guarded_file_a_script_ran_into_is_asked_about_after_a_success() {
         let results = log.results();
         assert_eq!(results.len(), 1, "the call keeps one result");
         assert!(
-            results[0].1.contains("The owner allowed it")
+            results[0].1.contains("The user allowed it")
                 && results[0].1.contains("running the whole command again"),
             "{results:?}"
         );
@@ -1418,7 +1412,7 @@ async fn an_agent_is_told_why_the_owner_refused_it() {
 
     assert!(log.started().is_empty());
     let refusals = log.refusals();
-    assert!(refusals[0].contains("the owner refused"), "{refusals:?}");
+    assert!(refusals[0].contains("the user refused"), "{refusals:?}");
     assert!(refusals[0].contains("not that file"), "{refusals:?}");
 }
 
@@ -1759,7 +1753,7 @@ async fn a_guarded_file_an_agent_ran_into_is_asked_about_above_it() {
     assert_eq!(above.log.reruns(), 2);
     for log in &logs {
         let results = log.results();
-        assert!(results[0].1.contains("The owner allowed it"), "{results:?}");
+        assert!(results[0].1.contains("The user allowed it"), "{results:?}");
     }
 }
 

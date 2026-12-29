@@ -42,11 +42,11 @@ In the field tables, `?` after a name means that the field can be absent.
 
 ### Schema versions
 
-This build writes schema version `12`. `session.created` records it with the
+This build writes schema version `13`. `session.created` records it with the
 `servo_version` that wrote the log. `session.resumed` repeats it, so the `--json` stream
 of a resumed run starts with the version too.
 
-Servo reads versions 1 through 12 and upgrades older records as it reads them. It refuses
+Servo reads versions 1 through 13 and upgrades older records as it reads them. It refuses
 a newer schema with an error that names the schema and the version that wrote it, and
 tells you to upgrade Servo. An older schema it does not support counts as corrupt.
 
@@ -227,7 +227,7 @@ A message the harness wrote, never the person's input.
 | `prompt_changes?` | The [parts](#promptrenewed) it says are no longer as the system prompt has them. A part without a `hash` is gone. |
 
 The model reads it in the developer role on `chat_completions` and `responses`, and as
-marked user text on the other built-in APIs. It skips user hooks, attachments, mentions,
+user text between `<harness>` tags on the other built-in APIs. It skips user hooks, attachments, mentions,
 skills, and session titles.
 
 The terminal draws a message with a `trigger` as an activation note:
@@ -239,6 +239,7 @@ The terminal draws a message with a `trigger` as an activation note:
 | `{"kind":"job_output","job":"ID"}` | `--on-output` matched. |
 | `{"kind":"timer","seconds":N}` | The time of `wake --in` was up. |
 | `{"kind":"agents","count":N}` | Agents ended. |
+| `{"kind":"workflow","name":"NAME"}` | A step of a workflow failed, or its run ended. |
 | `{"kind":"plugin","plugin":"ID","cause":"TEXT"}` | A plugin has work for the model, such as a fix of [Auto-Merge](/docs/use/auto-merge/). |
 
 A kind that this build does not know stays readable.
@@ -694,8 +695,9 @@ says nothing.
 
 #### `tool.vetoed`
 
-A call was refused before it ran. It has `call_id`, the `plugin` that refused it, and the
-`reason` the model reads.
+A call was refused before it ran. It has `call_id`, the `plugin` that refused it, the
+`reason`, and `content`, which is what the model reads. A record from an earlier version of
+Servo has no `content`, and its model reads `denied by <plugin>: <reason>`.
 
 #### Tool result annotations
 
@@ -915,6 +917,7 @@ line starts, unless `rerun` is `true`.
 | `{"type":"entry","entry","source?"}` | An entry. `source` is a config file or `-c`. |
 | `{"type":"mode","mode","source?"}` | The permission mode. |
 | `{"type":"reviewer","reason","flagged","failed"}` | The reviewer. `flagged` counts the commands flagged since the owner's last message, and `failed` is `true` when the review gave no answer. |
+| `{"type":"start","question","about"}` | The command begins work of its own, such as a workflow. `about` says what would begin, a line each. Every mode asks. |
 | `{"type":"guard","reason"}` | Something Servo refuses whatever the entries say. |
 
 When `unreadable` is present, `items` holds only the parts Servo could still make out,
@@ -1065,6 +1068,7 @@ agent's task and everything it may do:
 | `read_only?`, `unenforced?` | `read_only` is `true` when it may not write. `unenforced` is `true` when nothing holds it to that, which the owner allowed. |
 | `fork?` | `true` when it starts from a copy of the conversation. |
 | `worktree?` | `{source, branch, start, base?}`. |
+| `step?` | The step of a workflow that it does, such as `Test#3`. |
 
 #### `child.spawned`
 
@@ -1084,7 +1088,7 @@ A child session was created.
 | `id` | The agent. |
 | `state` | `finished`, `failed`, `limited`, `stopped`, or `interrupted`. |
 | `child_id?`, `turn?` | Its session, and the turn that ended. |
-| `reported` | `true` when no `agent.report` follows, because the answer was already printed or the session stopped the agent itself. |
+| `reported` | `true` when no `agent.report` follows, because the answer was already printed or the session stopped the agent itself, or because it did a step of a workflow. |
 
 #### `agent.report`
 
@@ -1094,7 +1098,7 @@ ended. It is never the owner speaking, so it runs no user hooks and names no ses
 | Field | Meaning |
 |---|---|
 | `msg_id`, `content` | The message, and its text as one string. |
-| `agents` | A list of `{id, child_id?, turn?}`. |
+| `agents` | A list of `{id, child_id?, turn?, workflow?}`. `workflow` is the name of a workflow whose run sent this. |
 
 #### `agent.directed`
 
@@ -1191,6 +1195,18 @@ The same record is appended to `<servo_home>/logs/network-denials.jsonl`, for al
 of the machine. The file has mode `0600`, in a folder with mode `0700`. If the append
 fails, the session gets a `session.warning` with the code `sandbox.audit`.
 
+The `workflows` plugin records each run. All of its events have the `workflow` and, once there
+is a run, the number of the `run`:
+
+| `kind` | Also has |
+|---|---|
+| `workflow.asked` | The `line` you typed to start it, with the inputs you filled in. It comes before the others. |
+| `workflow.checked` | What was found `wrong` before the start, and the `answer` you chose. |
+| `workflow.started` | `steps`, the names of the steps outside any group, and `diagram?`, the whole plan as a Mermaid flowchart. |
+| `workflow.step_failed` | The `step`, the `entry?` it worked on, and the `reason`. |
+| `workflow.repaired` | The `step`, and `how`: `redo` or `skip`. |
+| `workflow.ended` | The `state`, the `reason?`, `ms`, `cost_micros?`, and `by_owner?`. |
+
 #### `plugin.error`
 
 A hook of `plugin` failed at `point`, and `message` says how. It is emitted once for each
@@ -1279,7 +1295,7 @@ messages:
 | `agent.report`, `hook.context` | `{role:"report", content}`, sent to the model in the `user` role. |
 | `agent.directions` | `{role:"user", content}`. |
 | `model.response` | `{role:"assistant", blocks, reasoning_details?, reasoning_field?}`. |
-| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content, is_error, annotations?}`. `content` is one text part with a result header and `output_inline`. A vetoed call reads `denied by <plugin>: <reason>` and is an error. |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content, is_error, annotations?}`. `content` is one text part with a result header and `output_inline`. A vetoed call reads the `content` of its event, such as `Not run: <reason>`, and is an error. |
 | `shell.finished` | `{role:"user", content}`, with the event's `msg_id`. See [below](#a-persons-command-as-a-message). |
 | `session.moved` | One `{role:"developer", content}` before the next `user.message` or `developer.message`. See [below](#a-move-as-a-message). |
 
