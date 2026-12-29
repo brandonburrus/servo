@@ -88,12 +88,23 @@ struct Own {
     counted: Option<u64>,
 }
 
+/// A run in a session that has said something of its own.
+#[derive(Clone, Debug, Default)]
+struct OwnRun {
+    /// What the owner had said before it.
+    before: VecDeque<Said>,
+    /// Whether its task was read, which is the first thing that is said in it.
+    began: bool,
+}
+
 /// Everything a session and its agents share about reviews.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct History {
     /// The session whose messages the owner writes. In a nested run nobody's are.
     top: Option<SessionId>,
     said: VecDeque<Said>,
+    /// The run at work, when what was said before it does not count in it.
+    run: Option<OwnRun>,
     sessions: HashMap<SessionId, Own>,
     flags: Vec<Flag>,
     refused: Vec<OwnerRefusal>,
@@ -124,7 +135,9 @@ impl History {
     pub(crate) fn reads(payload: &EventPayload) -> bool {
         matches!(
             payload,
-            EventPayload::UserMessage { .. }
+            EventPayload::RunStarted { .. }
+                | EventPayload::RunEnded { .. }
+                | EventPayload::UserMessage { .. }
                 | EventPayload::ModelResponse { .. }
                 | EventPayload::ToolStarted { .. }
                 | EventPayload::ToolVetoed { .. }
@@ -156,11 +169,7 @@ impl History {
         // Only what was flagged since the owner last spoke still counts, so the lines
         // before are not read again.
         let owners = self.top.as_ref() == Some(session);
-        let last_message = events
-            .iter()
-            .rposition(|event| matches!(event.payload, EventPayload::UserMessage { .. }))
-            .filter(|_| owners)
-            .unwrap_or_default();
+        let last_message = if owners { last_message(events) } else { 0 };
         for (at, event) in events.iter().enumerate() {
             if let EventPayload::PermissionReviewed {
                 line,
@@ -212,13 +221,29 @@ impl History {
                 let text = typed.clone().unwrap_or_else(|| text_of(content));
                 if self.top.as_ref() == Some(session) {
                     push(&mut self.said, Said::new(Speaker::Owner, text));
-                    self.forget_flags();
+                    // The task of a run takes back nothing that the owner refused.
+                    match &mut self.run {
+                        Some(run) if !run.began => run.began = true,
+                        _ => self.forget_flags(),
+                    }
                 } else {
                     push(
                         &mut self.own(session).tasks,
                         Said::new(Speaker::Model, text),
                     );
                 }
+            }
+            EventPayload::RunStarted { terms } if self.top.as_ref() == Some(session) => {
+                self.run_ends();
+                if terms.permissions.is_some() {
+                    self.run = Some(OwnRun {
+                        before: std::mem::take(&mut self.said),
+                        began: false,
+                    });
+                }
+            }
+            EventPayload::RunEnded { .. } if self.top.as_ref() == Some(session) => {
+                self.run_ends();
             }
             EventPayload::ModelResponse { blocks, .. } => {
                 let own = self.own(session);
@@ -276,6 +301,18 @@ impl History {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// What was said before the run counts again, with what the owner said in it. Its task
+    /// was approved for that run alone.
+    fn run_ends(&mut self) {
+        let Some(run) = self.run.take() else {
+            return;
+        };
+        let since = std::mem::replace(&mut self.said, run.before);
+        for said in since.into_iter().skip(usize::from(run.began)) {
+            push(&mut self.said, said);
         }
     }
 
@@ -379,6 +416,21 @@ impl History {
     pub(crate) fn all_flags(&self) -> Vec<Flag> {
         self.flags.clone()
     }
+}
+
+/// Where in `events` the owner last said something, which the task of a run is not.
+fn last_message(events: &[Event]) -> usize {
+    let mut last = 0;
+    let mut task = false;
+    for (at, event) in events.iter().enumerate() {
+        match &event.payload {
+            EventPayload::RunStarted { terms } => task = terms.permissions.is_some(),
+            EventPayload::RunEnded { .. } => task = false,
+            EventPayload::UserMessage { .. } if !std::mem::take(&mut task) => last = at,
+            _ => {}
+        }
+    }
+    last
 }
 
 /// `line` as a later review shows it: without its comments, which can argue for it.

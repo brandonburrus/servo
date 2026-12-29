@@ -577,7 +577,7 @@ impl Host {
             NotifyDetached::Off => None,
         };
         let of = match &self.started_by {
-            Some(automation) => automation.tells_of(tui.notifications),
+            Some(automation) => notify::told_of(tui.notifications, automation.tells),
             None => tui.notifications,
         };
         Telling::new(by, of)

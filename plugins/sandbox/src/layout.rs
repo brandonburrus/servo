@@ -3,10 +3,11 @@
 use std::path::{Component, Path, PathBuf};
 
 use servo_agent_sdk::{
-    AUTOMATIONS_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext, HOME_PROTECTED,
-    HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES, ReadScope,
-    Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS, SESSION_STATE_FILES,
-    SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR, follow_links, lock_beside,
+    AUTOMATIONS_CHECKS, AUTOMATIONS_DIR, CHATS_DIR, CONFIG_FILE, Error, ExecutorContext,
+    HOME_PROTECTED, HOME_WRITE_PROTECTED, LOCK_FILE, LOCK_SUFFIX, PLUGIN_STATE_DIR, PROJECT_FILES,
+    ReadScope, Result, SERVO_HOME_DIR, SERVO_HOME_PROTECTED, SESSION_STATE_DIRS,
+    SESSION_STATE_FILES, SESSION_TMP_DIR, SESSIONS_DIR, TURN_LOCK_FILE, WORKTREES_DIR,
+    follow_links, lock_beside,
 };
 
 /// The paths one session's profiles name, resolved from its context.
@@ -384,6 +385,9 @@ impl Layout {
                 protected.push(follow(&servo_home.join(relative)));
             }
         }
+        let automations = servo_home
+            .as_ref()
+            .map(|home| follow(&home.join(AUTOMATIONS_DIR)));
         if let Some(config) = &context.user_config {
             protected.push(follow(config));
         }
@@ -473,6 +477,11 @@ impl Layout {
             write_denied.push(servo_home.clone());
             push_entry_with_ancestors(&mut write_denied_entries, &servo_home);
         }
+        // They can be read, and the owner may keep them elsewhere behind a link.
+        if let Some(automations) = automations {
+            push_entry_with_ancestors(&mut write_denied_entries, &automations);
+            write_denied.push(automations);
+        }
         for path in git_write_denied(&workspace) {
             if !write_denied.contains(&path) {
                 write_denied.push(path.clone());
@@ -520,7 +529,7 @@ impl Layout {
             // protected directory.
             let closed = context.reads != ReadScope::Open;
             let checks = servo_home.as_ref().filter(|_| closed);
-            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_DIR)));
+            let checks = checks.map(|home| normalized(&home.join(AUTOMATIONS_CHECKS)));
             let may_hold = [sessions_root, checks];
             let protected_conflict = protected
                 .iter()

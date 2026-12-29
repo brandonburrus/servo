@@ -2,8 +2,9 @@ use std::os::unix::fs::PermissionsExt as _;
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    CheckScript, Checked, PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest,
-    RunStatus, Runner, SeenSession, SessionId, StartRun,
+    CheckScript, Checked, DecisionRequest, GitHubReader, GitHubRepository, Input, ModelAnswer,
+    PermissionMode, Result, RunGlance, RunHost, RunOutlook, RunRequest, RunStatus, Runner,
+    SeenSession, SessionId, StartRun, TurnId,
 };
 
 use super::*;
@@ -29,7 +30,28 @@ impl RunHost for Host {
         unreachable!("the program does it")
     }
 
-    async fn status(&self, _session: &SessionId) -> Result<RunStatus> {
+    async fn send(&self, _session: &SessionId, _input: Input) -> Result<TurnId> {
+        unreachable!("the program does it")
+    }
+
+    async fn status(&self, _session: &SessionId, _turn: Option<&TurnId>) -> Result<RunStatus> {
+        unreachable!("the program does it")
+    }
+
+    async fn ask_model(&self, _question: DecisionRequest) -> Result<ModelAnswer> {
+        unreachable!("the program does it")
+    }
+
+    async fn gh(&self, _cwd: &Path) -> Result<PathBuf> {
+        unreachable!("no automation here looks at GitHub")
+    }
+
+    async fn github(
+        &self,
+        _cwd: &Path,
+        _gh: &Path,
+        _repository: &GitHubRepository,
+    ) -> Result<Arc<dyn GitHubReader>> {
         unreachable!("the program does it")
     }
 
