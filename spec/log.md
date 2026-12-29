@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
+  for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 

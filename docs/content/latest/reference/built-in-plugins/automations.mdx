@@ -109,6 +109,7 @@ on:
 |---|---|
 | `ci_failed` | For each commit whose checks have failed, at the end of an open pull request or, without `mine`, of the default branch |
 | `review_requested` | When your review of an open pull request is asked for, or that of a team of yours |
+| `assigned` | When an open issue or pull request is assigned to you, also by yourself |
 | `labeled` | When an issue or pull request gets the label |
 | `commented` | For each comment, review, and comment on a line |
 
@@ -338,6 +339,9 @@ in its name. [`servo doctor`](/reference/commands/doctor/) says whether the serv
 | `~/.servo/automations/state.json` | What you approved, what runs, and what today cost. Without it every automation is off |
 | `~/.servo/automations/log/<name>.jsonl` | The last 1,000 runs, and why others did not start |
 | `~/.servo/logs/automations.log` | Problems of the service, on macOS. On Linux they are in the journal |
+
+In the [sandbox](/reference/built-in-plugins/sandbox/#protected-paths), commands of the model can read the
+automations and their scripts, but not the other files, and can't write any of them.
 
 ## Settings
 

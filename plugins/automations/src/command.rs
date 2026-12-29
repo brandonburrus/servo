@@ -35,6 +35,9 @@ nobody there. `automation propose` shows
 the owner all of a file, and they save it, turn it on, or say no. `automation enable`
 asks them to turn on one that is saved.
 
+Read one with `automation show`, or as a file in ~/.servo/automations. Nothing there can
+be written but by the owner's answer to `automation propose`.
+
 The owner's own commands are under `servo automation`, and in /automation. Only they
 can turn one off, run it, or remove it.
 
@@ -114,8 +117,12 @@ The entry github asks with the login of the owner's gh. Its event is one of
   ci_failed          a check failed on an open pull request or the default branch. The run
                      gets two more tries when its own fix fails too
   review_requested   the owner's review was asked for
+  assigned           an issue or pull request was assigned to the owner, also by themselves
   labeled            an issue or pull request got a label, which `label: bug` names
   commented          somebody wrote a comment
+Take the event that is what the owner asked for. When none is, such as for a merge, do not
+take one that is close to it: tell them what can be watched, and offer a check script or a
+look at set times instead.
 `mine: true` keeps to pull requests and issues of the owner's. A run gets text only of people
 who can write to the repository, unless `by: anyone` stands there too.
 

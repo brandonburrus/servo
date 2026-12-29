@@ -141,11 +141,12 @@ When a run pushed a fix and the checks fail again, the same session gets two mor
 it tried before. After the third failure Servo leaves the branch alone and tells you. It starts again
 once the checks pass, when you push a commit yourself, or when you turn the automation on again.
 
-Three other events start runs:
+Four other events start runs:
 
 | You want a run when | Write as `event` |
 |---|---|
 | Your review is asked for | `review_requested` |
+| An issue or pull request is assigned to you | `assigned` |
 | An issue or pull request gets a label | `labeled`, with `label: bug` beside it |
 | Someone comments | `commented` |
 

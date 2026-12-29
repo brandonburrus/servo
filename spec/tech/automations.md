@@ -72,7 +72,7 @@ If the failure is a flaky test, say so and change nothing.
 |---|---|
 | `cron: "0 9 * * 1-5"`, `every: 2h`, `once: 2027-01-04T09:00` | At that time, in the machine's own time zone. `every` is at least 5 minutes. A `cron` line with both a day of the month and a weekday runs when either fits |
 | `check: watch-prices.py` | For each new item that a script prints |
-| `github: {...}` | When a check fails (`ci_failed`), a review is asked for (`review_requested`), an issue or pull request gets a label (`labeled`), or a comment is written (`commented`) |
+| `github: {...}` | When a check fails (`ci_failed`), a review is asked for (`review_requested`), an issue or pull request is assigned to the owner (`assigned`), an issue or pull request gets a label (`labeled`), or a comment is written (`commented`) |
 | `git: { branch: main }` | When a branch in `cwd` has new commits |
 | `files: { paths: ["docs/**"] }` | When matching files change, once they have been still for 10 seconds |
 | `session: { ends: true }` | When a session of the owner's in `cwd` has ended: its [host](detached-sessions.md#when-a-host-ends) is gone. A pause between two turns is not an end |
@@ -125,7 +125,8 @@ has to be in a folder that commands cannot write. Only github.com is asked.
 - **It asks for the 50 that changed last**, issues and pull requests or, for `ci_failed`, open pull requests with the checks of their newest commit, and
   the default branch unless `mine` is set. It asks who can write only about the authors of new items.
 - **`mine: true`** keeps to what the owner opened. It is refused with `review_requested`, which is about what others opened.
-- **`commented`** covers comments, reviews with a text, and comments on lines. `labeled` needs `label`.
+- **`commented`** covers comments, reviews with a text, and comments on lines. `labeled` needs `label`. `assigned` counts when the owner
+  assigned it to themselves too.
 - **A text is cut at 16 KiB.**
 - **What is out of date does not start.** An item in line whose branch has a newer commit, or whose checks pass by then, is dropped, and the log says so.
 - **Without a login or without `gh`** the check waits an hour. That is no failure of the check and turns nothing off.
@@ -373,7 +374,8 @@ servo automation serve                       the service itself, where none can 
 - **`/automation`** opens a page with the same, and the [Mac app](mac-app.md) lists them beside the
   sessions. `servo rpc` offers them as `automations.*`.
 - **For the model** there is `automation propose`, `enable`, `ls`, and `show`. Everything else is refused for
-  it. `show` prints the task and the script, because the model cannot read the files themselves.
+  it. `show` prints the task and the script. A sandboxed command can read the files as well, because they say no more than `show`
+  does, and can write none of them. `state.json`, `log/`, and `checks/` stay closed: they hold the answers of runs and the notes of scripts.
 - **What could not be done** is said in a box that stays until the owner closes it, in `/automation`.
 - **The next start of `servo` says what ran**, on the [attention line](../DESIGN.md#the-attention-line):
   `4 automation runs since last time, 1 did not finish · /automation`. It counts scheduled runs that ended since the last start,

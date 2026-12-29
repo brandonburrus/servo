@@ -11,6 +11,7 @@ use crate::desk::tests::{Office, clock, done};
 
 const CI: &str = "github: { repo: ada/news, event: ci_failed }";
 const REVIEW: &str = "github: { repo: ada/news, event: review_requested }";
+const ASSIGNED: &str = "github: { repo: ada/news, event: assigned }";
 const LABELED: &str = "github: { repo: ada/news, event: labeled, label: Bug }";
 const COMMENTED: &str = "github: { repo: ada/news, event: commented }";
 
@@ -438,6 +439,44 @@ async fn a_label_counts_when_it_is_given_and_a_review_when_it_is_yours() {
     office.tick("28 08:05").await;
     assert_eq!(items(&office)[0].0, "#5 It hangs: review requested");
     assert_eq!(office.entry().line.len(), 1, "one of a team is yours too");
+}
+
+#[tokio::test]
+async fn what_is_assigned_to_the_owner_starts_a_run_whoever_did_it() {
+    let office = Office::new();
+    let hub = &office.host.hub;
+    let assigned = |id: &str, at: &str, by: &str, to: &str| {
+        json!({ "id": id, "createdAt": clock(at).timestamp().to_string(),
+                "actor": { "login": by }, "assignee": { "login": to } })
+    };
+    let old = assigned("a1", "28 07:00", "bob", "ada");
+    hub.issue("ada", "timelineItems", json!([old]));
+    office.turn_on(ASSIGNED, "", "28 08:00");
+    office.tick("28 08:00").await;
+    assert_eq!(office.host.count(), 0, "it was there before");
+
+    let new = json!([
+        old,
+        assigned("a2", "28 08:02", "bob", "eve"),
+        assigned("a3", "28 08:03", "ada", "ada"),
+    ]);
+    hub.issue("ada", "timelineItems", new);
+    office.tick("28 08:05").await;
+    assert_eq!(
+        items(&office),
+        [(
+            "#5 It hangs: assigned to you".to_owned(),
+            "The owner assigned issue #5 to themselves.\n\nEvery day.".to_owned()
+        )]
+    );
+    assert!(office.entry().line.is_empty(), "eve's is not the owner's");
+    let queries = hub.queries();
+    assert!(
+        queries
+            .iter()
+            .any(|query| query.contains("is:open assignee:@me")),
+        "{queries:?}"
+    );
 }
 
 #[tokio::test]

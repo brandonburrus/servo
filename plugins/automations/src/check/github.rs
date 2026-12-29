@@ -57,6 +57,7 @@ pub(crate) struct Watch {
 pub(crate) enum Event {
     CiFailed,
     ReviewRequested,
+    Assigned,
     Labeled(String),
     Commented,
 }
@@ -95,10 +96,12 @@ pub(super) fn read(value: Value) -> Result<Source, String> {
         (_, Some(_)) => return Err(said("label is only for event: labeled".to_owned())),
         (Some("ci_failed"), None) => Event::CiFailed,
         (Some("review_requested"), None) => Event::ReviewRequested,
+        (Some("assigned"), None) => Event::Assigned,
         (Some("commented"), None) => Event::Commented,
         (event, None) => {
             return Err(said(format!(
-                "event is {}, and must be ci_failed, review_requested, labeled, or commented",
+                "event is {}, and must be ci_failed, review_requested, assigned, labeled, or \
+                 commented",
                 event.unwrap_or("missing")
             )));
         }
@@ -150,6 +153,13 @@ impl Watch {
                 )
             }
             Event::ReviewRequested => format!("when your review is asked for in {repository}"),
+            Event::Assigned => format!(
+                "when {} in {repository} is assigned to you",
+                match self.mine {
+                    true => "an issue or pull request of yours",
+                    false => "an issue or pull request",
+                }
+            ),
             Event::Labeled(label) => {
                 let yours = if self.mine { " of yours" } else { "" };
                 format!(
@@ -168,6 +178,7 @@ impl Watch {
         match &self.event {
             Event::CiFailed => "When a check fails".to_owned(),
             Event::ReviewRequested => "When a review is asked".to_owned(),
+            Event::Assigned => "When assigned to you".to_owned(),
             Event::Labeled(label) => format!("When labeled {label}"),
             Event::Commented => "When someone comments".to_owned(),
         }
@@ -178,6 +189,7 @@ impl Watch {
         let event = match &self.event {
             Event::CiFailed => "ci_failed".to_owned(),
             Event::ReviewRequested => "review_requested".to_owned(),
+            Event::Assigned => "assigned".to_owned(),
             Event::Labeled(label) => format!("labeled {label}"),
             Event::Commented => "commented".to_owned(),
         };
@@ -190,6 +202,7 @@ impl Watch {
         match &self.event {
             Event::CiFailed => "a failed check on GitHub",
             Event::ReviewRequested => "a request for a review on GitHub",
+            Event::Assigned => "something assigned on GitHub",
             Event::Labeled(_) => "a label on GitHub",
             Event::Commented => "a comment on GitHub",
         }
@@ -201,6 +214,7 @@ impl Watch {
         match &self.event {
             Event::CiFailed => words.push_str(" is:pr is:open"),
             Event::ReviewRequested => words.push_str(" is:pr is:open review-requested:@me"),
+            Event::Assigned => words.push_str(" is:open assignee:@me"),
             Event::Labeled(label) => words.push_str(&format!(" label:\"{label}\"")),
             Event::Commented => {}
         }
@@ -499,6 +513,7 @@ struct RawEvent {
     author: Option<Login>,
     label: Option<Label>,
     requested_reviewer: Option<Reviewer>,
+    assignee: Option<Reviewer>,
     /// Those of a review, on single lines.
     comments: Option<Nodes<RawEvent>>,
 }
@@ -761,7 +776,7 @@ impl Look<'_> {
         Ok((item, fix))
     }
 
-    /// The requests for a review, labels, or comments.
+    /// The requests for a review, what was assigned, labels, or comments.
     async fn events(mut self) -> Result<Found, GitHubProblem> {
         let watch = self.watch;
         let (of_issue, of_pull) = match &watch.event {
@@ -777,6 +792,12 @@ impl Look<'_> {
                 let labels = "timelineItems(itemTypes:[LABELED_EVENT],last:20){nodes{\
                               ... on LabeledEvent{id createdAt actor{login} label{name}}}}";
                 (labels.to_owned(), labels.to_owned())
+            }
+            Event::Assigned => {
+                let assigned = "timelineItems(itemTypes:[ASSIGNED_EVENT],last:20){nodes{\
+                                ... on AssignedEvent{id createdAt actor{login} \
+                                assignee{... on User{login}}}}}";
+                (assigned.to_owned(), assigned.to_owned())
             }
             _ => {
                 let requests = "timelineItems(itemTypes:[REVIEW_REQUESTED_EVENT],last:20){nodes{\
@@ -910,6 +931,15 @@ impl Look<'_> {
                 subject.body,
                 opened_by,
             ),
+            Event::Assigned => (
+                format!("{title}: assigned to you"),
+                match one.by == viewer {
+                    true => format!("The owner assigned {kind} #{number} to themselves."),
+                    false => format!("{by} assigned {kind} #{number} to the owner."),
+                },
+                subject.body,
+                opened_by,
+            ),
             _ => (
                 format!("{title}: review requested"),
                 format!("{by} asked for your review of {kind} #{number}."),
@@ -940,6 +970,7 @@ impl Event {
         match self {
             Self::CiFailed => "A failed check",
             Self::ReviewRequested => "A request for a review",
+            Self::Assigned => "An assignment",
             Self::Labeled(_) => "A label",
             Self::Commented => "A comment",
         }
@@ -978,6 +1009,11 @@ fn happened(subject: RawSubject, event: &Event, viewer: &str) -> Vec<Happened> {
             let of = one.requested_reviewer.as_ref();
             of.and_then(|of| of.login.as_deref())
                 .is_none_or(|of| of == viewer)
+        }
+        // Somebody else can be assigned there as well.
+        Event::Assigned => {
+            let to = one.assignee.as_ref();
+            to.and_then(|to| to.login.as_deref()) == Some(viewer)
         }
         _ => true,
     };
