@@ -1,5 +1,7 @@
 # Log
 
+This file is closed. A new entry goes in a file of its own under [log/](log/index.md), and `task spec:log` prints them all.
+
 ## 2026-12-29
 
 - [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only

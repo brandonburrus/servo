@@ -12,6 +12,7 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-21T12:00:00Z" }
 **Status**: Accepted
 **Date**: 2026-12-21
 **Deciders**: @brandonburrus
+**Amends**: [ADR-0003](0003-fixed-loop-drivable-sessions.md) · [ADR-0019](0019-model-managed-context-by-edits-and-priority-selection.md) · [ADR-0024](0024-publish-the-skills-plugin.md) · [ADR-0031](0031-price-from-config-then-catalog-and-price-the-cache.md) · [ADR-0044](0044-hook-fault-policy-and-staged-events.md)
 **Amended by**: [ADR-0051](0051-stop-kind-and-plugin-cli-verbs.md) · [ADR-0052](0052-sdk-contract-shape.md)
 
 ## Context
