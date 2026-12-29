@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-copied-files"
+description = "Enables the copied_files command without any pre-configured scope."
+commands.allow = ["copied_files"]
+
+[[permission]]
+identifier = "deny-copied-files"
+description = "Denies the copied_files command without any pre-configured scope."
+commands.deny = ["copied_files"]
