@@ -843,7 +843,7 @@ impl Screen {
                         self.refuse(format!("Not sent: {why}"));
                     }
                     None => self.refuse(format!(
-                        "Not sent to {}: {why}{DOT}{}",
+                        "Not sent to {}: {why}. You wrote: {}",
                         self.name(&id),
                         plain(&text)
                     )),
@@ -985,7 +985,7 @@ fn standing(screen: &Screen, agent: &AgentInfo) -> Option<String> {
         // Its conversation is empty, so this is the only place that says what it is for.
         AgentState::Queued => {
             return Some(format!(
-                "A message is added to its task, which waits for a slot{DOT}{}",
+                "A message is added to its task, which waits for a slot: {}",
                 agent.task
             ));
         }
@@ -1003,7 +1003,7 @@ fn standing(screen: &Screen, agent: &AgentInfo) -> Option<String> {
         },
     };
     Some(match &agent.reason {
-        Some(reason) => format!("{meets}{DOT}{reason}"),
+        Some(reason) => format!("{meets}: {reason}"),
         None => meets,
     })
 }
