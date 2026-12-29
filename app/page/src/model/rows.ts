@@ -81,7 +81,8 @@ export function isFolded(block: Servo.Block): boolean {
   // The command that was allowed is there itself.
   if (block.kind === "permission" || block.kind === "sandbox" || block.kind === "grant")
     return block.answer != null && block.answer !== "deny";
-  return block.folds ?? false;
+  // What the owner ran themselves is part of the conversation.
+  return block.kind !== "shell" && (block.folds ?? false);
 }
 
 export const tookOf = (block: Servo.Block): number | null =>

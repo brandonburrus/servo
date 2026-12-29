@@ -1,8 +1,9 @@
 import type * as Servo from "servo-protocol";
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
+import { isShell } from "../model/typed";
 import { cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
@@ -66,6 +67,18 @@ export function Under({ at, desk, place, offers, load }: {
     if (next) setLast(next);
     if (kind === "Model") load();
   };
+
+  const { menu: asked } = place;
+  const calls = useRef(asked?.calls ?? 0);
+  useEffect(() => {
+    // A command opens a menu, such as `/model`.
+    if (!asked || asked.calls === calls.current) return;
+    calls.current = asked.calls;
+    setOpen(asked.kind);
+    setLast(asked.kind);
+    setPointed(null);
+    if (asked.kind === "Model") load();
+  }, [asked?.calls]);
 
   const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? offers?.current ?? null;
   const known = offers?.providers
@@ -188,7 +201,8 @@ export function Under({ at, desk, place, offers, load }: {
         ))}</div>
         {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}
       </div>
-      <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28 }}>
+      {isShell(at.draft) && <div className="under bangn" style={{ height: 28, padding: "5px 4px 0 14px" }}>Runs in this session's folder. Servo gets the output too</div>}
+      <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28, ...(isShell(at.draft) ? { display: "none" } : {}) }}>
         {button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
         {efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
         {button("Permission mode", "", mode?.[1] ?? "Mode")}

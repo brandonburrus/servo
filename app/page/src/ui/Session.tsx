@@ -1,22 +1,25 @@
 import type * as Servo from "servo-protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { commandOffers, commandsSource, valuesSource } from "../model/commands";
+import { commandOffers, commandsSource, drawingOf, valuesSource } from "../model/commands";
 import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import { Finder } from "../model/offers";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
+import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
+import { isShell } from "../model/typed";
 import * as Words from "../model/words";
 import { twins } from "../design/orbit.js";
 import { AskCard, NeedCard } from "./Cards";
 import { Field, type FieldHandle } from "./Field";
-import { Icon } from "./icons";
+import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
 import { type Reader, reader } from "./reader";
 import { Message, RowView, Told, wholes } from "./Rows";
+import { Sheets } from "./Sheets";
 import { Under } from "./Under";
 
 const NONE: never[] = [];
@@ -73,10 +76,12 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
               </h2>
             </div>
           )}
+          <SaidLine at={at} />
           <Box at={at} desk={desk} place={place} offers={offers} isAsking={!!(need || ask)} />
           <Under at={at} desk={desk} place={place} offers={offers} load={load} />
         </div>
       </div>
+      <Sheets at={at} desk={desk} offers={offers} />
     </>
   );
 }
@@ -88,6 +93,24 @@ const Notice = ({ problem, act, press }: { problem: Problem; act: string; press:
     <button type="button" className="tx" onClick={press}>{act}</button>
   </div>
 );
+
+/** What a command said, or what it is busy with. */
+function SaidLine({ at }: { at: Conversation }) {
+  const { said, running } = useStore(at.slash);
+  if (!said) return null;
+  const drawing = drawingOf(said.name);
+  const canStop = said.isWorking && at.commands?.find((it) => it.name === running?.name)?.cancellable;
+  return (
+    <div key={said.name} className="saidl in" role="status">
+      {said.isWorking ? <Icon of="SPIN" /> : "path" in drawing && (
+        <span className={drawing.isSolid ? "solid" : ""} style={{ display: "flex" }}><Line d={drawing.path} size={15} color="var(--dim)" /></span>
+      )}
+      <span style={{ flex: 1, minWidth: 0 }}>{spelled(said.text)}</span>
+      {canStop && <button type="button" className="tx tink" onClick={() => at.slash.stop()}>Stop</button>}
+      {!said.isWorking && <button type="button" className="ib xs" aria-label="Close" onClick={() => at.slash.hush()}><Icon of="X" /></button>}
+    </div>
+  );
+}
 
 const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
   <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
@@ -212,7 +235,8 @@ function Box({ at, desk, place, offers, isAsking }: {
   const typedAt = useRef(-Infinity);
   const [pick, setPick] = useState(() => Math.floor(Math.random() * 1000));
   const { isWorking, draft } = at;
-  const isEmpty = !draft.trim();
+  const isBang = isShell(draft);
+  const isEmpty = !draft.trim() || draft.trim() === "!";
   const question = at.asks[0]?.question;
   const answers = question?.takesWords ? question : null;
   // Waiting for the owner is not work.
@@ -263,11 +287,12 @@ function Box({ at, desk, place, offers, isAsking }: {
   };
   const help =
     stops ? "Stop  ⌘."
+    : isBang ? "Run  ⏎"
     : !isWorking || answers ? "Send  ⏎"
     : at.usualWay === "steer" ? "Send into this turn  ⏎, or after it  ⌘⏎"
     : "Send after this turn  ⏎, or into it  ⌘⏎";
   return (
-    <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"}`}>
+    <div className={`fbox ${mode ? "busy" : ""} ${isEmpty ? "" : "txt"} ${isBang ? "bang" : ""}`}>
       <Offered finder={finder} />
       <div
         className="glass field" style={{ borderRadius: 24, padding: 7, cursor: "text" }}
@@ -279,7 +304,7 @@ function Box({ at, desk, place, offers, isAsking }: {
       >
         <span ref={lit} className="lit" aria-hidden>{Array.from({ length: 12 }, (_, n) => <i key={n} />)}</span>
         <div className="frow" style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
-          <span style={{ width: 5, flex: "none" }} />
+          {isBang ? <span className="bch"><Ui of="terminal" size={15} /><b>Shell</b></span> : <Plus at={at} field={field} />}
           <Field
             handle={field} text={draft} hint={hint}
             list={finder.isOpen ? "offered" : undefined} moved={(caret) => finder.look(draft, caret)}
@@ -293,6 +318,7 @@ function Box({ at, desk, place, offers, isAsking }: {
               if (finder.press(event)) return true;
               if (event.key === "Escape") {
                 if (at.notice) at.say(null);
+                else if (at.slash.said && !at.slash.said.isWorking) at.slash.hush();
                 else at.stop();
                 return true;
               }
@@ -310,5 +336,40 @@ function Box({ at, desk, place, offers, isAsking }: {
         </div>
       </div>
     </div>
+  );
+}
+
+/** What can be added to a message, or started from here. */
+function Plus({ at, field }: { at: Conversation; field: React.RefObject<FieldHandle | null> }) {
+  const [isOpen, setOpen] = useState(false);
+  const { draft } = at;
+  // A command and a shell line begin a message, so they are only offered for an empty one.
+  const isFree = !draft.trim();
+  const type = (text: string) => () => field.current?.write(text, text.length);
+  const space = draft && !/\s$/.test(draft) ? " " : "";
+  const items: { name: string; icon: React.ComponentProps<typeof Ui>["of"]; act: () => void; isOff?: boolean }[] = [
+    { name: "Mention a file or agent", icon: "at-sign", act: type(`${draft}${space}@`) },
+    { name: "Use a skill", icon: "book-open", act: type("/"), isOff: !isFree },
+    { name: "Run a shell command", icon: "square-terminal", act: type("!"), isOff: !isFree },
+    { name: "Ask a side question", icon: "message-circle-question-mark", act: type("/btw "), isOff: !isFree },
+  ];
+  return (
+    <>
+      {isOpen && <button type="button" className="veil" aria-label="Close" style={{ position: "fixed" }} onClick={() => setOpen(false)} />}
+      <span className="plus">
+        <button type="button" className={`ib rd ${isOpen ? "on" : ""}`} aria-label="Add to the message" title="Add to the message" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}><Icon of="PLUS" /></button>
+        <div className={`glass pop bl ${isOpen ? "on" : ""}`} role="group" aria-label="Add to the message" inert={!isOpen}>
+          {items.map((it) => (
+            <button
+              key={it.name} type="button" className="opt" disabled={it.isOff}
+              onClick={() => {
+                setOpen(false);
+                it.act();
+              }}
+            ><Ui of={it.icon} size={15} color="var(--dim)" />{it.name}</button>
+          ))}
+        </div>
+      </span>
+    </>
   );
 }

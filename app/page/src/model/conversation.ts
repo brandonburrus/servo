@@ -5,8 +5,10 @@ import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Problem } from "./server";
+import { Slash } from "./slash";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
 
@@ -29,6 +31,8 @@ export const otherWay = (way: Way): Way => (way === "steer" ? "queue" : "steer")
 interface Letter {
   id: string;
   text: string;
+  /** What the owner typed for it, when that is not the text. */
+  line?: string;
   way: Way;
 }
 
@@ -88,6 +92,29 @@ export class Conversation extends Store {
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
+  /** The slash command that runs, and the dialogs of it. */
+  readonly slash = new Slash({
+    ask: this.inSession.ask,
+    ended: () => this.closeIfIdle(),
+    fails: (problem, line) => {
+      if (line && !this.draft) this.write(line);
+      if (this.stage.is !== "needs") this.fail(problem);
+    },
+    fill: (text) => {
+      if (!this.draft) this.write(text);
+    },
+    submit: (text, line) => {
+      (this.goesOnIn ?? this).post(text, this.usualWay, line);
+      this.goesOnIn = null;
+    },
+    switches: async (to) => {
+      const next = await this.desk.switches(this, to);
+      this.goesOnIn = next;
+      return { id: next.session!, cwd: next.cwd };
+    },
+  });
+  /** The session that the running command changed to. What it sends goes there. */
+  private goesOnIn: Conversation | null = null;
 
   handle: string | null = null;
   viewers = 0;
@@ -106,6 +133,9 @@ export class Conversation extends Store {
   private lastAsked = -Infinity;
   private asksLater: ReturnType<typeof setTimeout> | null = null;
 
+  /** Where a command wants a new session to work. */
+  private worktree: Servo.WorktreeChoice | null = null;
+
   private constructor(private readonly desk: Desk, public cwd: string, public root: string) {
     super();
     this.draft = "";
@@ -114,6 +144,22 @@ export class Conversation extends Store {
   static fresh(root: string, desk: Desk): Conversation {
     const it = new Conversation(desk, root, root);
     it.draft = desk.draftOf(desk.draftKey(it));
+    return it;
+  }
+
+  /** One that begins without a message, as a command asks for it. */
+  static begun(root: string, cwd: string, worktree: Servo.WorktreeChoice | null, desk: Desk): Conversation {
+    const it = new Conversation(desk, cwd, root);
+    it.worktree = worktree;
+    return it;
+  }
+
+  /** The conversation of an agent, which is only read. */
+  static ofAgent(session: string, at: Conversation): Conversation {
+    const it = new Conversation(at.desk, at.cwd, at.root);
+    it.session = session;
+    it.stage = { is: "stored" };
+    it.transcript.detail = at.transcript.detail;
     return it;
   }
 
@@ -251,7 +297,7 @@ export class Conversation extends Store {
           : {
               new: {
                 cwd: this.cwd, effort: this.chosen.effort ?? null, mode: this.chosen.mode ?? null,
-                model: this.chosen.model ?? null,
+                model: this.chosen.model ?? null, ...(this.worktree ? { worktree: this.worktree } : {}),
               },
             }),
       };
@@ -393,6 +439,7 @@ export class Conversation extends Store {
     this.activity = null;
     this.asks = [];
     this.queue = [];
+    this.slash.drop();
     this.keepUnsent();
   }
 
@@ -400,7 +447,7 @@ export class Conversation extends Store {
   closeIfIdle() {
     const { handle } = this;
     if (this.viewers || this.stage.is !== "open" || !handle || this.isWorking) return;
-    if (this.asks.length || this.outbox.length || this.queue.length || this.undo) return;
+    if (this.asks.length || this.outbox.length || this.queue.length || this.undo || !this.slash.isIdle) return;
     this.close();
     this.stands({ is: "stored" });
     this.server.call("sessions.close", { handle }, () => {});
@@ -409,11 +456,11 @@ export class Conversation extends Store {
   // Hearing
 
   asked(method: string, params: unknown, answer: Answering): boolean {
-    return this.undo?.asked(method, params, answer) ?? false;
+    return (this.undo?.asked(method, params, answer) ?? false) || this.slash.asked(method, params, answer);
   }
 
   told(method: string, params: unknown) {
-    if (this.undo?.told(method, params)) return;
+    if (this.undo?.told(method, params) || this.slash.told(method, params)) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -535,10 +582,21 @@ export class Conversation extends Store {
   // Saying
 
   /** Run a slash command. */
-  async run(name: string, args = "") {
+  run(name: string, args = "") {
+    if (this.session) this.desk.takes(this.session);
+    const all = this.desk.commandsFor(this) ?? [];
+    const known = all.find((it) => it.name === name) ?? all.find((it) => it.aliases?.includes(name));
+    this.desk.runs(this, known?.name ?? name, args.trim());
+  }
+
+  /** Run a command line in the session's folder. Servo gets what it prints. */
+  async shell(command: string) {
+    if (this.session) this.desk.takes(this.session);
+    this.sentCount += 1;
     try {
-      await this.inSession.ask("slash.run", { name, args });
+      await this.inSession.ask("shell", { command });
     } catch (error) {
+      if (!this.draft) this.write(`!${command}`);
       if (this.stage.is !== "needs") this.fail(Problem.of(error));
     }
   }
@@ -546,18 +604,24 @@ export class Conversation extends Store {
   /** Send what is in the field. During a turn, `way` says what becomes of it. */
   send(way: Way = this.usualWay) {
     const text = this.draft.trim();
-    if (!text) return;
-    const refused = refusal(text);
-    if (refused) return this.say(refused);
-    this.sentCount += 1;
+    if (!text || text === "!") return;
     this.write("");
+    if (isShell(text)) return void this.shell(text.slice(1).trim());
+    const command = COMMAND.exec(text)?.[0];
+    if (command) return this.run(command.slice(1), text.slice(command.length));
+    this.post(text, way);
+  }
+
+  /** Send `text`. The conversation shows `line` until Servo shows it. */
+  private post(text: string, way: Way, line?: string) {
+    this.sentCount += 1;
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
     // after a crash is not there twice.
-    const letter = { id: `tauri-${crypto.randomUUID()}`, text, way };
+    const letter: Letter = { id: `tauri-${crypto.randomUUID()}`, text, way, ...(line ? { line } : {}) };
     this.outbox.push(letter);
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
-    this.sending = [...this.sending, { id: letter.id, text, waits }];
+    this.sending = [...this.sending, { id: letter.id, text: line ?? text, waits }];
     this.changed();
     void this.pump();
   }
@@ -608,7 +672,7 @@ export class Conversation extends Store {
 
   /** Put what was not sent back into the field. */
   private giveBack() {
-    const texts = [...this.outbox.map((it) => it.text), this.draft].filter(Boolean);
+    const texts = [...this.outbox.map((it) => it.line ?? it.text), this.draft].filter(Boolean);
     this.outbox = [];
     this.sending = [];
     this.write(texts.join("\n\n"));
@@ -742,6 +806,8 @@ export class Conversation extends Store {
     };
   }
 
+  spent = (): Promise<Servo.Spent> => this.inSession.ask("spending", {});
+
   /** What could be meant by typed words. It answers nothing while no session is open. */
   async complete(what: Servo.Complete): Promise<Servo.Completions | null> {
     if (!this.handle || !this.hasView) return null;
@@ -772,13 +838,3 @@ const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
 
 /** What can change files, beside the owner. */
 const WRITES = new Set(["command", "shell", "agent", "turn_end"]);
-
-/** Why a line that a terminal runs itself is not sent. The model would get it as a message. */
-export function refusal(text: string): Problem | null {
-  const hint = "or begin with another word to send it as a message.";
-  if (text.startsWith("!") && text.length > 1)
-    return new Problem("The app can't run `!` lines yet", `Run it in a terminal, ${hint}`, "warning");
-  // The path of a file has another slash or a dot.
-  const word = /^\/\p{L}[\p{L}\p{N}\-_:]*(?=\s|$)/u.exec(text)?.[0];
-  return word ? new Problem(`The app can't run ${word} yet`, `Use it in a terminal, ${hint}`, "warning") : null;
-}

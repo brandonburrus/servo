@@ -1,0 +1,290 @@
+import type * as Servo from "servo-protocol";
+import { Problem } from "./server";
+import { Store } from "./store";
+import type { Answering, Asks } from "./undo";
+import { capital } from "./words";
+
+/** One dialog. The newest one is on top. */
+export type Sheet = { key: number } & (
+  /** What a command shows. While it `takes` acts, the command goes on. */
+  | { is: "page"; id: number; title: string; content: Servo.ShownContent; takes: boolean; said: string | null }
+  /** What a command asks on its page. */
+  | { is: "question"; page: number; title: string; question: Servo.PageQuestion; hasPreviews: boolean }
+  | { is: "pick"; title: string; items: Servo.PickItem[] }
+  | { is: "models"; offers: Servo.ModelOffers }
+  | { is: "form"; form: Servo.InputForm }
+  | { is: "ask"; question: string }
+  | { is: "agent"; agent: string }
+  | { is: "text"; title: string; text: string }
+  | { is: "aside"; id: number; title: string; text: string | null; error: string | null }
+  | { is: "usage" }
+);
+export type SheetOf<K extends Sheet["is"]> = Extract<Sheet, { is: K }>;
+type New<T> = T extends unknown ? Omit<T, "key"> : never;
+
+/** A line above the message field, from the command `name`. */
+export interface Said {
+  name: string;
+  text: string;
+  isWorking: boolean;
+}
+
+/** What a command needs of the conversation that it runs in. */
+export interface Around extends Asks {
+  /** Say what is wrong. `line` is the command, when it did nothing. */
+  fails(problem: Problem, line: string | null): void;
+  submit(text: string, line: string): void;
+  fill(text: string): void;
+  /** Show another session. It answers with the one it opened. */
+  switches(to: Servo.SwitchTo): Promise<Servo.Switched>;
+  ended(): void;
+}
+
+/** Text that is no longer than this stands above the field, and a longer one in a dialog. */
+const MOST_ON_A_LINE = 220;
+const isLine = (text: string) => text.length <= MOST_ON_A_LINE && !/\n|^[#>|]/u.test(text);
+
+/** The slash command that runs in a conversation, and what it and the ones before it show. */
+export class Slash extends Store {
+  sheets: Sheet[] = [];
+  said: Said | null = null;
+  running: { name: string; line: string } | null = null;
+
+  private answers = new Map<number, (it: object | Problem) => void>();
+  private keys = 0;
+  /** What is sent once the command has ended. */
+  private submitted: { text: string; line: string }[] = [];
+
+  constructor(private readonly around: Around) {
+    super();
+  }
+
+  get isIdle() {
+    return !this.running && !this.sheets.length;
+  }
+
+  async run(name: string, args = "") {
+    const line = `/${name}${args ? ` ${args}` : ""}`;
+    if (this.running)
+      return this.around.fails(new Problem(`/${this.running.name} is still running`, "Wait for it, or stop it.", "warning"), line);
+    const mine = { name, line };
+    this.running = mine;
+    this.said = null;
+    this.changed();
+    // A command that is quick says nothing of itself.
+    const slow = setTimeout(() => {
+      if (this.running === mine && !this.said && !this.sheets.length) this.say(`Running /${name}`, true);
+    }, 700);
+    let problem: Problem | null = null;
+    let isDone = false;
+    try {
+      const ended = await this.around.ask("slash.run", { name, args });
+      isDone = ended.outcome === "done";
+    } catch (error) {
+      problem = Problem.of(error);
+    }
+    clearTimeout(slow);
+    if (this.running !== mine) return;
+    this.running = null;
+    this.stopSaying();
+    // Servo waits for an answer to each page, also after the command is over.
+    for (const it of this.sheets) if (this.answers.has(it.key) && it.is !== "agent") this.close(it);
+    const submitted = this.submitted.splice(0);
+    if (problem) this.around.fails(problem, line);
+    else if (isDone) for (const it of submitted) this.around.submit(it.text, it.line);
+    this.changed();
+    this.around.ended();
+  }
+
+  /** Stop the command, as far as it lets itself be stopped. */
+  stop() {
+    this.around.ask("slash.cancel", {}).catch((error: unknown) => this.around.fails(Problem.of(error), null));
+  }
+
+  say(text: string, isWorking = false) {
+    this.said = { name: this.running?.name ?? this.said?.name ?? "", text: capital(text.trim()), isWorking };
+    this.changed();
+  }
+  /** Say something in the name of a command that the app does itself. */
+  sayOf(name: string, text: string) {
+    this.said = { name, text, isWorking: false };
+    this.changed();
+  }
+  private stopSaying() {
+    if (this.said?.isWorking) this.said = null;
+  }
+  hush() {
+    this.said = null;
+    this.changed();
+  }
+
+  // Dialogs
+
+  open(sheet: New<Sheet>, answer?: (it: object | Problem) => void) {
+    const it = { ...sheet, key: (this.keys += 1) } as Sheet;
+    if (answer) this.answers.set(it.key, answer);
+    this.sheets = [...this.sheets, it];
+    this.changed();
+  }
+
+  private put(sheet: Sheet) {
+    this.sheets = this.sheets.map((it) => (it.key === sheet.key ? sheet : it));
+    this.changed();
+  }
+
+  /** Answer what a dialog asks, which closes it. */
+  answer(sheet: Sheet, reply: object | Problem) {
+    if (!this.sheets.some((it) => it.key === sheet.key)) return;
+    this.sheets = this.sheets.filter((it) => it.key !== sheet.key);
+    const answer = this.answers.get(sheet.key);
+    this.answers.delete(sheet.key);
+    answer?.(reply);
+    this.changed();
+  }
+
+  /** Close a dialog, which backs out of what it asks. */
+  close(sheet: Sheet) {
+    if (sheet.is === "page")
+      for (const it of this.sheets) if (it.is === "question" && it.page === sheet.id) this.close(it);
+    if (sheet.is === "aside") this.around.ask("aside.close", { aside_id: sheet.id }).catch(() => {});
+    const nothing: object | Problem =
+      sheet.is === "question" ? { answer: null }
+      : sheet.is === "pick" ? { index: null }
+      : sheet.is === "models" ? { pick: null }
+      : sheet.is === "form" ? { sent: false }
+      : sheet.is === "ask" ? new Problem("The question was closed")
+      : {};
+    this.answer(sheet, nothing);
+  }
+
+  /** The host is gone, and with it whoever waits. What was said stays to be read. */
+  drop() {
+    this.answers.clear();
+    this.submitted = [];
+    this.running = null;
+    this.sheets = this.sheets.filter((it) => it.is === "text" || (it.is === "aside" && it.text !== null) || it.is === "usage");
+    this.stopSaying();
+    this.changed();
+  }
+
+  // A page
+
+  act(page: SheetOf<"page">, action: string, rows: string[]) {
+    if (page.said) this.put({ ...page, said: null });
+    this.around.ask("page.act", { page_id: page.id, action, rows }).catch((error: unknown) => {
+      const { message, hint } = Problem.of(error);
+      this.tell(page.id, [message, hint].filter(Boolean).join(". "));
+    });
+  }
+
+  private tell(id: number, text: string) {
+    const page = this.sheets.find((it) => it.is === "page" && it.id === id) as SheetOf<"page"> | undefined;
+    if (page) this.put({ ...page, said: text });
+  }
+
+  /** What there is to read of a row. */
+  async read(page: SheetOf<"page">, row: number, sheet: Servo.Sheet | null): Promise<Servo.PagePart[]> {
+    try {
+      const it = await this.around.ask("page.detail", { page_id: page.id, row, ...(sheet ? { sheet } : {}) });
+      return it.parts ?? (it.text ? [{ type: "text", text: it.text }] : []);
+    } catch (error) {
+      return [{ type: "note", text: Problem.of(error).message }];
+    }
+  }
+
+  find = (page: SheetOf<"page">, text: string): Promise<number[]> =>
+    this.around.ask("page.find", { page_id: page.id, text }).then((it) => it.rows, () => []);
+
+  /** What would come of an answer that is being typed. */
+  preview = (question: SheetOf<"question">, text: string): Promise<Servo.PagePart[]> =>
+    this.around.ask("page.preview", { page_id: question.page, text })
+      .then((it) => it.parts ?? (it.text ? [{ type: "text", text: it.text }] : []), () => []);
+
+  // Hearing
+
+  asked(method: string, params: unknown, answer: Answering): boolean {
+    switch (method) {
+      case "ui.page": {
+        const { page_id, title, content, open } = params as Servo.ShowPage;
+        this.open({ is: "page", id: page_id, title, content, takes: !!open, said: null }, answer);
+        return true;
+      }
+      case "ui.page.ask": {
+        const { page_id, question, previews } = params as Servo.AskOnPage;
+        const page = this.sheets.find((it) => it.is === "page" && it.id === page_id) as SheetOf<"page"> | undefined;
+        // It is gone already, so nobody can answer.
+        if (!page) answer({ answer: null });
+        else this.open({ is: "question", page: page_id, title: page.title, question, hasPreviews: !!previews }, answer);
+        return true;
+      }
+      case "ui.pick": {
+        const { title, items } = params as Servo.PickParams;
+        this.open({ is: "pick", title, items }, answer);
+        return true;
+      }
+      case "ui.model":
+        this.open({ is: "models", offers: (params as Servo.PickModel).offers }, answer);
+        return true;
+      case "ui.form":
+        this.open({ is: "form", form: (params as Servo.FillIn).form }, answer);
+        return true;
+      case "ui.ask":
+        this.open({ is: "ask", question: (params as Servo.AskParams).question }, answer);
+        return true;
+      case "ui.agent":
+        this.open({ is: "agent", agent: (params as Servo.ShowAgent).agent }, answer);
+        return true;
+      case "ui.switch":
+        this.around.switches(params as Servo.SwitchTo).then(answer, (error: unknown) => answer(Problem.of(error)));
+        return true;
+      default: return false;
+    }
+  }
+
+  told(method: string, params: unknown): boolean {
+    switch (method) {
+      case "ui.print": {
+        const text = (params as Servo.Print).text.trim();
+        if (!text) return true;
+        if (isLine(text)) this.say(text);
+        else {
+          this.stopSaying();
+          this.open({ is: "text", title: capital((this.running?.name ?? "").replaceAll("-", " ")) || "Servo", text });
+        }
+        return true;
+      }
+      case "ui.progress":
+        this.say((params as Servo.Progress).text, true);
+        return true;
+      case "ui.page.show": {
+        const { page_id, title, content } = params as Servo.ChangePage;
+        const page = this.sheets.find((it) => it.is === "page" && it.id === page_id) as SheetOf<"page"> | undefined;
+        if (page && content) this.put({ ...page, content, title: title || page.title });
+        else if (page) this.close(page);
+        return true;
+      }
+      case "ui.page.say": {
+        const { page_id, text } = params as Servo.SayOnPage;
+        this.tell(page_id, text);
+        return true;
+      }
+      case "ui.aside": {
+        const { aside_id, title, text, error } = params as Servo.Aside;
+        const known = this.sheets.find((it) => it.is === "aside" && it.id === aside_id) as SheetOf<"aside"> | undefined;
+        if (known) this.put({ ...known, text: text ?? null, error: error ?? null });
+        // An answer without a question that is open is one that the owner closed.
+        else if (text == null && error == null) this.open({ is: "aside", id: aside_id, title: title.replace(/^\/btw\s+/u, ""), text: null, error: null });
+        return true;
+      }
+      case "ui.submit": {
+        const { text, line } = params as Servo.SubmitParams;
+        this.submitted.push({ text, line: line ?? this.running?.line ?? text });
+        return true;
+      }
+      case "ui.fill":
+        this.around.fill((params as Servo.FillPrompt).text);
+        return true;
+      default: return false;
+    }
+  }
+}
