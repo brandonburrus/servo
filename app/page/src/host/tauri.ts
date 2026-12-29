@@ -44,6 +44,9 @@ export class TauriHost implements Host {
   chooseFolder() {
     return invoke<string | null>("choose_folder");
   }
+  chooseSave(name: string) {
+    return invoke<string | null>("choose_save", { name });
+  }
   chooseFiles() {
     return invoke<string[]>("choose_files");
   }

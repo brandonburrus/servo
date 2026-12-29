@@ -3,6 +3,7 @@ import "./design/window.css";
 import "./design/app.css";
 import "./design/list.css";
 import "./design/sheets.css";
+import "./design/manage.css";
 import { Desk } from "./model/desk";
 import type { Host } from "./model/host";
 import { Looks } from "./model/look";

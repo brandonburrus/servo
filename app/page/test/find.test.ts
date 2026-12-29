@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { describe, expect, test } from "vitest";
 import { Find } from "../src/model/find";
 import { FullOutput } from "../src/model/output";
-import { finderOf, saidIn, wordsOf } from "../src/model/said";
+import { finderOf, saidIn, termOf, wordsOf } from "../src/model/said";
 import { Problem } from "../src/model/server";
 import { Transcript } from "../src/model/transcript";
 import { until } from "./world";
@@ -74,6 +74,18 @@ describe("the search in a conversation", () => {
     expect(asked).toEqual(["0.20", "0.10"]);
     expect(at()).toBe("10#0 1/2");
     expect(transcript.rows.length).toBe(1);
+  });
+  test("begins where the search of all sessions led, also before anything is loaded", async () => {
+    const { find, done, at, asked, transcript } = search([], [[reply(4096 + 2, "a key"), reply(2 * 4096, "no")], []]);
+    find.openAt(1, 'a "key"');
+    transcript.show([reply(3 * 4096, "key")], true);
+    await done();
+    expect(asked[0]).toBe(`0.${3 * 4096}`);
+    expect(find.text).toBe("key");
+    expect(at()).toBe("4098#0 2/2");
+  });
+  test("looks for the longest of several words, or of what is in quotes", () => {
+    expect(["take token", 'the "last token" bucket', "key", '"half open', ""].map(termOf)).toEqual(["token", "last token", "key", "half open", ""]);
   });
   test("says when older ones could not be read", async () => {
     const { find, done, at } = search([reply(20, "key")], [[reply(10, "key")]]);

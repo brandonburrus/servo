@@ -1,6 +1,6 @@
 import type * as Servo from "servo-protocol";
-import { orderOf } from "./rows";
-import { finderOf, saidIn } from "./said";
+import { lastOf, orderOf } from "./rows";
+import { finderOf, saidIn, termOf } from "./said";
 import { Store } from "./store";
 import type { Transcript } from "./transcript";
 
@@ -42,6 +42,8 @@ export class Find extends Store {
   private todo: Servo.Block[] = [];
   /** The block that the next page ends before. `null` once all are in. */
   private before: Servo.BlockId | null = null;
+  /** Whether it is known what is older than the loaded blocks. A conversation can be searched before it has any. */
+  private hasBegun = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The newest block that the owner saw when they began. */
   private from = Infinity;
@@ -60,12 +62,19 @@ export class Find extends Store {
     this.from = from;
     if (!this.isOpen) {
       this.isOpen = true;
-      this.before = this.transcript.hasOlder ? this.transcript.oldest : null;
+      this.hasBegun = false;
+      this.before = null;
       this.leave = this.transcript.subscribe(() => this.sync());
       this.sync();
     }
     if (text) this.look(text);
     else this.changed();
+  }
+
+  /** Open it where the search of all sessions found `typed`, in the event `seq` or a block that began before it. */
+  openAt(seq: number, typed: string) {
+    this.now = null;
+    this.open(lastOf(seq), termOf(typed));
   }
 
   /** What it stands at stays open. */
@@ -152,6 +161,10 @@ export class Find extends Store {
   /** Take in what changed in the loaded blocks. */
   private sync() {
     const { loaded } = this.transcript;
+    if (!this.hasBegun && loaded.length) {
+      this.hasBegun = true;
+      this.before = this.transcript.hasOlder ? this.transcript.oldest : null;
+    }
     const first = loaded[0]?.order ?? Infinity;
     const known = new Set(loaded.map((it) => it.order));
     for (const order of this.said.keys()) if (order >= first && !known.has(order)) this.said.delete(order);

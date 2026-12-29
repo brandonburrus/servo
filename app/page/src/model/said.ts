@@ -72,3 +72,12 @@ export function finderOf(text: string): RegExp | null {
   const words = text.trim().split(/\s+/).filter(Boolean).map((it) => it.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"));
   return words.length ? new RegExp(words.join("\\s+"), "giu") : null;
 }
+
+/**
+ * What to look for in one conversation after `typed` found it among all of them. There the words can stand
+ * anywhere in a message, so it is the longest of them, or of the parts in quotes.
+ */
+export function termOf(typed: string): string {
+  const terms = [...typed.matchAll(/"([^"]+)"?|[^\s"]+/g)].map((it) => (it[1] ?? it[0]).trim());
+  return terms.reduce((one, it) => (it.length > one.length ? it : one), "");
+}

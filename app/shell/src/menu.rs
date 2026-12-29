@@ -61,6 +61,8 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .item(&item("new", "New Session", Some("Cmd+N"))?)
         .item(&item("folder", "Open Folder…", Some("Cmd+O"))?)
         .separator()
+        .item(&item("search", "Search…", Some("Cmd+K"))?)
+        .separator()
         .close_window()
         .build()?;
     // The field draws its text anew, so what WebKit could undo is not what was typed.
@@ -93,6 +95,7 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
             Some("Alt+Cmd+B"),
         )?)
         .item(&item("changes", "Changes", Some("Cmd+1"))?)
+        .item(&item("sessions", "All Sessions", Some("Cmd+Shift+A"))?)
         .item(&item("terminal", "Show or Hide Terminal Sessions", None)?)
         .separator()
         .item(&glass)
@@ -147,7 +150,7 @@ fn tell(app: &AppHandle, name: &str) {
         .is_some_and(|it| it.is_focused().unwrap_or(false));
     let steps = ["undo", "redo"].contains(&name);
     // A hidden window still hears it, and the ones that show something need it.
-    let shows = ["new", "folder", "card", "quit"].contains(&name);
+    let shows = ["new", "folder", "search", "sessions", "card", "quit"].contains(&name);
     if in_settings && steps {
         let _ = app.emit_to(SETTINGS, "picked", name);
         return;
