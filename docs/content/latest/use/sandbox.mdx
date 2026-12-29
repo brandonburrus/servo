@@ -27,9 +27,11 @@ platforms commands run with your own user permissions, and
 | Other programs | Only processes in its own sandbox, which are those it started. |
 | Your environment | Only the variables that `sandbox.env_allow` names. |
 
-Installing a project's packages with npm, pip, uv, Cargo, Go, Bun, or Deno needs no question,
+Installing a project's packages with npm, pip, uv, Go, Bun, or Deno needs no question,
 because the downloads go to [caches that commands can write](/reference/built-in-plugins/sandbox/#package-caches).
-A command that installs a program for you, such as `cargo install`, still asks.
+A Cargo build runs without a question when its crates are already on your Mac, and asks when it
+has to download new ones. A command that installs a program for you, such as `cargo install`,
+asks too.
 
 Some places stay closed even inside the project. A command cannot change git hooks or
 git configuration, or write a `.servo.json`, `.mcp.json`, or `.zed/settings.json`, because
@@ -77,7 +79,7 @@ It reads your config and the project's, and opens no session. Inside a session,
 ```text
 Permissions › Sandbox
 
-› Files                    Can change this project and 4 other folders
+› Files                    Can change this project and 2 other folders
   Network                  Open
   When it stops a command  Asks you, for one run
   Outside the sandbox      MCP servers and plugins

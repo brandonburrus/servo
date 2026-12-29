@@ -131,7 +131,6 @@ its downloads. No other mode, no read-only session, and no
 
 | Tool | Where it writes | Set through |
 |---|---|---|
-| Cargo | `registry`, `git`, and its cache locks in `~/.cargo` | |
 | npm, npx | `<servo_home>/package-cache/npm` | `npm_config_cache` |
 | pip | `<servo_home>/package-cache/pip` | `PIP_CACHE_DIR` |
 | uv, uvx | `<servo_home>/package-cache/uv` | `UV_CACHE_DIR` |
@@ -143,11 +142,13 @@ All sessions share `package-cache`, and nothing outside the sandbox uses it. The
 of each tool, such as `~/.npm`, stays read-only, because an MCP server that starts with `npx`
 runs what it finds there. You can delete the folder at any time.
 
-Cargo has no cache of its own in the sandbox. A command can therefore change the sources of a
-crate in `~/.cargo/registry` that you build later outside the sandbox. `~/.cargo/bin` and
-`~/.cargo/config.toml` stay closed for writing.
+Cargo has no cache of its own in the sandbox. Commands can read `~/.cargo` and not write it, so a
+build whose crates are already there runs without a question. When it needs a new crate, Servo asks
+once. Allowing it lets that one command write `~/.cargo/registry` and the lock file
+`~/.cargo/.package-cache`. For a crate from a Git repository, Servo asks to run the command without
+the sandbox. You can run `cargo fetch` in your own terminal first to avoid either question.
 
-A cache that is a symbolic link stays closed. pnpm, Gradle, Maven, and tools that install
+If `package-cache` is a symbolic link, it stays closed. pnpm, Gradle, Maven, and tools that install
 programs for you, such as `cargo install`, write elsewhere, so Servo asks for them.
 
 ### Git metadata

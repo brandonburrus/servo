@@ -58,7 +58,7 @@ Breaking one of these is a vulnerability.
 **With the sandbox, which is the default on macOS**, for every program that a command of the model starts:
 
 - **It writes only** in the project, its own temporary folder, the git data that a linked worktree needs, and, while the network is open,
-  [package caches](tech/executors.md#macos-containment). Except for Cargo's, those are used by nothing outside the sandbox.
+  [package caches](tech/executors.md#macos-containment) that nothing outside the sandbox uses.
 - **It cannot read** private SSH and GPG keys, keychains, the common credential stores, browser data, shell histories, the secrets that Servo stores, or the environment of other programs.
 - **It cannot change Servo's config**, trust records, or anything else in Servo's home that Servo acts on, though it can read most of it.
 - **It reaches no more of the network than the owner or the project allows.** The network is open by default ([ADR-0149](adr/0149-commands-read-servos-files-and-use-the-network.md)).
@@ -138,7 +138,6 @@ A new one is added here, with what it protects:
 - **Reading is broad, and the network is open.** Apart from the places listed above, a command can read the owner's files, other sessions and memory included.
   What it prints goes to the model provider, and a misled command can send what it reads to anyone. A folder in `sandbox.read_deny` is closed,
   and `sandbox.network.mode` set to `off` or `allowlist` keeps files from leaving that way.
-- **Cargo's downloads are shared.** A misled command can change the sources of a crate that the owner later builds in their own terminal.
 - **Hooks and MCP servers have the owner's full rights** once approved, network included.
 - **Choosing less protection.** `sandbox.mode: "none"`, a shorter `sandbox.read_deny`, and broad approval lists do what they say.
 

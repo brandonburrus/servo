@@ -36,8 +36,11 @@ The owner chose this from three proposals, with its risk named: **a misled comma
 6. **The script of an automation reads and reaches no more than before.** It runs with nobody there, on what strangers wrote.
 7. **A run that a stranger can have a say in has no network**, whatever the config allows. It is the one case where somebody else chooses what the
    model reads, and nobody watches.
-8. **Package caches can be written while the network is open.** Each tool gets a cache in Servo's home that nothing outside the sandbox uses. Cargo fills its own.
+8. **Package caches can be written while the network is open.** Each tool gets a cache in Servo's home that nothing outside the sandbox uses. Cargo gets none:
+   a build reads the crates that are there, and fetching a new one is asked about, once for all it needs.
 9. **`read_deny` names more by default**: the logins of more tools, the histories of prompts, and the folders of browsers.
+10. **While the network is open, a command can ask macOS whether a certificate is genuine.** `gh`, Go, pip, and the `curl` of macOS need it for HTTPS.
+    The service that answers runs outside the sandbox and may fetch certificate data, so it is closed in the other modes.
 
 ## Alternatives Considered
 
@@ -46,6 +49,7 @@ The owner chose this from three proposals, with its risk named: **a misled comma
 - **Close only Servo's config and memory.** The config was the file asked about first.
 - **Open the owner's package caches**, such as `~/.npm`. An MCP server that starts with `npx` runs what it finds there, outside the sandbox.
 - **Give Cargo a home of its own too.** A project built with two homes compiles everything again at each change between them.
+- **Let commands fill Cargo's registry.** No question for a new crate, and the owner's own builds use the same files.
 - **Close the network for every automation.** Most are started by the owner's own schedule or repository, and need `gh`.
 - **Open `~/.ssh` whole.** Git over SSH would work, and so would sending the keys.
 
@@ -57,8 +61,7 @@ The owner chose this from three proposals, with its risk named: **a misled comma
 - A command can listen on a port and reach local servers without a question, as `open` always allowed. The rules of
   [ADR-0087](0087-a-job-may-listen-on-a-port-that-the-owner-allowed.md) hold in `off` and `allowlist`.
 - A run of an automation has the network too, unless a stranger can have a say in it. Such a run cannot push, comment, or install by itself.
-- A command can change the crate sources that a later `cargo build` of the owner's compiles.
-- What writes elsewhere is still asked about: pnpm, Gradle, Maven, and whatever installs a program, such as `cargo install`.
+- What writes elsewhere is still asked about: a new crate, pnpm, Gradle, Maven, and whatever installs a program, such as `cargo install`.
 - Whoever wants the earlier network sets `sandbox.network.mode` to `off`. A project can do so for itself.
 
 ## Related
