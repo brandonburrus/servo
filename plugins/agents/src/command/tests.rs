@@ -384,11 +384,19 @@ async fn stop_takes_several_ids_and_leaves_an_ended_agent_as_it_is() {
     for _ in 0..2 {
         ran(&["start", "t"], &session).await;
     }
-    session.started_agents()[1].finish(AgentState::Finished, None);
+    let agents = session.started_agents();
+    for agent in &agents {
+        agent.edit(|outcome| outcome.notes = vec!["Its worktree stays.".to_owned()]);
+    }
+    agents[1].finish(AgentState::Finished, None);
     let stopped = ran(&["stop", "1", "2"], &session).await;
+    // What one that finished left was said when it did.
     assert_eq!(
         (stopped.code, stopped.out.as_str()),
-        (0, "agent 1 is stopped\nagent 2 is finished\n")
+        (
+            0,
+            "agent 1 is stopped\nIts worktree stays.\nagent 2 is finished\n"
+        )
     );
 }
 

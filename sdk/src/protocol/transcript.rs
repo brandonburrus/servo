@@ -79,10 +79,17 @@ fn told_of_fork(fork: &ForkWorkspace) -> String {
              them"
         }
     };
+    let copied = match fork.base {
+        Some(_) => {
+            " The branch starts with a commit of the changes that were not committed there, so a \
+             push or a pull request from it would include them."
+        }
+        None => "",
+    };
     format!(
         " This session is a fork: a copy of the conversation in another session, which goes on \
          in {source}. This folder is a git worktree of its own{branch}. Its files started as \
-         those in {source}, as {files}. Files that git ignores were not copied, so dependencies \
+         those in {source}, as {files}.{copied} Files that git ignores were not copied, so dependencies \
          may have to be installed again. Work only in this folder: where the conversation names a path below \
          {source}, use the same path here."
     )
@@ -591,21 +598,23 @@ impl Transcript {
                 call_id,
                 plugin,
                 reason,
-                ..
+                content,
             } => {
+                let told = match content {
+                    Some(content) => display_safe(content).into_owned(),
+                    None => format!(
+                        "denied by {}: {}",
+                        display_safe(plugin),
+                        display_safe(reason)
+                    ),
+                };
                 self.answered.insert(call_id.clone());
                 change.first_changed = Some(self.entries.len());
                 self.entries.push(Arc::new(TranscriptEntry {
                     id: None,
                     message: Message::tool(
                         call_id.clone(),
-                        vec![ContentPart::Text {
-                            text: format!(
-                                "denied by {}: {}",
-                                display_safe(plugin),
-                                display_safe(reason)
-                            ),
-                        }],
+                        vec![ContentPart::Text { text: told }],
                         true,
                     ),
                 }));

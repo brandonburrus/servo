@@ -382,7 +382,10 @@ fn an_agent_is_compared_with_where_it_started_in_its_worktree_and_after() {
     ));
 
     let tree = Tree::find(&held, Some(&root)).unwrap().unwrap();
-    tree.end(run_in, true, false).expect("ended");
+    run(&path, &["add", "export"]);
+    run(&path, &["commit", "--quiet", "-m", "export"]);
+    let looking = Some((scratch, run_in.files));
+    tree.end(looking, run_in.refs, true, false).expect("ended");
     assert!(!path.exists());
     let found = agent(&compared).expect("compares");
     assert_eq!(said_of(&found.files), ["A export +2 -0"]);

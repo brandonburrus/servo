@@ -14,10 +14,10 @@ use crate::pages;
 use crate::start::Agents;
 
 /// What stands above the agents a message names, for the model that reads it.
-const NOTE_HEADER: &str = "The owner's message names these agents, and you do the delegating. \
+const NOTE_HEADER: &str = "The user's message names these agents, and you do the delegating. \
      Give each the part of the message meant for it, when that part is due, with what it needs to \
      know from this conversation. If the message has no task for one, take the task from the \
-     conversation, or ask the owner when there is none.";
+     conversation, or ask the user when there is none.";
 
 /// The help of `agent start`, so that the model has its options without asking for them.
 fn manual() -> String {
@@ -97,7 +97,7 @@ impl NameSource for Mentions {
                     let wanted = match times {
                         1 => String::new(),
                         _ => format!(
-                            "It is named {times} times, because the owner wants {times} separate \
+                            "It is named {times} times, because the user wants {times} separate \
                              agents of it, each with its own part. "
                         ),
                     };

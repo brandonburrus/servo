@@ -309,14 +309,8 @@ fn two_started_agents_each_report_back() {
     assert!(heard[1].contains("\nfour apples\n"), "{heard:?}");
     assert!(heard[2].contains("\ntwo pears\n"), "{heard:?}");
     let said = told(&last, "developer").join("\n");
-    assert!(
-        said.contains("agent 1 (one) finished after 1 request"),
-        "{said}"
-    );
-    assert!(
-        said.contains("agent 2 (two) finished after 1 request"),
-        "{said}"
-    );
+    assert!(said.contains("agent 1 (one) finished\n"), "{said}");
+    assert!(said.contains("agent 2 (two) finished\n"), "{said}");
 }
 
 #[test]
@@ -333,7 +327,7 @@ fn an_agent_a_limit_ended_says_so() {
     let result = tool_result(&last);
     assert!(result.ends_with("\ncode 0\n"), "it started: {result}");
     assert!(
-        facts(&last).contains("agent 1 (agent) was stopped by a limit after 1 request"),
+        facts(&last).contains("agent 1 (agent) was stopped by a limit\n"),
         "{}",
         facts(&last)
     );
@@ -384,7 +378,7 @@ fn a_message_to_a_running_agent_reaches_its_next_request() {
         "{sent}"
     );
     assert!(
-        facts(&parent).contains("agent 1 (agent) finished after 2 requests"),
+        facts(&parent).contains("- agent 1 (agent) finished\n"),
         "{}",
         facts(&parent)
     );
@@ -441,9 +435,9 @@ fn a_failed_agent_says_why_and_a_message_tries_again() {
 
     let parent = last_of_the_parent(&mock);
     let said = told(&parent, "developer").join("\n");
-    assert!(said.contains("agent 1 (agent) failed after"), "{said}");
-    assert!(said.contains("agent 2 (agent) failed after"), "{said}");
-    assert!(said.contains("agent 2 (agent) finished after"), "{said}");
+    assert!(said.contains("- agent 1 (agent) failed\n"), "{said}");
+    assert!(said.contains("- agent 2 (agent) failed\n"), "{said}");
+    assert!(said.contains("- agent 2 (agent) finished\n"), "{said}");
     let heard = told(&parent, "user");
     assert!(heard[1].contains("scenario failure"), "{heard:?}");
     assert!(heard[2].contains("scenario failure"), "{heard:?}");
@@ -883,7 +877,7 @@ fn a_result_that_arrives_during_a_turn_is_read_once_at_its_next_request() {
     assert_eq!(facts["role"], "developer");
     let facts = text(facts);
     assert!(
-        facts.contains("\n- agent 1 (greeter) finished after 1 request and 2 tokens\n"),
+        facts.contains("\n- agent 1 (greeter) finished\n"),
         "{facts}"
     );
     assert!(!facts.contains("hi from the agent"), "{facts}");
@@ -940,7 +934,7 @@ fn a_headless_run_waits_and_a_result_that_finds_it_idle_starts_a_turn() {
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert!(heard[1].contains("\nhi from the agent\n"), "{heard:?}");
     assert!(
-        facts(&last).contains("agent 1 (greeter) finished after 2 requests"),
+        facts(&last).contains("- agent 1 (greeter) finished\n"),
         "{}",
         facts(&last)
     );
@@ -1021,7 +1015,7 @@ fn results_that_are_ready_together_arrive_in_one_message() {
     let facts = facts(&last);
     for agent in ["agent 1 (one)", "agent 2 (two)"] {
         assert!(
-            facts.contains(&format!("\n- {agent} finished after 1 request")),
+            facts.contains(&format!("\n- {agent} finished\n")),
             "{facts}"
         );
     }
@@ -1099,7 +1093,7 @@ fn an_agent_reads_its_last_childs_result_before_it_finishes() {
         assert!(heard[1].contains("\nthe inner one found 42\n"), "{heard:?}");
         // What the inner one asked counts for the one that started it.
         assert!(
-            facts(&last).contains("agent 1 (outer) finished after 4 requests"),
+            facts(&last).contains("- agent 1 (outer) finished\n"),
             "{}",
             facts(&last)
         );

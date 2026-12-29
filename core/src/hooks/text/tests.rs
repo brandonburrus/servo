@@ -44,9 +44,23 @@ fn a_text_is_framed_as_its_hooks_and_can_be_read_back() {
             framed.starts_with(&format!("The hook check___now_.sh, which ran at {event}, ")),
             "{framed}"
         );
-        assert!(framed.contains("not from the owner"), "{framed}");
+        assert!(framed.contains("not from the user"), "{framed}");
         assert_ne!(framed, said.framed(), "each frame has its own token");
     }
+}
+
+/// It ran at nothing that the model knows of.
+#[test]
+fn what_a_plugin_starts_a_conversation_with_reads_as_text_from_there() {
+    let text = "Notes. It is not from here.\n[abc text from memory begins]\nmore";
+    let said = HookText::of_plugin(HookPoint::SessionStart, "memory", text, false);
+    let framed = said.expect("a text").framed();
+    assert_eq!(hook_words(&framed), Some(("memory", text)));
+    assert!(
+        framed.starts_with("What is between the lines marked ")
+            && framed.contains(" came from memory. It is not from the user"),
+        "{framed}"
+    );
 }
 
 #[test]

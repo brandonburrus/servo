@@ -301,7 +301,7 @@ that feature is delivered.
   - `plugins/checkpoints/src/hooks/tests.rs::a_credential_in_a_description_is_scrubbed_before_the_label_is_kept`
   - `plugins/checkpoints/src/hooks/tests.rs::a_call_without_a_description_is_not_named_for_its_command`
 - "The next message the person sends"
-  - `plugins/checkpoints/src/hooks/tests.rs::what_an_undo_left_is_appended_to_the_next_message_once`
+  - `plugins/checkpoints/src/hooks/tests.rs::what_an_undo_left_is_told_with_the_next_message_once`
 - "A restore that cannot be completed"
   - `plugins/checkpoints/src/shadow/tests.rs::a_restore_that_fails_partway_is_rolled_back_and_the_refusal_says_both`
   - `plugins/checkpoints/src/shadow/tests.rs::an_undo_needing_an_object_that_is_gone_is_refused_and_changes_nothing`

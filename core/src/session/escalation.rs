@@ -256,7 +256,7 @@ impl Session {
                 }
             }
             said.push(format!(
-                "[sandbox denied: {denied}. The owner allowed it, and this is the result of \
+                "[sandbox denied: {denied}. The user allowed it, and this is the result of \
                  running the whole command again.]"
             ));
             reran = true;

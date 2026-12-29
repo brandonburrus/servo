@@ -415,7 +415,7 @@ fn capture(checkout: &Checkout, store: &Path, sandbox: Sandbox<'_>) -> Result<Fi
         copy: &index,
         unread: None,
     };
-    let commit = repo.commit(Some(copied), &head, MESSAGE, sandbox)?;
+    let commit = repo.commit(copied, &head, MESSAGE, sandbox)?;
     Ok(Files::Kept {
         commit: commit.unwrap_or_else(|| head.clone()),
         head,

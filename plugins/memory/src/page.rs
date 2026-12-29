@@ -713,7 +713,7 @@ fn to_approve(count: usize) -> Option<String> {
     }
 }
 
-/// `2 memories to approve · /memory`, under the prompt.
+/// `2 memories to approve, review them with /memory`, under the prompt.
 pub(crate) struct ToApprove(pub(crate) Arc<Memory>);
 
 impl PromptAdornment for ToApprove {
@@ -726,10 +726,13 @@ impl PromptAdornment for ToApprove {
     }
 
     fn render(&self, _: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
-        let said = to_approve(self.0.waiting.0.load(Ordering::Relaxed))?;
+        let count = self.0.waiting.0.load(Ordering::Relaxed);
+        let said = to_approve(count)?;
+        let them = if count == 1 { "it" } else { "them" };
         Some(vec![
             PromptAdornmentSpan::new(said, Role::Warn),
-            PromptAdornmentSpan::new(" · /memory", Role::Dim),
+            PromptAdornmentSpan::new(format!(", review {them} with "), Role::Dim),
+            PromptAdornmentSpan::new("/memory", Role::Accent),
         ])
     }
 }

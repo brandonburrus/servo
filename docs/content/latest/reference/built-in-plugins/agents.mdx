@@ -134,9 +134,9 @@ When an agent ends, the session that started it is told once:
   command in the same wake does not hold them. `any` keeps a turn for each answer.
   A turn that is already running reads what is there. The last call that names
   agents counts, and a restart ends the wait.
-- Servo's own message holds only facts it knows: the ID, state, requests, tokens,
-  cost, and branch. The agent's words follow in a separate message, between lines
-  marked with a random token the agent never saw.
+- Servo's own message holds only facts it knows: the ID, state, and branch. The
+  agent's words follow in a separate message, between lines marked with a random
+  token the agent never saw. `agent list` has what each agent used.
 - An answer over the inline limit for command output is shortened. The whole text
   is saved in the session's `outputs/` directory.
 - An answer is never treated as yours. It runs no `user_message` hook and does not
@@ -163,8 +163,8 @@ works in of the checkout. A session started in `services/api` has an agent in
 The agent starts from the current state of the checkout: `HEAD`, or a commit of your
 uncommitted changes. That commit holds staged, unstaged, and untracked files and leaves
 out ignored ones. Your checkout, index, and stash are not touched. `agent start` says
-how many untracked files were copied. They are in a commit on the agent's branch, so
-pushing that branch pushes them.
+how many untracked files were copied. They are in the first commit on the agent's branch, so
+pushing that branch pushes them. Servo tells the agent so.
 
 With the macOS sandbox, a start is refused when a
 [`permissions.files`](/docs/use/permissions/#protect-files) entry keeps the model from
@@ -174,15 +174,20 @@ The worktree is [trusted](/reference/commands/trust/#worktrees) as any other is.
 ignored `.servo.json`, skill file, or definition file is only in your checkout, so
 the agent runs without it, and `agent start` names it.
 
-When the agent ends:
+The agent commits its own work, and Servo commits nothing for it:
 
-1. Servo commits what the agent left uncommitted, giving git two minutes for each
-   step.
+1. An agent that is about to end with uncommitted files is told once which they are. It
+   commits or discards them, and gives its answer again.
 2. The answer names the branch, the commits, the changed files, and a command that
    takes only the agent's work.
 3. An agent that changed nothing loses its worktree and branch. Otherwise both stay
    for a follow-up until the session ends, when the worktree is removed and the
    branch kept.
+
+An agent that you stop, that reaches a limit, or that is cut off is not told. What it had
+not committed stays in its worktree, also after the session ends. The answer, or the
+output of `agent stop`, names the worktree and the files. `agent send` can have the agent
+commit or discard them.
 
 The command is a `git cherry-pick`. It is a `git apply` when the agent started from
 uncommitted changes, or merged or rewrote commits. It names commits by their whole
@@ -194,8 +199,8 @@ commit has that file. A directory that is ignored as a whole, such as `target/`,
 counts as build output and does not keep it. The commit the agent started from
 stays in the repository under `refs/servo/agents/`.
 
-A worktree is also kept, and the answer says why, when its changes cannot be
-committed, it is no longer on its branch, it is in the middle of a merge or a
+A worktree is also kept, and the answer says why, when git cannot compare its files with
+the last commit, it is no longer on its branch, it is in the middle of a merge or a
 rebase, it holds a repository of its own, or it cannot be removed.
 
 Servo runs no repository hook for an agent, and runs the repository's filters, such
@@ -401,8 +406,8 @@ with a limit is refused, since nothing would enforce it.
 ## After a restart
 
 Agents go on while their session runs, with or without a terminal, and stop when it ends.
-When you resume the session, those that were working or waiting are `interrupted`, their uncommitted work in a worktree is committed, and
-the session is told at your next prompt, together with any answer it had not read.
+When you resume the session, those that were working or waiting are `interrupted`. The session is told at your next
+prompt, with the uncommitted files in their worktrees and any answer it had not read.
 Nothing starts again by itself. A [fork](/reference/commands/session/) of the
 session does not have its agents.
 

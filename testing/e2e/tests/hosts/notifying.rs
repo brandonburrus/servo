@@ -50,7 +50,7 @@ fn a_question_that_no_terminal_shows_reaches_the_owner() {
     assert_eq!(news.line, "Needs you: permission");
     eventually("it is shown", || !notified(home.path()).is_empty());
     let id = &host.session;
-    other.wait_for("tidy up · Needs you: permission");
+    other.wait_for("tidy up needs you: permission");
     other.wait_for(&format!("servo session resume {id}"));
     // The question still waits, and is not told again.
     assert_eq!(notified(home.path()), ["tidy up: Needs you: permission"]);

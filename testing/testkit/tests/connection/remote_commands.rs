@@ -8,9 +8,11 @@ use std::collections::VecDeque;
 
 use futures::future::BoxFuture;
 use servo_agent_core::connection::RemoteSession;
+use servo_agent_sdk::protocol::SessionId;
 use servo_agent_sdk::{
-    CommandActivity, CommandDoc, HelpEntry, HelpSection, HelpTopic, OpenPage, PageAct, PageAnswer,
-    PageChoice, PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _,
+    CommandActivity, CommandDoc, Diagram, DiagramBox, DiagramEnd, DiagramLink, FilledInputs,
+    FormInput, HelpEntry, HelpSection, HelpTopic, InputForm, InputTakes, OpenPage, PageAct,
+    PageAnswer, PageChoice, PageContent, PageField, PagePreview, PageQuestion, SessionDriver as _,
     SlashCommandOptions, StoredSession,
 };
 use tokio::sync::Notify;
@@ -98,6 +100,27 @@ impl FrontendServices for Person {
         self.sees(format!("aside: {title}"));
         self.asides.lock().unwrap().push(reply);
         Ok(())
+    }
+
+    /// They give the first input what the test says, and leave the form at `leave`.
+    async fn fill_in(&self, form: InputForm) -> Result<FilledInputs> {
+        let names: Vec<_> = form
+            .inputs
+            .iter()
+            .map(|input| input.name.as_str())
+            .collect();
+        self.sees(format!("form: {} {}", form.title, names.join(", ")));
+        let does = self.next().await;
+        let values = [(names[0].to_owned(), vec![does.to_owned()])];
+        Ok(FilledInputs::new(does != "leave", values.into()))
+    }
+
+    async fn show_agent(&self, agent: &SessionId) -> Result<()> {
+        self.sees(format!("agent: {agent}"));
+        match self.next().await {
+            "gone" => Err(Error::Invalid("that agent is gone".to_owned())),
+            _ => Ok(()),
+        }
     }
 
     async fn ask(&self, question: &str) -> Result<String> {
@@ -483,6 +506,50 @@ async fn what_a_command_asks_is_answered_by_the_person_who_typed_it() {
         "{saw:?}"
     );
     assert!(saw[7].contains("Locked(\"in use\")"), "{saw:?}");
+}
+
+/// A form, the view of an agent, and a diagram are the surface's to show, wherever the
+/// command runs.
+#[tokio::test]
+async fn a_form_an_agent_and_a_diagram_are_shown_from_afar() {
+    let host = Host::doing(Doing::new(|services, _| {
+        Box::pin(async move {
+            let takes = InputTakes::Choice {
+                choices: vec!["a".to_owned()],
+            };
+            let inputs = vec![
+                FormInput::new("goal", "What to reach", InputTakes::Text),
+                FormInput::new("way", "", takes).or(Some("a".to_owned())),
+            ];
+            let form = InputForm::new("Workflows", "Improve", inputs);
+            let filled = services.fill_in(form.clone()).await?;
+            services.print(&format!("{filled:?}"));
+            let left = services.fill_in(form).await?;
+            services.print(&format!("{left:?}"));
+            services.show_agent(&SessionId::new("sess_1")).await?;
+            let gone = services.show_agent(&SessionId::new("sess_2")).await;
+            services.print(&format!("{gone:?}"));
+            let boxes = vec![DiagramBox::new("1", "Plan"), DiagramBox::new("2", "Do")];
+            let links = vec![DiagramLink::new(DiagramEnd::Box(0), DiagramEnd::Box(1))];
+            let diagram = Diagram::new(boxes, Vec::new(), links);
+            services.page(Page::diagram("Improve", diagram)).await
+        })
+    }));
+    let does = ["faster", "leave", "closes", "gone", "close"];
+    let (saw, ended) = alike(&host, &does).await;
+    ended.expect("it does");
+    assert_eq!(saw[0], "form: Improve goal, way");
+    assert!(
+        saw[1].contains("sent: true") && saw[1].contains("faster"),
+        "{saw:?}"
+    );
+    assert!(saw[3].contains("sent: false"), "{saw:?}");
+    assert_eq!(saw[4], "agent: sess_1");
+    assert!(saw[6].contains("that agent is gone"), "{saw:?}");
+    assert!(
+        saw[7].contains("Plan") && saw[7].contains("Box(1)"),
+        "{saw:?}"
+    );
 }
 
 #[tokio::test]

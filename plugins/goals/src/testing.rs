@@ -18,7 +18,7 @@ use servo_agent_sdk::{
 };
 
 use crate::goal::{Goal, Stands, Wish};
-use crate::track::{Hub, Track};
+use crate::track::{Hub, Told, Track};
 
 /// What the owner does with a question in the conversation.
 #[derive(Clone, Copy, Debug)]
@@ -308,8 +308,11 @@ impl World {
         let text = wish.text.clone();
         track.wish(wish);
         track.turn_started(&TurnId::from("turn_1"));
-        let brief = track.heard(&text).await.expect("it sets the goal");
-        assert!(brief.contains("goal done"), "{brief}");
+        let told = track.heard(&text).await;
+        assert!(
+            matches!(&told, Some(Told::Brief(brief)) if brief.contains("goal done")),
+            "{told:?}"
+        );
         track.say_what_waits();
         track
     }

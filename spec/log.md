@@ -1,9 +1,22 @@
 # Log
 
+This file is closed. A new entry goes in a file of its own under [log/](log/index.md), and `task spec:log` prints them all.
+
 ## 2026-12-29
 
-- The [Mac app](tech/mac-app.md) is a Tauri app in `app/`, and no longer planned in Swift, by owner decision ([ADR-0150](adr/0150-the-mac-app-is-a-tauri-app.md)). Its first part is there
-  (`S967`): the sidebar, sessions, and the conversation. It is not released.
+- [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
+  guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
+  is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
+- The owner read every text that Servo sends a model and approved these changes. The person is "the user" in all of them. Servo's messages are between `<harness>` tags
+  [on APIs without a role for them](tech/provider-apis.md#messages). A refused command starts with `Not run:`, which `tool.vetoed` keeps as `content`. What
+  a [GitHub block](tech/github.md#what-the-model-is-told) is comes with the first one and not in the system prompt. The message about an agent that ended has no counts.
+  Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
+- A refused line that Servo cannot read [names the word or option](tech/auto-permissions.md) that leaves open what it runs, by owner decision. Before, it
+  said that "what a command starts cannot be told", which helped neither the owner nor the model.
+- The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
+  said only what the command does.
+- The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
+  names its command, as in `2 memories to approve, review them with /memory`, and a list of keys has wider gaps.
 - A sandboxed command can read the files of [automations](tech/automations.md) and their scripts, and still write none of them. The owner was asked to leave the sandbox
   for a `cat` of what `automation show` prints anyway. What Servo keeps beside them stays closed.
 - A diagram with [no room for the texts beside its lines](DESIGN.md) has numbers there and lists the texts below
@@ -16,8 +29,6 @@
   `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
 - The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
   Before, GitHub merged it after the fix, and every check ran twice.
-- [`app.bash_verbosity` and `app.transcript_verbosity`](tech/config.md) say how much of a conversation the Mac app shows, and apps read them with
-  [`config.app`](tech/rpc.md), by owner decision. Both are unreleased.
 - An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
   still fetched over `https` alone.
 - A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
@@ -28,6 +39,15 @@
 
 ## 2026-12-28
 
+- [Workflows](tech/workflows.md) (`F58`, [ADR-0098](adr/0098-a-workflow-is-a-folder-that-servo-runs.md)) have their final format and screens, approved by the owner: shorter settings (`repeat`,
+  `if`, `retry`, `steps: in parallel`), votes, filters, early stops, lists with fields, a form for missing inputs, a diagram, and the run's state with each
+  message of the owner. A project's workflows are trusted by name.
+- The first of three parts of [workflows](tech/workflows.md#what-is-built) is built (`S966`, `S985`, `S986`, `S1001`): the check, agent and command steps, groups and loops, `/workflows`
+  with its diagram, `/<name>` with a form, and `servo workflow`.
+- After the owner tried it, a workflow is [checked before it starts](tech/workflows.md#the-check-before-a-start), with Run anyway, Fix it for me, and Cancel; its plan is drawn
+  [above its start](tech/workflows.md#in-the-conversation); `d` on `/workflows` shows its [files](tech/workflows.md#the-definition); and a valid one in a reply has colors. Its color is a blue indigo.
+- `workflow read` prints a [workflow's file](tech/workflows.md#for-the-coordinator), the prompt says when to use `workflow`, and the line that asked for a start stays in the conversation, after the owner missed all three.
+- Servo will not [commit what a workflow's step leaves](tech/workflows.md#worktrees) in a shared worktree, by owner decision: the step is told and does it itself.
 - [Automations](tech/automations.md) (`F100`) are finished but for workflows: they start for what happens on [GitHub](tech/automations.md#github), go on in a session or let
   a small model [choose one](tech/automations.md#dispatch), try a [fix that fails](tech/automations.md#when-a-fix-fails-too) twice more, and can use `auto`
   ([ADR-0104](adr/0104-an-automation-can-use-auto.md) is accepted). Dispatch asks yes or no about each session, so that a decision model can answer it, and the service

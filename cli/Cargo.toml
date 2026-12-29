@@ -57,6 +57,7 @@ servo-agent-plugin-reviewer.workspace = true
 servo-agent-plugin-sandbox.workspace = true
 servo-agent-plugin-secrets.workspace = true
 servo-agent-plugin-skills.workspace = true
+servo-agent-plugin-workflows.workspace = true
 servo-agent-plugin-voice = { workspace = true, optional = true }
 servo-agent-plugin-worktree.workspace = true
 servo-agent-sdk = { workspace = true, features = ["host", "palette", "pricing"] }

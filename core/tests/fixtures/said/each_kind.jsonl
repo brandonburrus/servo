@@ -44,3 +44,7 @@
 {"seq":44,"ts":"2026-12-28T10:00:44.000Z","type":"permission.remembered","kind":"command","pattern":"make *","scope":"session"}
 {"seq":45,"ts":"2026-12-28T10:00:45.000Z","type":"plugin.error","plugin":"guard","point":"tool_before","message":"it broke"}
 {"seq":46,"ts":"2026-12-28T10:00:46.000Z","type":"session.notice","kind":"compaction","message":"Compacted"}
+{"seq":47,"ts":"2026-12-28T10:00:47.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.asked","data":{"workflow":"improve","line":"/improve file=src/a.rs"}}
+{"seq":48,"ts":"2026-12-28T10:00:48.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.started","data":{"workflow":"improve","run":1,"steps":["Improve","Show"]}}
+{"seq":49,"ts":"2026-12-28T10:00:49.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.step_failed","data":{"workflow":"improve","run":1,"step":"Judge#2","reason":"it timed out"}}
+{"seq":50,"ts":"2026-12-28T10:00:50.000Z","type":"plugin.event","plugin":"workflows","kind":"workflow.ended","data":{"workflow":"improve","run":1,"state":"stopped","ms":14000,"by_owner":true}}
