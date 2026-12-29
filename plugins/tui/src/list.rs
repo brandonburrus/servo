@@ -92,14 +92,7 @@ pub(crate) fn row(
     };
     let gap = between(&left, &right);
     let mut spans = vec![
-        Span::styled(
-            "│",
-            if selected {
-                prose.patch(palette.style(Role::Selected))
-            } else {
-                dim
-            },
-        ),
+        Span::styled("│", if selected { prose } else { dim }),
         Span::raw(" "),
     ];
     spans.extend(left);
@@ -111,8 +104,8 @@ pub(crate) fn row(
     spans.push(Span::raw(" "));
     spans.push(Span::styled("│", dim));
     if selected {
-        // Everything inside the edges takes the fill; the right edge does not, so
-        // the mark is the left bar and the fill together.
+        // Everything inside the edges takes the fill and the edges do not: a line is drawn in
+        // the middle of its cell, so a filled edge would stand out of the box by half a cell.
         let fill = palette.style(Role::Selected);
         let last = spans.len() - 1;
         for span in spans.get_mut(1..last).unwrap_or_default() {
@@ -131,7 +124,12 @@ pub(crate) fn select(buffer: &mut Buffer, area: Rect, rows: Range<usize>, palett
         let line = Rect::new(area.x, area.y + 1 + row, area.width, 1).intersection(buffer.area);
         let edge = Rect::new(line.x, line.y, line.width.min(1), line.height);
         buffer.set_style(edge, palette.style(Role::Prose));
-        let filled = Rect::new(line.x, line.y, line.width.saturating_sub(1), line.height);
+        let filled = Rect::new(
+            line.x + edge.width,
+            line.y,
+            line.width.saturating_sub(2),
+            line.height,
+        );
         buffer.set_style(filled, fill);
     }
 }

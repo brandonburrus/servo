@@ -35,13 +35,11 @@ pub(crate) struct Around<'a> {
 }
 
 pub(crate) fn left_edge(picked: bool, palette: &Palette) -> Span<'static> {
-    let style = match picked {
-        true => palette
-            .style(Role::Prose)
-            .patch(palette.style(Role::Selected)),
-        false => palette.style(Role::Dim),
+    let role = match picked {
+        true => Role::Prose,
+        false => Role::Dim,
     };
-    Span::styled("│", style)
+    Span::styled("│", palette.style(role))
 }
 
 /// `one` for one of them, and `many` for any other number, with the number in front.
