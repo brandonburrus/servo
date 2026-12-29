@@ -179,7 +179,8 @@ export class World {
     if (this.env.HOME)
       execFileSync(SERVO!, ["session", "stop", "--all"], { env: this.env, stdio: "ignore" });
     this.model?.kill();
-    rmSync(this.home, { recursive: true, force: true });
+    // A process that is leaving can still write something.
+    rmSync(this.home, { recursive: true, force: true, maxRetries: 10 });
   }
 }
 
