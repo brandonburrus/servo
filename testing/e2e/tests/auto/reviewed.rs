@@ -59,13 +59,11 @@ fn a_line_that_cannot_be_read_is_flagged_without_a_review() {
     let world = World::running(&["X=true; eval \"$X\"", "eval \"$Y\"", "touch made"], []);
     world.goes();
     let refusals = world.refusals();
-    assert!(
-        refusals[0].contains("cannot check this line"),
-        "{refusals:?}"
-    );
-    assert!(
-        refusals[0].contains("Write it more plainly"),
-        "{refusals:?}"
+    assert_eq!(
+        refusals[0],
+        "Servo can't tell what this line would do, because `\"$X\"` after `eval` is only known \
+         when it runs.\nWrite that part out, or do it in a plainer way. The next line that can't \
+         be checked is put to the user."
     );
     // The next one is for the owner, also when it is another line.
     assert_eq!(world.asked(), ["eval \"$Y\""]);
