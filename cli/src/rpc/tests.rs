@@ -400,3 +400,32 @@ fn an_app_hears_when_a_session_starts_and_ends() {
         },
     );
 }
+
+#[test]
+fn a_folder_is_trusted_before_a_session_is_opened_there() {
+    at_home(
+        "rpc::tests::a_folder_is_trusted_before_a_session_is_opened_there",
+        |root| async move {
+            let mut other = Other::greeting(&app(&root)).await;
+            let folder = root.join("project");
+            let asked = other.call("folders.trust", json!({"path": folder})).await;
+            let digest = &asked["result"]["needs"]["digest"];
+            assert!(digest.is_string(), "{asked}");
+            let stale = json!({"accept": true, "digest": "another"});
+            let stale = json!({"path": folder, "answer": stale});
+            let again = other.call("folders.trust", stale).await;
+            assert_eq!(again["result"], asked["result"], "it is asked again");
+            let answer = json!({"accept": true, "digest": digest});
+            let answered = json!({"path": folder, "answer": answer});
+            let answered = other.call("folders.trust", answered).await;
+            assert_eq!(answered["result"], json!({}), "{answered}");
+            let settled = other.call("folders.trust", json!({"path": folder})).await;
+            assert_eq!(settled["result"], json!({}), "{settled}");
+            for path in [PathBuf::from("project"), root.join("nothing")] {
+                let refused = other.call("folders.trust", json!({"path": path})).await;
+                let code = &refused["error"]["data"]["code"];
+                assert_eq!(code, "invalid", "{refused}");
+            }
+        },
+    );
+}

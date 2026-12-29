@@ -1,8 +1,9 @@
-//! The `servo rpc` that the page talks to, one message to a line.
+//! The `servo rpc` of each window, which its page talks to, one message to a line.
 
 use crate::shell_env;
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
@@ -20,15 +21,15 @@ pub enum Said {
     Over(String),
 }
 
-#[derive(Default)]
 struct Running {
-    child: Option<Child>,
+    child: Child,
     input: Option<ChildStdin>,
 }
 
 #[derive(Default)]
 pub struct Servo {
-    running: Mutex<Running>,
+    /// By the label of the window.
+    running: Mutex<HashMap<String, Running>>,
     shell: OnceLock<shell_env::Read>,
 }
 
@@ -38,13 +39,13 @@ const MOST_LINES: usize = 500;
 const MOST_SAID: usize = 4096;
 
 impl Servo {
-    fn running(&self) -> std::sync::MutexGuard<'_, Running> {
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Start it, in place of one that runs. It says whether the login shell answered.
-    pub fn start(&self, heard: Channel<Said>) -> Result<bool, String> {
-        self.end();
+    pub fn start(&self, window: &str, heard: Channel<Said>) -> Result<bool, String> {
+        self.end(window);
         let shell = self.shell.get_or_init(shell_env::read);
         let path = shell
             .environment
@@ -68,11 +69,9 @@ impl Servo {
             .spawn()
             .map_err(|error| format!("Servo did not start: {error}"))?;
         let (output, errors) = (child.stdout.take(), child.stderr.take());
-        {
-            let mut running = self.running();
-            running.input = child.stdin.take();
-            running.child = Some(child);
-        }
+        let input = child.stdin.take();
+        let running = Running { child, input };
+        self.running().insert(window.to_owned(), running);
         let said = thread::spawn(move || errors.map(last_of).unwrap_or_default());
         let (send, lines) = mpsc::sync_channel::<String>(4 * MOST_LINES);
         thread::spawn(move || {
@@ -101,31 +100,33 @@ impl Servo {
         Ok(shell.is_of_shell)
     }
 
-    pub fn send(&self, line: &str) -> io::Result<()> {
+    pub fn send(&self, window: &str, line: &str) -> io::Result<()> {
         let mut running = self.running();
-        let input = running.input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        let input = running
+            .get_mut(window)
+            .and_then(|it| it.input.as_mut())
+            .ok_or(io::ErrorKind::BrokenPipe)?;
         input.write_all(line.as_bytes())?;
         input.write_all(b"\n")?;
         input.flush()
     }
 
     /// Close what it reads, and wait a moment for it to end.
-    pub fn close(&self) {
-        let mut running = self.running();
-        running.input = None;
-        let Some(child) = running.child.as_mut() else {
+    pub fn close(&self, window: &str) {
+        // The others go on meanwhile.
+        let Some(Running { mut child, input }) = self.running().remove(window) else {
             return;
         };
+        drop(input);
         let until = Instant::now() + Duration::from_secs(2);
         while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
             thread::sleep(Duration::from_millis(10));
         }
     }
 
-    pub fn end(&self) {
-        let mut running = self.running();
-        running.input = None;
-        if let Some(mut child) = running.child.take() {
+    pub fn end(&self, window: &str) {
+        let running = self.running().remove(window);
+        if let Some(Running { mut child, .. }) = running {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -173,7 +174,7 @@ mod tests {
 
     #[test]
     fn sending_without_a_servo_is_an_error() {
-        let error = Servo::default().send("{}").unwrap_err();
+        let error = Servo::default().send("main", "{}").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 

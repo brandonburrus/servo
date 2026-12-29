@@ -386,6 +386,24 @@
       ],
       "type": "object"
     },
+    "AttachFile": {
+      "description": "Read a file that the owner attaches to a message, from wherever they have it. What Servo\nkeeps from being read is refused, and so is what no message can carry.",
+      "properties": {
+        "folder": {
+          "description": "The folder that the session works in, or that a new one would.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file: absolute, from `~/` on, or from `folder` on.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "folder",
+        "path"
+      ],
+      "type": "object"
+    },
     "AttachedFile": {
       "description": "A file that was sent with a message.",
       "properties": {
@@ -406,6 +424,35 @@
       "required": [
         "media_type",
         "blob"
+      ],
+      "type": "object"
+    },
+    "BlobPart": {
+      "description": "A stretch of a file.",
+      "properties": {
+        "bytes": {
+          "description": "How many bytes the whole file has.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "data_b64": {
+          "description": "Base64 of this part alone.",
+          "type": "string"
+        },
+        "next": {
+          "description": "Where the rest starts. Absent at the end.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data_b64",
+        "bytes"
       ],
       "type": "object"
     },
@@ -1899,6 +1946,99 @@
       ],
       "type": "object"
     },
+    "Completion": {
+      "description": "One way to finish what a person types: the arguments of a [`SlashCommand`], or the\nname of a file.",
+      "properties": {
+        "detail": {
+          "description": "What the row says about it.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompletionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it is, when it is not what the list is of."
+        },
+        "label": {
+          "description": "What the row shows, when the value is not what a person reads.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the issue or the pull request it names stands, for the color of its number."
+        },
+        "value": {
+          "description": "What replaces what was typed: everything after the command's name, or everything\nafter the `@` of a file or the `#` of a number.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "CompletionKind": {
+      "description": "What a [`Completion`] names among the files.",
+      "oneOf": [
+        {
+          "const": "agent",
+          "description": "An agent the session can start, by the name of its definition.",
+          "type": "string"
+        },
+        {
+          "const": "input",
+          "description": "An input that the command takes as `name=value`. The row shows the name with its `=`.",
+          "type": "string"
+        },
+        {
+          "const": "file",
+          "description": "A file that is the value of an input. The row shows it with an `@`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Completions": {
+      "description": "The ways to finish what a person types, best first.",
+      "properties": {
+        "absent": {
+          "description": "Whether there is nothing here that could be named like that, so that no list opens.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why nobody can say what there is, for the list to show in place of rows.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reading": {
+          "description": "Whether the files or a server are still being read, so that asking again can find more.",
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Completion"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ConfigApply": {
       "description": "When a change to one user-config key reaches a running `servo`.\n\nOrdered from soonest to latest, so the latest of several keys is their\nmaximum.",
       "oneOf": [
@@ -2880,7 +3020,7 @@
           "type": "integer"
         },
         "data_b64": {
-          "description": "Base64 of a [`ContentKind::Picture`].",
+          "description": "Base64 of a [`ContentKind::Picture`] and every file to upload.",
           "type": [
             "string",
             "null"
@@ -2899,7 +3039,7 @@
           ]
         },
         "media_type": {
-          "description": "Such as `image/png`, for a [`ContentKind::Picture`].",
+          "description": "Such as `image/png`, for a [`ContentKind::Picture`] and every file to upload.",
           "type": [
             "string",
             "null"
@@ -3041,6 +3181,28 @@
       ],
       "type": "object"
     },
+    "FileToAttach": {
+      "description": "A file that a message can carry.",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/FileContent",
+          "description": "A text, which a message names with an `@`. All others, a PDF and a recording among them,\nhave their `media_type` and `data_b64`, to upload."
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it is: from the folder on, or absolute for one outside of it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
     "FilesChanged": {
       "description": "These of the watched files and folders changed.",
       "properties": {
@@ -3136,6 +3298,24 @@
       ],
       "type": "object"
     },
+    "FindReferences": {
+      "description": "Find the issues and pull requests that finish a number, as `complete` does in a session, for\na message that starts one. It answers at once with what is known: an app asks again while\n`reading` says that more is on its way.",
+      "properties": {
+        "root": {
+          "description": "As [`Workspace::root`] has it, or a worktree of one.",
+          "type": "string"
+        },
+        "typed": {
+          "description": "The digits typed after the `#`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "typed"
+      ],
+      "type": "object"
+    },
     "FolderList": {
       "description": "Folders, without hidden ones and without any file.",
       "properties": {
@@ -3166,6 +3346,23 @@
       "required": [
         "root"
       ],
+      "type": "object"
+    },
+    "FolderTrust": {
+      "description": "What came of [`TrustFolder`].",
+      "properties": {
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrustNeed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the owner has to be asked. Without it a session can be opened there."
+        }
+      },
       "type": "object"
     },
     "ForkAnswer": {
@@ -4493,6 +4690,23 @@
       "required": [
         "root"
       ],
+      "type": "object"
+    },
+    "ListReviewers": {
+      "description": "List the models that could review commands in the permission mode `auto`. It writes\nnothing.",
+      "properties": {
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderSetup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The first provider, which is not added yet, with the model that new sessions will\nstart on. The answer then has no choices when there is nothing to choose: the config\nsays already how commands are allowed, or nothing can review them."
+        }
+      },
       "type": "object"
     },
     "ListSessions": {
@@ -7872,6 +8086,74 @@
       ],
       "type": "object"
     },
+    "ProviderSetup": {
+      "description": "A provider to check, and then to add.",
+      "properties": {
+        "api": {
+          "description": "The API, for one that is not built in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "base_url": {
+          "description": "Where it is, when that is not what its preset says.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_effort": {
+          "description": "The effort that model is asked for, when it is not left to the model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default_model": {
+          "description": "The model that new sessions start on from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "name": {
+          "description": "What the config calls it.",
+          "type": "string"
+        },
+        "permissions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The permission mode that new sessions start in from now on."
+        },
+        "preset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewer": {
+          "description": "The model of it that reviews commands from now on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "ProviderTested": {
       "description": "A provider that answered.",
       "properties": {
@@ -8897,6 +9179,29 @@
       ],
       "type": "object"
     },
+    "ReadSessionBlob": {
+      "description": "Read a file that was sent with a message of a session, without opening it, a part of at most\n2 MiB at a time.",
+      "properties": {
+        "blob": {
+          "$ref": "#/$defs/BlobRef"
+        },
+        "id": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Where to start, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "blob"
+      ],
+      "type": "object"
+    },
     "ReadStorage": {
       "description": "What the stored sessions take on the disk.",
       "type": "object"
@@ -9107,6 +9412,104 @@
           "type": "string"
         }
       ]
+    },
+    "ReviewerChoice": {
+      "description": "A model that could review commands, and who is sent them when it does.",
+      "properties": {
+        "decides": {
+          "description": "It is made for decisions: it answers with probabilities and writes no reasons.",
+          "type": "boolean"
+        },
+        "fallback": {
+          "description": "It is the one that reviews while the config names no reviewer.",
+          "type": "boolean"
+        },
+        "flag_above": {
+          "description": "The probability from which a decision model's answer counts as a yes, written as a\nnumber.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "As `provider/model`.",
+          "type": "string"
+        },
+        "new_to": {
+          "description": "Those of them who are sent none today.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OfferedPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "description": "What its provider calls itself.",
+          "type": "string"
+        },
+        "receives": {
+          "description": "Who is sent the commands, in the order they go through. Nobody when it runs on this\nmachine.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderChoice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The provider to add before it can be asked."
+        },
+        "title": {
+          "description": "What to call it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "title",
+        "provider"
+      ],
+      "type": "object"
+    },
+    "ReviewerChoices": {
+      "description": "The models that could review commands.",
+      "properties": {
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ReviewerChoice"
+          },
+          "type": "array"
+        },
+        "keeps_keys": {
+          "description": "The same as [`ProviderChoices::keeps_keys`].",
+          "type": "boolean"
+        },
+        "sandboxed": {
+          "description": "Whether a sandbox confines commands here, without which edits are reviewed too.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "choices",
+        "keeps_keys",
+        "sandboxed"
+      ],
+      "type": "object"
     },
     "Role": {
       "description": "A job a colour does on the surface.\n\nThe list is closed on purpose. A new hue means a new job, and a new job means\na decision, not a call site that wanted one more shade of grey.",
@@ -9992,6 +10395,23 @@
       ],
       "type": "object"
     },
+    "SetProviderKey": {
+      "description": "Give a configured provider another key, once the provider has taken it. Nothing is written\nwhen it refuses the key or does not answer.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/SetupKey"
+        },
+        "name": {
+          "description": "What the config calls the provider.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "key"
+      ],
+      "type": "object"
+    },
     "SetSetting": {
       "description": "Set one key of the owner's config, or of a trusted project's. Nothing is written when\nthe result would not be read.",
       "properties": {
@@ -10769,6 +11189,29 @@
       "required": [
         "accept",
         "digest"
+      ],
+      "type": "object"
+    },
+    "TrustFolder": {
+      "description": "Settle whether the project of a folder is trusted, before any session is opened there.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TrustAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the owner said to the [`FolderTrust::needs`] of the call before."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -11719,6 +12162,15 @@
         "$ref": "#/$defs/DoctorReport"
       }
     },
+    "files.attach": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/AttachFile"
+      },
+      "reply": {
+        "$ref": "#/$defs/FileToAttach"
+      }
+    },
     "files.changed": {
       "from": "servo",
       "params": {
@@ -11777,6 +12229,15 @@
       },
       "reply": {
         "$ref": "#/$defs/FolderRoot"
+      }
+    },
+    "folders.trust": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/TrustFolder"
+      },
+      "reply": {
+        "$ref": "#/$defs/FolderTrust"
       }
     },
     "github.cancel": {
@@ -12076,6 +12537,24 @@
         "$ref": "#/$defs/ProviderRemoved"
       }
     },
+    "providers.reviewers": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ListReviewers"
+      },
+      "reply": {
+        "$ref": "#/$defs/ReviewerChoices"
+      }
+    },
+    "providers.set_key": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/SetProviderKey"
+      },
+      "reply": {
+        "$ref": "#/$defs/ProviderChecked"
+      }
+    },
     "providers.test": {
       "from": "app",
       "params": {
@@ -12116,6 +12595,15 @@
       },
       "reply": {
         "$ref": "#/$defs/EmptyResult"
+      }
+    },
+    "sessions.blob": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/ReadSessionBlob"
+      },
+      "reply": {
+        "$ref": "#/$defs/BlobPart"
       }
     },
     "sessions.card": {
@@ -12476,6 +12964,15 @@
       },
       "reply": {
         "$ref": "#/$defs/BranchPulls"
+      }
+    },
+    "workspaces.references": {
+      "from": "app",
+      "params": {
+        "$ref": "#/$defs/FindReferences"
+      },
+      "reply": {
+        "$ref": "#/$defs/Completions"
       }
     },
     "workspaces.set": {

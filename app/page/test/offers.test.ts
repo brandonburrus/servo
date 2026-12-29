@@ -1,0 +1,145 @@
+import type * as Servo from "servo-protocol";
+import { expect, test } from "vitest";
+import { commandOffers, commandsSource, valuesSource } from "../src/model/commands";
+import { Finder, type Offers, type Source, fitting } from "../src/model/offers";
+
+const key = (it: string, more: object = {}) => ({ key: it, shiftKey: false, metaKey: false, altKey: false, ctrlKey: false, ...more });
+const slash = (name: string, more: Partial<Servo.SlashState> = {}): Servo.SlashState =>
+  ({ name, summary: `About ${name}`, usage: "", cancellable: false, echoed: true, ...more });
+
+function field(sources: Source[]) {
+  const now = { text: "", at: 0 };
+  const finder = new Finder(sources, (text, at) => {
+    Object.assign(now, { text, at });
+    finder.look(text, at);
+  });
+  const type = (text: string, at = text.length) => {
+    Object.assign(now, { text, at });
+    finder.look(text, at);
+  };
+  return { now, finder, type, names: () => finder.offers?.rows.map((it) => it.name) };
+}
+
+function commands(all: Servo.SlashState[] | null = null) {
+  const ran: string[] = [];
+  return { ran, ...field([commandsSource(() => commandOffers(all, (name) => ran.push(name)))]) };
+}
+
+test("the best fit comes first, and equal ones stay in their order", () => {
+  const names = ["worktree", "create-pr", "reload", "rename", "cost"];
+  expect(fitting(names, "RE", (it) => it)).toEqual(["reload", "rename", "worktree", "create-pr"]);
+  expect(fitting(names, "", (it) => it)).toEqual(names);
+});
+
+test("a slash at the start of a message lists the commands in groups, and elsewhere it lists nothing", () => {
+  const { finder, type } = commands();
+  type("/");
+  expect(finder.isOpen).toBe(true);
+  expect(finder.offers!.rows[0]).toMatchObject({ name: "new", group: "This session" });
+  type("/co");
+  expect(finder.offers!.rows.every((it) => it.group === undefined)).toBe(true);
+  for (const text of ["see /", "/usr/bin", "/a.txt", "/cost now"]) {
+    type(text);
+    expect(finder.isOpen, text).toBe(false);
+  }
+});
+
+test("a session offers what it has, with its skills at the end", () => {
+  const { type, finder } = commands([
+    slash("cost"), slash("theme"), slash("tidy", { kind: "Skill" }), slash("linear:triage", { kind: "MCP prompt" }), slash("own"),
+  ]);
+  type("/");
+  expect(finder.offers!.rows.map((it) => [it.name, it.group, it.tags?.[0]?.text])).toEqual([
+    ["cost", "What happened", undefined], ["own", "Others", undefined], ["tidy", "Skills", "Skill"], ["linear:triage", "Skills", "linear"],
+  ]);
+});
+
+test("Return runs a command at once, and Tab writes its name", () => {
+  const { ran, finder, type, now } = commands();
+  type("/comp");
+  expect(finder.press(key("Enter"))).toBe(true);
+  expect(ran).toEqual(["compact"]);
+  expect(now.text).toBe("");
+  type("/comp");
+  finder.press(key("Tab"));
+  expect(ran).toEqual(["compact"]);
+  expect(now.text).toBe("/compact ");
+  // It can do nothing without a name.
+  type("/ren");
+  finder.press(key("Enter"));
+  expect(ran).toEqual(["compact"]);
+  expect(now.text).toBe("/rename ");
+});
+
+test("the arrows go around, and Escape closes the list until something else is typed", () => {
+  const { finder, type } = commands([slash("cost"), slash("copy"), slash("config")]);
+  type("/co");
+  expect(finder.at).toBe(0);
+  finder.press(key("ArrowUp"));
+  expect(finder.at).toBe(2);
+  finder.press(key("ArrowDown"));
+  expect(finder.at).toBe(0);
+  finder.press(key("Escape"));
+  expect(finder.isOpen).toBe(false);
+  expect(finder.press(key("Enter"))).toBe(false);
+  type("/cos");
+  expect(finder.isOpen).toBe(true);
+});
+
+test("a name that nothing has says so, and Return is not for the list", () => {
+  const { finder, type } = commands();
+  type("/nothing");
+  expect(finder.isOpen).toBe(true);
+  expect(finder.offers!.none).toBe("No command is called that");
+  expect(finder.press(key("Enter"))).toBe(false);
+});
+
+test("a draft that comes back opens no list", () => {
+  const { finder } = commands();
+  finder.got("/co");
+  expect(finder.isOpen).toBe(false);
+});
+
+test("a late answer to older words is dropped, and a later one keeps the row that was gone to", () => {
+  const asked: ((offers: Offers) => void)[] = [];
+  const { finder, type, names } = field([{
+    label: "Files", nameWidth: 148, find: (_, tell) => void asked.push(tell),
+    asks: (text, at) => (text.startsWith("@") ? { from: 0, to: at, typed: text.slice(1, at) } : null),
+  }]);
+  const rows = (...all: string[]) => ({ rows: all.map((name) => ({ id: name, name, drawing: { path: "" } })), none: "" });
+  type("@a");
+  type("@ab");
+  asked[0]!(rows("a"));
+  expect(finder.isOpen).toBe(false);
+  asked[1]!(rows("ab", "abc"));
+  finder.press(key("ArrowDown"));
+  asked[1]!(rows("abb", "ab", "abc"));
+  expect(names()).toEqual(["abb", "ab", "abc"]);
+  expect(finder.offers!.rows[finder.at]!.name).toBe("abc");
+});
+
+test("the efforts open on the one that is set, and others are what Servo completes", async () => {
+  const set: string[] = [];
+  const { finder, type, now } = field([valuesSource({
+    efforts: () => ({ levels: ["low", "high"], current: "high" }), setEffort: (it) => set.push(it),
+    complete: async (command, typed) => (command === "branch" ? { rows: [{ value: `${typed}ain`, label: "" }] } : null),
+  })]);
+  type("/effort ");
+  expect(finder.offers!.rows.map((it) => [it.name, it.isCurrent])).toEqual([["Low", false], ["High", true]]);
+  expect(finder.at).toBe(1);
+  finder.press(key("ArrowUp"));
+  finder.press(key("Enter"));
+  expect(set).toEqual(["low"]);
+  type("/branch m");
+  await Promise.resolve();
+  await Promise.resolve();
+  // The typed name may be one that is new, so no row is chosen by itself.
+  expect(finder.at).toBe(-1);
+  expect(finder.press(key("Enter"))).toBe(false);
+  finder.press(key("Tab"));
+  finder.press(key("Enter"));
+  expect(now.text).toBe("/branch main");
+  type("/rename x");
+  await Promise.resolve();
+  expect(finder.isOpen).toBe(false);
+});

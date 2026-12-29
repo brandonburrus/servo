@@ -536,6 +536,17 @@ export interface Attach {
   name: string;
 }
 
+/**
+ * Read a file that the owner attaches to a message, from wherever they have it. What Servo
+ * keeps from being read is refused, and so is what no message can carry.
+ */
+export interface AttachFile {
+  /** The folder that the session works in, or that a new one would. */
+  folder: string;
+  /** The file: absolute, from `~/` on, or from `folder` on. */
+  path: string;
+}
+
 /** A file that was sent with a message. */
 export interface AttachedFile {
   /** Where its bytes are kept. */
@@ -3519,12 +3530,12 @@ export interface FailureBlock {
 /** What is in a file, when an app can show it. */
 export interface FileContent {
   bytes: number;
-  /** Base64 of a `ContentKind::Picture`. */
+  /** Base64 of a `ContentKind::Picture` and every file to upload. */
   data_b64?: string | null;
   kind: ContentKind;
   /** How many lines the text has. */
   lines?: number | null;
-  /** Such as `image/png`, for a `ContentKind::Picture`. */
+  /** Such as `image/png`, for a `ContentKind::Picture` and every file to upload. */
   media_type?: string | null;
   /** The hash of its bytes in lower-case hex, for a text or a picture. */
   sha256?: string | null;
@@ -3576,6 +3587,18 @@ export interface FileList {
   entries: FileEntry[];
   /** Whether others come after these. */
   more?: boolean;
+}
+
+/** A file that a message can carry. */
+export interface FileToAttach {
+  /**
+   * A text, which a message names with an `@`. All others, a PDF and a recording among them,
+   * have their `media_type` and `data_b64`, to upload.
+   */
+  content: FileContent;
+  name: string;
+  /** Where it is: from the folder on, or absolute for one outside of it. */
+  path: string;
 }
 
 /** These of the watched files and folders changed. */
@@ -3648,6 +3671,18 @@ export interface FindRecords {
 }
 
 /**
+ * Find the issues and pull requests that finish a number, as `complete` does in a session, for
+ * a message that starts one. It answers at once with what is known: an app asks again while
+ * `reading` says that more is on its way.
+ */
+export interface FindReferences {
+  /** As `Workspace::root` has it, or a worktree of one. */
+  root: string;
+  /** The digits typed after the `#`. */
+  typed: string;
+}
+
+/**
  * Why the model stopped. Providers report reasons servo does not enumerate, so
  * this is an open string rather than an enum that would reject them.
  */
@@ -3664,6 +3699,12 @@ export interface FolderList {
 export interface FolderRoot {
   /** The folder as it really is, with every link followed. */
   root: string;
+}
+
+/** What came of `TrustFolder`. */
+export interface FolderTrust {
+  /** What the owner has to be asked. Without it a session can be opened there. */
+  needs?: TrustNeed | null;
 }
 
 export interface ForkAnswerMade extends NewFork {
@@ -4510,6 +4551,19 @@ export interface ListProviders {
 export interface ListPulls {
   /** As `Workspace::root` has it, or a worktree of one. */
   root: string;
+}
+
+/**
+ * List the models that could review commands in the permission mode `auto`. It writes
+ * nothing.
+ */
+export interface ListReviewers {
+  /**
+   * The first provider, which is not added yet, with the model that new sessions will
+   * start on. The answer then has no choices when there is nothing to choose: the config
+   * says already how commands are allowed, or nothing can review them.
+   */
+  setup?: ProviderSetup | null;
 }
 
 /** The stored sessions, newest first. An agent's is found through the session that started it. */
@@ -6726,6 +6780,26 @@ export interface ProviderRemoved {
   secret?: string | null;
 }
 
+/** A provider to check, and then to add. */
+export interface ProviderSetup {
+  /** The API, for one that is not built in. */
+  api?: string | null;
+  /** Where it is, when that is not what its preset says. */
+  base_url?: string | null;
+  /** The effort that model is asked for, when it is not left to the model. */
+  default_effort?: string | null;
+  /** The model that new sessions start on from now on. */
+  default_model?: string | null;
+  key?: SetupKey;
+  /** What the config calls it. */
+  name: string;
+  /** The permission mode that new sessions start in from now on. */
+  permissions?: PermissionMode | null;
+  preset?: string | null;
+  /** The model of it that reviews commands from now on. */
+  reviewer?: string | null;
+}
+
 /** A provider that answered. */
 export interface ProviderTested {
   /** What it answered, and what is known of the models that the config names, in Markdown. */
@@ -7277,6 +7351,17 @@ export interface ReadSession {
   limit?: number | null;
 }
 
+/**
+ * Read a file that was sent with a message of a session, without opening it, a part of at most
+ * 2 MiB at a time.
+ */
+export interface ReadSessionBlob {
+  blob: BlobRef;
+  id: SessionId;
+  /** Where to start, in bytes. */
+  offset?: number;
+}
+
 /** Read what the session and everything below it spent. */
 export interface ReadSpending {
 }
@@ -7579,6 +7664,44 @@ export interface ReviewedLine {
    * commands, and for one that no glob names.
    */
   suggested?: string | null;
+}
+
+/** A model that could review commands, and who is sent them when it does. */
+export interface ReviewerChoice {
+  /** It is made for decisions: it answers with probabilities and writes no reasons. */
+  decides?: boolean;
+  /** It is the one that reviews while the config names no reviewer. */
+  fallback?: boolean;
+  /**
+   * The probability from which a decision model's answer counts as a yes, written as a
+   * number.
+   */
+  flag_above?: string | null;
+  /** As `provider/model`. */
+  model: string;
+  /** Those of them who are sent none today. */
+  new_to?: string[];
+  price?: OfferedPrice | null;
+  /** What its provider calls itself. */
+  provider: string;
+  /**
+   * Who is sent the commands, in the order they go through. Nobody when it runs on this
+   * machine.
+   */
+  receives?: string[];
+  /** The provider to add before it can be asked. */
+  setup?: ProviderChoice | null;
+  /** What to call it. */
+  title: string;
+}
+
+/** The models that could review commands. */
+export interface ReviewerChoices {
+  choices: ReviewerChoice[];
+  /** The same as `ProviderChoices::keeps_keys`. */
+  keeps_keys: boolean;
+  /** Whether a sandbox confines commands here, without which edits are reviewed too. */
+  sandboxed: boolean;
 }
 
 /** The model that reviews commands, and what it goes by. */
@@ -8232,6 +8355,16 @@ export interface SetDefaultModel {
   effort?: string | null;
   /** As `provider/model`. */
   model: string;
+}
+
+/**
+ * Give a configured provider another key, once the provider has taken it. Nothing is written
+ * when it refuses the key or does not answer.
+ */
+export interface SetProviderKey {
+  key: SetupKey;
+  /** What the config calls the provider. */
+  name: string;
 }
 
 /**
@@ -9139,6 +9272,13 @@ export interface TrustAnswer {
   digest: string;
 }
 
+/** Settle whether the project of a folder is trusted, before any session is opened there. */
+export interface TrustFolder {
+  /** What the owner said to the `FolderTrust::needs` of the call before. */
+  answer?: TrustAnswer | null;
+  path: string;
+}
+
 /** The project that the owner is asked to trust. */
 export interface TrustNeed {
   /** What names all of it as it is now. */
@@ -9668,12 +9808,14 @@ export interface AppCalls {
   "config.set": { params: SetSetting; reply: ConfigChange };
   "config.unset": { params: UnsetSetting; reply: ConfigChange };
   "doctor": { params: RunDoctor; reply: DoctorReport };
+  "files.attach": { params: AttachFile; reply: FileToAttach };
   "files.find": { params: FindFiles; reply: FoundFiles };
   "files.list": { params: ListFiles; reply: FileList };
   "files.read": { params: ReadFile; reply: FileContent };
   "files.watch": { params: WatchFiles; reply: EmptyResult };
   "folders.list": { params: ListFolders; reply: FolderList };
   "folders.open": { params: OpenFolder; reply: FolderRoot };
+  "folders.trust": { params: TrustFolder; reply: FolderTrust };
   "github.cancel": { params: CancelGitHubSignIn; reply: EmptyResult };
   "github.sign_in": { params: SignInToGitHub; reply: GitHubCode };
   "github.sign_out": { params: SignOutOfGitHub; reply: EmptyResult };
@@ -9705,10 +9847,13 @@ export interface AppCalls {
   "providers.list": { params: ListProviders; reply: ProviderList };
   "providers.presets": { params: ListChoices; reply: ProviderChoices };
   "providers.remove": { params: RemoveProvider; reply: ProviderRemoved };
+  "providers.reviewers": { params: ListReviewers; reply: ReviewerChoices };
+  "providers.set_key": { params: SetProviderKey; reply: ProviderChecked };
   "providers.test": { params: TestProvider; reply: ProviderTested };
   "pulls.list": { params: ListOpenPulls; reply: OpenPulls };
   "pulls.read": { params: ReadPull; reply: PullAnswer };
   "sessions.archive": { params: ArchiveSession; reply: EmptyResult };
+  "sessions.blob": { params: ReadSessionBlob; reply: BlobPart };
   "sessions.card": { params: ReadCard; reply: SessionCard };
   "sessions.close": { params: CloseSession; reply: EmptyResult };
   "sessions.delete": { params: DeleteSession; reply: Deleted };
@@ -9743,6 +9888,7 @@ export interface AppCalls {
   "workspaces.create": { params: CreateWorkspace; reply: FolderRoot };
   "workspaces.list": { params: ListWorkspaces; reply: Workspaces };
   "workspaces.pulls": { params: ListPulls; reply: BranchPulls };
+  "workspaces.references": { params: FindReferences; reply: Completions };
   "workspaces.set": { params: SetWorkspace; reply: EmptyResult };
 }
 

@@ -82,6 +82,9 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
+        if self.headers.get("Authorization") != "Bearer scenario-key":
+            self.refuse(401)
+            return
         body = json.dumps({"data": [{"id": "scenario"}, {"id": "other"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

@@ -1,6 +1,8 @@
 use std::io::Write as _;
 
 use servo_agent_core::EVENTS_FILE;
+use servo_agent_sdk::BlobRef;
+use servo_agent_sdk::protocol::connection::ReadBlob;
 use servo_agent_sdk::view::{BlockId, BlocksFrom, ReadBlocks};
 
 use super::*;
@@ -59,4 +61,39 @@ async fn what_is_not_there_is_refused() {
     both.blocks.after = Some(BlockId::new(1, 0));
     let refused = reading.page(both).await.expect_err("it names two");
     assert!(refused.to_string().contains("one block"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_file_that_was_sent_is_read_from_a_session_that_is_not_open() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    // The hash of "the shed".
+    const HASH: &str = "0733ff410d8ca69559794c8f9682ab1f09312ecc4c58eb9d08d139152c0c6d6a";
+    let root = tempfile::tempdir().expect("a folder");
+    let home = root.path().join("home/.servo");
+    store_session(root.path(), "one", "/work");
+    let blobs = home.join("sessions/one/blobs");
+    std::fs::create_dir_all(&blobs).expect("made");
+    let put = |text: &[u8]| {
+        let mut file = std::fs::OpenOptions::new();
+        let file = file.write(true).create(true).truncate(true).mode(0o600);
+        let mut file = file.open(blobs.join(HASH)).expect("opened");
+        file.write_all(text).expect("written");
+    };
+    put(b"the shed");
+    let reading = Reading::new(&home);
+    let ask = |blob: String, offset| {
+        let part = ReadBlob::new(BlobRef::new(blob), offset);
+        reading.blob(ReadSessionBlob::new(SessionId::new("one"), part))
+    };
+    let whole = ask(format!("sha256:{HASH}"), 0).await.expect("read");
+    assert_eq!(
+        (&*whole.data_b64, whole.next, whole.bytes),
+        ("dGhlIHNoZWQ=", None, 8)
+    );
+    let rest = ask(format!("sha256:{HASH}"), 4).await.expect("read");
+    assert_eq!((&*rest.data_b64, rest.bytes), ("c2hlZA==", 8));
+    assert!(ask("../events.jsonl".to_owned(), 0).await.is_err());
+    put(b"a barn");
+    let changed = ask(format!("sha256:{HASH}"), 0).await.expect_err("changed");
+    assert!(changed.to_string().contains("was changed"), "{changed}");
 }

@@ -35,16 +35,21 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | Release | What it brings |
 |---|---|
 | 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
-| 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
-| 2, everyday work | Changes, slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
-| 3, files and workspaces | The file tree, attaching lines, comments on changes, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
-| 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
+| 1, setup (`S182`, `S726`) | The first start (built): a folder, trust, a provider, a model, and who checks commands. The app's own `servo`, signed and notarized, in a disk image that updates itself |
+| 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
+| 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
+| 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
+| 2, everyday work | A command's full output, notifications, worktrees, `servo app` |
+| 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
-| 6, everything else | The inspector, cost and budgets, undo, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
+| 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
-Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
-Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
-A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
+Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
+The first start has no `New project…`, `Just chat`, or GitHub step yet. They come with what they lead to.
+Until the rest of the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
+Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
+A turn that failed offers `Try again`, `Compact and try again` when the conversation no longer fits the model, or `Fix key…` when the provider refused the key. That one opens the provider's form over the session. The other buttons that lead to the settings come with them.
 
 ## The window
 
@@ -316,12 +321,15 @@ has no button on `Return`. While the app reads the shell's environment, below, i
 
 How these pages work:
 
-- **`Folder`, `Trust`, `Provider`, and `Model`** stand at the top as breadcrumbs, and each one behind the owner can be
+- **`Folder`, `Trust`, `Provider`, `Model`, and `Permissions`** stand at the top as breadcrumbs, and each one behind the owner can be
   opened again. A step that is not needed is left out, such as the provider when one is configured.
 - **The first page also has `New project…` and `Just chat`**, which need no trust question.
 - **The trust page lists what the folder brings**: its `.servo.json` and what that changes, MCP servers, skills, and agents.
 - **Providers whose key is in the shell, or that answer on this Mac, come first** and say so. A key can also be pasted. The app
-  checks it with a request that costs nothing, and lists the models that the provider answers with.
+  checks it with a request that costs nothing, and lists the models that the provider answers with. An address from the public
+  catalog is shown whole and needs a yes before a key is asked for.
+- **[Who checks commands](provider-setup.md#who-checks-commands)** comes after the model: a model, with what 100 checks cost, or none. One whose
+  provider gets no commands today says who will receive them, and asks for its key there. Nothing is written before this page is done.
 - **The last step offers GitHub**, with `Sign in to GitHub…` and `Not now` side by side as equals. It says what signing in
   is for and that Servo can only read. The app shows a short code, copies it, and opens the page on GitHub that asks for it. Then it
   says who is signed in, and whether Servo can see the chosen folder's repository. If not, `Choose repositories…` opens
@@ -389,20 +397,28 @@ How these pages work:
   composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
-- **`@` and `/` complete** files, skills, and commands. Every slash command works, and what one
-  shows is drawn as a sheet, a list, or a page of text. `/help`, `/copy`, `/new`, `/sessions`,
+- **`@`, `#`, and `/` complete** files and agents, pull requests and issues, and commands and skills, also before the session has begun. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
+  description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
+- **Every slash command works**, one at a time in a session. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
+  short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
   `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and
   `/inspect` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
+- **A line that begins with `!` runs in the shell**, in the session's folder, and the model gets the output. The field says `Shell` in the place of `+`, and the command
+  stands in the conversation in a box with its output.
+- **`+` opens a menu** with what can begin or join a message: a file or an image, a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.
 - **Files are attached** by dropping or pasting them, or with a button. An attachment is [a mention in the text](surfaces.md), in its color and where the
   owner put it, such as `@limit.rs:22-26` or `@latency.png`, with a small picture of the code or the image over the field. Removing either removes the
   other, and a typed mention of a file that exists gets its picture too. Two files of one name are told apart by their folder. The limits and the paths that are never read are those of [terminal
-  attachments](terminal-attachments.md).
+  attachments](terminal-attachments.md). A name stands for a file only where it was typed or attached, so a pasted text that has one stays a text. An answer to a question
+  and a line for the shell carry no files.
+- **A file has the icon of its kind**, from the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) under the MIT license, and a folder the open or closed one of the app's own icons.
+- **A sent message shows its pictures** over its words, each in a box of one size so that nothing moves when it arrives. A click shows one large.
 - **Lines of a file are attached** from `Files` or `Changes`, with `Attach as context`. They are
   a mention with the file's name and the line numbers. The model gets the lines [as the owner
   saw them](terminal-attachments.md#lines-of-a-file), with the path and the numbers.
@@ -418,7 +434,7 @@ At most two buttons follow, by [the cause](rpc.md#the-conversation-as-blocks):
 
 | Cause | Buttons |
 |---|---|
-| The provider refused the key, or there is none | `Fix key…`, which opens the provider in the settings, and `Try again` |
+| The provider refused the key, or there is none | `Fix key…`, which opens the provider's form over the session, and `Try again`, which stands out once the key is changed |
 | The account has no credit left | `Open <provider>`, and `Try again` |
 | Too many requests, the provider is overloaded, or no network | `Try again` |
 | The model is not there, or not for this account | `Choose a model…`, and `Try again` |
@@ -443,7 +459,8 @@ agents, and stops a turn as the [limits](config.md) in the config do. A session 
 ### Undo
 
 `Undo from here`, the command, and the panel's menu open one dialog. It lists the restore points, each with its message
-and time, and shows for the chosen one which files change and how, each open to its lines, before anything does.
+and time, and shows for the chosen one which files change and how, each open to its lines, before anything does. From a message, the one
+before everything that the message did is chosen. It is [`/undo`](plugin-system.md#checkpoints-plugin) that runs behind it, so both do the same.
 `Restore` changes the files. The conversation stays, and Servo is told what was undone.
 
 ### Forks
@@ -555,7 +572,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   goes back, and so does the same button.
 - **`Changes`** has the views of [`/diff`](visibility.md): the last turn, uncommitted, the session,
   and the branch. The changed files stand in a tree, each with a mark for
-  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
+  new, changed, or deleted, and beside it are the changes of the chosen one, in one column or two, colored, with the name of each part of the file, and pictures side by side. A file says which command changed it last, and a click opens that step in the inspector. The owner selects
   lines, and comments on them or attaches them. The comments go to the field as they do in the terminal, each as a mention such as `@limit.rs:24`.
   What reviewers of the branch's pull request wrote stands under its line too, with `Ask to fix`. A menu goes back
   to an earlier state with [`Undo`](#undo). An agent that works in its own worktree has its changes in the same menu
@@ -567,7 +584,7 @@ shown, the oldest first, with `1 of 3` when more wait.
   setting says which comes first. In both a part can be picked and attached: a paragraph, a list, or a table of the
   formatted file stands for its lines.
 - **Files are always a tree, as they are in the project**, in `Changes`, `Files`, and a [pull request](#the-pull-requests-view): folders with their files, and never
-  only a flat list or a menu. The tree is left of the code. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
+  only a flat list or a menu. The tree is left of the code, and above it when the panel is narrow. A button folds it away, and the setting `File tree` puts it at the right or above. A folder that holds only one folder shares its line.
 - **`Agents`** has the tree of [`/agents`](subagents.md) with what each does and costs. One opens in
   the place of the conversation, where it can be messaged and stopped, and the toolbar shows the way
   back.
@@ -657,14 +674,17 @@ panel, and reads only. It shows as much as the terminal's:
 ## Settings
 
 `⌘,` opens a window of its own, with a field that finds a setting on any page. A change applies at
-once, and one that waits for the next session says so.
+once, in open sessions too, and after its turn in one that works. One that waits for the next session says so. One that Servo
+refuses goes back to what it was, with the reason below it.
+
+What is on the pages below comes with the part of the app that it is about, so a setting without an effect is never shown.
 
 The pages:
 
 | Page | Holds | For one workspace |
 |---|---|---|
 | General | What opens at the start, login, the menu bar, what `Return` does during a turn, whether work is folded, tips, the shortcut of the quick window, the version with [what is new](#what-is-new) in it, updates, and the `servo` link | No |
-| Appearance | Theme, how solid the sidebar and menus are, text size, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
+| Appearance | Theme, fonts and their sizes, how solid the window is, the lights of the message field, where the file tree is, workspace icons and colors, color behind changed lines, and how Markdown files open | No |
 | Notifications | Which events tell the owner, what a notification shows, and approving from one | No |
 | Voice | On or off, toggle or hold, language, and the installed model | No |
 | Models | The model and effort of new sessions, the backup, the one for titles and summaries, and compaction | On its page, without the backup |
@@ -684,8 +704,11 @@ workspace in the sidebar opens the window there. The other pages are about every
 have nothing for a single one.
 
 - **What the terminal shares is Servo's config**, read and written with `config.*` of [`servo
-  rpc`](rpc.md#about-servo). What only the app knows, such as its theme and where the file tree is, is
-  in its own preferences.
+  rpc`](rpc.md#about-servo). The window has a `servo rpc` of its own, which ends with it. What only the app knows, such as its theme and where the file tree is, is
+  in its own preferences, which every window follows.
+- **The text and code fonts can be any that the Mac has**, and those for code are its fixed-width ones. Each has three sizes. A reply and a line of code above
+  them show the choice.
+- **A rule is for a command, for changing a file, or for reading one**, and starts as `Ask`. While the network is `Some hosts`, the hosts are listed below it.
 - **A project can have defaults of its own**, in the first release, on its [workspace's page](#a-workspace).
 - **What the owner has and what a project brings are never in one list.** The pages for agents, skills, and MCP servers show the
   owner's. A project's are on its workspace's page, which says that they are for everyone who works on it.

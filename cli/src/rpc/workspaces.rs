@@ -313,6 +313,12 @@ impl Places {
         Ok(root)
     }
 
+    /// Whether the owner chose `root` in this app, also when no session worked there yet.
+    pub(super) fn is_open(&self, root: &Path) -> bool {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.contains_key(root)
+    }
+
     /// The folder at `root`, if the app may read it.
     pub(super) fn browse(&self, root: &Path) -> Result<Arc<Browse>> {
         let config = self.stamps(root)?;
@@ -356,6 +362,12 @@ impl Places {
             open.contains_key(root)
         };
         Ok(opened || self.is_of_a_project(root)?)
+    }
+
+    /// The folder that a session works in or would, for a file that its owner names. It opens
+    /// nothing else to the app.
+    pub(super) fn around(&self, folder: &Path) -> Result<Browse> {
+        Ok(Browse::new(&whole(folder)?, self.denied(Some(folder))?)?)
     }
 
     /// Whether `root` is a project or a worktree of one.

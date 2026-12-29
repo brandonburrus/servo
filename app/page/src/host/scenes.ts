@@ -1,6 +1,17 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
-import { MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
+import type { Look, LookChange } from "../model/look";
+import { changes } from "./scene-changes";
+import { files } from "./scene-files";
+import { commands } from "./scene-commands";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { SETTINGS } from "./scene-settings";
+
+interface Asked {
+  id?: string;
+  name?: string;
+  answer?: unknown;
+}
 
 /**
  * A stand-in for `servo rpc` that plays the scenes of the design, so that a browser can draw the page
@@ -12,6 +23,8 @@ export class SceneHost implements Host {
   private readonly scene: Scene;
 
   constructor() {
+    // A test can say anything that `servo rpc` could.
+    Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
     this.scene = SCENES[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
   }
@@ -27,19 +40,27 @@ export class SceneHost implements Host {
   }
 
   send(line: string) {
-    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
-    if (id === undefined || this.scene.isSilent) return;
+    const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: Asked };
+    if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
-      this.say({ id, result: this.answer(method, params) });
+      try {
+        const result = this.answer(method, params);
+        // What has to wait, such as a page that is open, is not answered.
+        if (result !== undefined) this.say({ id, result });
+      } catch (error) {
+        this.say({ id, error: { code: -32000, message: (error as Error).message } });
+      }
       if (method === "session.view.open") this.play();
     });
   }
 
-  private answer(method: string, params: { id?: string }): unknown {
+  private answer(method: string, params: Asked): unknown {
     const { scene } = this;
+    // The scenes have other providers than the window for the settings.
+    if (this.at.has("settings") && Object.hasOwn(SETTINGS, method)) return SETTINGS[method];
     switch (method) {
       case "hello": return { home: "/Users/sam", protocol: 1, version: "0.0.0" } satisfies Servo.Welcome;
-      case "config.app": return { bash_verbosity: "command", transcript_verbosity: "compact" };
+      case "config.app": return SETTINGS[method];
       case "workspaces.list": return { workspaces: SPACES };
       case "sessions.watch": return { sessions: [] };
       case "sessions.list": return { more: false, sessions: ROWS } satisfies Servo.SessionList;
@@ -52,16 +73,38 @@ export class SceneHost implements Host {
       case "session.context.use": return { used: scene.full ?? 0, window: 100 } satisfies Servo.ContextUse;
       case "models.list":
       case "session.session.models": return MODELS;
+      case "folders.open": return { root: TRUST.root } satisfies Servo.FolderRoot;
+      case "folders.trust": return (params.answer ? {} : { needs: TRUST }) satisfies Servo.FolderTrust;
+      case "providers.presets": return CHOICES;
+      case "providers.list": return scene.isFirst ? { needs_setup: true, providers: [] } : CONFIGURED;
+      case "providers.check":
+        return { models: MODELS.providers.find((it) => it.name === params.name)?.models ?? [] } satisfies Servo.ProviderChecked;
+      case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
+      case "providers.reviewers": return REVIEWERS;
       case "session.permission.covers": return { covers: true };
-      default: return {};
+      default: {
+        const name = method.replace(/^session\./, "");
+        const given = ((params as { params?: object }).params ?? params) as { name?: string };
+        if (name === "slash.run") this.isUndoing = given.name === "undo";
+        return files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
+      }
     }
   }
+  private isUndoing = false;
+  private asked = 0;
+  private ask = (method: string, params: unknown) => {
+    this.asked -= 1;
+    this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
+  };
+  private changes = changes(this.ask);
+  private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
     const { scene } = this;
     const row = ROWS.find((it) => it.id === scene.session);
     this.tell("state", {
       activity: { phase: scene.isWorking ? "working" : "idle" },
+      commands: COMMANDS,
       model: {
         name: "anthropic/claude-opus-5-6",
         reasoning: { effort: "high", supported: ["low", "medium", "high", "xhigh", "max"] },
@@ -80,16 +123,44 @@ export class SceneHost implements Host {
   kill() {}
   async read(file: StoreFile) {
     if (file === "drafts") return JSON.stringify({ [this.scene.session]: this.at.get("text") ?? "" });
+    if (this.scene.isFirst) return null;
     return JSON.stringify({ roots: ROOTS, sessions: ROWS.map((it) => it.id), showsTerminal: false, closed: [] });
   }
   async write() {}
   async chooseFolder() {
-    return null;
+    return this.scene.isFirst ? TRUST.root : null;
+  }
+  async chooseFiles() {
+    return [];
+  }
+  async copiedFiles() {
+    return [];
+  }
+  drops() {
+    return () => {};
   }
   openLink() {}
   reveal() {}
+  edit() {}
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }
+  async look(heard: (look: Look) => void) {
+    let look: Look = { glass: false, lights: "monotone", theme: "system", ...(JSON.parse(localStorage.getItem("look") ?? "{}") as Partial<Look>) };
+    addEventListener("storage", (it) => it.key === "look" && heard(JSON.parse(it.newValue!) as Look));
+    this.prefer = (change) => {
+      look = Object.fromEntries(Object.entries({ ...look, ...change }).filter(([, it]) => it != null)) as unknown as Look;
+      localStorage.setItem("look", JSON.stringify(look));
+    };
+    return look;
+  }
+  prefer(_: LookChange) {}
+  async fonts() {
+    return { text: ["Avenir Next", "Charter", "Helvetica Neue", "Verdana"], code: ["Fira Code", "Menlo", "Monaco"] };
+  }
+  openSettings(page = "") {
+    open(`?settings=${page}`, "settings", "width=940,height=780");
+  }
+  settingsChanged() {}
   quit() {}
 }

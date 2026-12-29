@@ -1,9 +1,10 @@
 import type * as Servo from "servo-protocol";
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
-import { cost, effortName } from "../model/words";
+import { isShell } from "../model/typed";
+import { MODES, cost, effortName } from "../model/words";
 import { Icon, Logo, SpaceIcon, Ui } from "./icons";
 import { ModelCard } from "./ModelCard";
 
@@ -16,16 +17,13 @@ interface Option {
   isApart?: boolean;
   isOn: boolean;
   model?: Servo.OfferedModel;
+  /** A page of the settings with more about it. */
+  more?: string;
   pick: () => void;
 }
 type Kind = "Model" | "Effort" | "Permission mode" | "Project";
 const WIDTHS: Record<Kind, number> = { Model: 236, Effort: 212, "Permission mode": 330, Project: 212 };
 
-const MODES = [
-  ["all", "All", "shield-off", "Every command runs without a question, unless a rule asks."],
-  ["auto", "Auto", "shield-check", "A second model checks each command. Safe ones run, and it asks you about risky ones."],
-  ["manual", "Manual", "hand", "You are asked before any command that does more than read."],
-] as const;
 const BARS = ["signal-zero", "signal-low", "signal-medium", "signal-high", "signal"] as const;
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 /** The bars of a level, or where it stands among the others when Servo names one of its own. */
@@ -55,7 +53,7 @@ export function Under({ at, desk, place, offers, load }: {
   const [open, setOpen] = useState<Kind | null>(null);
   // It keeps what it showed while it closes.
   const [last, setLast] = useState<Kind>("Model");
-  const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: {} });
+  const [spot, setSpot] = useState<{ isBelow: boolean; style: CSSProperties }>({ isBelow: false, style: { bottom: 0 } });
   const menu = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState<string | null>(null);
@@ -67,14 +65,25 @@ export function Under({ at, desk, place, offers, load }: {
     if (kind === "Model") load();
   };
 
+  const { menu: asked } = place;
+  const calls = useRef(asked?.calls ?? 0);
+  useEffect(() => {
+    // A command opens a menu, such as `/model`.
+    if (!asked || asked.calls === calls.current) return;
+    calls.current = asked.calls;
+    setOpen(asked.kind);
+    setLast(asked.kind);
+    setPointed(null);
+    if (asked.kind === "Model") load();
+  }, [asked?.calls]);
+
   const current = (at.isNew ? at.chosen.model : null) ?? at.modelName ?? offers?.current ?? null;
   const known = offers?.providers
     .flatMap((it) => it.models.map((model) => ({ provider: it, model, name: `${it.name}/${model.id}` })))
     .find((it) => it.name === current);
   const provider = known?.provider.name ?? current?.split("/")[0] ?? "";
   const modelName = known?.model.display_name ?? current?.split("/").slice(1).join("/") ?? "Model";
-  const efforts = (!at.isNew && at.model?.reasoning.supported) || known?.model.efforts || [];
-  const effort = at.isNew ? (at.chosen.effort ?? known?.model.effort) : at.model?.reasoning.effort;
+  const { levels: efforts, current: effort } = at.efforts(offers);
   const mode = MODES.find(([id]) => id === (at.isNew ? at.chosen.mode : at.mode));
 
   const options = (kind: Kind): Option[] => {
@@ -98,6 +107,7 @@ export function Under({ at, desk, place, offers, load }: {
       case "Permission mode":
         return MODES.map(([id, name, icon, about]) => ({
           id, name, about, icon: <Ui of={icon} color="var(--dim)" />, isOn: id === mode?.[0],
+          ...(id === "auto" ? { more: "permissions" } : {}),
           pick: () => void at.set({ mode: id }),
         }));
       case "Project":
@@ -166,7 +176,7 @@ export function Under({ at, desk, place, offers, load }: {
         }}
       >
         <div className="opts">{all.map((it) => (
-          <div key={it.id}>
+          <div key={it.id} style={{ position: "relative" }}>
             {it.isApart && <div className="sepl" />}
             {it.head && <h3 className="mh">{it.head}</h3>}
             <button
@@ -185,11 +195,20 @@ export function Under({ at, desk, place, offers, load }: {
               </span>
               {it.isOn && <Icon of="TICK" />}
             </button>
+            {it.more && (
+              <button
+                type="button" className="ib sm" title={`${it.name} settings`} aria-label={`Settings for ${it.name}`}
+                style={{ position: "absolute", right: 5, top: 4 }} onClick={() => { setOpen(null); desk.host.openSettings(it.more); }}
+              >
+                <Ui of="settings" size={15} stroke={1.4} />
+              </button>
+            )}
           </div>
         ))}</div>
         {seen?.model && <ModelCard model={seen.model} isSwitch={!at.isNew && !seen.isOn} isBelow={spot.isBelow} />}
       </div>
-      <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28 }}>
+      {isShell(at.draft) && <div className="under bangn" style={{ height: 28, padding: "5px 4px 0 14px" }}>Runs in this session's folder. Servo gets the output too</div>}
+      <div ref={bar} className="under" style={{ display: "flex", alignItems: "center", gap: 1, padding: "5px 4px 0 8px", height: 28, ...(isShell(at.draft) ? { display: "none" } : {}) }}>
         {button("Model", "", <><Logo provider={provider} /><span style={{ color: "var(--ink)" }}>{modelName}</span></>)}
         {efforts.length > 0 && button("Effort", "", effortName(effort ?? "effort"))}
         {button("Permission mode", "", mode?.[1] ?? "Mode")}

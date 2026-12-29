@@ -7,8 +7,8 @@ use servo_agent_core::{
     LoadedConfig, PendingSearch, ProjectWalk, SessionStore, StoreError, chats_folder,
 };
 use servo_agent_sdk::protocol::rpc::{
-    Answers, Holder, Need, OldHost, OpenSession, OpenedSession, Opening, PresentSession, Shown,
-    StartSession, TrustAnswer, TrustNeed, Which,
+    Answers, FolderTrust, Holder, Need, OldHost, OpenSession, OpenedSession, Opening,
+    PresentSession, Shown, StartSession, TrustAnswer, TrustFolder, TrustNeed, Which,
 };
 use servo_agent_sdk::{
     EmptyResult, Error, ErrorCode, GivenServers, ProviderAdmin as _, RpcError, SessionId,
@@ -291,6 +291,16 @@ impl App {
             _ => Err(refusal(error)),
         }
     }
+}
+
+/// Ask about the project of a folder as opening a session there does, and open none.
+pub(super) async fn trust(app: Arc<App>, asked: TrustFolder) -> Result<FolderTrust> {
+    if !asked.path.is_absolute() || !asked.path.is_dir() {
+        let problem = format!("{} is not a whole path of a folder", asked.path.display());
+        return Err(refusal(Error::Invalid(problem)));
+    }
+    let settled = app.trusted(&asked.path, asked.answer).await?;
+    Ok(FolderTrust::new(settled.err()))
 }
 
 pub(super) async fn present(app: Arc<App>, asked: PresentSession) -> Result<EmptyResult> {
