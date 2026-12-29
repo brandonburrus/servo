@@ -336,9 +336,16 @@ export class Desk extends Store implements Listener {
 
   draftKey = (it: Conversation) => it.session ?? draftOfNew(it.root);
 
+  private as = (handle: string) => [...this.conversations.values()].find((it) => it.handle === handle);
+
+  asked(method: string, params: unknown, answer: (reply: object | Problem) => void): boolean {
+    if (!method.startsWith("session.")) return false;
+    const { handle, params: asked } = params as Servo.InSession<unknown>;
+    return this.as(handle)?.asked(method.slice("session.".length), asked, answer) ?? false;
+  }
+
   told(method: string, params: unknown) {
-    const as = (handle: string) =>
-      [...this.conversations.values()].find((it) => it.handle === handle);
+    const { as } = this;
     if (method.startsWith("session.")) {
       const { handle, params: said } = params as Servo.InSession<unknown>;
       return as(handle)?.told(method.slice("session.".length), said);

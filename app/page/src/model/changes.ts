@@ -1,0 +1,194 @@
+import type * as Servo from "servo-protocol";
+import { Diff, type Picked, languageOf } from "./diff";
+import { Problem } from "./server";
+import { Store } from "./store";
+import { firstOf } from "./tree";
+import type { Asks } from "./undo";
+
+/** Reading them runs git, so what comes close together is read once. */
+const REST = 400;
+
+const sameView = (a: Servo.ChangeView, b: Servo.ChangeView) => JSON.stringify(a) === JSON.stringify(b);
+const SESSION: Servo.ChangeView = { kind: "session" };
+
+/** What stands in the place of lines that can't be shown. */
+export type Shown = { is: "lines"; diff: Diff } | { is: "words"; text: string } | { is: "failed"; problem: Problem };
+
+/** What a session changed, as the side panel shows it. */
+export class Changes extends Store {
+  views: Servo.ChangeView[] = [];
+  view: Servo.ChangeView = SESSION;
+  set: Servo.ChangeSet | null = null;
+  problem: Problem | null = null;
+  path: string | null = null;
+  picked: Picked | null = null;
+  /** Folders that are folded. */
+  shut: ReadonlySet<string> = new Set();
+
+  private shown = new Map<string, Shown>();
+  private asking = new Set<string>();
+  /** Whether somebody looks. What nobody looks at is not read. */
+  private isWatched = false;
+  private isStale = true;
+  private wasChosen = false;
+  private reading = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private lastRead = -Infinity;
+
+  constructor(private readonly asks: Asks) {
+    super();
+  }
+
+  watch() {
+    this.isWatched = true;
+    if (this.isStale) this.soon();
+    return () => {
+      this.isWatched = false;
+    };
+  }
+
+  /** Files may be others now. */
+  touch() {
+    this.isStale = true;
+    if (this.isWatched) this.soon();
+  }
+
+  private soon() {
+    this.timer ??= setTimeout(() => {
+      this.timer = null;
+      if (this.isWatched) void this.read();
+    }, Math.max(0, this.lastRead + REST - Date.now()));
+  }
+
+  private async read() {
+    const mine = (this.reading += 1);
+    this.isStale = false;
+    try {
+      const { views } = await this.asks.ask("changes.views", {});
+      if (mine !== this.reading) return;
+      this.views = views;
+      // Without checkpoints there is no view of the session. An agent's is in no list.
+      if (this.view.kind !== "agent" && !views.some((it) => sameView(it, this.view)))
+        this.view = (this.wasChosen ? undefined : views.find((it) => it.kind === "uncommitted")) ?? views[0] ?? SESSION;
+      const set = views.length || this.view.kind === "agent" ? await this.asks.ask("changes", { view: this.view }) : null;
+      if (mine !== this.reading) return;
+      this.takes(set);
+    } catch (error) {
+      if (mine !== this.reading) return;
+      const problem = Problem.of(error);
+      // It is read again once the session is back.
+      if (problem.code === "gone") this.isStale = true;
+      else this.problem = problem;
+    }
+    this.lastRead = Date.now();
+    this.changed();
+  }
+
+  private takes(set: Servo.ChangeSet | null) {
+    this.problem = null;
+    this.set = set;
+    const paths = set?.files.map((it) => it.path) ?? [];
+    if (!this.path || !paths.includes(this.path)) {
+      this.path = firstOf(paths);
+      this.picked = null;
+    }
+    // What is the same as before keeps its lines, so that nothing flickers.
+    const known = new Set(set?.files.map(this.keyOf));
+    for (const key of this.shown.keys()) if (!known.has(key)) this.shown.delete(key);
+    this.load();
+  }
+
+  private keyOf = (it: Servo.ChangedFile) =>
+    JSON.stringify([this.view, it.path, it.status, it.content, it.renamed_from ?? null]);
+
+  get file(): Servo.ChangedFile | null {
+    return this.set?.files.find((it) => it.path === this.path) ?? null;
+  }
+  /** The lines of the chosen file, or null while they are read. */
+  get lines(): Shown | null {
+    return (this.file && this.shown.get(this.keyOf(this.file))) ?? null;
+  }
+
+  private load() {
+    const { file, set } = this;
+    if (!file || !set) return;
+    const key = this.keyOf(file);
+    if (this.shown.has(key) || this.asking.has(key)) return;
+    this.asking.add(key);
+    this.asks.ask("changes.file", { set: { ...set, files: [file] } }).then(
+      (it) => shownOf(it, file),
+      (error: unknown): Shown => ({ is: "failed", problem: Problem.of(error) }),
+    ).then((it) => {
+      this.asking.delete(key);
+      // The selection counts lines, which are others now.
+      if (this.file && this.keyOf(this.file) === key) this.picked = null;
+      this.shown.set(key, it);
+      this.changed();
+    });
+  }
+
+  choose(path: string) {
+    if (path === this.path) return;
+    this.path = path;
+    this.picked = null;
+    this.load();
+    this.changed();
+  }
+
+  look(view: Servo.ChangeView) {
+    this.wasChosen = true;
+    if (sameView(view, this.view)) return;
+    this.view = view;
+    this.picked = null;
+    void this.read();
+    this.changed();
+  }
+
+  pick(picked: Picked | null) {
+    this.picked = picked;
+    this.changed();
+  }
+
+  fold(folder: string) {
+    const shut = new Set(this.shut);
+    if (!shut.delete(folder)) shut.add(folder);
+    this.shut = shut;
+    this.changed();
+  }
+
+  /** Whether a command of the session changed a file, for the panel to open at the first one. */
+  static async hasAny(asks: Asks): Promise<boolean> {
+    try {
+      const { files } = await asks.ask("changes", { view: SESSION });
+      return files.some((it) => it.causes?.some((one) => one.call));
+    } catch {
+      // Without checkpoints nobody can tell.
+      return false;
+    }
+  }
+}
+
+export function shownOf(it: Servo.FileDiff, file: { path: string; status: Servo.ChangeStatus }): Shown {
+  if (it.kind === "hunks" && it.hunks.length)
+    return { is: "lines", diff: new Diff(it.hunks, languageOf(file.path)) };
+  return {
+    is: "words",
+    text:
+      it.kind === "binary" ? "This file has no lines to show."
+      : it.kind === "filtered" ? "A git filter stands before this file, such as Git LFS, so its lines can’t be compared."
+      : it.kind === "too_large" ? "This file is too large, or too much of it changed, to show its lines here."
+      : it.kind !== "hunks" ? "This Servo is newer than the app. Update the app to see this file."
+      : file.status === "added" || file.status === "deleted" ? "This file is empty."
+      : file.status === "renamed" ? "Only its name changed."
+      : "Only its permissions changed.",
+  };
+}
+
+/** What a view is called. An agent has a name of its own. */
+export const viewName = (view: Servo.ChangeView, agents: Servo.AgentInfo[] = []): string =>
+  view.kind === "turn" ? "Last turn"
+  : view.kind === "uncommitted" ? "Uncommitted"
+  : view.kind === "session" ? "This session"
+  : view.kind === "branch" ? "This branch"
+  : view.kind === "agent" ? `${agents.find((it) => it.id === view.id)?.label ?? `Agent ${view.id}`}’s worktree`
+  : "Another view";

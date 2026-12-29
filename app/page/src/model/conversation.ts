@@ -1,11 +1,13 @@
 import type * as Servo from "servo-protocol";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
+import { Changes } from "./changes";
 import type { Desk } from "./desk";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import { Problem } from "./server";
 import { Store } from "./store";
 import { Transcript } from "./transcript";
+import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
 
 export type Stage =
@@ -72,6 +74,18 @@ export class Conversation extends Store {
   /** What the first message starts it with, as far as the owner chose. */
   chosen: Chosen = {};
   draft: string;
+
+  private readonly inSession: Asks = {
+    ask: async (method, params) => this.server.askIn(await this.open(), method, params),
+  };
+  readonly changes = new Changes(this.inSession);
+  agents: Servo.AgentInfo[] = [];
+  /** Whether the owner opened or closed the side panel for it. Until then it opens at the first changed file. */
+  panel: boolean | null = null;
+  private hasChanged = false;
+  private looksForChanges: ReturnType<typeof setTimeout> | null = null;
+  /** The dialog that puts files back, while it is open. */
+  undo: Undo | null = null;
 
   handle: string | null = null;
   viewers = 0;
@@ -392,7 +406,12 @@ export class Conversation extends Store {
 
   // Hearing
 
+  asked(method: string, params: unknown, answer: Answering): boolean {
+    return this.undo?.asked(method, params, answer) ?? false;
+  }
+
   told(method: string, params: unknown) {
+    if (this.undo?.told(method, params)) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -400,6 +419,7 @@ export class Conversation extends Store {
         this.transcript.put(block);
         this.read();
         if (block.state === "done" && ASKS_AFTER.has(block.kind)) this.refresh();
+        if (block.state === "done" && WRITES.has(block.kind)) this.filesChanged();
         return;
       }
       case "view.text": return this.transcript.grow(params as Servo.ViewText);
@@ -428,6 +448,7 @@ export class Conversation extends Store {
       this.branch = state.session.branch ?? null;
       this.cwd = state.session.cwd ?? this.cwd;
     }
+    if (state.agents) this.agents = state.agents.list;
     if (state.model) this.model = state.model;
     if (state.permissions) this.mode = state.permissions.mode;
     if (state.display)
@@ -466,6 +487,42 @@ export class Conversation extends Store {
       },
       Math.max(0, 2000 - (Date.now() - this.lastAsked)),
     );
+  }
+
+  // What it changed
+
+  get isPanelOpen() {
+    return this.panel ?? this.hasChanged;
+  }
+  showPanel(is: boolean) {
+    this.panel = is;
+    this.changed();
+  }
+
+  /** Something ran that can have changed files. */
+  filesChanged() {
+    this.changes.touch();
+    if (this.panel !== null || this.hasChanged || this.looksForChanges !== null) return;
+    this.looksForChanges = setTimeout(async () => {
+      const { handle } = this;
+      this.hasChanged = !!handle && (await Changes.hasAny({ ask: (method, params) => this.server.askIn(handle, method, params) }));
+      this.looksForChanges = null;
+      if (this.hasChanged) this.changed();
+    }, 500);
+  }
+
+  /** Open the dialog that puts files back, at the state before `message` when it is given. */
+  openUndo(message: string | null = null) {
+    if (this.undo) return;
+    this.undo = new Undo(this.inSession, message, (said, isDone) => {
+      this.undo = null;
+      if (isDone) this.filesChanged();
+      if (said instanceof Problem) this.fail(said);
+      else if (said) this.say(new Problem(said, undefined, isDone ? "done" : "warning"));
+      else this.changed();
+    });
+    void this.undo.run();
+    this.changed();
   }
 
   // Saying
@@ -678,6 +735,9 @@ export class Conversation extends Store {
 
 /** What costs something, or fills the context. */
 const ASKS_AFTER = new Set(["reply", "command", "turn_end", "agent", "note"]);
+
+/** What can change files, beside the owner. */
+const WRITES = new Set(["command", "shell", "agent", "turn_end"]);
 
 /** Why a line that a terminal runs itself is not sent. The model would get it as a message. */
 export function refusal(text: string): Problem | null {
