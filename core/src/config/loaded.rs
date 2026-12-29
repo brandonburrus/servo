@@ -15,11 +15,12 @@ use super::extract::{self, Settings};
 use super::facts;
 use super::files::{self, FileStamp, KeyPath, Origins};
 use super::{
-    Backups, CHOSEN_BY_SERVO, Config, ConfigError, Layers, ModelCatalog, ModelListings, ModelRoles,
-    OwnerExtraBody, PermissionsConfig, Preset, ProjectTrustGate, PromptSetup, ProviderConfig,
-    ResolvedModel, ReviewerModel, RuntimeSelection, SYSTEMONE_API, SandboxSetup, SessionConfig,
-    Sources, StorageConfig, TuiConfig, UpdateConfig, catalog_cache, env_model, from_override,
-    model, overridden_keys, price_table, read_catalog, read_layers, resolve_file_role, role_error,
+    AppConfig, Backups, CHOSEN_BY_SERVO, Config, ConfigError, Layers, ModelCatalog, ModelListings,
+    ModelRoles, OwnerExtraBody, PermissionsConfig, Preset, ProjectTrustGate, PromptSetup,
+    ProviderConfig, ResolvedModel, ReviewerModel, RuntimeSelection, SYSTEMONE_API, SandboxSetup,
+    SessionConfig, Sources, StorageConfig, TuiConfig, UpdateConfig, catalog_cache, env_model,
+    from_override, model, overridden_keys, price_table, read_catalog, read_layers,
+    resolve_file_role, role_error,
 };
 
 /// The variables that move the default model's endpoint and key. Either can
@@ -717,6 +718,12 @@ impl LoadedConfig {
     #[must_use]
     pub fn packages(&self) -> &PackagesConfig {
         &self.settings.packages
+    }
+
+    /// What an app shows.
+    #[must_use]
+    pub fn app(&self) -> AppConfig {
+        self.settings.app
     }
 
     /// The terminal surface settings.

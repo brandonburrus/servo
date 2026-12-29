@@ -898,6 +898,27 @@ extension Servo {
         }
     }
 
+    /// The settings under `app` in the owner's config.
+    public struct AppSettings: Codable, Hashable, Sendable {
+        /// How much of a command shows by itself.
+        public var bashVerbosity: Servo.CommandLevel
+        /// Whether finished work folds.
+        public var transcriptVerbosity: Servo.TranscriptVerbosity
+
+        public init(
+            bashVerbosity: Servo.CommandLevel,
+            transcriptVerbosity: Servo.TranscriptVerbosity
+        ) {
+            self.bashVerbosity = bashVerbosity
+            self.transcriptVerbosity = transcriptVerbosity
+        }
+
+        private enum CodingKeys: Swift.String, CodingKey {
+            case bashVerbosity = "bash_verbosity"
+            case transcriptVerbosity = "transcript_verbosity"
+        }
+    }
+
     /// Have a config that was just changed apply, when the work that is running ends at the
     /// latest.
     public struct Apply: Codable, Hashable, Sendable {
@@ -18019,6 +18040,12 @@ extension Servo {
         }
     }
 
+    /// Read how much of a conversation the owner wants apps to show.
+    public struct ReadAppSettings: Codable, Hashable, Sendable {
+
+        public init() {}
+    }
+
     /// Read a file that was sent with a message, as
     /// `SessionDriver::read_blob` does, a part of at most
     /// 2 MiB at a time.
@@ -24641,6 +24668,11 @@ extension Servo.WriteAgent: ServoCall {
 extension Servo.ReadChangelog: ServoCall {
     public static let method = "changelog"
     public typealias Reply = Servo.Changelog
+}
+
+extension Servo.ReadAppSettings: ServoCall {
+    public static let method = "config.app"
+    public typealias Reply = Servo.AppSettings
 }
 
 extension Servo.ListSettings: ServoCall {

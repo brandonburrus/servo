@@ -122,6 +122,7 @@ Load the skill before the work, not after it goes wrong.
 
 - `clients/`: Swift and TypeScript types of `servo rpc`, written by `task app:types` from
   the schema snapshots. Run it after a wire type changes. `task app:test` tries them.
+- `app/`: the Mac app, a Tauri shell around a page. `task mac:test` checks it, and `task mac:build` builds it.
 - `testing/testkit/`: in-process fakes. `testing/e2e/`: real-binary tests, only for
   process behavior.
 - `testing/project-walk/`: cases that hold core's project walk and the sandbox

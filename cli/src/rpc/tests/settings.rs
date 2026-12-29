@@ -52,6 +52,15 @@ fn an_app_reads_and_changes_the_owners_settings() {
                 let refused = other.call("config.set", refused).await;
                 assert!(refused.get("error").is_some(), "{refused}");
             }
+            let shown = other.call("config.app", json!({})).await;
+            let usual = json!({"bash_verbosity": "command", "transcript_verbosity": "condensed"});
+            assert_eq!(shown["result"], usual, "{shown}");
+            let full = json!({"key": "experimental.app.transcript_verbosity", "value": "full"});
+            let full = other.call("config.set", full).await;
+            assert_eq!(full["result"]["changed"], true, "{full}");
+            let shown = other.call("config.app", json!({})).await;
+            assert_eq!(shown["result"]["transcript_verbosity"], "full", "{shown}");
+
             let unset = json!({"key": "permissions.mode"});
             let unset = other.call("config.unset", unset).await;
             assert_eq!(unset["result"]["changed"], true, "{unset}");

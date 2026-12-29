@@ -336,6 +336,7 @@ Each takes `cwd` where the answer depends on the project.
 | Method | What it does |
 |---|---|
 | `config.list` | Every setting as `/config` has it: `about`, `kind`, `default`, what the owner's config has `set`, what it is `overridden` by, and when a change applies. A config of the project at `cwd` that cannot be read is in `warnings`, and one that is not trusted is left out |
+| `config.app` | How much of a conversation the owner wants apps to show: `bash_verbosity` and `transcript_verbosity` |
 | `config.set`, `config.unset` | Take a `key`, and a JSON `value` to set. Nothing is written that Servo would refuse to read |
 | `providers.list`, `providers.presets`, `providers.check`, `providers.add`, `providers.remove`, `providers.test` | As [provider setup](provider-setup.md). `check` tries a provider and saves nothing. The key is `"none"`, `{"env": name}`, or `{"given": key}`. A given key goes to the keychain, and is in no log and no answer, a refusal of malformed parameters included |
 | `models.list`, `models.set_default` | Each provider's models, asked for again with `refresh`, and the model of new sessions, saved as `provider/model` with its effort. A provider that is not configured is refused |
@@ -419,7 +420,7 @@ shows the same conversation.
   before the oldest it has. The block arrives as it is then when the client pages back.
 - **Folding is the surface's.** Neighbors that say `folds` become one line, made from their
   `counts`. When one fails, its `folds` turns false and the fold closes up around it. A surface that
-  shows everything ignores both fields, and `tui.transcript_verbosity` stays the terminal's setting.
+  shows everything ignores both fields. `tui.transcript_verbosity` is the terminal's setting, and `app.transcript_verbosity` the apps'.
 - **Blocks carry meaning and no layout**: Markdown as written, never colors, widths, or marks. Each
   surface draws them its own way. [DESIGN](../DESIGN.md) stays the terminal's.
 - **What a slash command shows is not a block.** The line and what `ui.print` gave belong to the

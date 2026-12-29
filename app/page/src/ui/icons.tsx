@@ -1,0 +1,79 @@
+import { type CSSProperties, createElement } from "react";
+import drawn from "../design/icons.json";
+import logos from "../design/logos.json";
+import lucide from "../design/lucide.json";
+import ui from "../design/ui.json";
+import work from "../design/work.json";
+import type { Kind } from "../model/words";
+
+const styleOf = (text: string) =>
+  Object.fromEntries(
+    text.split(";").filter(Boolean).map((it) => {
+      const [name, value] = it.split(":") as [string, string];
+      return [name.trim().replace(/-(\w)/g, (_, c: string) => c.toUpperCase()), value.trim()];
+    }),
+  ) as CSSProperties;
+
+/** The canvas's own icons, as elements. Their insides come from this repository and nowhere else. */
+const icons = Object.fromEntries(
+  Object.entries(drawn).map(([name, svg]) => {
+    const [, head, inside] = /^<svg ([^>]*)>(.*)<\/svg>$/s.exec(svg.trim())!;
+    const props: Record<string, unknown> = {};
+    for (const [, key, value] of head!.matchAll(/([\w-]+)="([^"]*)"/g)) {
+      if (key === "style") props.style = styleOf(value!);
+      else if (key === "class") props.className = value;
+      else props[key!.startsWith("aria-") ? key! : key!.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())] = value;
+    }
+    return [name, createElement("svg", { ...props, dangerouslySetInnerHTML: { __html: inside! } })];
+  }),
+);
+export const Icon = ({ of }: { of: keyof typeof drawn }) => icons[of]!;
+
+export function Line({ d, size = 16, stroke = 1.5, color }: {
+  d: string; size?: number; stroke?: number; color?: string | undefined;
+}) {
+  return (
+    <svg
+      aria-hidden width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" style={{ flex: "none", color }}
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+export const Ui = ({ of, ...rest }: { of: keyof typeof ui; size?: number; stroke?: number; color?: string }) => (
+  <Line d={ui[of]} {...rest} />
+);
+
+const COLORS: Record<string, string> = {
+  red: "--c5", orange: "--c8", amber: "--c6", yellow: "--c9", lime: "--c10", green: "--c7",
+  teal: "--c1", cyan: "--c11", blue: "--c2", indigo: "--c12", violet: "--c3", magenta: "--c4",
+  rose: "--c13", gray: "--c0",
+};
+/** The icon that the owner gave a workspace. */
+export function SpaceIcon({ icon, color, size = 16, stroke }: {
+  icon: string | null; color: string | null; size?: number; stroke?: number;
+}) {
+  const name = icon && Object.hasOwn(lucide, icon) ? (icon as keyof typeof lucide) : "folder";
+  const own = color && COLORS[color.toLowerCase()];
+  return <Line d={lucide[name]} size={size} color={own ? `var(${own})` : "var(--dim)"} {...(stroke ? { stroke } : {})} />;
+}
+
+export const WorkIcon = ({ kind }: { kind: Kind }) => (
+  <svg aria-hidden width={14} height={14} viewBox="0 0 16 16">
+    <path d={work[kind]} style={kind === "mcp" ? { fill: "currentColor", stroke: "none" } : {}} />
+  </svg>
+);
+
+export function Logo({ provider, size = 14 }: { provider: string; size?: number }) {
+  const found = Object.entries(logos).find(([name]) => provider.toLowerCase().startsWith(name.toLowerCase()));
+  if (!found) return null;
+  return (
+    <svg
+      aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd"
+      style={{ flex: "none" }}
+    >
+      <path d={found[1]} />
+    </svg>
+  );
+}
