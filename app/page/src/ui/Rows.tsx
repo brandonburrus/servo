@@ -5,11 +5,11 @@ import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
 import { namesOf } from "../model/names";
 import { type Pictures, urlOf } from "../model/pictures";
-import { type Row, kindOf, opens, tookOf } from "../model/rows";
+import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { output, spelled } from "../model/seen";
 import { type Part, clock, ended, took } from "../model/words";
 import { Picture, StoredPicture } from "./Attached";
-import { Icon, WorkIcon } from "./icons";
+import { Icon, Ui, WorkIcon } from "./icons";
 import { Grow, Pane, useCopy } from "./Parts";
 import { Rich } from "./Rich";
 
@@ -100,6 +100,12 @@ const Thought = ({ text, isLive }: { text: string; isLive: boolean }) => (
 );
 
 function Said({ it }: { it: Servo.CommandBlock }) {
+  const said = saidBy(it, true);
+  return said ? <span>{spelled(said)}</span> : null;
+}
+const Printed = ({ it }: { it: Servo.CommandBlock }) => <>{spelled(saidBy(it, false))}</>;
+
+function saidBy(it: Servo.CommandBlock, hasCode: boolean): string {
   const parts: string[] = [];
   if (it.output?.binary) parts.push("It printed data that is not text");
   else if (it.output) {
@@ -107,9 +113,8 @@ function Said({ it }: { it: Servo.CommandBlock }) {
     parts.push((start + output(it.output.end)).replace(/^\n+|\n+$/g, ""));
   }
   if (it.problem) parts.push(it.problem.message);
-  if (it.exit_code) parts.push(`Exit code ${it.exit_code}`);
-  const said = parts.filter(Boolean).join("\n");
-  return said ? <span>{spelled(said)}</span> : null;
+  if (hasCode && it.exit_code) parts.push(`Exit code ${it.exit_code}`);
+  return parts.filter(Boolean).join("\n");
 }
 
 const firstLine = (it: Servo.Block) =>
@@ -263,6 +268,29 @@ export const Told = ({ text, hint, isError = false }: { text: string; hint?: str
   </span>
 );
 
+/** A command that the owner ran, with what it printed. */
+function Ran({ it, isLive, since }: { it: Servo.CommandBlock; isLive: boolean; since: string | null | undefined }) {
+  const said = it.output?.end || it.output?.start || it.output?.binary || it.problem;
+  const [isDone, copy] = useCopy(() => output([it.output?.start, it.output?.end].filter(Boolean).join("\n\n…\n\n")));
+  const failed =
+    it.timed_out ? "Took too long" : it.signal ? `Signal ${it.signal}` : it.exit_code ? `Exit code ${it.exit_code}`
+    : it.ran === "failed" || it.ran === "refused" ? "Failed" : null;
+  return (
+    <section className="shl in" aria-label="A command you ran">
+      <header>
+        <span style={{ display: "flex", color: "var(--c8)" }}><Ui of="terminal" size={15} /></span>
+        <code className="cut" title={spelled(it.command)}>{spelled(it.command)}</code>
+        {said && !isLive && (
+          <button type="button" className="ib sm cpy" aria-label="Copy the output" title="Copy the output" onClick={copy}><Icon of={isDone ? "CHECK" : "COPY"} /></button>
+        )}
+        {failed && !isLive && <span style={{ color: "var(--bad)" }}>{failed}</span>}
+        {isLive ? <><Icon of="SPIN" /><Clock since={since} /></> : it.took_ms != null && <span className="t">{took(it.took_ms)}</span>}
+      </header>
+      {said && <div style={{ position: "relative" }}><Pane most={240} isCommand followsEnd label="What it printed"><div className="shp"><Printed it={it} /></div></Pane></div>}
+    </section>
+  );
+}
+
 export const RowView = memo(
   function RowView({ whole, at, cost, remedies, reply, canUndo }: {
     /** Whether something ran after this message that can have changed files. */
@@ -273,7 +301,7 @@ export const RowView = memo(
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={block.message} block={block} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
+      case "user": return <Message text={typedIn(block.message)} block={block} pictures={at.pictures} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
       case "reply":
         return (
           <>
@@ -295,9 +323,9 @@ export const RowView = memo(
           </section>
         );
       case "warning": return <Note text={block.text} hint={block.hint} isWarning />;
+      case "shell": return <Ran it={block} isLive={isLive} since={block.at} />;
       case "thought":
       case "command":
-      case "shell":
       case "agent":
       case "hook":
       case "skill":

@@ -17,9 +17,9 @@ const FILES_MOST = 7;
 /** How long it waits before it asks again what is still being read. */
 const WAITS = [40, 80, 160, 320, 640, 1000, 1000, 2000, 2000, 4000, 4000];
 
-/** The word after `sign` that the caret is in, but not in a command line. */
+/** The word after `sign` that the caret is in, but not in a line for the shell. */
 function wordAt(text: string, at: number, word: RegExp): Asked | null {
-  if (at < 0 || /^[/!]/.test(text)) return null;
+  if (at < 0 || text.startsWith("!")) return null;
   const found = word.exec(text.slice(0, at));
   if (!found) return null;
   const rest = /^[^\s"]*"?/.exec(text.slice(at))![0];

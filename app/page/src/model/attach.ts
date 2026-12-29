@@ -94,7 +94,9 @@ export class Attachments {
   }
 
   private at(text: string, it: Name): Attached | undefined {
-    return this.held.get(text.slice(it.from, it.end)) ?? this.held.get(text.slice(it.from, it.to));
+    const own = this.held.get(text.slice(it.from, it.end)) ?? this.held.get(text.slice(it.from, it.to));
+    // Servo is told to read a text only where the owner named it.
+    return own?.is === "text" && this.markOf(it) === "pasted" ? undefined : own;
   }
 
   /** What `text` has attached, in the order that it names it. */
@@ -300,6 +302,15 @@ export class Attachments {
     this.keep(now);
     this.marks = [...marks, ...this.marks.map((it) => ({ ...it, from: it.from + start.length, to: it.to + start.length }))];
     return start + now;
+  }
+
+  /** The same for `text`, which is what a command made of its `words`. Only those were typed. */
+  asArguments(text: string, words: string): Attachments {
+    const it = new Attachments(this.server, this.folder, this.changed);
+    it.held = this.held;
+    const typed = words && text.endsWith(words) ? text.length - words.length : text.length;
+    if (typed) it.marks = [{ from: 0, to: typed, is: "pasted" }];
+    return it;
   }
 
   /** What Servo gave back of a message that waited. It answers its text, which names all of it. */

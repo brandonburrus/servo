@@ -15,9 +15,9 @@ const NAME = /(?<!\S)(?:@"([^"\n]+)"(?::(\d+)(?:-(\d+))?)?|@([^\s"]\S*)|#(\d+)(?
 const AFTER = /[.,;:!?)\]}'"]+$/;
 const LINES = /:(\d+)(?:-(\d+))?$/;
 
-/** What `text` names, in the order that it does. A command line names nothing. */
+/** What `text` names, in the order that it does. A line for the shell names nothing. */
 export function namesOf(text: string): Name[] {
-  if (/^[/!]/.test(text)) return [];
+  if (text.startsWith("!")) return [];
   return [...text.matchAll(NAME)].flatMap((found): Name[] => {
     const from = found.index;
     const end = from + found[0].length;

@@ -37,14 +37,15 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 1, sessions (`S967`, built) | The sidebar with the sessions of the workspaces that the owner opened in the app, and those of the terminal when asked for. Starting, opening, steering, stopping, and leaving one. The conversation with its Markdown and colored code. Drafts and waiting messages. Permissions, sandbox reruns, and questions on cards. Model, effort, and mode, with cost and context shown |
 | 1, setup (`S182`, `S726`) | The first start, from a folder to a model. The app's own `servo`, signed and notarized, in a disk image that updates itself |
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
-| 2, everyday work | Slash commands, `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
+| 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
+| 2, everyday work | `@` completion, attached files, a command's full output, notifications, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The settings window, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
 Until the setup is there, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds. A provider is set up in a terminal.
-Until slash commands are there, a line that begins with one, or with `!`, is not sent: a note says so, and the text stays in the field.
+Until the settings, the inspector, forks, and storage have their own places, each of their commands opens its page in a dialog, and so do `/branch` and `/worktree`.
 Of the changes, pictures side by side are not there, nor what a pull request's reviewers wrote, nor the way from a file to the step that changed it. A file opens in the editor at its start.
 A turn that failed offers `Try again`, or `Compact and try again` when the conversation no longer fits the model. The buttons that lead to the settings come with them.
 
@@ -391,13 +392,18 @@ How these pages work:
   composing, closes a list, the search, or a sheet, refuses on a card that has the keyboard, then
   stops the turn. `⌘.` always stops the turn. `Return` while an input method is composing never
   sends.
-- **`@` and `/` complete** files, skills, and commands. Every slash command works, and what one
-  shows is drawn as a sheet, a list, or a page of text. `/help`, `/copy`, `/new`, `/sessions`,
+- **`@` and `/` complete** files, skills, and commands. The list slides up from behind the field, whose outline stays as it is, and has an icon and a
+  description for each command. `Tab` completes, `Return` runs what is chosen, and `Esc` closes the list. A command that Servo has under another name, or that a plugin adds, is there too.
+- **Every slash command works**, one at a time in a session. What one shows is a dialog over the window: a list with search and buttons, a form, or text. An answer of one
+  short line stands above the field instead, until it is closed or the next message. A command that can't run gives its line back to the field. `/help`, `/copy`, `/new`, `/sessions`,
   `/detach`, `/quit`, and `/changelog` act on the app. `/model`, `/effort`, `/branch`, and
   `/worktree` open the button that does the same, `/provider`, `/permissions`, `/mcp`, `/plugin`,
   `/sandbox`, `/config`, and `/storage` the page of the [settings](#settings), and
   `/inspect` the [inspector](#the-inspector). `/cost` opens [the cost](#cost-and-budget), `/undo`
   [its dialog](#undo), `/fork` and `/fork take` [theirs](#forks), and `/btw` a [side question](#a-side-question). `/theme` and `/keybinds` say that they are the terminal's.
+- **A line that begins with `!` runs in the shell**, in the session's folder, and the model gets the output. The field says `Shell` in the place of `+`, and the command
+  stands in the conversation in a box with its output.
+- **`+` opens a menu** with what can begin or join a message: a mention, a skill, a shell command, and a side question.
 - **A reply has a button that copies it.**
 - **When a backup model answers**, a line above the field names both models, with a button that tries the first one again.
 - **Markdown is styled while it is typed**, with the marks kept and dimmed: emphasis, code, headings, lists, and quotes. What is sent is what was typed.

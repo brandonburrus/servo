@@ -2,6 +2,7 @@ import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
+import { commands } from "./scene-commands";
 import { COMMANDS, MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
@@ -14,6 +15,8 @@ export class SceneHost implements Host {
   private readonly scene: Scene;
 
   constructor() {
+    // A test can say anything that `servo rpc` could.
+    Object.assign(window, { ask: this.ask, tell: (method: string, params: unknown) => this.tell(method, params) });
     this.scene = SCENES[this.at.get("scene") ?? "thought"] ?? SCENES.thought!;
     localStorage.setItem("session", this.scene.session);
   }
@@ -62,16 +65,21 @@ export class SceneHost implements Host {
       case "session.session.models": return MODELS;
       case "session.permission.covers": return { covers: true };
       default: {
-        const asked = ((params as { params?: object }).params ?? params) as Record<string, unknown>;
-        return files(method, asked) ?? this.changes(method.replace(/^session\./, ""), asked);
+        const name = method.replace(/^session\./, "");
+        const given = ((params as { params?: object }).params ?? params) as { name?: string };
+        if (name === "slash.run") this.isUndoing = given.name === "undo";
+        return files(method, given) ?? (this.isUndoing || name.startsWith("changes") ? this.changes : this.commands)(name, given);
       }
     }
   }
+  private isUndoing = false;
   private asked = 0;
-  private changes = changes((method, params) => {
+  private ask = (method: string, params: unknown) => {
     this.asked -= 1;
     this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
-  });
+  };
+  private changes = changes(this.ask);
+  private commands = commands((method, params) => this.tell(method, params), this.ask);
 
   private play() {
     const { scene } = this;

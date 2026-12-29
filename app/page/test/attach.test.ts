@@ -51,7 +51,7 @@ describe("names in a message", () => {
   it("are the words after a sign, without the sentence around them", () => {
     expect(said('see @src/a.rs, (@b) and @"my file.md":3-5. #12!')).toEqual(["@src/a.rs", "@my file.md 3-5", "#12"]);
     expect(said("@a.rs:22 @a.rs:9-3 me@here.com #12a")).toEqual(["@a.rs 22-22", "@a.rs"]);
-    expect(said("/run @a.rs")).toEqual([]);
+    expect(said("/run @a.rs")).toEqual(["@a.rs"]);
     expect(said("!cat @a.rs")).toEqual([]);
   });
   it("are written so that they are read as they were", () => {
@@ -146,6 +146,15 @@ describe("what a message has attached", () => {
     expect(text).toBe("@pasted-1-2.png and @src/a.rs\n\n@pasted-1.png ");
     expect(now.own.of(text).map((one) => one.data!.slice(-1))).toEqual(["B", "C"]);
     expect(now.own.loadOf(text).expand).toEqual([]);
+  });
+
+  it("goes with what a command makes of its words, and names nothing in the command's own", async () => {
+    const it = draft();
+    it.type("/fix @shot.png and @src/a.rs");
+    await it.own.look(it.text);
+    const text = "Do as @src/a.rs says.\n\nARGUMENTS: @shot.png and @src/a.rs";
+    const { files, expand } = it.own.asArguments(text, "@shot.png and @src/a.rs").loadOf(text);
+    expect([files.map((one) => one.tag), expand]).toEqual([["@shot.png"], [{ start: 48, end: 57 }]]);
   });
 
   it("is taken from Servo when another window sent it", () => {

@@ -283,6 +283,32 @@ export class Desk extends Store implements Listener {
     return it;
   }
 
+  /** Do what a command does in the app itself, or have Servo run it. The window sets this. */
+  runs = (at: Conversation, name: string, args: string) => void at.slash.run(name, args);
+  /** Show the session that `at` goes on in. */
+  shown: (next: Conversation, at: Conversation) => void = () => {};
+
+  /** The session that a command changes to, once it is open. */
+  async switches(at: Conversation, to: Servo.SwitchTo): Promise<Conversation> {
+    let next: Conversation | null | undefined;
+    if (to.type === "stored") {
+      const find = () => [...this.rows.keys()].find((id) => id.startsWith(to.id));
+      if (!find()) await this.list();
+      const id = find();
+      next = id ? this.conversation(id) : null;
+    } else {
+      const cwd = to.cwd ?? at.cwd;
+      const { root } = cwd === at.cwd ? at : await this.server.ask("folders.open", { path: cwd });
+      next = Conversation.begun(root, cwd, to.worktree ?? null, this);
+    }
+    if (!next) throw new Problem("That session is not there any more");
+    await next.open();
+    if (next.session) this.takes(next.session);
+    this.shown(next, at);
+    void this.list();
+    return next;
+  }
+
   /** The session that is being written for the project at `root`. */
   newConversation(root: string): Conversation {
     const known = this.fresh.get(root);
