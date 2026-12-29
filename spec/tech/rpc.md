@@ -239,8 +239,8 @@ because nothing of the project runs or reaches a model.
 | `files.read` | `root`, `path` | `kind` and `bytes`. For a `text`, UTF-8 of at most 4 MiB, also `text`, `lines`, and `sha256`. For a `picture` of at most 32 MiB, `data_b64`, `media_type`, and `sha256`. Else it is `large` or `other` |
 | `files.watch` | `root`, `paths`, the open folders and file, at most 200. Each call replaces the last | Then `files.changed` with those that changed, within a second. No `paths` ends it |
 
-- **`root` has to be the root of a listed workspace, one of its worktrees, or a folder from
-  `folders.open`.** A worktree counts only when its own `.git` points back at the repository, since a
+- **`root` has to be the root of a listed workspace, a folder from `folders.open`, or a worktree of
+  either.** A worktree counts only when its own `.git` points back at the repository, since a
   repository can name any folder as its worktree. Any other is refused with `denied`.
 - **Nothing outside `root` is read.** All four open each folder on the way, from the top of the disk, one at a time and
   through no link. A link is listed and not followed.

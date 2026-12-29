@@ -314,7 +314,7 @@ impl Places {
     }
 
     /// Whether the owner chose `root` in this app, also when no session worked there yet.
-    pub(super) fn is_open(&self, root: &Path) -> bool {
+    fn is_open(&self, root: &Path) -> bool {
         let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.contains_key(root)
     }
@@ -357,11 +357,7 @@ impl Places {
 
     /// Whether the app may read `root`: a project, a worktree of one, or a folder it opened.
     pub(super) fn may_read(&self, root: &Path) -> Result<bool> {
-        let opened = {
-            let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-            open.contains_key(root)
-        };
-        Ok(opened || self.is_of_a_project(root)?)
+        Ok(self.is_open(root) || self.is_of_a_project(root)?)
     }
 
     /// The folder that a session works in or would, for a file that its owner names. It opens
@@ -370,8 +366,9 @@ impl Places {
         Ok(Browse::new(&whole(folder)?, self.denied(Some(folder))?)?)
     }
 
-    /// Whether `root` is a project or a worktree of one.
-    pub(super) fn is_of_a_project(&self, root: &Path) -> Result<bool> {
+    /// Whether `root` is a project, or a worktree of one or of a folder that the app opened.
+    /// The first session of such a folder can work in its worktree before it is listed.
+    fn is_of_a_project(&self, root: &Path) -> Result<bool> {
         let all = self.all()?;
         let listed = |path: &Path| all.iter().any(|(row, _)| row.root == path);
         if listed(root) {
@@ -380,7 +377,11 @@ impl Places {
         let Ok(own) = ProjectRoot::resolve(root) else {
             return Ok(false);
         };
-        Ok(own.as_path() == root && listed(own.main_checkout().as_path()))
+        if own.as_path() != root {
+            return Ok(false);
+        }
+        let main = own.main_checkout();
+        Ok(self.is_open(main.as_path()) || listed(main.as_path()))
     }
 
     /// What may not be read, by the owner's config and what the project in `folder` adds.

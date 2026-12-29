@@ -115,6 +115,8 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       await run(world, git);
     });
   const work = async (it: Conversation, text: string) => {
+    const ends = () => linesOf(it).filter((line) => line === "end: completed").length;
+    const before = ends();
     it.write(text);
     it.send();
     await until("Servo asks, or goes on", () => it.stage.is === "needs" || it.stage.is === "open");
@@ -122,7 +124,7 @@ describe.skipIf(!SERVO)("a session in a repository", { timeout: 60_000 }, () => 
       const { need } = it.stage as { need: Servo.NeedTrust };
       it.again({ trust: { accept: true, digest: need.digest } });
     }
-    await until("the turn ends", () => linesOf(it).at(-1) === "end: completed", 15_000);
+    await until("the turn ends", () => ends() > before, 15_000);
   };
   const begin = async (world: World) => {
     const desk = await world.desk();

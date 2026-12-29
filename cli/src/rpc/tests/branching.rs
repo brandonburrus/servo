@@ -101,6 +101,15 @@ fn only_folders_the_app_may_read_have_branches() {
                 let listed = other.call("workspaces.branches", ask).await;
                 assert_eq!(listed["result"]["root"], json!(folder), "{listed}");
             }
+            // The first session of one can have a worktree before it is listed.
+            let tree = elsewhere.with_file_name("tree");
+            let path = tree.to_str().expect("UTF-8");
+            git_in(&elsewhere, &["worktree", "add", "-q", "-b", "beside", path]);
+            let listed = other
+                .call("workspaces.branches", json!({"folder": tree}))
+                .await;
+            assert_eq!(listed["result"]["root"], json!(tree), "{listed}");
+            assert_eq!(listed["result"]["linked"], true, "{listed}");
             let go = json!({"folder": plain, "branch": "main"});
             let code = refused(&mut other, "workspaces.switch", go).await;
             assert_eq!(code, "invalid");
