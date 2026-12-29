@@ -2560,6 +2560,7 @@ mod through_a_driver {
                         glob: CommandGlob::parse("git push").expect("a glob"),
                         verdict: PermissionVerdict::Ask,
                         source: None,
+                        from_project: false,
                     }],
                     ..Default::default()
                 },

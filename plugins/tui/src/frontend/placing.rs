@@ -341,7 +341,7 @@ impl Attended<'_> {
         };
         let going = self.going(self.at_work());
         let title = self.session.title();
-        going.left(&id, title.as_deref(), standing.empty, own.iter().any(names))
+        going.left(title.as_deref(), standing.empty, own.iter().any(names))
     }
 
     /// Put `app` up for `next`, and put away the session it takes the place of: that one goes

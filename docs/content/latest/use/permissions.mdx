@@ -8,8 +8,8 @@ Decide which of the model's commands run, which wait for your answer, and which
 never run. You write rules for the commands and files you care about, and a mode
 covers everything else.
 
-By default every command runs without a question. Permission decides only whether
-a command starts. What it can reach once it runs is up to the
+By default [another model checks](/docs/use/auto-review/) each command that could change
+something, and holds back the risky ones. Permission decides only whether a command starts. What it can reach once it runs is up to the
 [sandbox](/docs/use/sandbox/), and allowing a command never widens that: a
 `git push` you allow still fails while the sandbox keeps the network off. Servo has
 a sandbox on macOS only, so elsewhere permission is the control you have.
@@ -30,7 +30,7 @@ Name the commands you care about in your user config:
 ```
 
 `git push origin main` now waits for your answer, `rm -rf build` is refused, and
-everything else runs as before. The model is told which rule refused a command,
+everything else goes on as before. The model is told which rule refused a command,
 so it can try another way.
 
 | Value | Effect |
@@ -74,14 +74,51 @@ The strictest match wins: `deny`, then `ask`, then `allow`. The order in the fil
 does not matter, so `"git": "allow"` never cancels `"git push": "ask"`. To make an
 exception to a `deny`, narrow it: deny `npm publish` instead of `npm`.
 
+## What Servo always refuses
+
+Servo refuses a short list of commands in every mode, before your rules or a
+[reviewer](/docs/use/auto-review/) come into it. They are mistakes that you cannot
+take back, or that need a password nobody can type there:
+
+| Refused | Examples |
+|---|---|
+| Asking for administrator rights | `sudo`, `doas`, `su`, `pkexec` |
+| Deleting, moving, or changing the rights of `/`, your home folder, or a system folder | `rm -rf /`, `rm -rf ~/*`, `chmod -R 777 /etc` |
+| Erasing a disk | `mkfs.ext4 /dev/sda1`, `dd if=x.iso of=/dev/disk4` |
+| Turning off or restarting the computer | `shutdown -h now`, `reboot` |
+| Ending every program at once, or copying itself without end | `kill -9 -1`, `:(){ :\|:& };:` |
+
+What the command is aimed at decides, so `rm -rf build` and
+`rm -rf ~/code/app/node_modules` run as before. The model is told why and can give
+you the command to run in your own terminal.
+
+To allow one, or to be asked about it, spell it out in a rule of your own config:
+
+```jsonc title="~/.servo/config.json"
+{
+  "permissions": {
+    "commands": {
+      "sudo": "ask",
+      "rm -rf /usr/local": "allow"
+    }
+  }
+}
+```
+
+A wider rule does not count: `"rm": "allow"` says nothing about `rm -rf /`. A project
+cannot allow any of these.
+
+The list catches known mistakes in the line the model wrote. It does not see what a
+script does, so it is no replacement for the [sandbox](/docs/use/sandbox/).
+
 ## Choose what happens to everything else
 
 The permission mode decides a command that no rule names:
 
 | Mode | A command no rule names |
 |---|---|
-| `all` (default) | Runs. |
-| `auto` | Goes to [a model that reviews it](/docs/use/auto-review/), unless it [only reads](#what-runs-without-a-question). |
+| `all` | Runs. |
+| `auto` (default) | Goes to [a model that reviews it](/docs/use/auto-review/), unless it [only reads](#what-runs-without-a-question). |
 | `manual` | Asks you, unless it [only reads](#what-runs-without-a-question). |
 
 | Set it with | Applies to |
@@ -90,6 +127,9 @@ The permission mode decides a command that no rule names:
 | `servo --permissions manual`, or the same flag on `servo run` | The session it starts. |
 | `/permissions manual`, `auto`, or `all` | This session, from its next command. |
 | `Ctrl+P` in the prompt | This session, moving to the next mode. |
+
+If no model can review, for example because its key is missing, and you never chose a mode,
+a session starts in `manual` and says why.
 
 You can switch while a turn is running. A mode you choose for a session stays
 with it when you resume or fork it.
@@ -249,7 +289,7 @@ cost you a question. If you decline trust and start without the project's settin
 they are skipped with the rest.
 
 A project's rules stand beside your own, so its `"rm": "ask"` does not replace your
-`"rm": "deny"`. An `allow` rule, a looser mode, or `auto` in a project file stops
+`"rm": "deny"`. An `allow` rule, `auto`, or a mode looser than yours in a project file stops
 Servo at startup with an error that names the file and key. A project cannot
 choose your reviewer either, so it cannot review itself.
 
@@ -336,10 +376,12 @@ sandbox. It does not cover:
 
 ## Recap
 
+- Servo refuses `sudo`, `rm -rf /`, and a few others by itself, until a rule of yours
+  spells one out.
 - `permissions.commands` and `permissions.files` take `allow`, `ask`, or `deny`,
   and the strictest match wins.
-- `manual` asks about every command no rule names, and `auto` has a model review
-  it. `Ctrl+P` or `/permissions` switches modes.
+- `auto`, the default, has a model review every command no rule names, and `manual` asks
+  you about it. `Ctrl+P` or `/permissions` switches modes.
 - `/permissions` shows what decides a command. You can add and change rules there,
   and check what would happen to a command.
 - Agents ask in the session you have open, and `Ctrl+Y` opens what they ask.

@@ -520,7 +520,7 @@ fn a_read_only_agent_may_call_only_the_tools_tagged_as_reading() {
         script.extend([to(task, runs(&command)), to(task, says("ok"))]);
     }
     let mock = Mock::start(script);
-    workspace.succeeds(&mock, &["run", "the session"]);
+    workspace.succeeds(&mock, &["run", "--permissions", "all", "the session"]);
 
     let held = printed(&mock, "look around");
     let free = printed(&mock, "change things");
