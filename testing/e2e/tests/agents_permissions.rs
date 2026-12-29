@@ -128,6 +128,8 @@ fn an_agent_in_a_worktree_is_held_to_the_entries_there_and_in_the_owners_checkou
         to("do it", runs(loosen)),
         to("do it", runs("touch made")),
         to("do it", says("all refused")),
+        // It is told of the config, which it has not committed.
+        to("do it", says("all refused")),
         to("lead it", says("done")),
     ]);
 

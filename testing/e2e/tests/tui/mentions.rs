@@ -7,7 +7,7 @@ use servo_agent_e2e::common::agents::{kinds, says};
 use super::*;
 
 /// What the model is told above the agents that a message names.
-const NOTE: &str = "The owner's message names these agents, and you do the delegating.";
+const NOTE: &str = "The user's message names these agents, and you do the delegating.";
 
 /// A command that ends once `<name>` is there.
 fn until(name: &str) -> Reply {

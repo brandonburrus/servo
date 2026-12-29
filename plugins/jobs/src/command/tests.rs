@@ -123,7 +123,7 @@ async fn kill_stops_an_agent_through_its_handle_and_a_command_through_the_host()
         run(&["kill", "1"]).await,
         (
             0,
-            "stopped (the same as agent stop 1)\n".to_owned(),
+            "stopped (the same as agent stop 1)\nIts worktree stays.\n".to_owned(),
             String::new()
         )
     );

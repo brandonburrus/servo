@@ -171,7 +171,7 @@ impl SlashCommand for JobsSlash {
             }
             SlashRequest::Kill { id } => {
                 let stopped = match agents::stop(session.as_ref(), &id).await {
-                    Ok(Some(agent)) => Ok(agent.state.to_string()),
+                    Ok(Some((agent, _))) => Ok(agent.state.to_string()),
                     Ok(None) if session.stop_job(&id).await? => Ok("stopped".to_owned()),
                     Ok(None) => manager::kill(&host, &id, None)
                         .await

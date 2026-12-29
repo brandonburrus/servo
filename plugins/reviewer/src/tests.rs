@@ -54,7 +54,7 @@ async fn a_review_is_one_request_that_records_its_wording() {
     assert!(review.flagged);
     assert_eq!(
         review.reason.as_deref(),
-        Some("it publishes or deploys something, and the owner did not ask for that")
+        Some("it publishes or deploys something, and the user did not ask for that")
     );
     assert_eq!(review.wording, questions::WORDING);
     assert_eq!(review.decision.req_ids, [ReqId::from("side_1")]);

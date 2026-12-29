@@ -10,7 +10,9 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use servo_agent_e2e::common::agents::{Workspace, after, runs, says, to, told, tool_result};
+use servo_agent_e2e::common::agents::{
+    COMMIT, Workspace, after, runs, says, to, told, tool_result,
+};
 use servo_agent_e2e::common::mock::Mock;
 use servo_agent_e2e::common::scenario::Reply;
 
@@ -158,9 +160,11 @@ fn an_agent_gets_the_owners_uncommitted_files_and_the_owner_keeps_them() {
     std::fs::remove_file(workspace.project.join("gone")).expect("removed");
     let before = owners(&workspace);
 
-    let work = "grep -r --exclude=.git '' . | LC_ALL=C sort; git status --porcelain; \
-                echo mine > README; echo mine > work; git add .";
-    let mock = Mock::start(script(START, work));
+    let work = format!(
+        "grep -r --exclude=.git '' . | LC_ALL=C sort; git status --porcelain; \
+         echo mine > README; echo mine > work; {COMMIT}"
+    );
+    let mock = Mock::start(script(START, &work));
     workspace.succeeds(&mock, &["run", ASKED]);
 
     let told = Told::by(&mock);
@@ -230,10 +234,12 @@ fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
     commit(&workspace, "sub/kept", "kept\n");
     let start = workspace.git(&["rev-parse", "HEAD"]);
     let below = workspace.project.join("sub");
-    let work = "echo 1 > one; git add one; \
-                git -c user.name=A -c user.email=a@example.invalid commit -qm 'add one'; \
-                echo 2 > sub/two";
-    let mock = Mock::start(script(START, work));
+    let work = format!(
+        "echo 1 > one; git add one; \
+         git -c user.name=A -c user.email=a@example.invalid commit -qm 'add one'; \
+         echo 2 > sub/two; {COMMIT}"
+    );
+    let mock = Mock::start(script(START, &work));
     hold(&workspace, &mock, &workspace.project);
 
     let told = Told::by(&mock);
@@ -261,7 +267,7 @@ fn work_from_a_clean_start_is_taken_by_picking_its_commits() {
     pasted(&below, told.take());
     assert_eq!(
         workspace.git(&["log", "--format=%s"]),
-        "What agents/parser left uncommitted\nadd one\nmine\nsub/kept\nfirst\n"
+        "work\nadd one\nmine\nsub/kept\nfirst\n"
     );
     assert_eq!(workspace.git(&["status", "--porcelain"]), "");
     assert_eq!(read(&workspace.project.join("one")), "1\n");
@@ -287,7 +293,7 @@ fn work_from_a_dirty_start_is_taken_without_the_owners_own_changes() {
     let below = workspace.project.join("sub");
     let work = "lines=$(head -n 8 lines); printf '%s\\nthe agent\\n' \"$lines\" > lines; \
                 printf 'a\\0b' > binary; echo 'new  ' > sub/new; git rm -q sub/old";
-    let mock = Mock::start(script(START, work));
+    let mock = Mock::start(script(START, &format!("{work}; {COMMIT}")));
     hold(&workspace, &mock, &workspace.project);
 
     let told = Told::by(&mock);
@@ -333,11 +339,12 @@ const HOOKS: [&str; 6] = [
     "reference-transaction",
 ];
 
-/// Whether a hook runs while an agent starts from uncommitted changes, works, and ends
-/// with its session, where `set_up` gave the repository the hook at a path. `None` when
+/// Whether a hook runs while an agent starts from uncommitted changes, works, is told what it
+/// has not committed, and ends with its session, where `set_up` gave the repository the hook at a path. `None` when
 /// this git runs no hook that is set up like that.
 ///
-/// Nothing is sandboxed, or a hook that ran there could not say so.
+/// Nothing is sandboxed, or a hook that ran there could not say so. The agent's own commit
+/// has no hooks, so one that ran is Servo's.
 fn a_hook_ran(set_up: impl Fn(&Workspace, &Path)) -> Option<bool> {
     let workspace = Workspace::repo();
     let ran = workspace.home.join("ran");
@@ -354,7 +361,12 @@ fn a_hook_ran(set_up: impl Fn(&Workspace, &Path)) -> Option<bool> {
     workspace.write("draft", "a draft\n");
     std::fs::remove_file(&ran).expect("removed");
 
-    let mock = Mock::start(script(START, "echo work > work"));
+    let without = "-c core.hooksPath=/dev/null -c core.fsmonitor=false -c hook.lint.command=true";
+    let unhooked = COMMIT.replace("git ", &format!("git {without} "));
+    let mut replies = script(START, "echo work > work");
+    replies.push(to(TASK, runs(&unhooked)));
+    replies.push(to(TASK, says("it is committed")));
+    let mock = Mock::start(replies);
     workspace.succeeds(&mock, &["-c", "sandbox.mode=none", "run", ASKED]);
     let told = Told::by(&mock);
     assert!(
@@ -413,7 +425,8 @@ fn a_filtered_file_is_recorded_and_written_as_git_would() {
     commit(&workspace, ".gitattributes", "*.txt filter=case\n");
     commit(&workspace, "old.txt", "old\n");
     workspace.write("new.txt", "new\n");
-    let mock = Mock::start(script(START, "cat old.txt new.txt; echo work > work.txt"));
+    let work = format!("cat old.txt new.txt; echo work > work.txt; {COMMIT}");
+    let mock = Mock::start(script(START, &work));
     workspace.succeeds(&mock, &["run", ASKED]);
 
     let told = Told::by(&mock);
@@ -431,8 +444,8 @@ fn a_filtered_file_is_recorded_and_written_as_git_would() {
 }
 
 /// The filter is a script of the project, so the model can write what it does. It runs
-/// when the owner's changes are recorded, when the worktree is filled, and when what
-/// the agent left is recorded, there as the agent rewrote it.
+/// when the owner's changes are recorded, when the worktree is filled, and when Servo looks
+/// at what the agent has not committed, there as the agent rewrote it.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_filter_of_the_project_can_write_no_more_than_a_command_could() {
@@ -464,7 +477,10 @@ fn a_filter_of_the_project_can_write_no_more_than_a_command_could() {
     }
 
     let work = "cat new.txt; cat next.sh > filter.sh; echo work > work.txt";
-    let mock = Mock::start(script(START, work));
+    let mut replies = script(START, work);
+    replies.push(to(TASK, runs(COMMIT)));
+    replies.push(to(TASK, says("it is committed")));
+    let mock = Mock::start(replies);
     workspace.succeeds(&mock, &["run", ASKED]);
     let told = Told::by(&mock);
     assert_eq!(printed(&told.worked), ["NEW"], "{told:?}");
@@ -511,7 +527,10 @@ fn an_agent_that_left_nothing_gets_its_worktree_back_when_it_is_told_more() {
         runs(&format!("echo later > draft; agent send 1 '{more}'")),
     );
     replies.extend([
-        to(more, after(7, runs("cat draft; echo 1 > one"))),
+        to(
+            more,
+            after(7, runs(&format!("cat draft; echo 1 > one; {COMMIT}"))),
+        ),
         to(more, says("that is done too")),
         says("waiting"),
     ]);
@@ -528,8 +547,83 @@ fn an_agent_that_left_nothing_gets_its_worktree_back_when_it_is_told_more() {
     );
 }
 
+/// What a report says of a worktree of `workspace` that has one file no commit has.
+fn stays(workspace: &Workspace) -> String {
+    format!(
+        "Its worktree for branch agents/parser stays at {}, because it has 1 file that is not \
+         committed.\n  To have it commit or discard them, run: agent send 1 MESSAGE",
+        workspace.worktree("parser").display()
+    )
+}
+
+/// The work of the agent is the agent's to commit, so nothing is committed for it. It hears
+/// what is there before it ends, and its answer is what it says after that.
 #[test]
-fn what_an_agent_had_done_when_a_limit_ended_it_is_committed() {
+fn an_agent_about_to_end_is_told_what_it_has_not_committed_and_commits_it() {
+    let workspace = Workspace::repo();
+    workspace.write("draft", "a draft\n");
+    let work = "echo 1 > one; echo 2 > 'two words'; echo x > scratch; echo more >> draft";
+    let mut replies = script(START, work);
+    replies.push(to(TASK, runs(&format!("rm scratch; {COMMIT}"))));
+    replies.push(to(TASK, says("it is committed too")));
+    let mock = Mock::start(replies);
+    workspace.succeeds(&mock, &["run", ASKED]);
+
+    let agent = mock.requests_to(TASK);
+    assert_eq!(agent.len(), 4, "it is told once");
+    let last = |request| told(request, "developer").pop().expect("a message");
+    let about = told(&agent[0], "system").concat();
+    assert!(
+        about.contains("starts with a commit of the changes that were not committed in"),
+        "{about}"
+    );
+    let ending = last(&agent[2]);
+    assert!(
+        ending.starts_with(
+            "You are about to end, and your worktree has 4 files that are not committed."
+        ),
+        "{ending}"
+    );
+    let files = "draft\none\nscratch\ntwo words";
+    assert!(ending.contains(files), "{ending}");
+
+    let told = Told::by(&mock);
+    assert!(
+        told.report
+            .contains("Its work is on branch agents/parser: 1 commit and 3 changed files."),
+        "{told:?}"
+    );
+    assert!(!told.report.contains("stays at"), "{told:?}");
+    assert!(told.answer.contains("it is committed too"), "{told:?}");
+    assert!(!told.answer.contains("it is done"), "{told:?}");
+    assert!(!workspace.worktree("parser").exists());
+}
+
+#[test]
+fn what_an_agent_leaves_after_it_was_told_stays_and_the_session_is_told() {
+    let workspace = Workspace::repo();
+    let mut replies = script(START, "echo work > work");
+    replies.push(to(TASK, says("it is a draft for you")));
+    let mock = Mock::start(replies);
+    workspace.succeeds(&mock, &["run", ASKED]);
+    assert_eq!(mock.requests_to(TASK).len(), 3, "it is told once");
+    let told = Told::by(&mock);
+    assert!(told.report.contains(&stays(&workspace)), "{told:?}");
+    assert!(!told.report.contains("Its work is on"), "{told:?}");
+    assert!(
+        told.answer
+            .contains("it is a draft for you\n\nFiles not committed:\nwork\n["),
+        "{told:?}"
+    );
+    let kept = workspace.worktree("parser").join("work");
+    assert_eq!(read(&kept), "work\n");
+    let commits = workspace.git(&["rev-list", "main..agents/parser"]);
+    assert_eq!(commits, "", "nobody commits it");
+}
+
+/// It has no request left in which it could commit anything.
+#[test]
+fn what_an_agent_had_done_when_a_limit_ended_it_stays_in_its_worktree() {
     let workspace = Workspace::repo();
     let start = format!("agent start --max-requests 1 --worktree --name parser '{TASK}'");
     let mock = Mock::start(vec![
@@ -542,16 +636,14 @@ fn what_an_agent_had_done_when_a_limit_ended_it_is_committed() {
     let report = told(&mock.requests_to(ASKED)[2], "developer").pop();
     let report = report.expect("a report");
     assert!(report.contains("was stopped by a limit"), "{report}");
-    assert!(
-        report.contains("Its work is on branch agents/parser: 1 commit and 1 changed file."),
-        "{report}"
-    );
-    assert_eq!(workspace.git(&["show", "agents/parser:work"]), "work\n");
+    assert!(report.contains(&stays(&workspace)), "{report}");
+    let kept = workspace.worktree("parser").join("work");
+    assert_eq!(read(&kept), "work\n");
 }
 
 /// It is stopped while it waits for a reply, after its command has ended.
 #[test]
-fn what_an_agent_had_done_when_it_was_stopped_is_committed() {
+fn what_an_agent_had_done_when_it_was_stopped_stays_in_its_worktree() {
     let workspace = Workspace::repo();
     let mock = Mock::start(vec![
         runs(START),
@@ -562,9 +654,18 @@ fn what_an_agent_had_done_when_it_was_stopped_is_committed() {
     ]);
     workspace.succeeds(&mock, &["run", ASKED]);
     let stopped = tool_result(&mock.requests_to(ASKED)[2]);
-    assert_eq!(printed(&stopped), ["agent 1 is stopped"]);
-    assert_eq!(workspace.git(&["show", "agents/parser:work"]), "work\n");
-    assert!(!workspace.worktree("parser").exists());
+    assert_eq!(
+        printed(&stopped),
+        [
+            "agent 1 is stopped".to_owned(),
+            stays(&workspace).replace("\n  ", "\n"),
+        ]
+        .join("\n")
+        .lines()
+        .collect::<Vec<_>>()
+    );
+    let kept = workspace.worktree("parser").join("work");
+    assert_eq!(read(&kept), "work\n");
 }
 
 #[test]
@@ -608,7 +709,8 @@ fn an_ignored_file_keeps_the_worktree_and_the_result_says_where_it_is() {
 
     let told = Told::by(&mock);
     let stays = format!(
-        "Its worktree stays at {}, because it holds a file that git ignores.",
+        "Its worktree for branch agents/parser stays at {}, because it holds a file that git \
+         ignores.",
         path.display()
     );
     assert!(told.report.contains(&stays), "{told:?}");
@@ -641,7 +743,7 @@ fn what_an_agent_started_from_survives_the_cleanup_and_a_gc() {
 #[test]
 fn the_end_of_the_session_takes_the_worktree_and_a_message_makes_it_again() {
     let workspace = Workspace::repo();
-    let mut replies = script(START, "echo 1 > one");
+    let mut replies = script(START, &format!("echo 1 > one; {COMMIT}"));
     replies.insert(4, runs("git worktree list"));
     let mock = Mock::start(replies);
     workspace.succeeds(&mock, &["run", ASKED]);
@@ -662,7 +764,10 @@ fn the_end_of_the_session_takes_the_worktree_and_a_message_makes_it_again() {
     let more = "one more thing";
     let mock = Mock::start(vec![
         runs(&format!("agent send 1 '{more}'")),
-        to(more, after(3, runs("pwd; cat one; echo 2 > two"))),
+        to(
+            more,
+            after(3, runs(&format!("pwd; cat one; echo 2 > two; {COMMIT}"))),
+        ),
         to(more, says("that is done too")),
         says("waiting"),
         says("done"),
@@ -846,10 +951,11 @@ fn two_agents_at_once_each_get_a_worktree() {
     workspace.write("draft", "a draft\n");
     let start = "agent start --worktree --name parser 'the first' & \
                  agent start --worktree --name parser 'the second' & wait";
+    let work = |n: u8, file: &str| runs(&format!("cat draft; echo {n} > {file}; {COMMIT}"));
     let mock = Mock::start(vec![
         runs(start),
-        to("the first", after(4, runs("cat draft; echo 1 > one"))),
-        to("the second", after(4, runs("cat draft; echo 2 > two"))),
+        to("the first", after(4, work(1, "one"))),
+        to("the second", after(4, work(2, "two"))),
         to("the first", says("one is there")),
         to("the second", says("two is there")),
         says("waiting"),

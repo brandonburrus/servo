@@ -707,6 +707,7 @@ impl Fold {
                 call_id,
                 plugin,
                 reason,
+                ..
             } => self.vetoed(call_id, plugin, reason),
             EventPayload::PermissionReviewed {
                 call_id, result, ..

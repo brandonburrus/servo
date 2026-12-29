@@ -94,7 +94,7 @@ fn a_copy_has_every_file_and_nothing_that_tools_left() {
     put(&home, "one/.DS_Store", "x");
     let found = shelves(root.path()).find("one").expect("a workflow");
     let to = root.path().join("copy");
-    copy(&found.at, &Place::of_new(&to), &[]).expect("a copy");
+    copy(&found.at, &Place::of_new(&to), &Closed::default()).expect("a copy");
     assert_eq!(
         fs::read_to_string(to.join("scripts/run.py")).expect("a script"),
         "print(1)"
@@ -110,13 +110,18 @@ fn a_copy_brings_in_nothing_that_the_session_could_not_read() {
     workflow(&home, "one", "Mine");
     put(&home, "one/assets/key", "secret");
     let found = shelves(root.path()).find("one").expect("a workflow");
-    let denied = [found.at.path().join("assets")];
+    let denied = Closed::new(vec![found.at.path().join("assets")], None);
     let refused =
         copy(&found.at, &Place::of_new(&root.path().join("a")), &denied).expect_err("denied");
     assert!(refused.contains("may not read"), "{refused}");
     fs::remove_file(home.join("one/assets/key")).expect("gone");
     symlink("/etc/passwd", home.join("one/assets/key")).expect("a link");
-    let refused = copy(&found.at, &Place::of_new(&root.path().join("b")), &[]).expect_err("a link");
+    let refused = copy(
+        &found.at,
+        &Place::of_new(&root.path().join("b")),
+        &Closed::default(),
+    )
+    .expect_err("a link");
     assert!(refused.contains("key is a link"), "{refused}");
 }
 
@@ -226,4 +231,29 @@ fn a_file_from_elsewhere_is_called_as_a_person_writes_it() {
     ] {
         assert_eq!(shelves.called(Path::new(path)), called);
     }
+}
+
+#[test]
+fn a_session_reads_its_own_temporary_folder_and_not_what_is_closed_in_it() {
+    let root = tempfile::tempdir().expect("a folder");
+    let home = fs::canonicalize(root.path()).expect("a folder");
+    let own = home.join("sessions/one/tmp");
+    fs::create_dir_all(own.join("keys")).expect("folders");
+    let denied = vec![home.join("sessions"), own.join("keys")];
+    let closed = Closed::new(denied, Some(&own));
+    assert!(!closed.has(&own.join("fix/WORKFLOW.md")));
+    assert!(closed.has(&own.join("keys/fix")));
+    assert!(closed.has(&home.join("sessions/one/events.jsonl")));
+    assert!(closed.has(&home.join("sessions/two/tmp/fix")));
+}
+
+#[test]
+fn a_project_that_is_not_trusted_holds_its_workflows_back() {
+    let root = tempfile::tempdir().expect("a folder");
+    workflow(&root.path().join("project/.servo/workflows"), "one", "Ours");
+    let mut shelves = shelves(root.path());
+    assert!(!shelves.holds_back("one"));
+    shelves.untrusted = shelves.project.take();
+    assert!(shelves.holds_back("one") && shelves.find("one").is_none());
+    assert!(!shelves.holds_back("two") && !shelves.holds_back("../workflows/one"));
 }

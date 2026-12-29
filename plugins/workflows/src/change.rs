@@ -10,7 +10,7 @@ use servo_agent_sdk::{
 };
 
 use crate::file::Workflow;
-use crate::folder::{self, FILE, Place, Scope, copy};
+use crate::folder::{self, Closed, FILE, Place, Scope, copy};
 use crate::live::{self, Live};
 use crate::run::Changes;
 use crate::start::{Workflows, interrupted, limits, none_runs, read, told};
@@ -82,7 +82,7 @@ pub(crate) fn lay_out(
     let at = to.path();
     if at.join(FILE).symlink_metadata().is_err() {
         let from = Place::of_run(&store::folder(dir, stored.copy)).ok()?;
-        copy(&from, &to, &[]).ok()?;
+        copy(&from, &to, &Closed::default()).ok()?;
     }
     Some(at)
 }
@@ -123,10 +123,10 @@ impl Workflows {
             )));
         }
         // From here on by a copy, so what is checked and shown is what runs.
-        let denied = session.read_denied().unwrap_or_default();
+        let closed = Closed::of(session.as_ref());
         let number = next_copy(current.dir(), moment.stored.copy);
         let folder = store::folder(current.dir(), number);
-        copy(&place, &Place::of_new(&folder), &denied).map_err(invalid)?;
+        copy(&place, &Place::of_new(&folder), &closed).map_err(invalid)?;
         let made = self.change_to(session, call, &current, (&folder, number));
         let done = made.await;
         if done.is_err() || done.as_ref().is_ok_and(|(_, is_used)| !is_used) {

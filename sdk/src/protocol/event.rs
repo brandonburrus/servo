@@ -2116,6 +2116,11 @@ event_payload! {
         plugin: String,
         /// Why, in the plugin's own words.
         reason: String,
+        /// What the model reads of it, which starts with `Not run:`. A log from before this
+        /// was written down has none, and there the model read
+        /// `denied by <plugin>: <reason>`.
+        @serde(default, skip_serializing_if = "Option::is_none")
+        content: Option<String>,
     },
     /// A command a person asked the session to run, outside any turn. The model
     /// did not call it, so it has no `call_id` and no reply announcing it: the id

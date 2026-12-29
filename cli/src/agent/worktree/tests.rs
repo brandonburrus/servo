@@ -216,6 +216,10 @@ impl World {
         self.runtime.block_on(self.host.close_agent(recorded))
     }
 
+    fn uncommitted(&self, recorded: &ChildSpawnSpec) -> Vec<String> {
+        self.runtime.block_on(self.host.uncommitted(recorded))
+    }
+
     fn retire(&self, recorded: &ChildSpawnSpec) {
         self.runtime.block_on(self.host.retire_agent(recorded));
     }
@@ -273,8 +277,26 @@ fn an_agent_works_in_its_worktree_until_its_parent_ends() {
             assert_eq!(read(&path, "draft"), "d\n");
 
             put(&path, "work", "w\n");
+            assert_eq!(world.uncommitted(&recorded), ["work"]);
+            let work = world.close(&recorded);
+            assert_eq!(work.files, Vec::<String>::new(), "nobody commits it");
+            assert_eq!(work.uncommitted, ["work"]);
+            assert_eq!(
+                work.facts,
+                [format!(
+                    "Its worktree for branch agents/parser stays at {}, because it has 1 file \
+                     that is not committed.",
+                    path.display()
+                )]
+            );
+            world.retire(&recorded);
+            assert_eq!(read(&path, "work"), "w\n");
+
+            commit(&path, "work", "w\n");
+            assert_eq!(world.uncommitted(&recorded), Vec::<String>::new());
             let work = world.close(&recorded);
             assert_eq!(work.files, ["work"]);
+            assert_eq!(work.uncommitted, Vec::<String>::new());
             assert_eq!(work.facts.len(), 2, "{:?}", work.facts);
             assert!(work.facts[0].contains("branch agents/parser: 1 commit"));
             let (_, _, notes) = world.open(&recorded, Some(&id)).expect("continued");
@@ -432,7 +454,7 @@ fn a_worktree_that_cannot_be_made_leaves_the_changes_on_the_branch() {
             let (id, cwd, _) = world.open(&recorded, None).expect("opened");
             assert_eq!(read(Path::new(&cwd), "draft"), "d\n");
             // One that did something before keeps what it did.
-            put(Path::new(&cwd), "work", "w\n");
+            commit(Path::new(&cwd), "work", "w\n");
             let work = world.close(&recorded);
             world.retire(&recorded);
             git_in(&world.project, &["add", "--all"]);
@@ -586,7 +608,7 @@ fn an_agent_ends_whatever_became_of_the_config() {
         |world| {
             let (recorded, _) = world.start("parser");
             let (_, cwd, _) = world.open(&recorded, None).expect("opened");
-            put(Path::new(&cwd), "work", "w\n");
+            commit(Path::new(&cwd), "work", "w\n");
             put(&world.home, ".servo/config.json", "{not json");
             let work = world.close(&recorded);
             assert!(work.facts[0].contains("left as it is"), "{work:?}");
@@ -597,11 +619,11 @@ fn an_agent_ends_whatever_became_of_the_config() {
             );
             assert_eq!(world.close(&recorded).files, ["work"]);
 
-            // A sandbox that is not there any more cannot take what is left.
+            // What is left cannot be looked at without the sandbox, so it stays.
             put(Path::new(&cwd), "more", "m\n");
             world.host.sandbox.lock().expect("sandbox").mode = "nowhere".to_owned();
             let work = world.close(&recorded);
-            assert!(work.facts[2].contains("could not be committed"), "{work:?}");
+            assert!(work.facts[2].contains("could not compare"), "{work:?}");
             assert_eq!(read(Path::new(&cwd), "more"), "m\n");
         },
     );
@@ -697,16 +719,15 @@ fn a_filter_can_write_no_more_than_a_command_could() {
             assert_eq!(read(path, "sub/new.txt"), "new\n");
             assert_eq!(read(path, "sub/.servo.json"), "{}\n");
             put(path, "work.txt", "work\n");
-            assert_eq!(world.close(&recorded).files, ["work.txt"]);
-            assert_eq!(
-                git_in(&world.project, &["show", "agents/parser:work.txt"]),
-                "WORK\n"
-            );
-            world.retire(&recorded);
-            assert!(!path.exists());
+            assert_eq!(world.uncommitted(&recorded), ["work.txt"]);
+            assert_eq!(world.close(&recorded).uncommitted, ["work.txt"]);
             for path in &tried {
                 assert!(!path.exists(), "{}", path.display());
             }
+            commit(path, "work.txt", "work\n");
+            assert_eq!(world.close(&recorded).files, ["work.txt"]);
+            world.retire(&recorded);
+            assert!(!path.exists());
         },
     );
 }
@@ -761,6 +782,8 @@ fn a_file_the_owner_guards_is_not_put_in_a_commit_for_an_agent() {
             assert_eq!(read(path, "migrations/1.sql"), "one\n");
             assert_eq!(read(path, "draft"), "d\n");
             put(path, "work", "w\n");
+            assert_eq!(world.uncommitted(&recorded), ["work"]);
+            commit(path, "work", "w\n");
             let left = world.close(&recorded);
             assert_eq!(left.files, ["work"], "{left:?}");
             world.retire(&recorded);
@@ -857,8 +880,8 @@ fn a_link_planted_in_the_repository_is_not_written_through() {
             assert_eq!(world.branches(), "");
             assert_eq!(git_in(&world.project, &["for-each-ref", "refs/servo"]), "");
 
-            // One planted once the agent works stops what it did from being recorded,
-            // and its worktree stays.
+            // Nothing goes through one that is planted once the agent works, and its
+            // worktree stays.
             std::fs::remove_file(logs.join("parser")).expect("rm");
             let (recorded, _) = world.start("parser");
             let (_, cwd, _) = world.open(&recorded, None).expect("opened");
@@ -869,7 +892,7 @@ fn a_link_planted_in_the_repository_is_not_written_through() {
             assert!(
                 left.facts
                     .iter()
-                    .any(|fact| fact.contains("could not be committed")),
+                    .any(|fact| fact.contains("1 file that is not committed")),
                 "{left:?}"
             );
             assert_eq!(read(Path::new(&cwd), "work.txt"), "work\n");
@@ -961,9 +984,9 @@ fn an_agent_is_opened_in_the_folder_its_parent_works_in_and_no_higher() {
 }
 
 #[test]
-fn committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take() {
+fn looking_at_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take() {
     in_world(
-        "committing_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take",
+        "looking_at_what_an_agent_left_does_not_wait_for_as_long_as_a_command_may_take",
         "none",
         |world| {
             git_in(

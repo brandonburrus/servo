@@ -47,8 +47,8 @@ const GIT_CONFIG: [&str; 5] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
-/// How long git gets for each step of committing what an agent left. The agent's end,
-/// `agent stop` and the parent's exit all wait for it.
+/// How long git gets for each step of finding what an agent has not committed. The agent's
+/// end, `agent stop` and the parent's exit all wait for it.
 const CLOSING_LIMIT_S: u64 = if cfg!(test) { 10 } else { 120 };
 
 /// What git writes in a repository to change a ref.
@@ -622,8 +622,40 @@ impl Ground {
             .map_err(unguarded)
     }
 
-    /// Commit what an agent left, say what it is, and remove what is no longer needed.
-    /// `unmade` is an agent whose worktree could not be made.
+    /// Where git finds out what the worktree at `path` has that is not committed. It writes
+    /// nothing there.
+    fn looking(&self, path: &Path) -> Result<Confined, Fail> {
+        let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
+        Ok(Confined {
+            limit_s: CLOSING_LIMIT_S,
+            ..self.confined(Some(path), &[], files, &[])?
+        })
+    }
+
+    /// The files that an agent has not committed in its worktree, for the agent to see to.
+    /// None when git cannot tell: its end says so.
+    fn uncommitted(&self, held: &AgentWorktree) -> Vec<String> {
+        let root = self.worktrees.root().ok();
+        let Ok(Some(tree)) = agent::Tree::find(held, root.as_deref()) else {
+            return Vec::new();
+        };
+        let Some(path) = tree.path() else {
+            return Vec::new();
+        };
+        let (Ok(confined), Ok(unread)) = (self.looking(path), self.unread(path)) else {
+            return Vec::new();
+        };
+        let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+        let scratch = agent::Scratch {
+            dir: &confined.tmp,
+            unread: &unread,
+        };
+        tree.uncommitted(scratch, &|line| confined.run(line))
+            .unwrap_or_default()
+    }
+
+    /// Say what an agent left, and remove what is no longer needed. `unmade` is an agent
+    /// whose worktree could not be made.
     fn end(&self, held: &AgentWorktree, retire: bool, unmade: bool) -> AgentWork {
         let root = self.worktrees.root().ok();
         let end = || {
@@ -636,27 +668,23 @@ impl Ground {
             let trusted = path
                 .as_deref()
                 .and_then(|path| ProjectRoot::resolve(path).ok());
-            let confined = path.as_deref().map(|path| {
-                let files = self.permissions.agent_file_rules(path).map_err(unguarded)?;
-                let own = git_files(path, &held.branch);
-                self.confined(Some(path), &[], files, &own)
-                    .map(|confined| Confined {
-                        limit_s: CLOSING_LIMIT_S,
-                        ..confined
-                    })
-            });
+            let looking = path
+                .as_deref()
+                .and_then(|path| Some((self.looking(path).ok()?, self.unread(path).ok()?)));
             let refs = self.refs(Path::new(&held.source));
-            let left = tree.end(
-                agent::Sandboxes {
-                    files: &|line| match &confined {
-                        Some(confined) => ran(confined, line),
-                        None => Err("there is no worktree".to_owned()),
-                    },
-                    refs: &|line| ran(&refs, line),
-                },
-                retire,
-                unmade,
-            )?;
+            let refs = |line: &str| ran(&refs, line);
+            let left = match &looking {
+                None => tree.end(None, &refs, retire, unmade),
+                Some((confined, unread)) => {
+                    let unread = |file: &Path| unread.iter().any(|files| files.is_match(file));
+                    let scratch = agent::Scratch {
+                        dir: &confined.tmp,
+                        unread: &unread,
+                    };
+                    let files = |line: &str| confined.run(line);
+                    tree.end(Some((scratch, &files)), &refs, retire, unmade)
+                }
+            }?;
             if let Some(trusted) = trusted.filter(|root| !root.as_path().exists()) {
                 self.worktrees.forget_trust(&trusted);
             }
@@ -666,6 +694,7 @@ impl Ground {
             Ok(left) => AgentWork {
                 facts: left.facts,
                 files: left.files,
+                uncommitted: left.uncommitted,
             },
             // What git said may hold words a command chose.
             Err(_) => AgentWork {
@@ -673,7 +702,7 @@ impl Ground {
                     "Its work is on branch {}, but git could not say what changed there.",
                     held.branch
                 )],
-                files: Vec::new(),
+                ..AgentWork::default()
             },
         }
     }
@@ -865,7 +894,7 @@ impl ChildSessions {
     pub(crate) async fn end_worktree(&self, held: &AgentWorktree, retire: bool) -> AgentWork {
         let said = |fact: String| AgentWork {
             facts: vec![fact],
-            files: Vec::new(),
+            ..AgentWork::default()
         };
         if !Path::new(&held.source).is_dir() {
             return said(format!(
@@ -890,6 +919,17 @@ impl ChildSessions {
                 held.branch
             ))
         })
+    }
+
+    /// The files that an agent has not committed in its worktree.
+    pub(crate) async fn uncommitted_files(&self, held: &AgentWorktree) -> Vec<String> {
+        let Ok(ground) = self.ground(Path::new(&held.source)) else {
+            return Vec::new();
+        };
+        let worktree = held.clone();
+        blocking(move || Ok(ground.uncommitted(&worktree)))
+            .await
+            .unwrap_or_default()
     }
 
     /// Take back what [`start_worktree`](Self::start_worktree) made.

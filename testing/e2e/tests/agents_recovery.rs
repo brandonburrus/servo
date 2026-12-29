@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use servo_agent_e2e::common::agents::{
-    Terminal, Workspace, asks, listed, runs, says, text, to, told, tool_result, wait_until,
+    COMMIT, Terminal, Workspace, asks, listed, runs, says, text, to, told, tool_result, wait_until,
 };
 use servo_agent_e2e::common::harness::Hosts;
 use servo_agent_e2e::common::mock::Mock;
@@ -79,10 +79,11 @@ fn a_crash_is_told_once_at_the_owners_next_turn_and_starts_nothing_again() {
 
     let notice = told(&requests[0], "developer").pop().expect("a notice");
     for fact in [
-        "- agent 1 (quick) finished after 1 request",
-        "- agent 2 (builder) was cut off when Servo exited after 2 requests",
-        "  Its work is on branch agents/builder: 1 commit and 2 changed files.",
-        "- agent 3 (later) was cut off when Servo exited after 0 requests",
+        "- agent 1 (quick) finished\n",
+        "- agent 2 (builder) was cut off when Servo exited",
+        "because it has 2 files that are not committed.",
+        "  To have it commit or discard them, run: agent send 2 MESSAGE",
+        "- agent 3 (later) was cut off when Servo exited",
     ] {
         assert!(notice.contains(fact), "{fact:?} is not in {notice}");
     }
@@ -100,7 +101,7 @@ fn a_crash_is_told_once_at_the_owners_next_turn_and_starts_nothing_again() {
     }
     assert!(answers.contains("the quick answer"), "{answers}");
     assert!(
-        answers.contains("Files changed:\nREADME\nbuilt.txt"),
+        answers.contains("Files not committed:\nREADME\nbuilt.txt"),
         "{answers}"
     );
 
@@ -176,7 +177,7 @@ fn a_second_crash_neither_loses_nor_repeats_what_agents_answered() {
 }
 
 #[test]
-fn work_a_crash_cut_off_is_committed_before_its_worktree_goes() {
+fn work_a_crash_cut_off_stays_in_its_worktree_as_it_was() {
     let (workspace, resume) = killed();
     let worktrees = |workspace: &Workspace| workspace.git(&["worktree", "list", "--porcelain"]);
     let before = worktrees(&workspace);
@@ -194,7 +195,6 @@ fn work_a_crash_cut_off_is_committed_before_its_worktree_goes() {
         |workspace: &Workspace| workspace.git(&["ls-tree", "-r", "--name-only", "agents/builder"]);
     assert_eq!(files(&workspace), "README\n", "nothing is committed yet");
 
-    // While the session works the worktree is still there, with nothing left to commit.
     let look = format!(
         "git -C {} status --porcelain; echo status $?",
         left.display()
@@ -203,15 +203,21 @@ fn work_a_crash_cut_off_is_committed_before_its_worktree_goes() {
     workspace.succeeds(&mock, &["run", &resume, "what happened"]);
     let result = tool_result(&mock.requests()[1]);
     assert!(
-        result.starts_with("exit=0 ") && result.ends_with("s\nstatus 0\n"),
+        result.ends_with("s\n M README\n?? built.txt\nstatus 0\n"),
         "{result}"
     );
+    let answers = told(&mock.requests()[0], "user").pop().expect("answers");
+    assert!(
+        answers.contains("Files not committed:\nREADME\nbuilt.txt\n["),
+        "{answers}"
+    );
 
-    assert!(!left.exists(), "it goes with the session");
-    assert_eq!(files(&workspace), "README\nbuilt.txt\n");
+    // Nor does it go with the session.
+    assert_eq!(worktrees(&workspace), before);
+    assert_eq!(files(&workspace), "README\n");
     assert_eq!(
-        workspace.git(&["show", "agents/builder:README"]),
-        "hello\nchanged\n"
+        std::fs::read_to_string(left.join("built.txt")).expect("the agent's file"),
+        "built\n"
     );
     assert_eq!(
         std::fs::read_to_string(workspace.project.join("README")).expect("the owner's file"),
@@ -231,7 +237,9 @@ fn each_agent_a_crash_left_goes_on_when_it_is_sent_a_message() {
         to("ask quickly", says("the second answer")),
         to(
             "build it",
-            runs("cat built.txt README; echo done > rest.txt"),
+            runs(&format!(
+                "cat built.txt README; echo done > rest.txt; {COMMIT}"
+            )),
         ),
         to("build it", says("it is built")),
         to("come last", says("the late answer")),
@@ -248,13 +256,13 @@ fn each_agent_a_crash_left_goes_on_when_it_is_sent_a_message() {
     // One that never ran still has its task to do.
     let said = told(&mock.requests_to("come last")[0], "user");
     assert_eq!(said, ["come last\n\nstart now"]);
-    // The work a crash cut off is in the worktree that was made again.
+    // The work a crash cut off is where it was, and the agent commits it now.
     let found = tool_result(&mock.requests_to("build it")[1]);
     assert!(found.ends_with("s\nbuilt\nhello\nchanged\n"), "{found}");
-    assert_eq!(
-        workspace.git(&["show", "agents/builder:rest.txt"]),
-        "done\n"
-    );
+    for (file, text) in [("built.txt", "built\n"), ("rest.txt", "done\n")] {
+        let at = format!("agents/builder:{file}");
+        assert_eq!(workspace.git(&["show", &at]), text);
+    }
 
     let asked = mock.requests_to("lead the work");
     let last = asked.last().expect("a last request");
@@ -512,7 +520,10 @@ fn an_undelivered_result_still_names_the_branch_its_work_is_on() {
     );
     let mock = Mock::start(vec![
         to("lead the work", runs(&command)),
-        to("build it", runs("echo built > built.txt")),
+        to(
+            "build it",
+            runs(&format!("echo built > built.txt; {COMMIT}")),
+        ),
         to("build it", says("it is built")),
     ]);
     let servo = workspace.spawn(&mock, &["run", "lead the work"]);

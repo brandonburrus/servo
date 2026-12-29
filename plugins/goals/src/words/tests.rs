@@ -40,12 +40,14 @@ fn the_model_reads_how_to_end_it() {
     assert!(!brief.contains("check, `"), "{brief}");
     goal.check = Some("cargo test".to_owned());
     goal.missing = "2 tests fail".to_owned();
-    let push = push(&goal);
-    assert!(push.contains("`cargo test`"), "{push}");
-    assert!(
-        push.contains("all tests pass\n\nStill missing: 2 tests fail\nGo on"),
-        "{push}"
-    );
+    let told = push(&goal);
+    assert!(told.contains("`cargo test`"), "{told}");
+    let missing = "all tests pass\n\nStill missing: 2 tests fail\nGo on with it.";
+    assert!(told.contains(missing), "{told}");
+    goal.explained = true;
+    let told = push(&goal);
+    let short = " `goal done`, `goal blocked` and `wake --in` work as before.";
+    assert!(told.ends_with(&format!("{missing}{short}")), "{told}");
     assert!(reminder(&goal).contains("comes first"));
 }
 

@@ -1901,7 +1901,7 @@ async fn a_hook_has_the_model_read_something_after_a_message() {
     let (edited, verdict, said) = chain.run_user_message_for_model(input, None).await;
     assert_eq!(edited.input, "fix it");
     assert!(matches!(verdict, Verdict::Continue), "{verdict:?}");
-    let [text] = said.as_slice() else {
+    let [text] = said.texts.as_slice() else {
         panic!("a blank one says nothing: {said:?}");
     };
     let framed = text.framed();

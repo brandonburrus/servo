@@ -724,9 +724,15 @@ impl Conversation {
                 Self::safe(output_inline);
                 Self::safe_option(output_path);
             }
-            EventPayload::ToolVetoed { plugin, reason, .. } => {
+            EventPayload::ToolVetoed {
+                plugin,
+                reason,
+                content,
+                ..
+            } => {
                 Self::safe(plugin);
                 Self::safe(reason);
+                Self::safe_option(content);
             }
             EventPayload::ShellStarted { command, .. } => Self::safe(command),
             EventPayload::CommandReaped {
@@ -1145,6 +1151,7 @@ impl Conversation {
                 call_id,
                 plugin,
                 reason,
+                content,
             } => {
                 self.drop_composing();
                 self.finish_reply();
@@ -1155,7 +1162,7 @@ impl Conversation {
                 // person refused it.
                 self.push_block(if plugin == PERMISSIONS_ID {
                     Block::Failure {
-                        problem: reason,
+                        problem: content.unwrap_or(reason),
                         hint: "/permissions shows what decides each command".to_owned(),
                     }
                 } else {

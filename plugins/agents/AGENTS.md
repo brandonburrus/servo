@@ -42,9 +42,10 @@
   for `--agent` with that name. Only a file that cannot be read is a warning.
 - The CLI loads a definition's `skills` (`cli/src/agent.rs`), through the `skill` command of
   the agent's own session, so this crate never depends on the skills plugin.
-- The command summary, help, and prompt block say what agents do and never when to
-  use one. That is a decision of the spec, not an omission. The hints to prefer
-  `wake` over `sleep` and `start` over `run` are about waiting, and the one exception.
+- The command summary opens with what agents are for, "Use to delegate work", and neither it
+  nor the help or the prompt block says when work is worth an agent. That is a decision of
+  the spec, not an omission. The hints to prefer `wake` over `sleep` and `start` over `run`
+  are about waiting, and the one exception.
 - **A wake on agents sends nothing.** Answers start turns already, so core's `wake` command
   holds them until the agents it covers have ended (`core/src/agents/mail.rs`). A wake event
   beside them would start a second turn for the same news.
