@@ -2,7 +2,7 @@ import type * as Servo from "servo-protocol";
 import { type ReactNode, memo, useEffect, useRef, useState } from "react";
 import type { Conversation } from "../model/conversation";
 import { type Remedy, remedyName } from "../model/failed";
-import { type Row, kindOf, opens, tookOf } from "../model/rows";
+import { type Row, kindOf, opens, tookOf, typedIn } from "../model/rows";
 import { output, spelled } from "../model/seen";
 import { type Part, clock, ended, took } from "../model/words";
 import { Icon, Ui, WorkIcon } from "./icons";
@@ -192,11 +192,16 @@ function Live({ row, at }: { row: Blocked; at: Conversation }) {
   );
 }
 
-export function Message({ text, files }: { text: string; files: string[] }) {
+export function Message({ text, files, undo }: { text: string; files: string[]; undo?: (() => void) | undefined }) {
   const [isDone, copy] = useCopy(() => text);
   return (
     <div className="mew">
       <span className="mact">
+        {undo && (
+          <button type="button" className="ib sm" data-tip="Undo from here" aria-label="Undo from here" title="Undo from here" onClick={undo}>
+            <Icon of="UNDO" />
+          </button>
+        )}
         <button type="button" className="ib sm" data-tip="Copy" aria-label="Copy the message" onClick={copy}>
           <Icon of={isDone ? "CHECK" : "COPY"} />
         </button>
@@ -264,15 +269,16 @@ function Ran({ it, isLive, since }: { it: Servo.CommandBlock; isLive: boolean; s
 }
 
 export const RowView = memo(
-  function RowView({ whole, at, cost, remedies, reply }: {
-    whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; reply: () => string; level: string;
+  function RowView({ whole, at, cost, remedies, reply, canUndo }: {
+    /** Whether something ran after this message that can have changed files. */
+    canUndo: boolean; whole: Whole; at: Conversation; cost: string | null; remedies: Remedy[]; reply: () => string; level: string;
   }): ReactNode {
     if ("inside" in whole) return <FoldRow row={whole.row} inside={whole.inside} at={at} />;
     const { row } = whole;
     const { block } = row;
     const isLive = block.state === "live";
     switch (block.kind) {
-      case "user": return <Message text={block.message} files={(block.attachments ?? []).map((it) => spelled(it.name ?? "Image"))} />;
+      case "user": return <Message text={typedIn(block.message)} files={(block.attachments ?? []).map((it) => spelled(it.name ?? "Image"))} undo={canUndo ? () => at.openUndo(block.message) : undefined} />;
       case "reply":
         return (
           <>
@@ -321,7 +327,7 @@ export const RowView = memo(
     }
   },
   (one, other) =>
-    one.cost === other.cost && one.level === other.level && one.at === other.at &&
+    one.canUndo === other.canUndo && one.cost === other.cost && one.level === other.level && one.at === other.at &&
     one.remedies.join() === other.remedies.join() && one.whole.row === other.whole.row &&
     ("inside" in one.whole ? one.whole.inside : []).every((it, n) => it === ("inside" in other.whole ? other.whole.inside[n] : null)) &&
     ("inside" in one.whole ? one.whole.inside.length : 0) === ("inside" in other.whole ? other.whole.inside.length : 0),

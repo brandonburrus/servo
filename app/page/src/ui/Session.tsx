@@ -42,15 +42,15 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
 
   return (
     <>
-      {!at.isNew && <Talk at={at} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
+      {!at.isBlank && <Talk at={at} dock={dock} read={read} isAway={isAway} setAway={setAway} end={place.endCalls} />}
       <div
         className="dock"
-        style={{ position: "absolute", left: 0, right: 0, bottom: at.isNew ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
+        style={{ position: "absolute", left: 0, right: 0, bottom: at.isBlank ? "calc(50% - 90px)" : UNDER_DOCK, pointerEvents: "none" }}
       >
         <div ref={setDock} className="col" style={{ margin: "0 auto", position: "relative", pointerEvents: "auto" }}>
           <button
             type="button" className="glass toend" aria-label="Go to the end" title="Go to the end"
-            {...(isAway && !at.isNew ? { "data-on": "" } : {})} onClick={() => read.current?.toEnd()}
+            {...(isAway && !at.isBlank ? { "data-on": "" } : {})} onClick={() => read.current?.toEnd()}
           >
             <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 3v10M3.600 8.700 8 13l4.400-4.300" />
@@ -69,7 +69,7 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
             )),
             ...at.sending.flatMap((it) => (it.waits ? [<Waiting key={it.id} what={it.waits} text={it.text} />] : [])),
           ]}
-          {at.isNew && (
+          {at.isBlank && (
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16, paddingBottom: 26 }}>
               <h2 style={{ margin: 0, fontSize: 24, lineHeight: "32px", fontWeight: 650, textAlign: "center", textWrap: "balance" }}>
                 New session in {desk.nameOf(at.root)}
@@ -86,13 +86,19 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   );
 }
 
-const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => (
-  <div className="notice in" role="status">
-    <i className="dot" style={{ margin: "6px 0 0", ...(problem.code === "warning" ? {} : { background: "var(--bad)" }) }} />
-    <Told isError={problem.code !== "warning"} text={problem.message} hint={problem.hint} />
-    <button type="button" className="tx" onClick={press}>{act}</button>
-  </div>
-);
+const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => {
+  const isDone = problem.code === "done";
+  const isError = !isDone && problem.code !== "warning";
+  return (
+    <div className="notice in" role="status">
+      {isDone ? <span style={{ color: "var(--ok)", display: "flex", height: 20, alignItems: "center" }}><Icon of="CHECK" /></span>
+      : <i className="dot" style={{ margin: "6px 0 0", ...(isError ? { background: "var(--bad)" } : {}) }} />}
+      {isDone ? <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem.message)}{problem.hint && <span style={{ display: "block", color: "var(--dim)" }}>{spelled(problem.hint)}</span>}</span>
+      : <Told isError={isError} text={problem.message} hint={problem.hint} />}
+      <button type="button" className="tx" onClick={press}>{act}</button>
+    </div>
+  );
+};
 
 /** What a command said, or what it is busy with. */
 function SaidLine({ at }: { at: Conversation }) {
@@ -162,6 +168,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [end]);
 
   const { spending, failed } = at;
+  const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
   return (
     <>
@@ -180,7 +187,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} canUndo={n < lastWork} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
               />
@@ -277,7 +284,7 @@ function Box({ at, desk, place, offers, isAsking }: {
   const hour = new Date();
   const hint =
     answers ? (answers.choices.length ? "Or answer in your own words" : "Answer")
-    : at.isNew ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
+    : at.isBlank ? Words.opener(hour.getHours(), hour.getDay() % 6 === 0, pick)
     : Words.nudge(isWorking, pick);
   const stops = isWorking && !isAsking && isEmpty;
   const send = (way?: "steer" | "queue") => {

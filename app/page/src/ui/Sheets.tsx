@@ -235,6 +235,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
       send();
     }
   };
+  const hintOf = (one: Servo.FormField) => (isGoal && GOAL[one.name]) || one.hint;
   const chosen = levels[level];
   return (
     <Dialog title={isGoal ? "Set a goal" : titleOf(it)} width={560} close={close}>
@@ -247,7 +248,7 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
             value={typed[main]} autoFocus={(form.field ?? 0) === main} onChange={type(main)} onKeyDown={enter}
           />
         )}
-        {question.error && <p className="serr" role="alert">{spelled(question.error)}</p>}
+        {question.error && (!fields.length || (form.field ?? 0) === main) && <p className="serr" role="alert">{spelled(question.error)}</p>}
         {items.length > 0 && (
           <div className="card2" role="group" aria-label={titleOf(it)}>
             {items.map((one, n) => {
@@ -268,7 +269,8 @@ function FormDialog({ it, form, close, answer }: { it: SheetOf<"question">; form
               <label key={n} className="gfl">
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="gl1">{spelled(one.name)}</span>
-                  {(isGoal ? (GOAL[one.name] ?? one.hint) : one.hint) && <span className="gl2">{spelled((isGoal ? (GOAL[one.name] ?? one.hint) : one.hint)!)}</span>}
+                  {question.error && n === (form.field ?? 0) ? <span className="gl2" role="alert" style={{ color: "var(--bad)" }}>{spelled(question.error)}</span>
+                  : hintOf(one) && <span className="gl2">{spelled(hintOf(one)!)}</span>}
                 </span>
                 <input
                   type="text" className={`well gin ${isGoal && n > 1 ? "num" : ""}`} style={isGoal && n > 1 ? {} : { width: 230 }} spellCheck={false}
@@ -497,7 +499,7 @@ function AgentDialog({ it, at, close }: { it: SheetOf<"agent">; at: Conversation
       <div className="scroll sbody" style={{ gap: 22 }}>
         {transcript.hasOlder && <button type="button" className="tx" style={{ alignSelf: "center" }} onClick={() => agent.loadOlder()}>Show older</button>}
         {agent.notice && <Told isError text={agent.notice.message} hint={agent.notice.hint} />}
-        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
+        {wholes(transcript.rows).map((one) => <RowView key={one.row.id} canUndo={false} whole={one} at={agent} cost={null} remedies={NONE} level={transcript.detail.commands} reply={() => ""} />)}
       </div>
     </Dialog>
   );

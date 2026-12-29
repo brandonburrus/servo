@@ -1,5 +1,6 @@
 import type * as Servo from "servo-protocol";
 import type { Host, StoreFile } from "../model/host";
+import { changes } from "./scene-changes";
 import { COMMANDS, MODELS, ROOTS, ROWS, SCENES, SPACES, type Scene } from "./scene-data";
 
 /**
@@ -28,9 +29,11 @@ export class SceneHost implements Host {
 
   send(line: string) {
     const { id, method, params } = JSON.parse(line) as { id?: number; method: string; params: { id?: string } };
-    if (id === undefined || this.scene.isSilent) return;
+    if (id === undefined || !method || this.scene.isSilent) return;
     queueMicrotask(() => {
-      this.say({ id, result: this.answer(method, params) });
+      const result = this.answer(method, params);
+      // What has to wait, such as a page that is open, is not answered.
+      if (result !== undefined) this.say({ id, result });
       if (method === "session.view.open") this.play();
     });
   }
@@ -53,9 +56,14 @@ export class SceneHost implements Host {
       case "models.list":
       case "session.session.models": return MODELS;
       case "session.permission.covers": return { covers: true };
-      default: return {};
+      default: return this.changes(method.replace(/^session\./, ""), (params as { params?: object }).params ?? params);
     }
   }
+  private asked = 0;
+  private changes = changes((method, params) => {
+    this.asked -= 1;
+    this.say({ id: this.asked, method: `session.${method}`, params: { handle: "h", params } });
+  });
 
   private play() {
     const { scene } = this;
@@ -89,6 +97,7 @@ export class SceneHost implements Host {
   }
   openLink() {}
   reveal() {}
+  edit() {}
   picks(heard: (name: string) => void) {
     (window as { pick?: unknown }).pick = heard;
   }

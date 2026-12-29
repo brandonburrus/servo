@@ -37,6 +37,8 @@ export interface Around extends Asks {
   fill(text: string): void;
   /** Show another session. It answers with the one it opened. */
   switches(to: Servo.SwitchTo): Promise<Servo.Switched>;
+  /** Settles when nothing else of the app has Servo run a command. */
+  free(): Promise<unknown>;
   ended(): void;
 }
 
@@ -48,7 +50,9 @@ const isLine = (text: string) => text.length <= MOST_ON_A_LINE && !/\n|^[#>|]/u.
 export class Slash extends Store {
   sheets: Sheet[] = [];
   said: Said | null = null;
-  running: { name: string; line: string } | null = null;
+  running: { name: string; line: string; isEnding: boolean } | null = null;
+  /** Settles when the command that runs has ended. */
+  over: Promise<void> = Promise.resolve();
 
   private answers = new Map<number, (it: object | Problem) => void>();
   private keys = 0;
@@ -63,11 +67,20 @@ export class Slash extends Store {
     return !this.running && !this.sheets.length;
   }
 
-  async run(name: string, args = "") {
+  run(name: string, args = ""): Promise<void> {
     const line = `/${name}${args ? ` ${args}` : ""}`;
-    if (this.running)
-      return this.around.fails(new Problem(`/${this.running.name} is still running`, "Wait for it, or stop it.", "warning"), line);
-    const mine = { name, line };
+    if (this.running && !this.running.isEnding) {
+      this.around.fails(new Problem(`/${this.running.name} is still running`, "Wait for it, or stop it.", "warning"), line);
+      return Promise.resolve();
+    }
+    // Servo runs one at a time, and one whose page was closed can take a moment to end.
+    const before = this.over;
+    this.over = before.then(() => this.around.free()).then(() => this.really(name, args, line));
+    return this.over;
+  }
+
+  private async really(name: string, args: string, line: string) {
+    const mine = { name, line, isEnding: false };
     this.running = mine;
     this.said = null;
     this.changed();
@@ -144,6 +157,7 @@ export class Slash extends Store {
 
   /** Close a dialog, which backs out of what it asks. */
   close(sheet: Sheet) {
+    if (sheet.is === "page" && this.running) this.running.isEnding = true;
     if (sheet.is === "page")
       for (const it of this.sheets) if (it.is === "question" && it.page === sheet.id) this.close(it);
     if (sheet.is === "aside") this.around.ask("aside.close", { aside_id: sheet.id }).catch(() => {});

@@ -211,9 +211,10 @@ describe.skipIf(!SERVO)("a session", { timeout: 30_000 }, () => {
       const it = desk.newConversation(await desk.add(world.project));
       expect((await it.offers()).current).toBe("mock/scenario");
       void it.set({ mode: "manual" });
-      it.write("/help");
+      it.write("/nothing");
       it.send();
-      expect([it.draft, it.notice === null]).toEqual(["/help", false]);
+      await until("it is refused", () => it.notice !== null);
+      expect(it.draft).toBe("/nothing");
       it.write("Hello");
       desk.shows(it);
       it.send();

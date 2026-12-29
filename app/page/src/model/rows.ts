@@ -214,3 +214,9 @@ export function firstNewer(rows: Row[], newest: number): number {
   const joins = !!row && (row.isFold || (row.kind === "block" && !!row.block.folds));
   return joins && rows[at - 1]?.isFold ? at - 1 : at;
 }
+
+/** A message as its sender typed it. A skill's command sends the words of the skill, which nobody typed. */
+export function typedIn(message: string): string {
+  const skill = /^<skill name="([^"]+)">\n[\s\S]*?\n<\/skill>(?:\n\nARGUMENTS: ([\s\S]*))?$/u.exec(message);
+  return skill ? `/${skill[1]}${skill[2] ? ` ${skill[2]}` : ""}` : message;
+}

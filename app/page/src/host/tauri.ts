@@ -48,6 +48,9 @@ export class TauriHost implements Host {
   reveal(path: string) {
     void invoke("reveal", { path });
   }
+  edit(path: string) {
+    void invoke("edit", { path });
+  }
   picks(heard: (name: string) => void) {
     void listen<string>("picked", (it) => heard(it.payload));
     void invoke<{ glass: boolean; lights: string }>("look").then((it) => {

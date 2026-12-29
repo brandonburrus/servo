@@ -11,6 +11,7 @@ fn main() {
             "choose_folder",
             "open_link",
             "reveal",
+            "edit",
             "look",
             "quit",
         ]),
