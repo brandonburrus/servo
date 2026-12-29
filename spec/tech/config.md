@@ -360,10 +360,10 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `tui.max_width` | `120` | The most columns of the conversation and what is around it, 60 or more, or `"full"`. User-only |
   | `tui.thinking_verbosity` | `line` | `line` shows a running thought on one row, `block` shows its newest rows |
   | `tui.tips` | `true` | Whether an empty conversation shows a tip. User-only |
-  | `tui.motion` | `true` | Whether [text fades](../DESIGN.md#motion) in and out, and a quick step stays long enough to be read. User-only, and [unreleased](#experimental-settings) |
-  | `tui.spelling` | `true` | Whether [misspelled words](surfaces.md#doubtful-words) of a message are marked. User-only, and [unreleased](#experimental-settings) |
-  | `tui.tab_status` | `true` | Whether the [terminal's tab](../DESIGN.md#the-tab) says how the session stands. User-only, and [unreleased](#experimental-settings) |
-  | `tui.prompt_lights` | `monotone` | The [lights around the prompt](../DESIGN.md#prompt-lights): `none`, `monotone` or `rainbow`. User-only, and [unreleased](#experimental-settings) |
+  | `tui.motion` | `true` | Whether [text fades](../DESIGN.md#motion) in and out, and a quick step stays long enough to be read. User-only |
+  | `tui.spelling` | `true` | Whether [misspelled words](surfaces.md#doubtful-words) of a message are marked. User-only |
+  | `tui.tab_status` | `true` | Whether the [terminal's tab](../DESIGN.md#the-tab) says how the session stands. User-only |
+  | `tui.prompt_lights` | `monotone` | The [lights around the prompt](../DESIGN.md#prompt-lights): `none`, `monotone` or `rainbow`. User-only |
   | `tui.logo` | `moving` | What an empty conversation has behind it: `moving`, `still`, or `off` ([the mark](../DESIGN.md#the-mark)). User-only |
   | `tui.key_names` | `auto` | How the terminal names keys: `auto` is `symbols` on macOS and `words` elsewhere. User-only |
   | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
