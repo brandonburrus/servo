@@ -92,7 +92,7 @@ impl fmt::Display for Failure {
             Self::Refused(refused) => refused.fmt(f),
             Self::Network { host, reason } => write!(
                 f,
-                "the owner's network settings do not let commands reach {host} ({reason})."
+                "the user's network settings do not let commands reach {host} ({reason})."
             ),
             Self::Moved { from, to } => write!(
                 f,

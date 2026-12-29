@@ -519,7 +519,7 @@ fn a_question_suggests_a_glob_that_covers_its_command() {
         ("rm notes", Some("rm")),
         ("ssh host uptime", Some("ssh")),
         ("curl example", Some("curl")),
-        ("fetch https://a.com/x?q=1", Some("fetch https://a.com/*")),
+        ("fetch 'https://a.com/x?q=1'", Some("fetch https://a.com/*")),
         ("fetch --new a.com/", Some("fetch --new a.com/*")),
         ("fetch a.com", None),
         ("fetch 'https://a.com?x/y'", None),
