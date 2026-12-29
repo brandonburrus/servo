@@ -40,6 +40,22 @@ updates:
       evals:
         patterns: ["*"]
 
+  - package-ecosystem: cargo
+    directory: /app/shell
+    schedule:
+      interval: weekly
+    groups:
+      app-shell:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /app/page
+    schedule:
+      interval: weekly
+    groups:
+      app-page:
+        patterns: ["*"]
+
   - package-ecosystem: npm
     directory: /docs
     schedule:
