@@ -44,14 +44,14 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [x] **S986** — Ask for missing inputs of `/<name>` in a form, and complete input names and values.
   - [x] **S1001** — Bring the session the state of the run with each message of the owner, small and without text that a step wrote.
   - [x] **S966** — Draw a run or a workflow as a diagram on `/workflows` and with `/workflows visualize`, from left to right, scrolling both ways, and above the line of a start.
-  - [ ] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
+  - [x] **S804** — Repeat a group until a condition holds, with a new agent each round or the same one, and ask the owner with a step.
   - [ ] **S805** — Grow a group from what a `next` command answers, with the `servo_workflow` helper for Python.
   - [ ] **S806** — Run sub-workflows, and agents, skills, and workflows from outside the folder, to the depth of three.
   - [ ] **S807** — Prepare a workflow with `setup` once for each content and Servo version, at the first start or ahead of it with `servo workflow setup`.
-  - [ ] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
-  - [ ] **S812** — Tell the coordinator how a run is going after every so many steps, from `progress` in the file or `workflow progress`, and not at all without one.
-  - [ ] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
-  - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
+  - [x] **S157** — Tell the coordinator what failed, and let it redo, give, or skip a step, change what has not started, save, and stop, without widening session permissions.
+  - [x] **S812** — Tell the coordinator how a run is going after every so many steps, from `progress` in the file or `workflow progress`, and not at all without one.
+  - [x] **S808** — Go on after a restart with `workflow resume`, with finished steps kept.
+  - [x] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [x] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
 - [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0147](../../adr/0147-the-model-looks-after-its-pull-request.md), [spec](../../tech/auto-merge.md))

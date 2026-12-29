@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Workflows
-description: "Workflows, whose first part is built: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the state that goes with the owner's messages, the `workflow` command, `/workflows` with its diagram, `servo workflow`, and the Python helper."
+description: "Workflows, whose first two parts are built: a folder with a Markdown file that says which agents, commands, and questions run and in what order, typed results between steps, groups that a script grows, repairs and changes while one runs, the state that goes with the owner's messages, the `workflow` command, `/workflows` with its diagram, `servo workflow`, and the Python helper."
 tags: [spec, tech, plugins, agents, security]
 status: draft
 generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
@@ -9,7 +9,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-25T00:00:00Z" }
 
 # Workflows
 
-**Status**: Approved by the owner on 2026-12-25, with the format and the screens on 2026-12-28. The first of three parts [is built](#what-is-built) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, with the format and the screens on 2026-12-28. The first two of three parts [are built](#what-is-built) · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F58`) · **Decisions**: [ADR-0098](../adr/0098-a-workflow-is-a-folder-that-servo-runs.md), [ADR-0056](../adr/0056-subagents-are-background-jobs.md)
 
 A workflow is a plan that Servo carries out: which agents work, on what, in what order, and what each
@@ -24,21 +24,15 @@ The plan has three parts, each of which works by itself. What a part does not ha
 | Part | What it has |
 |---|---|
 | 1, built | Agent and command steps, groups, `for each`, `repeat`, conditions, `retry`, typed results, the check, the question at a start, trust by name, `/<name>` with its form and completion, `/workflows` with preview, repair, and diagram, the state beside the owner's messages, and `servo workflow ls`, `show`, and `check` |
-| 2 | `ask` steps, `change`, `save`, `resume`, `progress`, worktrees, one agent for all rounds, files as results, and `servo run --workflow` |
+| 2, built | `ask` steps, `change`, `save`, `resume`, `progress`, worktrees, one agent for all rounds, files and images as results, and `servo run --workflow` |
 | 3 | `next` and `setup` scripts with the Python helper, workflows as steps, and starts from an automation |
-
-Until part 2 is there, these behave otherwise than the rest of this page says:
-
-- **A run that reaches a limit has failed**, and one that Servo's exit cut off is stopped. Neither can go on. The session is told of the
-  second when it is opened again, and `workflow show` still has what the steps gave.
-- **`file` is a type of inputs only.**
-- **`redo` on a loop whose rounds ran out is refused.** `finish` takes its last round, and `skip` goes on without it.
 
 These rules came with building it:
 
 - **A failure that a step's own `retry` does not settle** goes to the nearest group around it that has `retry`, which runs again as a whole.
 - **An `if` on a `for each` that names its own entry** is asked for each entry, and any other once for the step.
 - **`after` in the graph** also has the round or the try before a work, and every entry of a step that ran for several.
+- **A command of a workflow is checked more strictly** than one of the model, since a value in it can come from a step.
 
 ## Terms
 
@@ -251,7 +245,9 @@ Fix these problems in {{file}}: {{Evaluate.findings}}
 - **It gets the step's text again as a message**, with the new values, and hands back its results with `workflow finish` as in the first round.
 - **Each entry of a `for each` has its own**, when the loop is inside it.
 - **Each round is a step of its own**, `Optimize#2`, for the same agent. So it can run `workflow finish` once more.
-- **It starts new** after `redo`, and when a change touched any setting of the step but its text, since an agent keeps what it was started with.
+- **A step that repeats itself** can have it as well as one in a group that does. Where no round follows another, the check refuses it.
+- **It starts new** after `redo` or a `retry`, when the round before gave no results, when a change touched any setting of the step but its text, since an agent keeps what
+  it was started with, and when the agent cannot go on, such as at a limit of its own.
 - **A limit in its own definition counts over all rounds**, as for any agent that goes on.
 - **Its conversation grows with each round** and is compacted as any other. So it is a choice and not the default.
 
@@ -271,13 +267,16 @@ cannot call `workflow`, `agent`, or any other Servo command.
 
 ### Worktrees
 
-- **On a step**, it is the worktree that an [agent gets](subagents.md#worktrees).
-- **On a group**, the steps share one: made when the first of them starts, kept for every round of a loop, and one for
-  each entry of a `for each`. The group owns it, so no agent that ends removes it.
-- **Servo commits nothing for a step**, by owner decision. An agent step is told which files are uncommitted before it finishes, and commits or discards them itself. The next
-  step finds the files as they are.
-- **It is removed when the run ends**, by the rules for an agent's. One with uncommitted files is kept, and the coordinator is told what is in it.
-- **`branch` is there once the work has ended**, and is missing when nothing was committed.
+- **On an agent step**, it has one of its own. **On a group**, the steps share one: made when the first of them starts, kept for every round of a loop, and one for
+  each entry of a `for each`. A retry gets a new one.
+- **The run owns it** in both cases, so no agent that ends removes it. A command in the group runs in it too, with the rules and the sandbox of a session that works there.
+- **Servo commits nothing for a step**, by owner decision. An agent is told which files are uncommitted before it ends, and commits or discards them itself,
+  except what others made in a shared one. The next step finds the files as they are.
+- **It is over when the step or the group has ended**, or the run. It is removed then, by the rules for an agent's. One with uncommitted files is kept, and the
+  coordinator is told where it is and how many there are. While a step waits for a repair, its worktree stays.
+- **`branch` is there once it is over**, so what needs it waits for that, and is missing when nothing was committed.
+- **After a restart** a run goes on in the worktree that it had. One without changes was removed when the session ended, and is made again from its branch.
+- **Started steps keep it.** A change cannot give one to a step that has started, or take it away.
 - **A `read only` step can work in its group's worktree**, and reads it only. The two on one step are refused.
 - **One inside another is refused.**
 
@@ -357,12 +356,14 @@ each value whether any of it came from a step, also through the inputs of a sub-
 - **An input of the run stays where it is** and is inserted as its path, from the project's root when it is in the
   project. A step that changes it changes the real file, or in a worktree that worktree's copy. A step fails when its worktree has no such file, as
   with one that git ignores.
+- **`file` and `image` are types of inputs and of results**, and not of the entries of a list with fields.
 - **A file that a step gives is read through that step's own sandbox**, so it can hand on only what it could read,
-  whatever links and [file rules](permissions.md#file-rules) are there. Each step that uses it gets a copy in its own temporary
-  folder, under a name that Servo chose.
+  whatever links and [file rules](permissions.md#file-rules) are there. Servo copies it into the folder of the run, under a name that Servo chose, and the steps that use it get the
+  path of that copy. They can read it and not change it.
+- **Those of older runs go first** when a session's runs have more than 1 GiB of files, and one run cannot have more. A step that uses one that is gone fails and says so.
 - **A `next` answer can name only files that Servo named to it.**
-- **An image is also attached**, read through the step's sandbox, when the model takes images, and it is within what an
-  [attachment](terminal-attachments.md) can be.
+- **An image is also attached** to the task, when the model takes images and it is within the 32 MiB that an
+  [attachment](terminal-attachments.md) can have. Otherwise the step gets its path only.
 
 Links to `references/` and `assets/` in a task become paths in the prepared folder, which every step can read.
 
@@ -772,7 +773,7 @@ a loop runs out; or when a `next` script goes wrong.
 
   | Group | `redo` | `finish` |
   |---|---|---|
-  | A loop that ran out | Does what the last round left out, then goes on with the next, once its number was raised | Without values: takes the last round as it is |
+  | A loop that ran out | Does what the last round left out, then goes on with the next, once a change raised its number. Until then it is refused | Without values: takes the last round as it is |
   | A dynamic group whose script failed | Calls `next` again. Every finished step still counts | With values for its `outputs` |
 
 - **A step that is run again** gets the next number, as `Build#2`, and a new agent.
@@ -783,13 +784,13 @@ a loop runs out; or when a `next` script goes wrong.
 
 ## Changing a run
 
-A run has its own copy of the workflow. `workflow start` puts it into `workflow/` in the session's temporary folder, where the
+A run has its own copy of the workflow. `workflow start` puts it into `runs/<n>/<name>/` in the session's temporary folder, where the
 coordinator edits it as any file, and nothing happens until `workflow change`. `workflow show` puts the folder back when it is gone.
 
 - **A change is checked whole and applied whole**, and `workflow change` prints what differs. One mistake, and the run goes on as it was.
 - **It applies to steps that have not started.** A finished step is final. A running one keeps what it was told. In a loop it applies
   from the next round, and in a dynamic group from the next call.
-- **A step that has started or finished cannot be removed or renamed.**
+- **A step that has started or finished cannot be removed or renamed.** A new one cannot stand before one that has started, unless a round of a loop still follows.
 - **A workflow that this one `uses` stays as it was** when the run started.
 - **Raising or removing one of the `limits` asks the owner**, and is refused when nobody is there. Lowering them does not.
 - **The run's own steps cannot reach the folder**, because each has a temporary folder of its own.
@@ -900,11 +901,11 @@ box says `workflow`.
 
 - **An [automation](automations.md#starting-a-workflow) can name a workflow**, and Servo starts it without a model.
 - **There is no `servo workflow run`**, because `servo run` has the limits, the output formats, and the exit codes already.
-- **`servo run --workflow` exits** `1` when the workflow failed or was stopped and `4` when a limit ended it, whatever the coordinator says about it.
-  Otherwise the codes are those of `servo run`.
-- **Under `SERVO_BASH`** it is refused unless an entry allows `workflow start <name>`. The model could otherwise start one without the question. In the `macos` sandbox no nested
-  `servo run` starts at all.
-- **It is refused** with a task, `--resume`, or `--agent`, inside a workflow, and for a workflow with an `ask` step, since nobody could answer.
+- **`servo run --workflow` exits** `1` when the workflow failed, was stopped, or waits for a repair that the coordinator did not make, and `4` when a limit ended it, whatever the coordinator says
+  about it. Otherwise the codes are those of `servo run`.
+- **Under `SERVO_BASH`** it is refused, since the model could otherwise start one without the question. So a step cannot start another workflow this way either.
+- **It is refused** with a task, `--resume`, `--agent`, `--detach`, `--attach`, `--from`, or `--read-only`, and for a workflow with an `ask` step, since nobody could answer. What the
+  [check](#the-check-before-a-start) finds is refused too, before there is a session.
 
 ## The graph
 
@@ -946,7 +947,7 @@ Servo keeps a run as one graph, which `workflow show --json` prints. It is for r
 | A `run` command | 30 minutes without a `time limit` |
 | Files that steps hand on | 1 GiB for a run |
 
-At one of its `limits` a run starts nothing more, its steps stop at their next model request and are `interrupted`, and it is `limited`. `workflow resume` goes on once the limit is
+At one of its `limits` a run starts nothing more, its steps are stopped at once and are `interrupted`, and it is `limited`. `workflow resume` goes on once the limit is
 raised.
 `cost`, `tokens`, and `requests` need the `budgeting` plugin, and a workflow that sets one is refused without it. The plugin has no settings but
 being turned off.
@@ -1001,13 +1002,17 @@ A report that a run made would be lost if the next run replaced it, so each sess
 
 ## SDK additions
 
-The owner approved these additions. Part 1 has those that it needs:
+The owner approved these additions. These are built:
 
 | Item | What it is |
 |---|---|
 | `SessionOps::host_job`, `HostedJob`, `HostedWork`, `JobPost` | A job that a plugin runs, with one account and one set of limits for all that works for it. `HostedWork::beside_message` is what goes with a message of the owner |
 | `ChildSpec` with `step`, `job`, and `assignment` | An agent that answers to a plugin. `Assigner` takes what it hands back and hears of its end |
 | `SessionOps::run_line`, `PluginLine` | A command that no model ran, under the session's rules, hooks, and sandbox |
+| `PluginLine::with_file`, `LineFile` | A command whose output goes into a file of the plugin, byte for byte. Workflows copy files with it |
+| `SessionOps::start_worktree`, `end_worktree`, `ChildSpec::shared_worktree`, `PluginLine::with_worktree` | A worktree that a run owns, for its agents and commands |
+| `ChildHandle::assign` | An agent that has ended goes on for another step |
+| `Assigner::attachments` | The images that go with a child's task |
 | `SessionOps::allow_start`, `StartRequest` | The question at a start |
 | `SessionOps::leave_note` | A line that the session reads with the next request, which wakes nothing |
 | `WorkflowSupport`, `WorkflowHost` | Definitions and skills by name or from a folder, and trust of one name. The CLI provides it |
@@ -1025,12 +1030,8 @@ The rest is as planned:
 | A job that a plugin runs | A kind `workflow` beside commands and agents, with an ID, a stop at the session's end, and an end that is delivered as an agent's is. It keeps a headless run going. A plugin has nothing that outlives a command today |
 | An agent that answers to a plugin | Every ending goes to the run and none to the parent, recorded so that it holds after a restart. Every ending goes to the parent today |
 | A link from an agent to the run it is a step of | Each child has plugin instances of its own, so a step's `workflow finish` has no way to the run today |
-| Files and images in a child's task and in later messages | Both are only text today, and the folder that a file goes to does not exist before the child starts |
 | Background commands | Standard input, standard output apart from standard error, no socket or token, and a temporary folder of its own in place of the session's, for `BackgroundProcesses` |
-| Copying a file or folder through a session's sandbox | For workflows, results, and `save`. The CLI has it for agents' worktrees |
-| A worktree that a run owns | Several agents and commands use it, and no agent that ends removes it |
 | One account for several agents | Spending of a run's steps and helpers, checked before each request, and a limit on time |
-| A question without a `bash` call | For an `ask` step. Only a live call can ask today |
 | A plugin asks the permission rules about a command | For `workflow start`, with text of its own and as an `ask` in every mode, and for each `run`, `setup`, and `next`, with the files that a yes covers handed to the command. Today only lines of `bash` are checked, and nothing asks in the mode `all` without an entry |
 | A command that may write one named folder | `setup` writes its prepared folder, which is in Servo's home, where nothing can be written today |
 | Where a value stands in a command line | The check has to refuse `{{...}}` where it would run as code, also behind `env`, `xargs`, and `find -exec`. The parser is in core |
