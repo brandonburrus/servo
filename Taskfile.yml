@@ -212,6 +212,10 @@ tasks:
     vars:
       # CI gives each of its jobs the crates that it tests.
       PACKAGES: '{{.PACKAGES | default "--workspace --exclude servo-agent-e2e"}}'
+    env:
+      # `%8m` keeps eight files for each binary, which every process adds its counts to.
+      # The default is a file for each process: 4 MB for each of thousands.
+      LLVM_PROFILE_FILE_NAME: servo-%8m.profraw
     preconditions:
       - sh: command -v cargo-llvm-cov >/dev/null
         msg: "cargo-llvm-cov is required: cargo install --locked {{.CARGO_LLVM_COV}}"

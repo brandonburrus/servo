@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0145: In auto-merge the model looks after the pull request, and Servo watches, guards, and merges"
+title: "ADR-0147: In auto-merge the model looks after the pull request, and Servo watches, guards, and merges"
 description: The model pushes, answers, resolves, and runs checks again with commands that Servo carries out. Servo wakes it for what is new, keeps the guardrails, and merges as the owner chose.
 tags: [spec, adr, plugins, security, github]
 status: stable
 generated: { by: "claude-code/1.0", at: "2026-12-29T00:00:00Z" }
 ---
 
-# ADR-0145: In auto-merge the model looks after the pull request, and Servo watches, guards, and merges
+# ADR-0147: In auto-merge the model looks after the pull request, and Servo watches, guards, and merges
 
 **Status**: Accepted
 **Date**: 2026-12-29

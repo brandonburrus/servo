@@ -2,12 +2,15 @@
 
 ## 2026-12-29
 
-- In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0145](adr/0145-the-model-looks-after-its-pull-request.md), `S1003`), by owner
+- In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
   decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
   Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,
   `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
 - The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
   Before, GitHub merged it after the fix, and every check ran twice.
+- A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
+  ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
+- The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
 - A pull request runs the macOS tests [only when it changes the sandbox or the permissions](tech/quality.md#what-a-pull-request-runs), because the owner found
   the wait for a Mac slowed every merge and release. `main` and a release's pull request still run them all.
 

@@ -50,7 +50,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-22T00:00:00Z" }
   - [ ] **S809** — Show the current run and every workflow to the owner on `/workflows`, start one with `/<name>` and `servo run --workflow`, keep past runs with their results, and print the graph as JSON.
   - [ ] **S811** — Start a workflow from an automation that names it, without a model (after `F100`).
   - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0145](../../adr/0145-the-model-looks-after-its-pull-request.md), [spec](../../tech/auto-merge.md))
+- [ ] **F59 — Auto-merge plugin** (M14) (P3) (after `F95`) ([ADR-0147](../../adr/0147-the-model-looks-after-its-pull-request.md), [spec](../../tech/auto-merge.md))
   - [x] **S916** — Show the session's pull requests under the prompt field with their marks, and on `/auto-merge status [PR#]`, from a removable `auto_merge` plugin.
   - [x] **S159** — Ship `/auto-merge`: the settings, the form that saves the owner's defaults, the words and numbers for one time, which of the session's pull requests it follows, and the offer of one opened later.
   - [x] **S912** — Have the model prepare a pull request where there is none, and push and open it from outside the sandbox.

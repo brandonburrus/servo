@@ -5,7 +5,7 @@ description: This skill should be used when merging main into a Servo branch, re
 
 ## Purpose
 
-Bring a branch up to date with `main` without losing either side's work or shipping a duplicate number. `main` takes several features a day, so do this once before opening a pull request and again whenever it reports a conflict.
+Bring a branch up to date with `main` without losing either side's work or shipping a duplicate number. `main` takes several features a day, so do this once before opening a pull request. After that, do it only when the pull request reports a conflict or needs something new from `main`: it can merge without the newest `main`, and each merge restarts its checks.
 
 ## Rules
 
@@ -13,6 +13,7 @@ Bring a branch up to date with `main` without losing either side's work or shipp
 - **`main` keeps its numbers; the branch renumbers.** What is on `main` may already be cited elsewhere.
 - **Regenerate generated text, never merge it by hand.** A hand-merged table passes review and fails CI.
 - **Never drop a side to end a conflict.** If two changes disagree about behavior, and the specs do not settle it, ask the owner.
+- **A failed run on `main` comes first.** `main` tests what was merged together, so nothing else merges until its fix is in.
 
 ## Workflow
 

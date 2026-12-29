@@ -10,7 +10,7 @@ generated: { by: "claude-code/1.0", at: "2026-12-27T00:00:00Z" }
 # Auto-merge
 
 **Status**: Built for the terminal, by the design that the owner approved on 2026-12-28 with its [screens](#what-the-owner-sees), and on 2026-12-29 with the model in charge of the pull request. What an app needs of it (`S915`) is not · **Owner**: @brandonburrus
-**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F59`) · **Decisions**: [ADR-0145](../adr/0145-the-model-looks-after-its-pull-request.md)
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F59`) · **Decisions**: [ADR-0147](../adr/0147-the-model-looks-after-its-pull-request.md)
 
 `/auto-merge` takes a session's pull request to a merge. The session's model looks after it: it fixes what is in the way, pushes, and deals with the comments. Servo watches GitHub,
 wakes the model for what is new, keeps the guardrails, and merges never, after a question, or by itself. If there is no pull request yet, the model prepares one first.
