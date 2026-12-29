@@ -1938,22 +1938,32 @@ async fn a_session_that_opens_after_the_person_left_is_closed() {
 }
 
 /// One that is served to its surfaces may be at work, or be shown by another of them, which
-/// nobody was asked about.
+/// nobody was asked about. One at rest that nobody else shows ends, as it would on screen.
 #[tokio::test(start_paused = true)]
-async fn a_session_that_can_do_without_this_surface_goes_on_when_the_person_left() {
-    let desk = Desk::new();
-    desk.host.settles(StartupAnswer::proceed());
-    desk.until("asked for the session", |desk| desk.host.open.asked())
-        .await;
-    desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    desk.until("gone", |desk| desk.shared.gone()).await;
-    let host = Arc::clone(&desk.host);
-    *host.session().hosted.lock().expect("one at a time") =
-        Some((1, servo_agent_sdk::Standing::default()));
-    host.open.comes_to(Ok(()));
-    assert_eq!(desk.ends().await, Ok(0));
-    assert_eq!(host.left(), [EndReason::Completed]);
-    assert!(host.closed().is_empty());
+async fn a_session_that_the_person_left_goes_on_unless_it_is_at_rest() {
+    let at_rest = servo_agent_sdk::Standing::default().with_empty(true);
+    for (surfaces, standing, goes_on) in [
+        (1, servo_agent_sdk::Standing::default(), true),
+        (2, at_rest, true),
+        (1, at_rest, false),
+    ] {
+        let desk = Desk::new();
+        desk.host.settles(StartupAnswer::proceed());
+        desk.until("asked for the session", |desk| desk.host.open.asked())
+            .await;
+        desk.press(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        desk.until("gone", |desk| desk.shared.gone()).await;
+        let host = Arc::clone(&desk.host);
+        *host.session().hosted.lock().expect("one at a time") = Some((surfaces, standing));
+        host.open.comes_to(Ok(()));
+        assert_eq!(desk.ends().await, Ok(0));
+        let (left, closed) = match goes_on {
+            true => (vec![EndReason::Completed], vec![]),
+            false => (vec![], vec![EndReason::Completed]),
+        };
+        assert_eq!(host.left(), left, "{surfaces} {standing:?}");
+        assert_eq!(host.closed(), closed, "{surfaces} {standing:?}");
+    }
 }
 
 /// Settling a project can take as long as a slow disk does, and nobody waits for it who

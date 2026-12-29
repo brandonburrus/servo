@@ -8,6 +8,7 @@
 //! (`providing.rs`), and which projects there are (`workspaces.rs`) with their files
 //! (`files.rs`). The settings, and what Servo says about itself, are in `settings.rs`,
 //! and the definitions of agents in `agents.rs`.
+//! Agent Plugins are in `packing.rs`, and MCP servers in `mcp.rs`.
 //! The records behind a session are in `inspecting.rs`, and voice input is in `voicing.rs`.
 
 mod agents;
@@ -16,7 +17,9 @@ mod files;
 mod inspecting;
 mod keeping;
 mod listing;
+mod mcp;
 mod opening;
+mod packing;
 mod passing;
 mod projecting;
 mod providing;
@@ -44,17 +47,19 @@ use servo_agent_sdk::protocol::connection::{
     Call, INVALID_PARAMS, INVALID_REQUEST, NOT_GREETED, PARSE_ERROR, Tell, UNKNOWN_METHOD,
 };
 use servo_agent_sdk::protocol::rpc::{
-    AddPrompt, AddProvider, ArchiveSession, Bye, CancelGitHubSignIn, CheckProvider, CloseRecords,
-    CloseSession, CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles,
-    FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession, ListAgents, ListChoices,
-    ListFiles, ListFolders, ListModels, ListPrompts, ListProviders, ListPulls, ListSessions,
-    ListSettings, ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL,
-    PinSession, PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion,
-    ReadFile, ReadForkChanges, ReadForkFile, ReadGitHub, ReadRecords, ReadSession, ReadStorage,
-    ReadUsage, ReadVoice, RemoveProvider, RenameSession, RunDoctor, SearchSessions, SeeSession,
-    SetDefaultModel, SetSetting, SetWorkspace, SignInToGitHub, SignOutOfGitHub, StopSession,
-    TakeFork, TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome,
-    WriteAgent,
+    AddPrompt, AddProvider, ApprovePackage, ArchiveSession, Bye, CancelGitHubSignIn,
+    CancelMcpSignIn, ChangePackage, CheckMcpServer, CheckProvider, CloseRecords, CloseSession,
+    CreateWorkspace, DeleteAgent, DeleteSession, ExportSession, FindFiles, FindPackage,
+    FindPackageUpdate, FindRecords, ForkSession, Hello, IN_SESSION, InSession, KeepSession,
+    ListAgents, ListChoices, ListFiles, ListFolders, ListMcpServers, ListModels, ListOpenPulls,
+    ListPackages, ListPrompts, ListProviders, ListPulls, ListSessions, ListSettings,
+    ListWorkspaces, MakeProject, OpenFolder, OpenRecords, OpenSession, PROTOCOL, PinSession,
+    PresentSession, ReadAgent, ReadAppSettings, ReadCard, ReadChangelog, ReadDeletion, ReadFile,
+    ReadForkChanges, ReadForkFile, ReadGitHub, ReadPull, ReadRecords, ReadSession, ReadStorage,
+    ReadUsage, ReadVoice, RemoveMcpServer, RemovePackage, RemoveProvider, RenameSession, RunDoctor,
+    SaveMcpServer, SearchSessions, SeeSession, SetDefaultModel, SetSetting, SetWorkspace,
+    SignInToGitHub, SignInToMcp, SignOutOfGitHub, SignOutOfMcp, StopSession, TakeFork,
+    TestProvider, UnsetSetting, UntakeFork, WatchFiles, WatchSessions, Welcome, WriteAgent,
 };
 #[cfg(feature = "voice")]
 use servo_agent_sdk::protocol::rpc::{
@@ -73,11 +78,21 @@ use files::Watching;
 use inspecting::Inspecting;
 use keeping::Searching;
 use listing::Listing;
+use mcp::SigningIn;
+use packing::Packing;
 use passing::{Joint, Link};
 use pulling::Pulling;
 use reading::Reading;
 use signing::Signing;
 use workspaces::Places;
+
+/// The calls that a key can be in.
+const HOLD_A_KEY: [&str; 4] = [
+    CheckProvider::METHOD,
+    AddProvider::METHOD,
+    CheckMcpServer::METHOD,
+    SaveMcpServer::METHOD,
+];
 
 /// The most that one message from an app may hold, as for a host.
 const MESSAGE_MOST: usize = 64 * 1024 * 1024;
@@ -151,6 +166,8 @@ struct App {
     places: Arc<Places>,
     pulling: Pulling,
     signing: Signing,
+    signing_in: SigningIn,
+    packing: Packing,
     watching: Watching,
     reading: Reading,
     inspecting: Inspecting,
@@ -199,6 +216,8 @@ impl App {
             places: Arc::new(Places::new(home.clone(), index, projects.clone())),
             pulling: Pulling::default(),
             signing: Signing::default(),
+            signing_in: SigningIn::default(),
+            packing: Packing::default(),
             watching: Watching::default(),
             reading: Reading::new(&home),
             inspecting: Inspecting::default(),
@@ -353,6 +372,8 @@ impl App {
             SetWorkspace::METHOD => self.run(id, params, workspaces::set),
             CreateWorkspace::METHOD => self.run(id, params, workspaces::create),
             ListPulls::METHOD => self.run(id, params, pulling::list),
+            ListOpenPulls::METHOD => self.run(id, params, pulling::list_open),
+            ReadPull::METHOD => self.run(id, params, pulling::read),
             ReadGitHub::METHOD => self.run(id, params, signing::status),
             SignInToGitHub::METHOD => self.run(id, params, signing::sign_in),
             CancelGitHubSignIn::METHOD => self.run(id, params, signing::cancel),
@@ -401,6 +422,19 @@ impl App {
             ReadAgent::METHOD => self.run(id, params, agents::read),
             WriteAgent::METHOD => self.run(id, params, agents::write),
             DeleteAgent::METHOD => self.run(id, params, agents::delete),
+            ListPackages::METHOD => self.run(id, params, packing::list),
+            FindPackage::METHOD => self.run(id, params, packing::find),
+            FindPackageUpdate::METHOD => self.run(id, params, packing::find_update),
+            ApprovePackage::METHOD => self.run(id, params, packing::approve),
+            ChangePackage::METHOD => self.run(id, params, packing::set),
+            RemovePackage::METHOD => self.run(id, params, packing::remove),
+            ListMcpServers::METHOD => self.run(id, params, mcp::list),
+            CheckMcpServer::METHOD => self.run(id, params, mcp::check),
+            SaveMcpServer::METHOD => self.run(id, params, mcp::save),
+            RemoveMcpServer::METHOD => self.run(id, params, mcp::remove),
+            SignInToMcp::METHOD => self.run(id, params, mcp::sign_in),
+            CancelMcpSignIn::METHOD => self.run(id, params, mcp::cancel),
+            SignOutOfMcp::METHOD => self.run(id, params, mcp::sign_out),
             _ => {
                 let problem = format!("servo rpc has no method {method}");
                 self.refuse(id, &RpcError::with_code(UNKNOWN_METHOD, problem));
@@ -433,8 +467,8 @@ impl App {
         match read(params) {
             Ok(asked) => self.begin(id, work(Arc::clone(self), asked)),
             // What is wrong is said with the value that is, which can be the key.
-            Err(_) if providing::HOLD_A_KEY.contains(&C::METHOD) => {
-                let problem = "the provider to set up could not be read";
+            Err(_) if HOLD_A_KEY.contains(&C::METHOD) => {
+                let problem = "what to set up could not be read";
                 self.refuse(id, &RpcError::with_code(INVALID_PARAMS, problem));
             }
             Err(error) => self.refuse(id, &error),

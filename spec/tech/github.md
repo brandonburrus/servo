@@ -9,7 +9,7 @@ generated: { by: "servo-agent/0.12.0", at: "2026-12-25T00:00:00Z" }
 
 # GitHub references
 
-**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Signing in [from the terminal](#from-the-terminal) on 2026-12-29. Everything is built but [one pull request](#one-pull-request) (`S977`) · **Owner**: @brandonburrus
+**Status**: Approved by the owner on 2026-12-25, and [signing in](#signing-in) on 2026-12-27. Signing in [from the terminal](#from-the-terminal) on 2026-12-29. Everything is built · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) (`F95`) · **Decisions**: [ADR-0099](../adr/0099-github-references-resolve-through-gh.md), [ADR-0110](../adr/0110-servo-signs-in-to-github.md)
 
 A GitHub reference names a repository issue or pull request by its number: `#123` typed in
@@ -46,8 +46,8 @@ executor and the [command permissions](permissions.md) as any command is.
 
 The plugin id is `github` (crate `servo-agent-plugin-github`), enabled unless
 `github.disabled: true`. It contributes a [name source](plugin-system.md#other-contribution-traits)
-for `#`, and nothing else: no prompt text, no command, no
-hook, no slash command, no CLI verb.
+for `#`, and no prompt text, no command for the model, and no
+hook. For [signing in](#from-the-terminal) it has `/github` and `servo github`.
 
 **With `github.disabled: true`, or in a build that does not link the crate**, `#123` is
 plain words: no list opens and nothing is resolved. A build without the crate has no `github` entry at all; naming one is the error
@@ -242,12 +242,10 @@ The address is made from the repository and the number, and not taken from the a
 
 ### One pull request
 
-**Not built** (`S977`).
-
 For the [pull requests view](mac-app.md#the-pull-requests-view) of the Mac app, through [`servo rpc`](rpc.md#about-workspaces). The same rules hold: from the host, for a trusted project
 only, and with the login that reads.
 
-- **The open ones** are at most 100, with how many of their checks passed, failed, and still run, the names of the last two kinds, how many comments they have, and whether the login was asked for a review. They come from one GraphQL query, since REST needs
+- **The open ones** are at most 100, with how many of their checks passed, failed, and still run, the names of the last two kinds, how many comments they have, and whether the login was asked for a review by its name. A request to a team does not count, since a sign-in may not be allowed to read teams. They come from one GraphQL query, since REST needs
   a request for each one's checks. A query only reads: Servo sends its own fixed text, never a mutation.
 - **One** has its text, its branches, its labels, the issues it closes, the lines added and removed, and:
 
@@ -259,8 +257,9 @@ only, and with the login that reads.
   | Commits | Message, author, time, short ID, and the state of its checks | 100, the newest |
   | Files | Path, status, lines added and removed, and the changes as GitHub gives them, which it leaves out for a large file | 300 |
 
+  Its files and those who were asked for a review come by REST, the rest from one GraphQL query.
 - **What is left out is said**, with the number and the address on GitHub. Each text is cut at 64 KiB.
-- **It is kept for 1 minute in memory**, and nowhere else. The model gets none of it unless the owner attaches it, and then in a
+- **It is kept for 1 minute in memory**, and nowhere else. `refresh` asks again before that. The model gets none of it unless the owner attaches it, and then in a
   [block](#the-reference-block) that says it is from GitHub. All of it goes through the redactor.
 
 ## Resolving when the turn starts

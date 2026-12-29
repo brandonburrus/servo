@@ -134,6 +134,10 @@ read, is `This session is not done yet`. A slash command counts as a command whe
 Quitting with `Ctrl+C` follows the same rule. While another surface is attached, quitting only leaves, and
 says `Still open in another terminal, so nothing was ended.` before how to come back.
 
+Quitting can come before a session is on screen: while Servo starts, or right after `/fork` or `/sessions`
+opened one. That session is ended too when it is empty and no other surface shows it. Otherwise it goes on
+without a question, since nobody was told what runs in it.
+
 ### When the terminal is lost
 
 A closed window, a dropped SSH connection, a killed client, or a signal to it is not a `/quit`, and never

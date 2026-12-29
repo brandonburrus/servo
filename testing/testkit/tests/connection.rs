@@ -62,19 +62,20 @@ use servo_agent_sdk::protocol::connection::{
     SlashOutcome, State, SteerInput, Stop, TakeQueued, Welcome,
 };
 use servo_agent_sdk::{
-    AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult,
-    BackgroundProcesses, BackgroundStatus, BackgroundUnverified, BackgroundWake,
-    BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow, BrowserSource,
-    BrowserView, ChildSpec, CommandActivity, ConfigAdmin, ContextEntry, ContextInfo, CreateOpts,
-    EndReason, Error, Event, EventPayload, ForkOpts, Forked, FrontendHost, FrontendServices,
-    ListFilter, Listing, ModelDelta, ModelOffers, ModelPick, ModelRequest, Moment, NewSession,
-    NoticeKind, Opened, Page, PagePart, PageRow, PickItem, PickResult, Presentation,
-    PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, PromptEnv,
-    Provider, QuestionId, QuestionReply, QueueId, QueuedInput, ReasoningInfo, RegisteredHook,
-    Result, ResumeOpts, Role, SandboxPosture, SessionCtx, SessionEndAnswer, SessionEndHook,
-    SessionEndInput, SessionHandle, SessionId, SessionOps, SessionRef, SessionSurfaces, Sessions,
-    Sheet, SlashCommand, SlashCommandEntry, Spawned, StatusContribution, StreamItem, SwitchTo,
-    Switched, TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
+    AgentInfo, ApprovalDecision, ApprovalId, ApprovalPolicy, ApprovalReport, AskResult, AutoMerge,
+    AutoMergeStarted, AutoMergeStatus, BackgroundProcesses, BackgroundStatus, BackgroundUnverified,
+    BackgroundWake, BackgroundWakeListener, BoxStream, Browser, BrowserCell, BrowserRow,
+    BrowserSource, BrowserView, ChildSpec, CommandActivity, ConfigAdmin, ContextEntry, ContextInfo,
+    ContinueAutoMerge, CreateOpts, EndReason, Error, Event, EventPayload, ForkOpts, Forked,
+    FrontendHost, FrontendServices, ListFilter, Listing, MergePull, ModelDelta, ModelOffers,
+    ModelPick, ModelRequest, Moment, NewSession, NoticeKind, Opened, Page, PagePart, PageRow,
+    PickItem, PickResult, Presentation, PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot,
+    PromptAdornmentSpan, PromptEnv, Provider, QuestionId, QuestionReply, QueueId, QueuedInput,
+    ReasoningInfo, RegisteredHook, Result, ResumeOpts, Role, SandboxPosture, SessionCtx,
+    SessionEndAnswer, SessionEndHook, SessionEndInput, SessionHandle, SessionId, SessionOps,
+    SessionRef, SessionSurfaces, Sessions, SetAutoMerge, Sheet, SlashCommand, SlashCommandEntry,
+    Spawned, StartAutoMerge, StatusContribution, StopAutoMerge, StreamItem, SwitchTo, Switched,
+    TextDelta, TransientPayload, TurnReason, Warning, WatchFrom, WireRequest,
 };
 use servo_agent_testkit::{MemoryBlobs, RecordingSink, text_reply, tool_call_reply};
 use tokio::io::{
@@ -351,6 +352,7 @@ struct Owner {
     commands: Mutex<Vec<Arc<SlashCommandEntry>>>,
     adornments: Vec<Arc<dyn PromptAdornment>>,
     statuses: Vec<Arc<dyn StatusContribution>>,
+    auto_merge: Option<Arc<dyn AutoMerge>>,
 }
 
 impl Owner {
@@ -409,6 +411,10 @@ impl SessionSurfaces for Owner {
 
     fn statuses(&self, _: &Arc<dyn SessionHandle>) -> Option<Vec<Arc<dyn StatusContribution>>> {
         Some(self.statuses.clone())
+    }
+
+    fn auto_merge(&self, _: &Arc<dyn SessionHandle>) -> Option<Arc<dyn AutoMerge>> {
+        self.auto_merge.clone()
     }
 }
 
@@ -470,6 +476,8 @@ struct Contributed {
     accounts: servo_agent_core::SpendingSources,
     /// The MCP servers of its clients, for a host that takes any.
     given: Option<servo_agent_sdk::GivenServers>,
+    /// What looks after its pull requests.
+    auto_merge: Option<Arc<dyn AutoMerge>>,
 }
 
 impl Host {
@@ -561,6 +569,7 @@ impl Host {
             commands: Mutex::new(contributed.commands),
             adornments: contributed.adornments,
             statuses: contributed.statuses,
+            auto_merge: contributed.auto_merge,
         });
         let mut frontend = owner.frontend();
         if let Some(config) = contributed.config {
@@ -2748,6 +2757,102 @@ async fn what_plugins_draw_is_told_when_it_changes() {
         .await;
     let quiet = tokio::time::timeout(Duration::from_millis(500), surface.from_host.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
+}
+
+/// Looks after pull requests that are only a number, which a merge takes away.
+struct Merges(AtomicU32);
+
+type Steered<T> = std::result::Result<T, servo_agent_sdk::RpcError>;
+
+#[async_trait]
+impl AutoMerge for Merges {
+    fn known(&self, _: &Arc<dyn SessionHandle>) -> AutoMergeStatus {
+        let mut status = AutoMergeStatus::default();
+        let open = self.0.load(Ordering::SeqCst);
+        status.pulls = vec![Default::default(); open as usize];
+        status
+    }
+
+    async fn look(&self, session: Arc<dyn SessionHandle>) -> Steered<AutoMergeStatus> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(self.known(&session))
+    }
+
+    async fn start(
+        &self,
+        _: Arc<dyn SessionHandle>,
+        _: StartAutoMerge,
+    ) -> Steered<AutoMergeStarted> {
+        Ok(AutoMergeStarted::new(vec!["Servo pushes".to_owned()]))
+    }
+
+    async fn set(&self, _: Arc<dyn SessionHandle>, _: SetAutoMerge) -> Steered<()> {
+        Ok(())
+    }
+
+    async fn stop(&self, _: Arc<dyn SessionHandle>, _: StopAutoMerge) -> Steered<()> {
+        Ok(())
+    }
+
+    async fn go_on(&self, _: Arc<dyn SessionHandle>, _: ContinueAutoMerge) -> Steered<()> {
+        let error = Error::Invalid("it is not paused".to_owned());
+        Err(servo_agent_sdk::RpcError::failed(&error))
+    }
+
+    async fn merge(&self, _: Arc<dyn SessionHandle>, _: MergePull) -> Steered<()> {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_read_the_pull_requests_hears_how_they_go_on() {
+    let host = Host::with(Contributed {
+        auto_merge: Some(Arc::new(Merges(AtomicU32::new(1)))),
+        ..Contributed::default()
+    });
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let pulls = |said: &serde_json::Value| said["pulls"].as_array().map(Vec::len);
+    let known = raw.call(2, "auto_merge.status", json("{}")).await;
+    assert_eq!(pulls(&known["result"]), Some(1), "{known}");
+    let looked = json(r#"{"refresh":true}"#);
+    let looked = raw.call(3, "auto_merge.status", looked).await;
+    assert_eq!(pulls(&looked["result"]), Some(2), "{looked}");
+
+    let started = raw
+        .call(4, "auto_merge.start", json(r#"{"number":1}"#))
+        .await;
+    assert_eq!(started["result"], json(r#"{"asks":["Servo pushes"]}"#));
+    let refused = raw
+        .call(5, "auto_merge.continue", json(r#"{"number":1}"#))
+        .await;
+    assert_eq!(refused["error"]["data"]["code"], "invalid", "{refused}");
+    raw.write(
+        r#"{"jsonrpc":"2.0","id":6,"method":"auto_merge.merge","params":{"number":1,"head":"a"}}"#,
+    )
+    .await;
+    let (mut merged, mut told) = (false, None);
+    while !merged || told != Some(1) {
+        let said = raw.message().await.expect("the host goes on");
+        merged |= said["id"] == 6 && said["result"].is_object();
+        if said["method"] == "auto_merge.changed" {
+            told = pulls(&said["params"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_session_without_auto_merge_says_so() {
+    let host = Host::start();
+    let mut raw = Raw::over(host.accept());
+    raw.greet().await;
+    let params = serde_json::json!({"number": 1});
+    for (id, method) in [(2, "auto_merge.status"), (3, "auto_merge.stop")] {
+        let answer = raw.call(id, method, params.clone()).await;
+        assert_eq!(answer["error"]["data"]["code"], "not_available", "{answer}");
+    }
 }
 
 // The socket.

@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use servo_agent_core::host::{HostFiles, HostRecord};
 use servo_agent_e2e::common::agents::{
     Workspace, git, messages, never, printed, runs, says, stderr, text, to, wait_until,
 };
@@ -443,13 +442,6 @@ fn an_unused_worktree_goes_when_its_host_ends_and_after_a_crash() {
     terminal.enter("/fork");
     terminal.wait_for("on branch agents/");
     assert_eq!(count(), 1);
-    // It takes a line before the host counts it, and the host waits for a terminal that left
-    // uncounted as if it had yet to arrive.
-    wait_until("the fork's host to count the terminal", || {
-        let list = HostFiles::new(&work.home).list().expect("a listing");
-        let shows = |host: &HostRecord| host.session.as_str() != source && host.surfaces == 1;
-        list.hosts.iter().any(shows)
-    });
     terminal.enter("/quit");
     terminal.wait_to_end();
     wait_until("the worktree to go", || count() == 0);

@@ -48,6 +48,7 @@ use crate::events::Emitter;
 use crate::external_command::granted;
 use crate::id;
 use crate::permissions::{Inherited, METHOD_INHERIT};
+use crate::sealed::Sealed;
 use crate::session::{Checkpoint, Ids, Nobody, OwnerRequests, Waiting};
 use crate::shell::{BASH_ENV, CallClock, CallClocks};
 use crate::socket::{BindError, bind_private, socket_path};
@@ -261,7 +262,7 @@ pub struct Dispatcher {
     callers: Arc<Callers>,
     /// What settles permission for a command when it is invoked, once a session
     /// has said.
-    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
+    checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
     closed: Arc<AtomicBool>,
     /// Owner question handling for model calls, installed when the surface can
     /// ask a person and the session has started.
@@ -283,7 +284,7 @@ pub struct Dispatcher {
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// A prepared dispatcher holds its bound listener and server here until the
     /// reload commits and [`Dispatcher::activate`] starts accepting.
-    pending: Mutex<Option<(UnixListener, Arc<Server>)>>,
+    pending: Mutex<Option<(UnixListener, Sealed<Server>)>>,
     /// The runtime the deferred listener is spawned on.
     spawn: Option<tokio::runtime::Handle>,
     /// The invocations a shutdown still has to stop.
@@ -608,9 +609,9 @@ impl Dispatcher {
         let questions = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
         let callers = Arc::new(Callers::default());
-        let checkpoint = Arc::new(Mutex::new(None));
+        let checkpoint = Sealed::new(Mutex::new(None));
         let host_env = wiring(&socket, &token, session_id.as_ref());
-        let state = Arc::new(Server {
+        let state = Sealed::new(Server {
             host_env,
             table: Arc::clone(&table),
             gate: Arc::clone(&gate),
@@ -618,7 +619,7 @@ impl Dispatcher {
             token: token.clone(),
             active: Arc::clone(&active),
             callers: Arc::clone(&callers),
-            checkpoint: Arc::clone(&checkpoint),
+            checkpoint: checkpoint.clone(),
             questions: Arc::clone(&questions),
             closed: Arc::clone(&closed),
             emitter,
@@ -1365,7 +1366,7 @@ struct Server {
     token: String,
     active: Arc<Mutex<Option<Caller>>>,
     callers: Arc<Callers>,
-    checkpoint: Arc<Mutex<Option<Checkpoint>>>,
+    checkpoint: Sealed<Mutex<Option<Checkpoint>>>,
     questions: Arc<Mutex<Option<QuestionWiring>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
@@ -1549,7 +1550,7 @@ impl AsyncWrite for Channel {
     }
 }
 
-async fn accept(listener: UnixListener, server: Arc<Server>) {
+async fn accept(listener: UnixListener, server: Sealed<Server>) {
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, _) = match listener.accept().await {
@@ -1586,7 +1587,7 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
             continue;
         };
         let id = slot.id;
-        let serving = Arc::clone(&server);
+        let serving = server.clone();
         let connection = tokio::spawn(async move {
             let _permit = permit;
             // A connection's failure is the shim's: it is already gone, or it went
@@ -1613,7 +1614,11 @@ async fn hung_up(stream: tokio::net::unix::OwnedReadHalf) {
 }
 
 /// One connection: read the request, run the command, answer.
-async fn serve(stream: UnixStream, server: Arc<Server>, slot: &ConnectionSlot) -> io::Result<()> {
+async fn serve(
+    stream: UnixStream,
+    server: Sealed<Server>,
+    slot: &ConnectionSlot,
+) -> io::Result<()> {
     let peer = stream
         .peer_cred()
         .ok()

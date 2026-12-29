@@ -2080,6 +2080,22 @@ impl SessionSurfaces for Manager {
         Some(installed.statuses.clone())
     }
 
+    fn auto_merge(
+        &self,
+        session: &Arc<dyn SessionHandle>,
+    ) -> Option<Arc<dyn servo_agent_sdk::AutoMerge>> {
+        let installed = self
+            .registry()
+            .ok()?
+            .get(&session.id())
+            .filter(|registered| registered.holds(session))
+            .map(|registered| Arc::clone(&registered.installed))?;
+        let installed = installed
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        installed.auto_merge.clone()
+    }
+
     fn dictations(
         &self,
         session: &Arc<dyn SessionHandle>,

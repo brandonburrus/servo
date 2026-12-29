@@ -14,7 +14,9 @@ use servo_agent_sdk::{
 use crate::ask::{self, Allowed, Answer, Findings};
 use crate::check::check;
 use crate::file::{Count, Entries, Kind, Limits, Parallel, Problem, Repeat, Step, Workflow, parse};
-use crate::folder::{self, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing};
+use crate::folder::{
+    self, Closed, FILE, Found, Listed, Place, Scope, Shelves, Shown, copy, missing,
+};
 use crate::given::Given;
 use crate::live::{self, Begin, Hosted, Live, wanted};
 use crate::run::{Run, whole, with_defaults};
@@ -140,6 +142,13 @@ impl Workflows {
         self.shelves.find(name).ok_or_else(|| {
             let listed = self.list().found;
             let names: Vec<&str> = listed.iter().map(|found| found.name.as_str()).collect();
+            if self.shelves.holds_back(name) {
+                return Error::Invalid(format!(
+                    "{name} is a workflow of this project, which is not trusted, so it is not \
+                     read\nhint: only the user can trust the project, with `servo trust grant` in \
+                     a shell and a new session; without that, start it from a copy in $TMPDIR"
+                ));
+            }
             Error::Invalid(match names.is_empty() {
                 true => format!("there is no workflow called {name}, and no other one"),
                 false => format!(
@@ -181,8 +190,8 @@ impl Workflows {
         given: &Given,
         session: &dyn SessionOps,
     ) -> Vec<Wrong> {
-        let denied = session.read_denied().unwrap_or_default();
-        inputs(workflow, given, session, &denied)
+        let closed = Closed::of(session);
+        inputs(workflow, given, session, &closed)
             .err()
             .unwrap_or_default()
     }
@@ -284,8 +293,8 @@ impl Workflows {
         let New { found, given, .. } = new;
         // Everything from here on goes by the copy, so what is checked and shown is what runs.
         let folder = store::folder(new.dir);
-        let denied = session.read_denied().unwrap_or_default();
-        copy(&found.at, &folder, &denied).map_err(Error::Invalid)?;
+        let closed = Closed::of(session.as_ref());
+        copy(&found.at, &folder, &closed).map_err(Error::Invalid)?;
         let workflow = match read(&folder)? {
             Ok(workflow) => workflow,
             Err(wrong) => {
@@ -308,7 +317,7 @@ impl Workflows {
             // It can repair that by itself, and the owner need not hear of it.
             return Err(refused(&found.name, &findings.wrong));
         }
-        let inputs = inputs(&workflow, given, session.as_ref(), &denied).map_err(|wrong| {
+        let inputs = inputs(&workflow, given, session.as_ref(), &closed).map_err(|wrong| {
             let wrong = wrong.into_iter().map(|wrong| wrong.text);
             Error::Invalid(wrong.collect::<Vec<_>>().join("\n"))
         })?;
@@ -517,7 +526,7 @@ fn inputs(
     workflow: &Workflow,
     given: &Given,
     session: &dyn SessionOps,
-    denied: &[PathBuf],
+    closed: &Closed,
 ) -> std::result::Result<BTreeMap<String, Value>, Vec<Wrong>> {
     let mut wrong: Vec<Wrong> = Vec::new();
     let mut say = |input: &str, text: String, missing: bool| {
@@ -543,7 +552,7 @@ fn inputs(
         };
         let value = input.field.ty.value(given).and_then(|value| {
             if input.field.ty == Type::File {
-                return file(&value.text(), session, denied);
+                return file(&value.text(), session, closed);
             }
             Ok(value)
         });
@@ -592,7 +601,7 @@ fn inputs(
 fn file(
     given: &str,
     session: &dyn SessionOps,
-    denied: &[PathBuf],
+    closed: &Closed,
 ) -> std::result::Result<Value, String> {
     let given = given.trim();
     let given = given.strip_prefix('@').unwrap_or(given);
@@ -606,7 +615,7 @@ fn file(
     if about.len() > INPUT_FILE_MAX {
         return Err(format!("is {given}, which has more than 100 MiB"));
     }
-    if denied.iter().any(|denied| at.starts_with(denied)) {
+    if closed.has(&at) {
         return Err(format!(
             "is {given}, which this session's commands may not read"
         ));
