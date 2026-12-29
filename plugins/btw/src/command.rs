@@ -28,7 +28,7 @@ impl SlashCommand for SideQuestion {
     }
 
     fn activity(&self) -> CommandActivity {
-        CommandActivity::new("Asking on the side")
+        CommandActivity::new("Asking a side question")
     }
 
     fn opens(&self) -> bool {
