@@ -112,6 +112,7 @@ Every open feature, by priority, with deferred ones last:
 | [F62](roadmap/open/e06-evals.md) | Harbor benchmark and baseline | P2 | M13 | `F18` |
 | [F129](roadmap/open/e04-execution.md) | Security hardening | P2 | M13 | `F38`, `F54`, `F9` |
 | [F133](roadmap/open/e06-evals.md) | Permission reviewer measurement | P2 | M13 | `F62`, `F124` |
+| [F214](roadmap/open/e06-evals.md) | Feature evals | P2 | M13 | `F62` |
 | [F59](roadmap/open/e05-plugins.md) | Auto-merge plugin | P3 | M14 | `F95` |
 | [F66](roadmap/open/e07-desktop.md) | Mac app | P3 | M14 | `F157`, `F139`, `F125`, `F75`, `F95` |
 | [F67](roadmap/open/e07-desktop.md) | Visual session inspector | P3 | M14 | `F22`, `F157` |
@@ -162,7 +163,7 @@ Each count links to the file that holds those features:
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
 | E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [27](roadmap/delivered/e05-plugins.md) |
-| E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
+| E6 | Evaluation Harness | [3](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |
 | E9 | Editor Interface | [1](roadmap/open/e09-editor.md) | 0 |

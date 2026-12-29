@@ -160,7 +160,7 @@ These criteria describe intended behavior, not implementation status. Use the
 
 ## Evaluation and test harness
 - Serves: run the benchmark subset; protects every other journey.
-- Independent test: the benchmark runner executes the 10-task subset with one frontier model and writes per-task and total score, tokens, cost, and time.
+- Independent test: the benchmark runner runs its fixed tasks with Servo and with OpenCode, both with one model, and writes the score, tokens, cost, and time of each attempt.
 - Description: an offline suite drives Servo against a scripted fake model; a benchmark runner runs Servo headless inside standard benchmark task containers.
 - Acceptance criteria:
   - The offline suite never calls a real model and runs on every change.
