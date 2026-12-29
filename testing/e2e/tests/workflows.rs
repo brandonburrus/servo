@@ -278,3 +278,63 @@ fn a_person_has_one_fixed_that_is_broken() {
     assert!(told.contains("waht"), "{told}");
     assert!(told.contains("/fix what=cart"), "{told}");
 }
+
+/// The model writes a workflow as `workflow guide` says, in the temporary folder of the
+/// session, and one in the project, and starts each after a yes.
+#[test]
+fn a_model_writes_a_workflow_and_starts_it() {
+    let text = |name: &str| {
+        format!(
+            "---\\nname: {name}\\ndescription: Look\\ninputs:\\n  note (file): What to read\\n---\\n\
+             # Look\\n\\nLook at it as {name}.\\n"
+        )
+    };
+    let write = |folder: &str, name: &str| {
+        let text = text(name);
+        format!("mkdir -p {folder}/{name} && printf -- '{text}' > {folder}/{name}/WORKFLOW.md")
+    };
+    let own = [
+        write("$TMPDIR", "first"),
+        "echo x > $TMPDIR/note.txt".to_owned(),
+        "workflow check $TMPDIR/first".to_owned(),
+        "workflow read $TMPDIR/first".to_owned(),
+        "workflow start $TMPDIR/first note=$TMPDIR/note.txt".to_owned(),
+    ];
+    let project = [
+        write(".servo/workflows", "second"),
+        "workflow start second note=$TMPDIR/note.txt".to_owned(),
+    ];
+    let mock = Mock::start(vec![
+        to("write them", runs(&own.join(" && "))),
+        to("Look at it as first.", says("first is looked at")),
+        to("write them", says("the first runs")),
+        to("write them", runs(&project.join(" && "))),
+        to("Look at it as second.", says("second is looked at")),
+        to("write them", says("the second runs")),
+        to("write them", says("both are done")),
+    ])
+    .answering_titles("Writing");
+    let workspace = workspace();
+    workspace.configure(&json!({
+        "sandbox": {"mode": "none"},
+        "permissions": {"mode": "all"},
+    }));
+    workspace.succeeds(&mock, &["trust", "grant"]);
+    let mut terminal = workspace.terminal(&mock, &[]);
+    terminal.enter("write them");
+    for name in ["first", "second"] {
+        terminal.wait_for(&format!("Start the workflow {name}?"));
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        terminal.press("\u{1b}[B\r");
+        terminal.wait_for(&format!("Started {} workflow", title(name)));
+    }
+    terminal.wait_for("both are done");
+    let started = mock.requests_to("write them");
+    let printed = tool_result(&started[1]);
+    assert!(printed.contains("first is right."), "{printed}");
+    assert!(printed.contains("description: Look"), "{printed}");
+}
+
+fn title(name: &str) -> String {
+    name[..1].to_uppercase() + &name[1..]
+}
