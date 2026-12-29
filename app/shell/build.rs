@@ -19,6 +19,8 @@ fn main() {
             "fonts",
             "open_settings",
             "settings_changed",
+            "show",
+            "notice_settings",
             "quit",
         ]),
     ))

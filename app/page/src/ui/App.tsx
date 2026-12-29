@@ -91,6 +91,7 @@ export function App({ desk, place, looks, shellAnswered }: {
       },
     };
     place.quits = acts.quit!;
+    desk.notices.opens = (session) => place.open(session);
     desk.host.picks((name) => {
       if (name === "undo" || name === "redo") {
         // The menu takes the key, and the message field keeps its own steps.

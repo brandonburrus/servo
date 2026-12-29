@@ -16,6 +16,10 @@ export interface Look {
   solid?: number;
   /** Whether workspaces have their icons and colors. */
   icons?: boolean;
+  /** Whether a notice shows the question or the command. */
+  previews?: boolean;
+  /** Set to `false` once the owner said no when the app offered to tell them. */
+  tells?: boolean;
   /** What the app opens with. */
   opens?: "last" | "new";
 }

@@ -144,7 +144,7 @@ function Setting({ row, go }: { row: Row; go: (page: string) => void }) {
       </span>
       {row.text && <span style={{ color: row.isTextBad ? "var(--bad)" : "var(--dim)", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{row.text}</span>}
       {control && <Changer control={control} label={row.label} isFixed={row.isFixed === true} />}
-      {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => go(act.go)}>{act.name}</button>}
+      {act && <button type="button" className="ch lt" aria-label={`${act.name} ${row.label}`} onClick={() => ("go" in act ? go(act.go) : act.run())}>{act.name}</button>}
       {row.remove && <button type="button" className="ib" aria-label={`Remove ${row.label}`} title="Remove" onClick={row.remove}><Icon of="X" /></button>}
     </div>
   );

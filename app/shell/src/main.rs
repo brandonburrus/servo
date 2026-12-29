@@ -32,6 +32,8 @@ fn main() {
             commands::fonts,
             commands::open_settings,
             commands::settings_changed,
+            commands::show,
+            commands::notice_settings,
             commands::quit,
         ])
         .setup(|app| {
@@ -60,11 +62,8 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app starts")
         .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event
-                && let Some(window) = app.get_webview_window(look::MAIN)
-            {
-                let _ = window.show();
-                let _ = window.set_focus();
+            if let RunEvent::Reopen { .. } = event {
+                look::front(app);
             }
         });
 }

@@ -367,6 +367,7 @@ export class Conversation extends Store {
       if (wasNew || this.transcript.isEmpty) await this.place(handle);
       await this.view(handle);
       this.stands({ is: "open" });
+      this.desk.views();
       return handle;
     } catch (error) {
       if (this.stage.is !== "needs") {
@@ -484,11 +485,25 @@ export class Conversation extends Store {
   private close() {
     this.handle = null;
     this.hasView = false;
+    this.inView = true;
     this.activity = null;
     this.asks = [];
     this.queue = [];
     this.slash.drop();
     this.keepUnsent();
+  }
+
+  /** A session takes it for granted that its owner has it in view, until it hears otherwise. */
+  private inView = true;
+  private saysView: Promise<unknown> = Promise.resolve();
+  isInView(is: boolean) {
+    const { handle } = this;
+    if (!handle || this.stage.is !== "open" || is === this.inView) return;
+    this.inView = is;
+    // One after the other, since Servo answers calls at the same time.
+    this.saysView = this.saysView.then(async () => {
+      if (this.handle === handle) await this.server.ask("sessions.present", { handle, as: "surface", in_view: is });
+    }).catch(() => {});
   }
 
   /** Close it when nobody looks and nothing goes on. What it said stays. */
@@ -786,6 +801,13 @@ export class Conversation extends Store {
   /** What the command that ran last was typed with. */
   private ofCommand: Attachments | null = null;
 
+  /** Send what the owner wrote outside of the window. The draft stays as it is. */
+  async reply(text: string) {
+    const { notice } = this;
+    await this.post(text, this.usualWay, this.noneYet());
+    if (this.notice && this.notice !== notice && this.notice.code !== "warning") throw this.notice;
+  }
+
   /** Send `text`. The conversation shows `line` until Servo shows it. */
   private post(text: string, way: Way, own: Attachments, line?: string) {
     if (!this.slash.said?.isWorking) this.slash.hush();
@@ -799,7 +821,7 @@ export class Conversation extends Store {
     const waits = this.isWorking ? (way === "steer" ? "Now" : "Next") : this.sending.length ? "Next" : null;
     this.sending = [...this.sending, { id: letter.id, text: line ?? text, files: attached.of(text), waits }];
     this.changed();
-    void this.pump();
+    return this.pump();
   }
 
   /** A message has the ID that it was sent with as its `queue_id`. */

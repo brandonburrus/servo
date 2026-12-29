@@ -39,10 +39,11 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
-| 2, everyday work | A command's full output, notifications, worktrees, `servo app` |
+| 2, notifications (`S724`, the page is built) | What the owner is told and with which words and answers, their settings, and the offer in the window. The shell does not show them yet, so the hosts still do |
+| 2, everyday work | A command's full output, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
-| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
-| 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
+| 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, `Budgets`, and `Notifications` are built, and signing in to GitHub with pull requests in the sidebar |
+| 5, outside the window | Approving a command from a notification, the menu bar, the quick window, and dictation |
 | 6, everything else | The inspector, cost and budgets, forks, side questions, archive, export, delete, storage, what is new, and diagrams |
 
 Until it carries its own, the app takes the `servo` beside it in its bundle, and without one that which the login shell finds.
@@ -812,6 +813,11 @@ sessions it does not have in front: the same events and delays, and one for each
 A new one is posted after the old one is withdrawn, and never changes in place. Each belongs to one
 question, is withdrawn when that is answered anywhere, and takes no answer in its first second.
 
+The page decides all of this from [`sessions.watch`](rpc.md), and tells Servo with `sessions.tell` that the
+hosts need not say it too. It does so only while macOS lets the app show notifications. A session that a
+terminal has open is that terminal's to tell. Which events are told is `tui.notifications.on`, so the
+switches in the settings hold for the terminal as well. Whether the text is shown is a choice of the app alone.
+
 | Notification | What can be done from it |
 |---|---|
 | A question with choices, or one that wants text | Answer it |
@@ -821,7 +827,8 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
 
 - **What fits is measured**, not assumed: the text is laid out as macOS 26 and 27 draw a closed
   banner, and a prototype has to show that the two agree before this ships. If they do not,
-  approving is left to the app.
+  approving is left to the app. Until that is shown, no command can be approved from one, and
+  the settings have no row for it.
 - **Approving needs an unlocked Mac.** macOS asks for that first. A longer-lived answer is never
   offered here.
 - **When previews are hidden**, the text is only the session's title and the fixed line that the
@@ -832,6 +839,10 @@ question, is withdrawn when that is answered anywhere, and takes no answer in it
   choices there with `Something else…`, which opens a field in the notification, as `Reply…` does.
 - **An answer that comes too late**, because the question was answered elsewhere or the turn was
   stopped, changes nothing, and the app says so.
+- **What it can't show whole is answered in the app**: a question with several answers to pick, more than six choices, a
+  long one, or a warning. Its notification has only `Open`.
+- **`Reply` sends a message** and leaves the draft in the window alone. When Servo has to ask something before
+  it can, such as whether to trust the folder, the window comes to the front with that question.
 
 ### The menu bar and the quick window
 

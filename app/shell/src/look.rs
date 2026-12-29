@@ -157,6 +157,15 @@ pub fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()
 }
 
+/// Bring the main window to the front, also when it was closed.
+pub fn front(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Open the settings on `page`, or bring their window to the front. It is as large as the canvas has it.
 pub fn settings(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(SETTINGS) {

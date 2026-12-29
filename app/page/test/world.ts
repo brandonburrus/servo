@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Conversation } from "../src/model/conversation";
 import { Desk } from "../src/model/desk";
-import type { Host } from "../src/model/host";
+import type { Host, Notice, Standing } from "../src/model/host";
 
 export const SERVO = process.env.SERVO_BIN;
 
@@ -65,6 +65,41 @@ export class NodeHost implements Host {
   }
   openSettings() {}
   settingsChanged() {}
+  /** Each notice that is there now, and the text of each that ever was. */
+  readonly notices = new Map<string, Notice>();
+  readonly said: string[] = [];
+  standing: Standing | null = "on";
+  answers: (id: string, act: string | null, text?: string) => void = () => {};
+  comes: (isFront: boolean) => void = () => {};
+  shown = 0;
+  async notifying() {
+    return this.standing;
+  }
+  async allowNotices() {
+    return (this.standing = "on" as const);
+  }
+  noticeSettings() {}
+  notify(it: Notice) {
+    this.notices.set(it.id, it);
+    this.said.push(it.body);
+  }
+  withdraw(id: string) {
+    this.notices.delete(id);
+  }
+  acted(heard: (id: string, act: string | null, text?: string) => void) {
+    this.answers = (id, act, text) => {
+      // The system takes it away once it was used.
+      this.notices.delete(id);
+      heard(id, act, text);
+    };
+  }
+  fronts(heard: (isFront: boolean) => void) {
+    this.comes = heard;
+    heard(true);
+  }
+  show() {
+    this.shown += 1;
+  }
   async chooseFiles() {
     return [];
   }
