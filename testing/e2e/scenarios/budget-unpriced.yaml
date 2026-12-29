@@ -16,6 +16,8 @@ actions:
       - "-c"
       - "budgeting.limits.requests=2"
       - "run"
+      - "--permissions"
+      - "all"
       - "--json"
       - "spend carefully"
   - run:

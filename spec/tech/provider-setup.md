@@ -165,7 +165,8 @@ leaves Servo. `/provider add` opens the same screens later, and so does the last
 3. **Check.** One free request that needs the key, described below.
 4. **Model.** The models that key can use, in the [picker](#choosing-a-model). Skipped when the picker
    opened setup, because it comes back with them.
-5. **Done.** The config is written, and the session starts on that model with no restart.
+5. **Permissions.** Who checks commands, [below](#who-checks-commands). Only in the first setup, and skipped without the reviewer's plugin.
+6. **Done.** The config is written, and the session starts on that model with no restart.
 
 - Nothing is written before the last step. `Esc` goes back a step, then leaves.
 - The write keeps the file's comments and order. If the file is not valid, setup says where
@@ -183,6 +184,18 @@ way to ask. Elsewhere it shows on the first message.
 
 `servo run`, with nothing set up, exits `2` and names `servo provider add`. A project's own
 default model counts as set up only when its provider is.
+
+### Who checks commands
+
+The first setup asks which model reviews commands in [`auto`](auto-permissions.md). It lists the small model beside the chosen one, which is
+recommended, the chosen one, Jev, any other model, and two choices without a model: ask me (`manual`) and run everything (`all`).
+
+- **`Enter` takes the recommendation.** `Esc` goes back to the model, and nothing is written until a choice is made.
+- **Each choice says what it costs, who receives the commands, and what stands behind it**, in a pane beside the list, or under it where the
+  terminal is narrow. The cost is an estimate for 100 checks.
+- **A company that gets nothing yet is named before its key is asked for**, as when [choosing a reviewer](auto-permissions.md#choosing-the-reviewer) later.
+- **The mode is always written, and the reviewer only when it isn't the recommended one**, so a better small model of a later Servo reaches the owner.
+- After it, one line says who checks, and that `/permissions` changes it.
 
 ### From a script
 

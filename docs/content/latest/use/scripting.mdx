@@ -44,14 +44,16 @@ A run has nobody to ask, unless you [detach it](#start-a-run-and-leave-it). A co
 that needs permission is refused, the model is told, and the run goes on. Refused
 commands are listed on stderr at the end.
 
-By default every command runs without a question, inside the sandbox on macOS.
-Other platforms have no sandbox. To let a run do only what you allow, add
-`--permissions manual`. Commands that only read still run, as do your `allow`
-entries, and anything else is refused.
+By default a [second model reviews](/docs/use/auto-review/) what no entry decides, and
+refuses what looks risky. Its reviews add to the cost of the run. Two other modes change that:
 
-`--permissions auto` sits between the two: a
-[model reviews](/docs/use/auto-review/) what no
-entry decides, and refuses what looks risky.
+- `--permissions manual` lets a run do only what you allow. Commands that only read still
+  run, as do your `allow` entries, and anything else is refused.
+- `--permissions all` runs everything that no entry refuses, with no review. On macOS the
+  sandbox still limits what a command can reach. Other platforms have no sandbox.
+
+When no model can review, a run without a mode stops with exit code `2` before it sends
+anything. Name a mode in scripts that have to run anywhere.
 
 Add or forbid a command for one run without touching your config. A `deny` from your
 config or the project still wins over `--allow`:
@@ -304,7 +306,7 @@ not change the code unless you pass `--on-ask fail`.
   `servo doctor` to check your config, key source, and project trust.
 - A command was refused for want of permission. The list at the end of stderr
   names the entry or mode that asked. Set that entry to `allow`, add one under
-  `permissions.commands`, or drop `--permissions manual`.
+  `permissions.commands`, or choose a looser mode with `--permissions`.
 - A command fails on a blocked write or connection. The
   [sandbox](/docs/use/sandbox/#what-a-command-can-reach) refused
   it, and a headless run does not rerun it unless you allow that.

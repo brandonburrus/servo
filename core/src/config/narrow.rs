@@ -62,7 +62,7 @@ pub(super) fn narrow_project_permissions(
         .pointer("/permissions/mode")
         .and_then(Value::as_str)
         .and_then(PermissionMode::parse)
-        .unwrap_or_default();
+        .unwrap_or(PermissionsConfig::DEFAULT_MODE);
     if project.mode()? == Some(PermissionMode::Auto) {
         return Err(ConfigError::file(
             source,

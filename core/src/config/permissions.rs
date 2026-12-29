@@ -29,7 +29,7 @@ pub(super) fn extract(layers: &[LayerSource]) -> Result<PermissionsConfig, Confi
         owner.merge(&layer.value, &layer.origins);
     }
     let mut config = PermissionsConfig {
-        mode: owner.mode()?.unwrap_or_default(),
+        mode: owner.mode()?.unwrap_or(PermissionsConfig::DEFAULT_MODE),
         mode_source: owner
             .source(&key(&["mode"]))
             .map_or(PermissionModeSource::Default, PermissionModeSource::Config),
@@ -73,6 +73,7 @@ impl PermissionsConfig {
     /// allows is taken.
     pub fn narrow(&mut self, other: Self) {
         let refuses = |verdict| verdict != PermissionVerdict::Allow;
+        let set = !other.mode_is_default();
         for rule in other.commands {
             if refuses(rule.verdict) && !self.commands.contains(&rule) {
                 self.commands.push(rule);
@@ -89,7 +90,8 @@ impl PermissionsConfig {
             }
         }
         self.read_only_commands &= other.read_only_commands;
-        if other.mode > self.mode {
+        // Both have the same owner, so a mode they never set says nothing new.
+        if other.mode > self.mode && set {
             self.mode = other.mode;
             self.mode_source = other.mode_source;
         }

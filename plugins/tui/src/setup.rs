@@ -8,15 +8,19 @@
 use std::sync::Arc;
 
 use servo_agent_sdk::{
-    Error, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdmin, ProviderChecked,
-    ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup, SecretValue, SetupKey,
+    Error, ModelOffers, ModelPick, OfferedModel, OffersState, ProviderAdded, ProviderAdmin,
+    ProviderChecked, ProviderChoice, ProviderOffers, ProviderSetUp, ProviderSetup, SecretValue,
+    SetupKey,
 };
 use tokio::sync::{mpsc, oneshot};
 
+use self::reviewing::{Reviewing, could_not};
 use crate::app::modal::Shown;
 use crate::form::{Answer, Choice, Field, Form};
 use crate::models::{self, Models};
 use crate::surface::Shared;
+
+mod reviewing;
 
 /// What it is all called, on the top edge of every step.
 const TITLE: &str = "Add a provider";
@@ -344,7 +348,8 @@ impl Shared {
                 setup.base_url = Some(choice.base_url.clone());
             }
             if asks_key(choice) {
-                match self.key(chosen, keeps_keys).await? {
+                let path = [TITLE, choice.title.as_str(), "Key"];
+                match self.key(&path, chosen, keeps_keys).await? {
                     Some(key) => setup.key = key,
                     // A server of one's own that asks for no key is set up as the one that
                     // is built in without one.
@@ -363,10 +368,15 @@ impl Shared {
     }
 
     /// Where the key comes from. `None` is a server that wants none.
-    async fn key(&self, chosen: &Chosen, keeps_keys: bool) -> Step<Option<SetupKey>> {
+    async fn key(
+        &self,
+        path: &[&str],
+        chosen: &Chosen,
+        keeps_keys: bool,
+    ) -> Step<Option<SetupKey>> {
         let choice = &chosen.choice;
         let set = &choice.key_env_set;
-        let mut form = self.form(&[TITLE, &choice.title, "Key"]);
+        let mut form = self.form(path);
         let usual = choice.key_env.join(" or ");
         form = match (keeps_keys, set.is_empty()) {
             (true, true) => form.say(format!("Paste your key for {}.", choice.title)),
@@ -413,27 +423,26 @@ impl Shared {
         }
     }
 
-    /// Check the key, choose a model, and write it all down.
-    async fn checked(
+    /// Ask the provider that `setup` describes for its models, until it answers or the person
+    /// goes on without that.
+    async fn asked(
         &self,
         admin: &dyn ProviderAdmin,
-        choice: &ProviderChoice,
-        mut setup: ProviderSetup,
-        purpose: Purpose,
-    ) -> Step<ProviderSetUp> {
-        let title = choice.title.as_str();
+        path: &[&str],
+        title: &str,
+        setup: &ProviderSetup,
+    ) -> Step<ProviderChecked> {
         let checking = format!("Asking {title} for its models, which costs nothing…");
-        let checked = loop {
-            let path = [TITLE, title, "Check"];
+        loop {
             let problem = match self
-                .while_working(&path, &checking, admin.check(&setup))
+                .while_working(path, &checking, admin.check(setup))
                 .await?
             {
-                Ok(checked) => break checked,
+                Ok(checked) => return Ok(checked),
                 Err(problem) => text_of(&problem),
             };
             let form = self
-                .form(&path)
+                .form(path)
                 .alert(problem)
                 .rows(vec![
                     Choice::new("Try again"),
@@ -443,10 +452,25 @@ impl Shared {
                 .verb("Choose");
             match self.step(form).await? {
                 Answer::Row(0) => {}
-                Answer::Row(2) => break ProviderChecked::default(),
+                Answer::Row(2) => return Ok(ProviderChecked::default()),
                 _ => return Err(Gone::Back),
             }
-        };
+        }
+    }
+
+    /// Check the key, choose a model, and write it all down.
+    async fn checked(
+        &self,
+        admin: &dyn ProviderAdmin,
+        choice: &ProviderChoice,
+        mut setup: ProviderSetup,
+        purpose: Purpose,
+    ) -> Step<ProviderSetUp> {
+        let title = choice.title.as_str();
+        let checked = self
+            .asked(admin, &[TITLE, title, "Check"], title, &setup)
+            .await?;
+        let mut reviewing = Reviewing::default();
         let model = loop {
             if purpose == Purpose::ForItsModels {
                 break None;
@@ -455,6 +479,11 @@ impl Shared {
             if purpose == Purpose::First {
                 setup.default_model = Some(id_of(&pick).to_owned());
                 setup.default_effort = pick.effort.clone();
+                match self.reviewing(admin, choice, &checked, &setup).await {
+                    Ok(chosen) => reviewing = chosen,
+                    Err(Gone::Back) => continue,
+                    Err(gone) => return Err(gone),
+                }
                 break Some(pick);
             }
             let picked = |model: &&OfferedModel| model.id == id_of(&pick);
@@ -481,20 +510,12 @@ impl Shared {
                 Err(gone) => return Err(gone),
             }
         };
+        setup.reviewer = reviewing.reviewer.clone();
+        setup.permissions = reviewing.mode;
         let path = [TITLE, title, "Save"];
-        loop {
-            // Seen through even when the person has enough of it: the key may be stored.
-            let form = self.form(&path).say("Writing it to your config…").busy();
-            let added = tokio::select! {
-                biased;
-                added = admin.add(&setup) => added,
-                () = async {
-                    let _ = self.step(form).await;
-                    std::future::pending().await
-                } => unreachable!("it waits for ever"),
-            };
-            let problem = match added {
-                Ok(added) => return Ok(ProviderSetUp::new(added.name, model)),
+        let added = loop {
+            let problem = match self.written(admin, &path, &setup).await {
+                Ok(added) => break added,
                 Err(problem) => text_of(&problem),
             };
             let form = self
@@ -506,6 +527,44 @@ impl Shared {
                 Answer::Row(0) => {}
                 _ => return Err(Gone::Back),
             }
+        };
+        // The first one is written, so there is no way back from here.
+        while let Some(with) = reviewing.with.clone() {
+            let Err(problem) = self.written(admin, &path, &with).await else {
+                break;
+            };
+            let form = self
+                .form(&path)
+                .alert(could_not(&problem))
+                .rows(vec![
+                    Choice::new("Try again"),
+                    Choice::new("Go on without it"),
+                ])
+                .verb("Choose");
+            match self.step(form).await {
+                Ok(Answer::Row(0)) => {}
+                _ => reviewing.gives_up(),
+            }
+        }
+        Ok(ProviderSetUp::new(added.name, model).with_said(reviewing.said(&added.path)))
+    }
+
+    /// Write `setup` down. It is seen through even when the person has enough of it: the key
+    /// may be stored.
+    async fn written(
+        &self,
+        admin: &dyn ProviderAdmin,
+        path: &[&str],
+        setup: &ProviderSetup,
+    ) -> servo_agent_sdk::Result<ProviderAdded> {
+        let form = self.form(path).say("Writing it to your config…").busy();
+        tokio::select! {
+            biased;
+            added = admin.add(setup) => added,
+            () = async {
+                let _ = self.step(form).await;
+                std::future::pending().await
+            } => unreachable!("it waits for ever"),
         }
     }
 

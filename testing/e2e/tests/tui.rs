@@ -5458,6 +5458,14 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
 fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_children() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     std::fs::write(scratch.path().join("key.txt"), "scenario-key").expect("a key file");
+    // The line the model writes can't be read, which a reviewer would have it write anew.
+    let servo = scratch.path().join(".servo");
+    std::fs::create_dir(&servo).expect("a home");
+    std::fs::write(
+        servo.join("config.json"),
+        r#"{"permissions":{"mode":"all"}}"#,
+    )
+    .expect("a config");
     let scrubbed = || Assert {
         body_not: Some("scenario-key".to_owned()),
         ..Assert::default()
@@ -5546,7 +5554,7 @@ fn compaction_config(home: &Path, compaction: &str) {
     std::fs::write(
         home.join(".servo/config.json"),
         format!(
-            r#"{{"compaction": {compaction},
+            r#"{{"compaction": {compaction}, "permissions": {{"mode": "all"}},
                 "providers": {{"mock": {{"models": {{"scenario": {{"context_window": 2}}}}}}}}}}"#
         ),
     )

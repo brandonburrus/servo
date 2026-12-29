@@ -113,7 +113,7 @@ A new one is added here, with what it protects:
 | Run this line without the sandbox? | A stored secret that a `!` line reads | Each time the owner types such a line |
 | Answer this MCP server? | What the owner tells a server, or opens for it | Each time a server asks |
 | Go on with the backup model? | The conversation, which another provider would get | Only when the owner set the switch to ask |
-| May this command run? | What a rule or the mode names | Never by default. The owner's or a project's rules, `manual`, and `auto` turn it on |
+| May this command run? | What a rule, the mode, or the model that checks commands names | By default only when that model flags a command again after refusing it, or when no model can check. The owner's or a project's rules and `manual` ask more often, and `all` leaves only the rules |
 
 ### Where this falls short today
 

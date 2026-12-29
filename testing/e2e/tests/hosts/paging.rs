@@ -18,6 +18,9 @@ const TURNS: usize = 1_000;
 /// Store a session of [`TURNS`] turns in `home`, each with a number in what was asked and
 /// answered, and give its ID.
 fn long(home: &Home) -> String {
+    // The line about a mode that nobody chose would come between two screens.
+    let config = json!({"permissions": {"mode": "all"}});
+    std::fs::write(home.servo().join("config.json"), config.to_string()).expect("a config");
     let id = saved(home, &Mock::start(vec![says("The answer.")]));
     let path = home.servo().join("sessions").join(&id).join("events.jsonl");
     let log = std::fs::read_to_string(&path).expect("a log");

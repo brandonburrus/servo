@@ -57,8 +57,7 @@ fn run_add(args: ProviderAddArgs, verb: &Verb, overrides: &[ConfigOverride]) -> 
     provider.api = args.api;
     provider.model = args.model;
     provider.default = args.default;
-    provider.reviewer = args.reviewer;
-    if provider.reviewer && provider.model.is_none() {
+    if args.reviewer && provider.model.is_none() {
         // Where every model is one for this, the newest is meant.
         let only = provider.preset.filter(|preset| preset.only_decides());
         let newest = only.and_then(Preset::newest_jev).ok_or_else(|| {
@@ -69,6 +68,7 @@ fn run_add(args: ProviderAddArgs, verb: &Verb, overrides: &[ConfigOverride]) -> 
         })?;
         provider.model = Some(newest.to_owned());
     }
+    provider.reviewer = provider.model.clone().filter(|_| args.reviewer);
     let (_, plugins) = app::load(verb, &sources)?;
     providers::refuse(&sources, &plugins, &provider)?;
     let mut key = None;
@@ -204,7 +204,7 @@ fn said_of_add(adding: &Adding, added: &Added, check: Option<&ProviderCheck>) ->
     let named = provider.model.as_deref();
     let decides = |model| providers::decides(provider, model);
     text.push_str(&match named {
-        Some(model) if provider.reviewer => {
+        Some(model) if provider.reviewer.is_some() => {
             let mut said = format!("{name}/{model} reviews your commands in auto mode\n");
             said.push_str(&sent_to(provider, model));
             if provider.default {
