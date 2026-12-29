@@ -661,6 +661,7 @@ export class Conversation extends Store {
 
   /** Send `text`. The conversation shows `line` until Servo shows it. */
   private post(text: string, way: Way, line?: string) {
+    if (!this.slash.said?.isWorking) this.slash.hush();
     this.sentCount += 1;
     if (this.session) this.desk.takes(this.session);
     // Servo takes a message with an ID it has seen as the same one, so a message that is sent again
