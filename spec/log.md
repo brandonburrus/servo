@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- An empty conversation has [the Servo mark](DESIGN.md#the-mark) behind it, in braille dots that sway and turn (`F211`), from a mock that the owner
+  approved. It is fainter than `FAINT`, and gone with the first message. [`tui.logo`](tech/config.md) holds it still or turns it off, and is unreleased.
 - Auto-merge works in a project whose Git objects are named by SHA-256, as Servo's own are: its [own repository](tech/auto-merge.md#pushing) and the
   bundles are of the project's format. A pull request that [could not be opened](tech/auto-merge.md#opening-one) can be tried again once the owner writes.
 - A session [keeps its system prompt](tech/agent-loop.md#a-prompt-that-changes) when a skill, an agent, a command, or a context file changes (`F210`,

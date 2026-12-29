@@ -784,6 +784,18 @@ const TUI: Node = Node::Object(&[
         Node::Bool,
     ),
     entry(
+        "logo",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""moving""#),
+            "What a new session shows behind the empty conversation until the first message. \
+             `moving` is the Servo mark, swaying and turning. `still` is the mark in one pose. \
+             `off` is nothing.",
+        ),
+        Node::OneOf(&["moving", "still", "off"]),
+    ),
+    entry(
         "key_names",
         UserOnly,
         Reload,
