@@ -119,12 +119,30 @@ Only search has a target; the two `servo usage` rows were measured later on a Ma
 | `servo session search` for a word nothing has, 1 GB | 860ms | 410ms |
 | Drawing one frame late in a reply of 100 KB of prose | 7.9ms | 5.1ms |
 
+Measured on 2026-12-29 on the same kind of machine, before and after a second round:
+
+| Measure | Before | After |
+|---|---|---|
+| One step in a git checkout of 100 files, without the model | 31ms | 13ms |
+| The same with 20,000 files | 159ms | 50ms |
+| A step late in a turn of 300 commands, outside a checkout | 29ms | 24ms |
+| Drawing one frame late in a list of 60 KB | 13.2ms | 3.7ms |
+| The same in a table | 15.6ms | 3.4ms |
+| The same in HTML | 11.2ms | 3.6ms |
+| `servo session ls` with 1,500 sessions, 517 MB | 134ms | 56ms |
+| `servo storage` with the same | 140ms | 58ms |
+| `servo doctor` with the same | 173ms | 85ms |
+
 The two `servo usage` rows were measured on 2026-12-29 on macOS arm64 with `dist` builds; the 1.9s they replace was measured on Linux. The first report includes the summaries it writes beside the logs.
 
 Every request is redacted whole before it is sent, so a step costs more the longer the session is. The patterns that find
 a credential by its name are looked for at their `:` or `=` (`sdk/src/redaction/separator.rs`). A test holds them to the
 matches that the same patterns find alone, on random text made of what they look for. Logs are parsed on up to eight threads,
 and what follows in order still sees the lines in order.
+
+A text that held no secret is not searched again while the same secrets are known. The process keeps only a hash of it with
+random keys (`sdk/src/redaction/clean.rs`). A reply that streams is parsed again from its last block on, and in a list or a
+table from its last item or row on. A test holds what that draws to what a full redraw does, on random replies in random pieces.
 
 The CLI reports the model-facing prompt budget (base prompt ≤150 tokens) through
 `servo session inspect --system-prompt --json`. It warns when the total exceeds

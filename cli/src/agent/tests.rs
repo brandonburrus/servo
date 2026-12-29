@@ -3,7 +3,7 @@ use servo_agent_sdk::AgentWorktree;
 use super::*;
 
 fn told(spec: &ChildSpawnSpec, forked: bool) -> String {
-    about(spec, Path::new("/work"), forked)
+    about(spec, Path::new("/work"), forked, false)
 }
 
 #[test]

@@ -1508,3 +1508,36 @@ fn a_reply_that_grows_in_pieces_is_drawn_as_the_whole_one_is() {
         }
     }
 }
+
+/// What a plugin knows is in its own colors and says what it is. A block that is not closed
+/// yet, or that the plugin does not repeat letter by letter, is drawn as any other.
+#[test]
+fn a_block_that_a_plugin_knows_has_its_colors() {
+    crate::snippets::testing::know_plans();
+    let lines = render("```markdown\nplan b\ngo\n```\n", 30);
+    let rows = text(&lines);
+    assert_eq!(rows[0], format!("╭{} workflow ─╮", "─".repeat(17)));
+    assert_eq!(rows.len(), 4);
+    let label = span_of(&lines, "workflow");
+    assert_eq!(label.style.fg, hue(Role::Workflow));
+    let name = span_of(&lines, "b");
+    assert_eq!(name.style.fg, hue(Role::Workflow));
+    assert!(name.style.add_modifier.contains(Modifier::BOLD));
+    assert_eq!(span_of(&lines, "go").style.fg, hue(Role::Steer));
+
+    for other in [
+        "```markdown\nplan b\nlost\n```\n",
+        "```markdown\nplans\n```\n",
+    ] {
+        assert!(
+            text(&render(other, 30))[0].contains(" markdown "),
+            "{other}"
+        );
+    }
+    let calm = Chrome {
+        unhighlighted: true,
+        ..chrome()
+    };
+    let calm = super::render("```markdown\nplan b\ngo\n```\n", 30, calm);
+    assert_eq!(calm.len(), lines.len(), "it is measured as it is drawn");
+}

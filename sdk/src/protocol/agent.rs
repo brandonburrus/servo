@@ -72,6 +72,10 @@ pub struct ReportedAgent {
     /// The turn that ended. Absent when none ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnId>,
+    /// The name of the workflow, when this is a run of one and not an agent. Then `id` is
+    /// the number of the run among the session's jobs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 impl ReportedAgent {
@@ -82,6 +86,27 @@ impl ReportedAgent {
             id: id.into(),
             child_id,
             turn,
+            workflow: None,
+        }
+    }
+
+    /// The run `id` of the workflow `name`.
+    #[must_use]
+    pub fn run(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            child_id: None,
+            turn: None,
+            workflow: Some(name.into()),
+        }
+    }
+
+    /// What it is, in the lines that mark its words in the message that carries them.
+    #[must_use]
+    pub fn word(&self) -> &'static str {
+        match self.workflow {
+            Some(_) => "workflow",
+            None => "agent",
         }
     }
 }

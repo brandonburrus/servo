@@ -1,0 +1,14 @@
+---
+source: plugins/tui/src/fill/tests.rs
+expression: screen
+---
+"╭ Workflows › Improve ─────────────────────────────────────╮"
+"│ file    needed                                           │"
+"│ focus   speed                                            │"
+"│         What to make better                              │"
+"│          speed  default                                  │"
+"│          size                                            │"
+"│          clarity                                         │"
+"│ rounds  needed                                           │"
+"│ notes   optional                                         │"
+"╰──────────────────────────────────────────────────────────╯"

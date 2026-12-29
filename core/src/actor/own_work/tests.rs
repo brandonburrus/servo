@@ -207,3 +207,26 @@ async fn a_session_says_whether_it_goes_on_by_itself() {
     eventually(|| (!top.model.goes_on()).then_some(())).await;
     assert!(!OwnWork::default().goes_on(), "nothing drives it");
 }
+
+#[tokio::test]
+async fn a_plugin_keeps_an_event_and_asks_for_the_config_only_while_the_session_runs() {
+    let top = attended().await;
+    let data = serde_json::json!({"workflow": "fix"});
+    top.model
+        .log_event("watcher", "seen", data.clone())
+        .expect("it is kept");
+    let events = top.events();
+    assert!(matches!(
+        events[0].payload,
+        EventPayload::SessionCreated { .. }
+    ));
+    let kept = events.iter().any(|event| {
+        matches!(&event.payload, EventPayload::PluginEvent { plugin, kind, data: said }
+            if plugin == "watcher" && kind == "seen" && *said == data)
+    });
+    assert!(kept, "{events:?}");
+
+    top.model.apply_config_later().expect("it is asked for");
+    top.closer.close(EndReason::Completed).await.expect("ended");
+    assert!(top.model.apply_config_later().is_err());
+}

@@ -7,7 +7,8 @@ import { docsAreaLinks } from '../lib/nav';
 
 const areas = await docsAreaLinks();
 const docsHref = areas.find((area) => area.key === 'docs')?.href ?? '/docs/';
-const installCommand = 'curl -fsSL https://getservo.dev/install.sh | sh';
+const installUrl = 'https://getservo.dev/install.sh';
+const installCommand = `curl -fsSL ${installUrl} | sh`;
 ---
 
 <BaseLayout
@@ -39,7 +40,7 @@ const installCommand = 'curl -fsSL https://getservo.dev/install.sh | sh';
 
         <div class="landing-actions">
           <div class="install-bar">
-            <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+            <code><span class="install-prompt" aria-hidden="true">$</span> curl -fsSL{' '}<span class="install-source">{installUrl} <span class="install-pipe">| sh</span></span></code>
             <button
               type="button"
               class="copy-button copy-button--inline copy-button--icon"

@@ -686,7 +686,7 @@ pub(crate) enum Does {
 /// What a page that is kept open did.
 #[derive(Clone, Debug)]
 pub(crate) enum Seen {
-    Page(Page),
+    Page(Box<Page>),
     Asked(Box<PageQuestion>),
     Said(String),
 }
@@ -735,7 +735,7 @@ impl OpenPage for Opened {
     }
 
     fn show(&self, page: Page) {
-        self.saw(Seen::Page(page));
+        self.saw(Seen::Page(Box::new(page)));
     }
 
     fn say(&self, text: &str) {
@@ -892,7 +892,7 @@ impl Said {
     pub(crate) fn shown(&self) -> Vec<Page> {
         let seen = self.seen.lock().expect("the record is not poisoned");
         let picked = seen.iter().filter_map(|seen| match seen {
-            Seen::Page(it) => Some(it.clone()),
+            Seen::Page(it) => Some((**it).clone()),
             _ => None,
         });
         picked.collect()
@@ -1080,7 +1080,7 @@ impl FrontendServices for Said {
             answers: Arc::clone(&self.answers),
             seen: Arc::clone(&self.seen),
         };
-        up.saw(Seen::Page(page));
+        up.saw(Seen::Page(Box::new(page)));
         Ok(Box::new(up))
     }
 

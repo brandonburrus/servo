@@ -201,6 +201,15 @@ pub enum PermissionCause {
     /// Servo refuses it whatever the entries say, for the reason given.
     #[non_exhaustive]
     Guard { reason: String },
+    /// The command begins work of its own, such as a workflow, which the owner is asked
+    /// about in every mode.
+    #[non_exhaustive]
+    Start {
+        /// What they are asked.
+        question: String,
+        /// What would begin, a line each.
+        about: Vec<String>,
+    },
     /// The mode is `auto`, and the reviewer did not let it run.
     #[non_exhaustive]
     Reviewer {
@@ -226,6 +235,14 @@ impl PermissionCause {
     #[must_use]
     pub fn mode(mode: PermissionMode, source: Option<String>) -> Self {
         Self::Mode { mode, source }
+    }
+
+    #[must_use]
+    pub fn start(question: impl Into<String>, about: Vec<String>) -> Self {
+        Self::Start {
+            question: question.into(),
+            about,
+        }
     }
 
     #[must_use]
@@ -493,7 +510,9 @@ impl PermissionItem {
             && self.suggested.is_some()
             && matches!(
                 self.cause,
-                PermissionCause::Mode { .. } | PermissionCause::Reviewer { .. }
+                PermissionCause::Mode { .. }
+                    | PermissionCause::Reviewer { .. }
+                    | PermissionCause::Start { .. }
             )
     }
 }

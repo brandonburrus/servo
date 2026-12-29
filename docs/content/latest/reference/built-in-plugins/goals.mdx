@@ -66,7 +66,7 @@ files and tests, so a check that you wrote is the stronger proof.
 ## When the next turn starts
 
 A turn that ends without `goal done` or `goal blocked` is followed by another one, unless something else will start a turn:
-a background job or an agent that ends, a [`wake`](/reference/built-in-plugins/jobs/), or a message in the queue. The goal then waits,
+a background job or an agent that ends, a running [workflow](/reference/built-in-plugins/workflows/), a [`wake`](/reference/built-in-plugins/jobs/), or a message in the queue. The goal then waits,
 without a request to the model.
 
 Turns that Servo starts are ordinary turns, under the session's [permissions](/docs/use/permissions/),

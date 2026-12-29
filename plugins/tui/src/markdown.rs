@@ -48,6 +48,7 @@ pub(crate) struct Chrome {
     pub warn: Style,
     pub agent: Style,
     pub alert: Style,
+    pub workflow: Style,
     /// The hue of each token group of a snippet, in the order of `Code::ALL`.
     /// The theme decides them, so a frame with no colour has none, and a snippet
     /// keeps its shapes and drops its hues.
@@ -76,6 +77,7 @@ impl Chrome {
             warn: palette.style(Role::Warn),
             agent: palette.style(Role::Agent),
             alert: palette.style(Role::Alert),
+            workflow: palette.style(Role::Workflow),
             code: Code::ALL.map(|group| palette.code_style(group)),
             unhighlighted: false,
             tags_code: false,
@@ -100,6 +102,7 @@ impl Chrome {
             warn: Style::new(),
             agent: Style::new(),
             alert: Style::new(),
+            workflow: Style::new(),
             code: [Style::new(); 14],
             unhighlighted: self.unhighlighted,
             tags_code: false,
@@ -1354,6 +1357,17 @@ fn join_parts(parts: Vec<Vec<Logical>>, separate: bool) -> Vec<Logical> {
     out
 }
 
+/// The rows of a Mermaid diagram by itself, or `None` when it cannot be drawn in `width` cells.
+pub(crate) fn diagram(source: &str, width: usize, chrome: Chrome) -> Option<Vec<Line<'static>>> {
+    let ctx = RenderContext {
+        indent: 0,
+        italic_prose: false,
+        right_margin: 0,
+    };
+    let rows = render_diagram(source, width, chrome, ctx)?;
+    Some(rows.into_iter().map(|row| Line::from(row.spans)).collect())
+}
+
 /// A diagram's rows at the block's indent, or `None` for [`render_code`] to
 /// show its source instead.
 fn render_diagram(
@@ -1475,8 +1489,15 @@ fn render_code(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let source_lines = split_code_lines(text);
+    let known = (!chrome.unhighlighted).then(|| crate::snippets::read(text, &source_lines));
+    let known = known.flatten();
     let highlighted: Vec<Vec<Span<'static>>> = if chrome.unhighlighted {
         source_lines.iter().map(|line| plain_code(line)).collect()
+    } else if let Some(known) = &known {
+        let lines = known.lines.iter();
+        lines
+            .map(|line| crate::snippets::spans(line, known.tone, chrome))
+            .collect()
     } else {
         crate::highlight::lines(syntaxes(), lang, &source_lines)
             .into_iter()
@@ -1515,7 +1536,10 @@ fn render_code(
     };
 
     let mut lines = Vec::new();
-    let mut top = frame.top(lang, chrome);
+    let mut top = match &known {
+        Some(known) => frame.top(&known.kind, crate::snippets::named(known.tone, chrome)),
+        None => frame.top(lang, chrome.dim),
+    };
     if chrome.tags_code
         && top.spans.len() > 4
         && let Some(label) = top.spans.iter_mut().rev().nth(3)
@@ -1566,7 +1590,7 @@ impl CodeBox {
         Span::styled(text.to_owned(), self.border_style)
     }
 
-    fn top(&self, lang: &str, chrome: Chrome) -> Logical {
+    fn top(&self, lang: &str, style: Style) -> Logical {
         let mut top = Vec::new();
         if let Some(spaces) = spaces_span(self.box_left) {
             top.push(spaces);
@@ -1576,7 +1600,7 @@ impl CodeBox {
         let mut labeled = false;
         if !lang.is_empty() && inner >= 5 {
             let label = clip_spans(
-                &[Span::styled(lang.to_owned(), chrome.dim)],
+                &[Span::styled(lang.to_owned(), style)],
                 inner.saturating_sub(4),
             );
             let label_width = spans_width(&label);
@@ -2773,7 +2797,7 @@ impl MarkdownState {
             return;
         };
         let language = language_name(&info);
-        let header = to_line(frame.top(&language, self.chrome), self.base);
+        let header = to_line(frame.top(&language, self.chrome.dim), self.base);
         let footer = to_line(frame.bottom(), self.base);
         self.fence = Some(OpenFence {
             marker,
@@ -2797,17 +2821,18 @@ impl MarkdownState {
     /// list or table.
     fn draw(&mut self, mut blocks: Vec<Block>) {
         let ctx = RenderContext::top(self.right_margin);
-        if self.table.is_some() && matches!(blocks.first(), Some(Block::Table(_))) {
-            if let Block::Table(table) = blocks.remove(0) {
-                let mut rows = table_cells(&table, self.chrome, ctx);
-                rows.retain(|(header, _)| !header);
-                self.fit_table(&rows);
-                if let Some(open) = &self.table {
-                    let mut drawn = open.draw(&rows, self.chrome);
-                    drawn.push(open.grid(self.chrome).bottom());
-                    self.lines
-                        .extend(drawn.into_iter().map(|line| to_line(line, self.base)));
-                }
+        if self.table.is_some()
+            && matches!(blocks.first(), Some(Block::Table(_)))
+            && let Block::Table(table) = blocks.remove(0)
+        {
+            let mut rows = table_cells(&table, self.chrome, ctx);
+            rows.retain(|(header, _)| !header);
+            self.fit_table(&rows);
+            if let Some(open) = &self.table {
+                let mut drawn = open.draw(&rows, self.chrome);
+                drawn.push(open.grid(self.chrome).bottom());
+                self.lines
+                    .extend(drawn.into_iter().map(|line| to_line(line, self.base)));
             }
         }
         let mut apart = true;

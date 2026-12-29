@@ -8,9 +8,9 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use servo_agent_sdk::{
-    CommandDoc, Completion, ConfigAdmin, Error, FrontendHost, FrontendServices, PickItem,
-    PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry, StorageAdmin,
-    SwitchTo, Switched, UpdateAdmin, WorktreeAdmin,
+    CommandDoc, Completion, CompletionKind, ConfigAdmin, Error, FrontendHost, FrontendServices,
+    PickItem, PluginAdmin, Result, SessionControl, SessionHandle, Sessions, SlashCommandEntry,
+    StorageAdmin, SwitchTo, Switched, UpdateAdmin, WorktreeAdmin,
 };
 
 use crate::commands::stored;
@@ -83,7 +83,12 @@ pub(crate) fn row(completion: Completion) -> Candidate {
         name: safe(&completion.value),
         summary: safe(&completion.detail),
         aliases: Vec::new(),
-        kind: Kind::Argument,
+        kind: match completion.kind {
+            Some(CompletionKind::Input) => Kind::Input,
+            Some(CompletionKind::File) => Kind::InputFile,
+            _ => Kind::Argument,
+        },
+        inputs: Vec::new(),
         label: completion.label.as_deref().map(safe),
         state: completion.state,
     }
