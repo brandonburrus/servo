@@ -56,6 +56,7 @@ export class NodeHost implements Host {
   }
   openLink() {}
   reveal() {}
+  edit() {}
   picks() {}
   quit() {}
 }

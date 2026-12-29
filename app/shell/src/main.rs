@@ -24,6 +24,7 @@ fn main() {
             commands::choose_folder,
             commands::open_link,
             commands::reveal,
+            commands::edit,
             commands::look,
             commands::quit,
         ])

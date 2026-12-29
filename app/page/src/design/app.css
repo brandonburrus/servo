@@ -73,3 +73,13 @@ header>.narrow{display:none!important}
 .md :is(ul,ol){margin:0;padding-left:24px}.md dl{margin:0}.md dt{font-weight:600}.md dd{margin:0 0 .4em 22px}
 .md :is(td,th).center{text-align:center}.md caption{padding:6px;color:var(--dim)}
 .fnotes{display:flex;flex-direction:column;gap:4px;margin-top:18px;padding-top:12px;border-top:1px solid var(--hair);font-size:.84em;line-height:1.55;color:var(--dim)}.fnotes .mdin2{flex:0 1 auto}
+/* The lines of a file. Each side of a change scrolls by itself, and both go together. */
+.half{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden}.half.after{border-left:1px solid var(--hair)}
+.ln.gap{color:var(--dim);cursor:default;background:var(--well)}.ln.gap .n{cursor:default}.ln.gap .n:hover{color:var(--dim)}
+.ln.lack{height:21px;background:var(--well);opacity:.6;cursor:default}
+.ln .n{height:21px;padding:0;user-select:none;-webkit-user-select:none}
+.ln{-webkit-user-select:none}.ln.s{box-shadow:none}
+span.tx.why:hover{background:none}
+.panel.wide{z-index:3}
+.selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
+.ch:disabled{opacity:.5;pointer-events:none}

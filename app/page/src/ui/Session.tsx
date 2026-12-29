@@ -4,6 +4,7 @@ import { type Conversation, otherWay } from "../model/conversation";
 import type { Desk } from "../model/desk";
 import type { Place } from "../model/place";
 import { firstNewer } from "../model/rows";
+import { spelled } from "../model/seen";
 import { Problem } from "../model/server";
 import { useStore } from "../model/store";
 import * as Words from "../model/words";
@@ -78,13 +79,19 @@ export function Session({ at, desk, place }: { at: Conversation; desk: Desk; pla
   );
 }
 
-const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => (
-  <div className="notice in" role="status">
-    <i className="dot" style={{ margin: "6px 0 0", ...(problem.code === "warning" ? {} : { background: "var(--bad)" }) }} />
-    <Told isError={problem.code !== "warning"} text={problem.message} hint={problem.hint} />
-    <button type="button" className="tx" onClick={press}>{act}</button>
-  </div>
-);
+const Notice = ({ problem, act, press }: { problem: Problem; act: string; press: () => void }) => {
+  const isDone = problem.code === "done";
+  const isError = !isDone && problem.code !== "warning";
+  return (
+    <div className="notice in" role="status">
+      {isDone ? <span style={{ color: "var(--ok)", display: "flex", height: 20, alignItems: "center" }}><Icon of="CHECK" /></span>
+      : <i className="dot" style={{ margin: "6px 0 0", ...(isError ? { background: "var(--bad)" } : {}) }} />}
+      {isDone ? <span style={{ flex: 1, minWidth: 0 }}>{spelled(problem.message)}{problem.hint && <span style={{ display: "block", color: "var(--dim)" }}>{spelled(problem.hint)}</span>}</span>
+      : <Told isError={isError} text={problem.message} hint={problem.hint} />}
+      <button type="button" className="tx" onClick={press}>{act}</button>
+    </div>
+  );
+};
 
 const Waiting = ({ what, text, act, press }: { what: string; text: string; act?: string; press?: () => void }) => (
   <div style={{ display: "flex", alignItems: "center", gap: 9, padding: "0 6px 8px 16px", fontSize: 13, lineHeight: "26px" }}>
@@ -136,6 +143,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
   }, [end]);
 
   const { spending, failed } = at;
+  const lastWork = all.findLastIndex((it) => "inside" in it || it.row.block.kind === "command" || it.row.block.kind === "shell" || it.row.block.kind === "agent");
   const firstNew = since ? firstNewer(all.map((it) => it.row), since.newest) : -1;
   return (
     <>
@@ -154,7 +162,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
             const cost = block?.kind === "turn_end" && spending ? at.costOf(block) : null;
             const view = (
               <RowView
-                key={row.id} whole={it} at={at} cost={cost === null ? null : Words.cost(cost)}
+                key={row.id} whole={it} at={at} canUndo={n < lastWork} cost={cost === null ? null : Words.cost(cost)}
                 remedies={failed?.order === row.order ? failed.remedies : NONE} level={transcript.detail.commands}
                 reply={() => replyBefore(all, n)}
               />

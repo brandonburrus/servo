@@ -86,6 +86,8 @@ export class Conversation extends Store {
   private looksForChanges: ReturnType<typeof setTimeout> | null = null;
   /** The dialog that puts files back, while it is open. */
   undo: Undo | null = null;
+  /** The commands behind those dialogs that have not ended, the oldest first. Servo runs one at a time. */
+  private undoing: { undo: Undo; over: Promise<void> }[] = [];
 
   handle: string | null = null;
   viewers = 0;
@@ -407,11 +409,11 @@ export class Conversation extends Store {
   // Hearing
 
   asked(method: string, params: unknown, answer: Answering): boolean {
-    return this.undo?.asked(method, params, answer) ?? false;
+    return this.undoing.some((it) => it.undo.asked(method, params, answer));
   }
 
   told(method: string, params: unknown) {
-    if (this.undo?.told(method, params)) return;
+    if (this.undoing.some((it) => it.undo.told(method, params))) return;
     switch (method) {
       case "view.block": {
         const block = params as Servo.Block;
@@ -511,6 +513,16 @@ export class Conversation extends Store {
     }, 500);
   }
 
+  // Stand-ins until the files of a message have their own part.
+  get attachedCount() {
+    return 0;
+  }
+  attachLines(it: { excerpt: Servo.Excerpt; note?: string }) {
+    const { path, first, last } = it.excerpt;
+    const name = `@${path}:${first}${last > first ? `-${last}` : ""}`;
+    this.write([this.draft.trimEnd(), `${name}${it.note ? ` ${it.note}` : ""} `].filter(Boolean).join("\n"));
+  }
+
   /** Open the dialog that puts files back, at the state before `message` when it is given. */
   openUndo(message: string | null = null) {
     if (this.undo) return;
@@ -522,7 +534,12 @@ export class Conversation extends Store {
       else this.changed();
     });
     this.undo = undo;
-    void undo.run();
+    const before = this.undoing.at(-1)?.over ?? Promise.resolve();
+    const mine = { undo, over: before.then(() => undo.run()) };
+    this.undoing.push(mine);
+    void mine.over.then(() => {
+      this.undoing = this.undoing.filter((it) => it !== mine);
+    });
     this.changed();
   }
 

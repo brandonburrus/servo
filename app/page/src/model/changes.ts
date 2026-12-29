@@ -20,6 +20,8 @@ export class Changes extends Store {
   view: Servo.ChangeView = SESSION;
   set: Servo.ChangeSet | null = null;
   problem: Problem | null = null;
+  /** Whether it was read once. */
+  isRead = false;
   path: string | null = null;
   picked: Picked | null = null;
   /** Folders that are folded. */
@@ -80,6 +82,7 @@ export class Changes extends Store {
       if (problem.code === "gone") this.isStale = true;
       else this.problem = problem;
     }
+    this.isRead = this.isRead || !this.isStale;
     this.lastRead = Date.now();
     this.changed();
   }
