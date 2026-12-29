@@ -222,6 +222,20 @@ fn main() {
 
 <script>alert("no")</script>`;
 
+/** What a long run of tests printed, one of which failed. */
+const CASES = ["accepts", "counts", "refuses", "resets", "shares", "keeps"].flatMap((verb) =>
+  ["a_key", "two_keys", "an_expired_key", "a_burst", "a_slow_client", "a_full_bucket", "no_header", "an_admin"].flatMap((what) =>
+    ["memory", "redis", "worker", "gateway", "import", "webhook"].map((place) => `test ${place}::limits::${verb}_${what} ... ok`)));
+const FAILED = "test gateway::limits::shares_a_full_bucket ... ok";
+export const TESTED = [
+  "   Compiling api v0.8.2 (/Users/sam/api)", "    Finished `test` profile [unoptimized + debuginfo] target(s) in 31.24s", "     Running tests/limits.rs (target/debug/deps/limits-4c1f0a9d2be7)", "",
+  `running ${CASES.length} tests`, ...CASES.map((it) => (it === FAILED ? it.replace(/ok$/, "FAILED") : it)), "", "failures:", "",
+  "---- gateway::limits::shares_a_full_bucket stdout ----", "thread 'gateway::limits::shares_a_full_bucket' panicked at tests/limits.rs:212:9:",
+  "assertion `left == right` failed: both workers took the last token", "  left: 101", " right: 100", "", "failures:", "    gateway::limits::shares_a_full_bucket", "",
+  `test result: FAILED. ${CASES.length - 1} passed; 1 failed; 0 ignored; finished in 42.18s`,
+].join("\n") + "\n";
+const tested = TESTED.split("\n");
+
 export const SCENES: Record<string, Scene> = {
   first: { session: "none", blocks: [], isFirst: true },
   refused: {
@@ -230,6 +244,23 @@ export const SCENES: Record<string, Scene> = {
       user("Tell the owner of a webhook when we stop trying to deliver it."),
       block("failure", { cause: "invalid_key", provider: "anthropic", model: "claude-opus-5-6", hint: "Check the key, or set another one" }, { text: "Anthropic refused the key" }),
       block("turn_end", { reason: "error" }, {}),
+    ],
+  },
+  /** Finding text, and all of a long output. */
+  reading: {
+    session: "rate", cost: 1.84e12, full: 38,
+    blocks: [
+      ...RATE,
+      thought(6200, "Two workers can read the same token before either of them takes it."),
+      command("Run every test of the limits", "cargo test -p api --test limits", {
+        ran: "failed", exit_code: 101, took_ms: 74_000,
+        output: { bytes: TESTED.length, lines: tested.length - 1, more: true, saved: 7, start: `${tested.slice(0, 9).join("\n")}\n`, end: tested.slice(-15).join("\n") },
+      }, { folds: false }),
+      reply("One test fails, and it is right to. Two workers can take the last token of a bucket at the same moment, so a key gets 101 requests. I'll take the token and check the limit in one step."),
+      command("Take a token in one step", "git diff src/ratelimit.rs", { took_ms: 200 }),
+      command("Run every test of the limits again", "cargo test -p api --test limits", { took_ms: 71_000 }),
+      reply("All of them pass now. Both workers go through the same bucket, and the one that comes second waits for the next token."),
+      end(214_000),
     ],
   },
   thought: {

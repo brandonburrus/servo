@@ -3,12 +3,15 @@ import { type Attached, Attachments, type Given } from "./attach";
 import { type Ask, type Choice, type Question, type Rule, answerWith, askOf } from "./ask";
 import { Changes } from "./changes";
 import type { Desk } from "./desk";
+import { Find } from "./find";
 import { type Failed, type Remedy, failedBy } from "./failed";
 import { hasHidden, spelled } from "./seen";
 import type { How } from "./names";
 import type { Named } from "./mentions";
 import { fitting } from "./offers";
+import { FullOutput } from "./output";
 import { Pictures } from "./pictures";
+import { orderOf } from "./rows";
 import { Problem } from "./server";
 import { Slash } from "./slash";
 import { Store } from "./store";
@@ -16,6 +19,9 @@ import { Transcript } from "./transcript";
 import { COMMAND, isShell } from "./typed";
 import { type Answering, type Asks, Undo } from "./undo";
 import { capital } from "./words";
+
+/** How many blocks are read at once when they are not to be drawn at once. It is the most there is. */
+const PAGE = 1000;
 
 export type Stage =
   /** Nothing of it is stored yet. The first message starts it. */
@@ -126,6 +132,10 @@ export class Conversation extends Store {
   });
   /** The session that the running command changed to. What it sends goes there. */
   private goesOnIn: Conversation | null = null;
+
+  /** The search in it, which `⌘F` opens. */
+  readonly find: Find = new Find(this.transcript, (before) =>
+    new Promise((done, fail) => this.pageBefore(before, (it) => (it instanceof Problem ? fail(it) : done(it)), PAGE)));
 
   handle: string | null = null;
   viewers = 0;
@@ -306,11 +316,38 @@ export class Conversation extends Store {
       this.changed();
     };
     this.isLoadingOlder = true;
-    if (this.handle && this.hasView)
-      this.server.callIn(this.handle, "view.history", { before: first }, got);
-    else if (this.session)
-      this.server.call("sessions.read", { before: first, id: this.session }, got);
-    else this.isLoadingOlder = false;
+    this.pageBefore(first, got);
+  }
+  /** `heard` runs before anything that was told after the answer, which applies to it. */
+  private pageBefore(before: Servo.BlockId, heard: (it: Servo.BlockPage | Problem) => void, limit?: number) {
+    const what = { before, ...(limit ? { limit } : {}) };
+    if (this.handle && this.hasView) this.server.callIn(this.handle, "view.history", what, heard);
+    else if (this.session) this.server.call("sessions.read", { ...what, id: this.session }, heard);
+    else heard({ blocks: [] });
+  }
+
+  /** Load what is older until the block `order` is there. */
+  loadBack(order: number): Promise<void> {
+    return new Promise((done) => {
+      const next = () => {
+        const first = this.transcript.oldest;
+        if (!this.transcript.hasOlder || !first || orderOf(first)! <= order) return done();
+        this.pageBefore(first, (it) => {
+          if (it instanceof Problem) {
+            this.fail(it);
+            return done();
+          }
+          if (this.transcript.oldest === first) this.transcript.putOlder(it.blocks, !!it.older && it.blocks.length > 0);
+          next();
+        }, PAGE);
+      };
+      next();
+    });
+  }
+
+  /** All that a command printed. Its file is read through the session, which is opened for it. */
+  outputOf(saved: number): FullOutput {
+    return new FullOutput(async (offset) => this.server.askIn(await this.open(), "output.read", { seq: saved, offset }));
   }
 
   private fail(problem: Problem) {

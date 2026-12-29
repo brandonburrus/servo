@@ -4,7 +4,7 @@ import type { Look, LookChange } from "../model/look";
 import { changes } from "./scene-changes";
 import { files } from "./scene-files";
 import { commands } from "./scene-commands";
-import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TRUST, type Scene } from "./scene-data";
+import { CHOICES, COMMANDS, CONFIGURED, MODELS, REVIEWERS, ROOTS, ROWS, SCENES, SPACES, TESTED, TRUST, type Scene } from "./scene-data";
 import { SETTINGS } from "./scene-settings";
 
 interface Asked {
@@ -82,6 +82,11 @@ export class SceneHost implements Host {
       case "providers.set_key": return { models: [] } satisfies Servo.ProviderChecked;
       case "providers.reviewers": return REVIEWERS;
       case "session.permission.covers": return { covers: true };
+      case "session.output.read": {
+        const { offset = 0 } = (params as { params?: { offset?: number } }).params ?? {};
+        const next = TESTED.indexOf("\n", offset + 20_000) + 1;
+        return { bytes: TESTED.length, text: TESTED.slice(offset, next || undefined), ...(next ? { next } : {}) } satisfies Servo.OutputPart;
+      }
       default: {
         const name = method.replace(/^session\./, "");
         const given = ((params as { params?: object }).params ?? params) as { name?: string };

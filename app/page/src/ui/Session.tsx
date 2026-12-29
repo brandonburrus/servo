@@ -17,6 +17,7 @@ import { AskCard, NeedCard } from "./Cards";
 import { AttachedRow } from "./Attached";
 import { Field, type FieldHandle } from "./Field";
 import { iconUrlOf } from "./FileIcon";
+import { FindInTalk } from "./FindInTalk";
 import { Icon, Line, Ui } from "./icons";
 import { Offered } from "./Offered";
 import { Grow } from "./Parts";
@@ -206,6 +207,7 @@ function Talk({ at, dock, read, isAway, setAway, end }: {
         </div>
         <div className="past" aria-hidden />
       </div>
+      <FindInTalk at={at} box={box} read={read} rows={transcript.rows} />
       <div ref={knob} className="knob" aria-hidden data-away={isAway} />
     </>
   );

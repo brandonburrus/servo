@@ -72,6 +72,14 @@ pub fn set(app: &AppHandle, look: &Look) -> tauri::Result<()> {
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&item("find", "Find…", Some("Cmd+F"))?)
+        .item(&item("find-next", "Find Next", Some("Cmd+G"))?)
+        .item(&item(
+            "find-previous",
+            "Find Previous",
+            Some("Cmd+Shift+G"),
+        )?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item(

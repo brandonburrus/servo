@@ -18,7 +18,7 @@ const InLink = createContext(false);
 const FADE = 400;
 
 /** Markdown as elements. The tags that GitHub knows become elements too, and other HTML shows as the text that it is. */
-export const Rich = memo(function Rich({ text: all, isLive = false }: { text: string; isLive?: boolean }) {
+export const Rich = memo(function Rich({ text: all, isLive = false, order }: { text: string; isLive?: boolean; order?: number }) {
   const text = isLive ? settled(all) : all;
   const id = useId();
   const { root, names, said } = useMemo(() => {
@@ -36,7 +36,7 @@ export const Rich = memo(function Rich({ text: all, isLive = false }: { text: st
   length.current = text.length;
   const fresh = came.current.map((it) => it.from);
   return (
-    <Names.Provider value={names}><div className="md">
+    <Names.Provider value={names}><div className="md" data-b={order}>
       {root.children.map((it, at) => {
         const end = it.position?.end.offset ?? 0;
         const isFresh = fresh.length > 0 && end > fresh[0]!;

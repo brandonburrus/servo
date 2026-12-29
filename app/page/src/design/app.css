@@ -127,3 +127,17 @@ span.tx.why:hover{background:none}
 .panel.wide{z-index:3}
 .selbar input{height:26px;background:none;border:0;outline:none;color:inherit;font-family:inherit}
 .ch:disabled{opacity:.5;pointer-events:none}
+/* The search in a conversation, and in all that a command printed. */
+.findb{display:flex;align-items:center;gap:6px;height:34px;padding:0 6px 0 12px;font-size:13px}
+.findb input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--ink);font:13px/20px var(--ui)}.findb input::placeholder{color:var(--dim)}
+.fcount{display:flex;align-items:center;gap:6px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.findt{position:absolute;top:58px;right:16px;width:min(360px,calc(100% - 32px));border-radius:17px;z-index:4}
+.findw{width:290px;border-radius:17px;flex:0 1 auto}
+::highlight(found){background-color:color-mix(in srgb,var(--need) 28%,transparent)}
+::highlight(found-now){background-color:#f4bb4f;color:#1b1408}
+.out>span{display:block}.out>span+span,.lout+span{margin-top:0}
+.lout{display:flex;align-items:center;gap:10px;width:100%;margin:7px 0;font:12px/20px var(--ui)!important;color:var(--dim)}.lout::before,.lout::after{content:"";flex:1;height:1px;background:var(--hair)}.lout:hover{color:var(--ink)!important}.lout>span{padding:0 2px}
+.shp>span{display:block}
+.oall{flex:1;min-height:0;height:100vh;overflow:auto;border-radius:12px;padding:12px 16px;font:12.5px/20px var(--code);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;user-select:text;-webkit-user-select:text;outline-offset:-2px}
+.opiece{content-visibility:auto}
+.sheet.whole{left:0}

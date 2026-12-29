@@ -39,7 +39,8 @@ The first release is small: setup, the sidebar, and working sessions. The rest o
 | 2, changes (`S323`, built) | The panel with `Changes`: the tree, one or two columns, the whole window, lines that are attached or commented on, and undo |
 | 2, commands (`S1017`, built) | The list of commands behind the message field, every slash command with its pages and forms, and shell commands with `!` |
 | 2, files in a message (`S188`, built) | Files, folders, agents, issues, and pull requests after `@` and `#`; files that are dropped, pasted, or chosen; pictures in sent messages |
-| 2, everyday work | A command's full output, notifications, worktrees, `servo app` |
+| 2, reading (`S1021`, built) | All that a command printed, and `⌘F` in a conversation and in an output |
+| 2, everyday work | Notifications, worktrees, `servo app` |
 | 3, files and workspaces | The files of a workspace, agents and jobs, names and colors of workspaces, chats, new projects, `⌘K` |
 | 4, settings | The rest of the settings window, whose pages `General`, `Appearance`, `Models`, `Providers`, `Permissions`, and `Budgets` are built, and signing in to GitHub with pull requests in the sidebar |
 | 5, outside the window | Answering from notifications, the menu bar, the quick window, and dictation |
@@ -381,7 +382,14 @@ How these pages work:
   colors. A picture is shown, and a link opens in the browser after the app shows where it leads when the
   text says otherwise.
 - **[Markdown](#markdown) is drawn in full**, diagrams included.
-- **`⌘F` finds text** in the whole conversation, older blocks included.
+- **`⌘F` finds text** in the whole conversation: messages, replies, thoughts, commands, and the output that the conversation shows. The field is at the top right,
+  with the selected words in it. The search begins at the newest place that is in view or above it, `Return` and `⌘G` go up to an older one, and with `⇧` they go down.
+  - It counts from the newest, `2 of 8`, and reads older blocks meanwhile without loading them into the conversation. They are loaded when the search goes to one.
+  - Every place in view is lit, and the one it is at more than the others. Folded work opens around it and closes again when the search goes on. `Esc` ends the search, and what is open then stays so.
+  - Upper and lower case are the same, and so is any space between two words. Nothing is found across two paragraphs, or in what Markdown writes and the page doesn't draw.
+- **`Show all 2,431 lines` stands where output was left out**, between its start and its end. It opens a dialog over the whole window with everything that the command printed, at
+  the first line that was missing. The dialog has a search of its own, in which `Return` goes down, and a button that copies everything. It reads 20 MB and then offers `Read more`.
+  To read the file the app opens the session, as a message would.
 - **The empty field asks something**, in the words that the terminal uses: by time of day and on weekends in a new
   session, `Where to from here?` and its like between turns, and `Anything to add?` while one runs. A chat has its own.
   The words change with a turn and never while the owner looks at them.
