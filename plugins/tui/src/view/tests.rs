@@ -177,6 +177,7 @@ fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]
     View {
         fades: None,
         passing: Box::leak(Box::default()),
+        lights: (Default::default(), servo_agent_sdk::PromptLights::None),
         holds: false,
         written: crate::written::Looks::default(),
         blocks: blocks.into(),

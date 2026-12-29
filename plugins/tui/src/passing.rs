@@ -49,6 +49,11 @@ impl Passing {
         self.away = !in_front;
     }
 
+    /// Whether another window is in front.
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+
     /// Let `said` start again, because it is said anew.
     fn again(&mut self, said: &str) {
         self.lines.retain(|line| line.said != said);

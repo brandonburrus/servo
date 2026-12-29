@@ -1596,6 +1596,8 @@ pub(crate) struct App {
     pub(crate) steps: crate::steps::Steps,
     /// What the attention line says that goes away by itself.
     pub(crate) passing: crate::passing::Passing,
+    /// The lights around the prompt.
+    pub(crate) lights: crate::lights::Lights,
     /// The number of the last row there is, on the last draw.
     pub(crate) furthest: usize,
     /// What an empty prompt asks.
@@ -1848,6 +1850,7 @@ impl App {
             past_end: false,
             steps: Default::default(),
             passing: Default::default(),
+            lights: Default::default(),
             furthest: 0,
             nudges: crate::tips::Nudges::now(),
             tips: Default::default(),
@@ -2053,6 +2056,7 @@ impl App {
         self.notice = from.notice.take();
         self.news = std::mem::take(&mut from.news);
         self.passing = std::mem::take(&mut from.passing);
+        self.lights = from.lights;
         self.closed = from.closed;
         self.keep_lines(from);
         self.carry_tips(from);
@@ -2348,6 +2352,7 @@ impl App {
         changed |= self.rendered.get_mut().fades();
         changed |= self.paces();
         changed |= self.news_passes();
+        changed |= self.lights_go();
         self.adornment_ticks = self.adornment_ticks.wrapping_add(1);
         if self.background_jobs + self.live_agents > 0 && self.adornment_ticks.is_multiple_of(WEDGE)
         {
@@ -3693,6 +3698,7 @@ impl App {
         self.track_modifiers(&key);
         if key.kind != KeyEventKind::Release {
             self.aside_note = None;
+            self.lights.typed();
         }
         // Typing, moving the cursor, and paging change no block, so the transcript
         // the view keeps stays good: only the handlers that change one say so.

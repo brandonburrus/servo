@@ -10463,6 +10463,11 @@
           },
           "description": "What the person is told while they look elsewhere, and how. A host from before it\nhad this says nothing of it."
         },
+        "prompt_lights": {
+          "$ref": "#/$defs/PromptLights",
+          "default": "monotone",
+          "description": "The lights around the prompt."
+        },
         "submit_while_running": {
           "$ref": "#/$defs/SubmitWhileRunning",
           "description": "What a line sent while a turn runs does by default."
@@ -10636,6 +10641,26 @@
         "role"
       ],
       "type": "object"
+    },
+    "PromptLights": {
+      "description": "The lights that go around the border of the terminal's prompt.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "A plain border.",
+          "type": "string"
+        },
+        {
+          "const": "monotone",
+          "description": "Two lights of one color, with a trail of the same while a turn runs.",
+          "type": "string"
+        },
+        {
+          "const": "rainbow",
+          "description": "The same lights, with a trail in the colors of the rainbow.",
+          "type": "string"
+        }
+      ]
     },
     "PromptReport": {
       "description": "A session's system prompt and what it costs, for [`SessionHandle::system_prompt`].\n\nThe struct is `#[non_exhaustive]` so that a field added later does not stop a\nfrontend from compiling; the session builds one from `Default` and fills it.",

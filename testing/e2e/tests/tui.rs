@@ -4498,7 +4498,7 @@ fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
     // in several reads, so wait for its last words before reading the screen.
     surface.wait_for("Esc Decline");
     assert!(
-        !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
+        !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("❯"),
         "the prompt inbox is replaced, not shown beside the question: {}",
         surface.screen.text()
     );

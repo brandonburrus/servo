@@ -185,7 +185,7 @@ the row under the completion cursor.
 - Hierarchy from weight, dim, indent and glyphs; there is no size scale.
 - One fill for a turn and one for a selection over the page, and no third.
 - Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
-- Two things move: one spinner that turns, an arc in kitty and Ghostty and elsewhere a wedge that turns every 132 ms, four
+- Three things move: the [lights around the prompt](#prompt-lights), one spinner that turns, an arc in kitty and Ghostty and elsewhere a wedge that turns every 132 ms, four
   33 ms ticks, and text that [fades](#motion) as it comes or goes. Nothing slides, bounces or blinks.
 
 ## Motion
@@ -200,6 +200,21 @@ The owner chose each of these from a mock. `tui.motion` turns all of them off, a
 - **News on the attention line** [fades out](#the-attention-line) over 600 ms.
 
 A fade mixes a color with the page's, so a terminal without 24-bit color, or with `NO_COLOR`, shows no fades. What stays for a while stays there too.
+
+### Prompt lights
+
+Two lights stand on the border of the field, half a turn apart, as in the [Mac app](tech/mac-app.md). `tui.prompt_lights` is `monotone`, `rainbow`, or `none`
+for a plain border with a `→` in it. The owner chose the look from a mock, and that it is a setting.
+
+- **Nothing typed:** they stand still at the top and the bottom center, as bright as 0.42 of the way.
+- **A line waits:** they drift, 3% of the way round each second, and 5.5% while keys are pressed.
+- **A turn runs:** they go 24% each second, half as long, with a trail of five parts behind each: in their own cyan with `monotone`, and in teal, blue,
+  violet, pink and amber with `rainbow`. Speed and brightness ease from state to state, and the lights come to rest at a center, never past it.
+- **The border between them** is quieter than `DIM`: 84% of it over a dark page, 72% over a light one.
+- **The send control is `❯`**, in `ACCENT` where `Enter` starts a turn, so that blue is left to steering and orange to queueing.
+- **What the border says goes first.** For a `!` command and for a message that is open the border keeps its one color, and a title on it keeps its own.
+- They cost no layout: only cells that are already drawn are colored. While they only drift the screen is drawn 8 times a second, and not at all
+  while another window is in front. With `tui.motion` off they stand still. Without 24-bit color the border is plain.
 
 ## Colors
 
@@ -483,7 +498,8 @@ is a glyph.
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
 | `✓` / `○` | a done / open task list item, or a checked / unchecked choice — `ACCENT` / `DIM` |
-| `→` | the send control, and in `DIM` a command that goes on as a background job |
+| `❯` | the send control beside the [prompt lights](#prompt-lights) |
+| `→` | the send control without them, and in `DIM` a command that goes on as a background job |
 | `•` / `1. ` | an unordered / ordered list item |
 | `│` | a quote spine, one per quote level, in `FAINT` |
 | `─` | a markdown horizontal rule, 40 cells |
@@ -649,8 +665,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Field and send control
 
-- **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM` (or `SHELL` orange
-  while a typed `!` turns the field into a shell line), text in `PROSE`.
+- **Shape:** `╭───╮` / `│ text ❯ │` / `╰───╯`, border in `DIM` (or `SHELL` orange
+  while a typed `!` turns the field into a shell line), with two [lights](#prompt-lights) on it, text in `PROSE`.
 - **A message that waits is edited in the field**, which then says so on its top edge:
   `╭─ Editing queued message ──╮` with the border in `QUEUED`, or `Editing unsent
   message` in `WARN`, the tone the message has in the dock. ` · 2 files` follows
@@ -676,8 +692,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   colours. A heading underlined with `=` or `-`, a single `~`, and code that is only
   indented stay plain, since prose has them by accident. So does a line over 64 KiB,
   and code past 400 lines of a fence has no syntax colours.
-- **The `→` reports what Enter will do**: `DIM` on a field with neither text nor
-  files, `STEER` blue when the line will start a turn, and `SHELL` orange on a shell line. While a turn
+- **The `❯` reports what Enter will do**: `DIM` on a field with neither text nor
+  files, `ACCENT` when the line will start a turn (a `→` in `STEER` blue without the [lights](#prompt-lights)), and `SHELL` orange on a shell line. While a turn
   is running the word for what the line will do sits before it in `DIM`: `Steer` with a `STEER` blue arrow when the
   line joins the running turn, `Queue` with a `QUEUED` orange arrow when it waits
   behind it, as `tui.submit_while_running` says. `Ctrl+Enter` and `Enter` both

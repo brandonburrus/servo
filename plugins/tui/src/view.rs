@@ -68,7 +68,7 @@ use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::palette::{Paint, Palette, Rgb, Role, Tone};
 use servo_agent_sdk::protocol::TurnReason;
 use servo_agent_sdk::{BrowserCell, GithubState, MentionKind, Rows, ThinkingVerbosity};
-use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot};
+use servo_agent_sdk::{PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptLights};
 
 pub(crate) use cache::draws;
 use cache::{Changed, Settings, range};
@@ -117,6 +117,8 @@ pub(crate) struct View<'a> {
     pub(crate) fades: Option<Rgb>,
     /// What the attention line says that fades out in time.
     pub(crate) passing: &'a crate::passing::Passing,
+    /// The lights around the prompt, and which.
+    pub(crate) lights: (crate::lights::Lights, PromptLights),
     /// Whether a line of a thought stays long enough to be read.
     pub(crate) holds: bool,
     /// How much of a thought shows while the model has it.
@@ -501,6 +503,7 @@ impl<'a> From<&'a App> for View<'a> {
             max_width: app.look.max_width,
             fades: app.palette.ground().filter(|_| app.look.motion),
             passing: &app.passing,
+            lights: (app.lights, app.look.lights),
             holds: app.look.motion,
             thinking: app.look.thinking,
             rows: &app.look.rows,
@@ -5070,7 +5073,11 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
                     view.palette.style(Role::Dim),
                 ));
             }
-            tail.push(Span::styled("→", arrow.style));
+            let sign = match view.lights.1 {
+                PromptLights::None => "→",
+                _ => "❯",
+            };
+            tail.push(Span::styled(sign, arrow.style));
             tail.push(Span::raw(" "));
         }
         let inside = inside_box(area);
@@ -5128,6 +5135,15 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
+    // A border that says something, such as that the line goes to the shell, keeps its color.
+    let (lights, kind) = view.lights;
+    if kind != PromptLights::None
+        && !view.shell
+        && view.open.is_none()
+        && let Some(page) = view.palette.ground()
+    {
+        lights.paint(frame.buffer_mut(), area, border, page, kind);
+    }
 
     // The prompt takes keys whatever the session is doing — a line typed over a
     // running turn joins the queue — so the cursor sits in it the whole time,
@@ -5254,8 +5270,13 @@ fn send(view: &View<'_>) -> Arrow {
         };
     }
     if !view.status.busy() {
+        // Beside the lights a new turn has their color, so that blue is left to steering.
+        let starts = match view.lights.1 {
+            PromptLights::None => Role::Steer,
+            _ => Role::Accent,
+        };
         return Arrow {
-            style: view.palette.style(Role::Steer),
+            style: view.palette.style(starts),
             word: None,
         };
     }

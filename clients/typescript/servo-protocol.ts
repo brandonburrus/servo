@@ -5338,6 +5338,8 @@ export interface Presentation {
    * had this says nothing of it.
    */
   notifications?: Notifications;
+  /** The lights around the prompt. */
+  prompt_lights?: PromptLights;
   /** What a line sent while a turn runs does by default. */
   submit_while_running: SubmitWhileRunning;
   /** How much of a thought the surface shows while the model has it. */
@@ -5431,6 +5433,16 @@ export interface PromptAdornmentSpan {
    */
   turning?: boolean;
 }
+
+/** The lights that go around the border of the terminal's prompt. */
+export type PromptLights =
+  /** A plain border. */
+  | "none"
+  /** Two lights of one color, with a trail of the same while a turn runs. */
+  | "monotone"
+  /** The same lights, with a trail in the colors of the rainbow. */
+  | "rainbow"
+  | NewerWord;
 
 /**
  * A session's system prompt and what it costs, for `SessionHandle::system_prompt`.

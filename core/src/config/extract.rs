@@ -11,8 +11,9 @@ use serde_json::{Map, Value};
 use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     AttentionKind, CacheRates, CacheTtl, CommandLevel, EditingMode, HostPort, KeyNames,
-    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, ReasoningEcho, ReasoningEffort,
-    SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity, parse_size,
+    NetworkMode, NetworkPolicy, NotifyMethod, Pricing, PromptLights, ReasoningEcho,
+    ReasoningEffort, SubmitWhileRunning, SystemRole, ThinkingVerbosity, TranscriptVerbosity,
+    parse_size,
 };
 
 use crate::packages::PackagesConfig;
@@ -1725,6 +1726,19 @@ fn extract_tui(
                 &key("tui.key_names"),
                 format!("tui.key_names is {names}, which is no way to name keys"),
                 "use auto, symbols, or words".to_owned(),
+            )
+        })?;
+    }
+    if let Some(block) = merged.get("tui")
+        && let Some(kind) =
+            string_field(block, "prompt_lights", origins, &key("tui.prompt_lights"))?
+    {
+        tui.prompt_lights = PromptLights::parse(&kind).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.prompt_lights"),
+                format!("tui.prompt_lights is {kind}, which is no kind of light"),
+                "use none, monotone, or rainbow".to_owned(),
             )
         })?;
     }

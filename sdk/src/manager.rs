@@ -24,8 +24,8 @@ use crate::changes::{ChangedFile, FileDiff};
 use crate::dictation::Dictation;
 use crate::events::EventSink;
 use crate::frontend::{
-    CommandLevel, EditingMode, KeyNames, PromptAdornment, SlashCommandEntry, SubmitWhileRunning,
-    ThinkingVerbosity, TranscriptVerbosity,
+    CommandLevel, EditingMode, KeyNames, PromptAdornment, PromptLights, SlashCommandEntry,
+    SubmitWhileRunning, ThinkingVerbosity, TranscriptVerbosity,
 };
 use crate::library::Skipped;
 use crate::protocol::{
@@ -537,6 +537,9 @@ pub struct Presentation {
     /// Whether new text fades in, and what is only news fades out.
     #[serde(default = "with_motion")]
     pub motion: bool,
+    /// The lights around the prompt.
+    #[serde(default)]
+    pub prompt_lights: PromptLights,
     /// The most options a completion list shows at once, or 0 for no list.
     #[serde(default = "most_completions")]
     pub max_completions: u8,
@@ -587,6 +590,7 @@ impl Default for Presentation {
             max_width: widest(),
             tips: true,
             motion: true,
+            prompt_lights: PromptLights::default(),
             max_completions: most_completions(),
             key_names: KeyNames::default(),
             rows: Rows::default(),
@@ -606,6 +610,7 @@ impl Presentation {
         with_max_width => max_width: Option<u16>,
         with_tips => tips: bool,
         with_motion => motion: bool,
+        with_prompt_lights => prompt_lights: PromptLights,
         with_max_completions => max_completions: u8,
         with_key_names => key_names: KeyNames,
         with_rows => rows: Rows,

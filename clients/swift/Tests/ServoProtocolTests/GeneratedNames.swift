@@ -306,6 +306,7 @@ let everyType: [String: any Codable.Type] = [
     "ProjectMode": Servo.ProjectMode.self,
     "PromptAdornmentSlot": Servo.PromptAdornmentSlot.self,
     "PromptAdornmentSpan": Servo.PromptAdornmentSpan.self,
+    "PromptLights": Servo.PromptLights.self,
     "PromptReport": Servo.PromptReport.self,
     "PromptSection": Servo.PromptSection.self,
     "PromptSize": Servo.PromptSize.self,

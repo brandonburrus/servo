@@ -62,9 +62,9 @@ use servo_agent_sdk::palette::Theme;
 use servo_agent_sdk::{
     CacheRates, CacheTtl, CommandGlob, CommandLevel, Dialect, EditingMode, EndpointSecrets,
     FileRule, HostPort, KeyNames, NetworkMode, NetworkPolicy, Notifications, PermissionMode,
-    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, ReasoningEcho,
-    ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole, ThinkingVerbosity,
-    TranscriptVerbosity, redacted_url,
+    PermissionModeSource, PermissionVerdict, PriceCatalog, PriceTable, Pricing, PromptLights,
+    ReasoningEcho, ReasoningEffort, ReviewContext, Rows, SubmitWhileRunning, SystemRole,
+    ThinkingVerbosity, TranscriptVerbosity, redacted_url,
 };
 
 use crate::trust::{

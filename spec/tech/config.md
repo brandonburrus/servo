@@ -331,7 +331,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   two modes. `tui.editing_mode` is `default` or `vim`
   ([vim editing](vim-editing.md#turning-it-on)), user-only and read at the same time. `tui.diff_tint` is `true` (the default) or `false`, and says whether
   [`/diff`](visibility.md#the-screen) fills changed lines, user-only and read at the same time. `tui.start` is `new` (the default) or `sessions`, user-only, and says
-  what plain `servo` [opens](sessions-screen.md#getting-there). Six more say how the main view looks, and `/reload` applies them:
+  what plain `servo` [opens](sessions-screen.md#getting-there). Seven more say how the main view looks, and `/reload` applies them:
 
   | Key | Default | Values |
   |---|---|---|
@@ -339,6 +339,7 @@ the installed jobs plugin, and `jobs.max_log_bytes` is its setting (`F33`).
   | `tui.thinking_verbosity` | `line` | `line` shows a running thought on one row, `block` shows its newest rows |
   | `tui.tips` | `true` | Whether an empty conversation shows a tip. User-only |
   | `tui.motion` | `true` | Whether [text fades](../DESIGN.md#motion) in and out, and a quick step stays long enough to be read. User-only, and [unreleased](#experimental-settings) |
+  | `tui.prompt_lights` | `monotone` | The [lights around the prompt](../DESIGN.md#prompt-lights): `none`, `monotone` or `rainbow`. User-only, and [unreleased](#experimental-settings) |
   | `tui.key_names` | `auto` | How the terminal names keys: `auto` is `symbols` on macOS and `words` elsewhere. User-only |
   | `tui.max_completions` | `8` | The most rows of the completion list, 1 to 32, or 0 for no list. User-only |
   | `tui.components` | | The [title line and the status line](title-and-status-rows.md) |

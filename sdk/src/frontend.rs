@@ -319,6 +319,42 @@ impl KeyNames {
     }
 }
 
+/// The lights that go around the border of the terminal's prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PromptLights {
+    /// A plain border.
+    None,
+    /// Two lights of one color, with a trail of the same while a turn runs.
+    #[default]
+    Monotone,
+    /// The same lights, with a trail in the colors of the rainbow.
+    Rainbow,
+}
+
+impl PromptLights {
+    /// Every kind.
+    pub const ALL: [Self; 3] = [Self::None, Self::Monotone, Self::Rainbow];
+
+    /// The kind a config value names, or `None` when it names none.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The name config and an error message spell it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Monotone => "monotone",
+            Self::Rainbow => "rainbow",
+        }
+    }
+}
+
 /// How much of a session's working the terminal surface shows.
 ///
 /// `Full` draws every block on its own. `Condensed` folds contiguous pure

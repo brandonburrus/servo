@@ -15233,6 +15233,8 @@ extension Servo {
         /// What the person is told while they look elsewhere, and how. A host from before it
         /// had this says nothing of it.
         public var notifications: Servo.Notifications?
+        /// The lights around the prompt.
+        public var promptLights: Servo.PromptLights
         /// What a line sent while a turn runs does by default.
         public var submitWhileRunning: Servo.SubmitWhileRunning
         /// How much of a thought the surface shows while the model has it.
@@ -15251,6 +15253,7 @@ extension Servo {
             maxWidth: Swift.Int? = nil,
             motion: Swift.Bool = true,
             notifications: Servo.Notifications? = nil,
+            promptLights: Servo.PromptLights = Servo.PromptLights.monotone,
             submitWhileRunning: Servo.SubmitWhileRunning,
             thinking: Servo.ThinkingVerbosity = Servo.ThinkingVerbosity.line,
             tips: Swift.Bool = true,
@@ -15264,6 +15267,7 @@ extension Servo {
             self.maxWidth = maxWidth
             self.motion = motion
             self.notifications = notifications
+            self.promptLights = promptLights
             self.submitWhileRunning = submitWhileRunning
             self.thinking = thinking
             self.tips = tips
@@ -15279,6 +15283,7 @@ extension Servo {
             case maxWidth = "max_width"
             case motion
             case notifications
+            case promptLights = "prompt_lights"
             case submitWhileRunning = "submit_while_running"
             case thinking
             case tips
@@ -15295,6 +15300,7 @@ extension Servo {
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
             motion = try box.decodeIfPresent(Swift.Bool.self, forKey: .motion) ?? true
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
+            promptLights = try box.decodeIfPresent(Servo.PromptLights.self, forKey: .promptLights) ?? Servo.PromptLights.monotone
             submitWhileRunning = try box.decode(Servo.SubmitWhileRunning.self, forKey: .submitWhileRunning)
             thinking = try box.decodeIfPresent(Servo.ThinkingVerbosity.self, forKey: .thinking) ?? Servo.ThinkingVerbosity.line
             tips = try box.decodeIfPresent(Swift.Bool.self, forKey: .tips) ?? true
@@ -15311,6 +15317,7 @@ extension Servo {
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
             if motion != true { try box.encode(motion, forKey: .motion) }
             try box.encodeIfPresent(notifications, forKey: .notifications)
+            if promptLights != Servo.PromptLights.monotone { try box.encode(promptLights, forKey: .promptLights) }
             try box.encode(submitWhileRunning, forKey: .submitWhileRunning)
             if thinking != Servo.ThinkingVerbosity.line { try box.encode(thinking, forKey: .thinking) }
             if tips != true { try box.encode(tips, forKey: .tips) }
@@ -15516,6 +15523,36 @@ extension Servo {
             try box.encode(role, forKey: .role)
             try box.encode(text, forKey: .text)
             if turning != false { try box.encode(turning, forKey: .turning) }
+        }
+    }
+
+    /// The lights that go around the border of the terminal's prompt.
+    public enum PromptLights: RawRepresentable, Codable, Hashable, Sendable {
+        /// A plain border.
+        case none
+        /// Two lights of one color, with a trail of the same while a turn runs.
+        case monotone
+        /// The same lights, with a trail in the colors of the rainbow.
+        case rainbow
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "none": self = .none
+            case "monotone": self = .monotone
+            case "rainbow": self = .rainbow
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .none: "none"
+            case .monotone: "monotone"
+            case .rainbow: "rainbow"
+            case .newer(let word): word
+            }
         }
     }
 

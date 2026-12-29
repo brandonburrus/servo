@@ -42,6 +42,7 @@ mod keybinds;
 mod keymap;
 mod keymap_file;
 mod leaving;
+mod lights;
 mod links;
 mod list;
 mod look;

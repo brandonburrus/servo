@@ -795,6 +795,18 @@ const TUI: Node = Node::Object(&[
         Node::Bool,
     ),
     entry(
+        "prompt_lights",
+        UserOnly,
+        Reload,
+        doc(
+            Json(r#""monotone""#),
+            "The two lights that go around the border of the prompt. `monotone` gives them a \
+             trail of their own color while Servo works, `rainbow` one of many colors, and \
+             `none` leaves the border plain. They need 24-bit color.",
+        ),
+        Node::OneOf(&["none", "monotone", "rainbow"]),
+    ),
+    entry(
         "key_names",
         UserOnly,
         Reload,
