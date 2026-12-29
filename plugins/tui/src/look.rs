@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use servo_agent_sdk::{Presentation, Rows, ThinkingVerbosity};
+use servo_agent_sdk::{Logo, Presentation, Rows, ThinkingVerbosity};
 
 use crate::app::App;
 
@@ -18,6 +18,7 @@ pub(crate) struct Look {
     pub(crate) max_width: Option<u16>,
     pub(crate) thinking: ThinkingVerbosity,
     pub(crate) tips: bool,
+    pub(crate) logo: Logo,
     /// The most options a completion list shows at once. With none there is no list.
     pub(crate) max_completions: usize,
 }
@@ -37,6 +38,7 @@ impl Look {
             max_width: presentation.max_width,
             thinking: presentation.thinking,
             tips: presentation.tips,
+            logo: presentation.logo,
             max_completions: presentation.max_completions.into(),
         }
     }

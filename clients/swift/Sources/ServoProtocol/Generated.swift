@@ -11399,6 +11399,36 @@ extension Servo {
         }
     }
 
+    /// What an empty conversation has behind it.
+    public enum Logo: RawRepresentable, Codable, Hashable, Sendable {
+        /// The mark, swaying and turning.
+        case moving
+        /// The mark in one pose.
+        case still
+        /// Nothing.
+        case off
+        /// A word that is newer than this app.
+        case newer(Swift.String)
+
+        public init(rawValue: Swift.String) {
+            switch rawValue {
+            case "moving": self = .moving
+            case "still": self = .still
+            case "off": self = .off
+            default: self = .newer(rawValue)
+            }
+        }
+
+        public var rawValue: Swift.String {
+            switch self {
+            case .moving: "moving"
+            case .still: "still"
+            case .off: "off"
+            case .newer(let word): word
+            }
+        }
+    }
+
     /// Make a chat a project: a new folder with a copy of its files, where the session goes on.
     ///
     /// A failure leaves the chat as it was. The owner is asked about trust at the next start only
@@ -15345,6 +15375,8 @@ extension Servo {
         public var editingMode: Servo.EditingMode
         /// How the keys that the surface teaches are named.
         public var keyNames: Servo.KeyNames
+        /// What an empty conversation has behind it.
+        public var logo: Servo.Logo
         /// The most options a completion list shows at once, or 0 for no list.
         public var maxCompletions: Swift.Int
         /// The most columns the conversation takes, or `None` for all there are.
@@ -15366,6 +15398,7 @@ extension Servo {
             diffTint: Swift.Bool = true,
             editingMode: Servo.EditingMode,
             keyNames: Servo.KeyNames = Servo.KeyNames.auto,
+            logo: Servo.Logo = Servo.Logo.moving,
             maxCompletions: Swift.Int = 8,
             maxWidth: Swift.Int? = nil,
             notifications: Servo.Notifications? = nil,
@@ -15378,6 +15411,7 @@ extension Servo {
             self.diffTint = diffTint
             self.editingMode = editingMode
             self.keyNames = keyNames
+            self.logo = logo
             self.maxCompletions = maxCompletions
             self.maxWidth = maxWidth
             self.notifications = notifications
@@ -15392,6 +15426,7 @@ extension Servo {
             case diffTint = "diff_tint"
             case editingMode = "editing_mode"
             case keyNames = "key_names"
+            case logo
             case maxCompletions = "max_completions"
             case maxWidth = "max_width"
             case notifications
@@ -15407,6 +15442,7 @@ extension Servo {
             diffTint = try box.decodeIfPresent(Swift.Bool.self, forKey: .diffTint) ?? true
             editingMode = try box.decode(Servo.EditingMode.self, forKey: .editingMode)
             keyNames = try box.decodeIfPresent(Servo.KeyNames.self, forKey: .keyNames) ?? Servo.KeyNames.auto
+            logo = try box.decodeIfPresent(Servo.Logo.self, forKey: .logo) ?? Servo.Logo.moving
             maxCompletions = try box.decodeIfPresent(Swift.Int.self, forKey: .maxCompletions) ?? 8
             maxWidth = try box.decodeIfPresent(Swift.Int.self, forKey: .maxWidth)
             notifications = try box.decodeIfPresent(Servo.Notifications.self, forKey: .notifications)
@@ -15422,6 +15458,7 @@ extension Servo {
             if diffTint != true { try box.encode(diffTint, forKey: .diffTint) }
             try box.encode(editingMode, forKey: .editingMode)
             if keyNames != Servo.KeyNames.auto { try box.encode(keyNames, forKey: .keyNames) }
+            if logo != Servo.Logo.moving { try box.encode(logo, forKey: .logo) }
             if maxCompletions != 8 { try box.encode(maxCompletions, forKey: .maxCompletions) }
             try box.encodeIfPresent(maxWidth, forKey: .maxWidth)
             try box.encodeIfPresent(notifications, forKey: .notifications)
