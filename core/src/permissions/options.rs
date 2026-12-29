@@ -53,7 +53,7 @@ pub(super) fn leading(words: &[Word], grammar: &Grammar) -> Option<(Vec<Given>, 
     let mut options = Vec::new();
     let mut at = 0;
     while at < words.len() {
-        match next(words, at, grammar, &mut options)? {
+        match next(words, at, grammar, &mut options).ok()? {
             Step::Operand => return Some((options, at)),
             Step::Ended => return Some((options, at + 1)),
             Step::Options(taken) => at += taken,
@@ -62,13 +62,27 @@ pub(super) fn leading(words: &[Word], grammar: &Grammar) -> Option<(Vec<Given>, 
     Some((options, words.len()))
 }
 
+/// Where [`leading`] stops being certain, which is after the last word when one is
+/// missing.
+pub(super) fn unclear_at(words: &[Word], grammar: &Grammar) -> usize {
+    let mut at = 0;
+    while at < words.len() {
+        match next(words, at, grammar, &mut Vec::new()) {
+            Ok(Step::Options(taken)) => at += taken,
+            Ok(_) => break,
+            Err(unclear) => return unclear,
+        }
+    }
+    at
+}
+
 /// Read options wherever they stand, as most tools do.
 pub(super) fn all<'a>(words: &'a [Word], grammar: &Grammar) -> Option<Scanned<'a>> {
     let mut options = Vec::new();
     let mut operands = Vec::new();
     let mut at = 0;
     while at < words.len() {
-        match next(words, at, grammar, &mut options)? {
+        match next(words, at, grammar, &mut options).ok()? {
             Step::Operand => {
                 operands.push(&words[at]);
                 at += 1;
@@ -91,23 +105,33 @@ enum Step {
     Options(usize),
 }
 
-fn next(words: &[Word], at: usize, grammar: &Grammar, options: &mut Vec<Given>) -> Option<Step> {
+/// The next step, or the place of the word that leaves it open.
+fn next(
+    words: &[Word],
+    at: usize,
+    grammar: &Grammar,
+    options: &mut Vec<Given>,
+) -> Result<Step, usize> {
     let word = &words[at];
     let (text, whole) = match &word.text {
         Text::Known(text) => (text.as_str(), true),
         // `--include="$x"` is one option whatever `$x` holds.
         Text::One(lead) if lead.starts_with("--") && lead.contains('=') => (lead.as_str(), false),
         // At worst a negative number, which is no option that does anything.
-        Text::Number => return Some(Step::Operand),
-        _ => return word.is_operand().then_some(Step::Operand),
+        Text::Number => return Ok(Step::Operand),
+        _ if word.is_operand() => return Ok(Step::Operand),
+        _ => return Err(at),
     };
     if text == "--" {
-        return Some(Step::Ended);
+        return Ok(Step::Ended);
     }
     if text == "-" || !text.starts_with('-') {
-        return Some(Step::Operand);
+        return Ok(Step::Operand);
     }
-    let separate = || words.get(at + 1).filter(|value| value.is_one()).cloned();
+    let separate = || {
+        let value = words.get(at + 1).filter(|value| value.is_one());
+        value.cloned().ok_or(at + 1)
+    };
     if let Some(long) = text.strip_prefix("--") {
         let (name, attached) = match long.split_once('=') {
             Some((name, value)) => {
@@ -124,19 +148,21 @@ fn next(words: &[Word], at: usize, grammar: &Grammar, options: &mut Vec<Given>) 
             option
                 .strip_prefix(name)
                 .filter(|kind| matches!(*kind, "" | "=" | "?" | "=="))
-        })?;
+        });
+        let kind = kind.ok_or(at)?;
         let (value, taken) = match (kind, attached) {
             ("" | "?", None) => (None, 1),
             ("=" | "?", Some(value)) => (Some(value), 1),
             ("=", None) => (Some(separate()?), 2),
             ("==", None) if words.get(at + 2).is_some_and(Word::is_one) => (Some(separate()?), 3),
-            _ => return None,
+            ("==", None) => return Err(at + 2),
+            _ => return Err(at),
         };
         options.push(Given {
             name: name.to_owned(),
             value,
         });
-        return Some(Step::Options(taken));
+        return Ok(Step::Options(taken));
     }
     let letters = &text[1..];
     for (index, letter) in letters.char_indices() {
@@ -152,20 +178,20 @@ fn next(words: &[Word], at: usize, grammar: &Grammar, options: &mut Vec<Given>) 
             give(None);
         } else if grammar.valued.contains(letter) {
             let taken = if attached.is_some() { 1 } else { 2 };
-            give(Some(attached.or_else(separate)?));
-            return Some(Step::Options(taken));
+            give(Some(attached.map_or_else(separate, Ok)?));
+            return Ok(Step::Options(taken));
         } else if grammar.attached.contains(letter) {
             give(attached);
-            return Some(Step::Options(1));
+            return Ok(Step::Options(1));
         } else if grammar.digits
             && index == 0
             && letters.bytes().all(|digit| digit.is_ascii_digit())
         {
             give(Some(Word::new(Text::Known(letters.to_owned()), word.at)));
-            return Some(Step::Options(1));
+            return Ok(Step::Options(1));
         } else {
-            return None;
+            return Err(at);
         }
     }
-    Some(Step::Options(1))
+    Ok(Step::Options(1))
 }

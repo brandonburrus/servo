@@ -1,11 +1,9 @@
 # Log
 
+This file is closed. A new entry goes in a file of its own under [log/](log/index.md), and `task spec:log` prints them all.
+
 ## 2026-12-29
 
-- Sessions open sooner, by owner request: the [process of a terminal's first session](tech/detached-sessions.md#finding-and-starting-a-host) starts with
-  the terminal, the [GitHub remote](tech/github.md#which-repository) is read without starting `git`, and what goes before the log
-  [waits for the log's sync](tech/sessions.md#event-log) to reach the drive on macOS. The mark on
-  a [kept list of trust files](adr/0151-sessions-of-apps-check-the-files-they-know-first.md) is not forced there either.
 - [The model or the user acts](PRD.md#vision) (`F212`, [ADR-0146](adr/0146-the-model-or-the-user-acts.md)), by owner decision: Servo tells the model what it needs to know, and by itself only
   guards and keeps books. Servo no longer commits for an agent. One that is about to end is told once what it has not committed, and what
   is left stays in its [worktree](tech/subagents.md#worktrees), which the result names.
@@ -13,6 +11,8 @@
   [on APIs without a role for them](tech/provider-apis.md#messages). A refused command starts with `Not run:`, which `tool.vetoed` keeps as `content`. What
   a [GitHub block](tech/github.md#what-the-model-is-told) is comes with the first one and not in the system prompt. The message about an agent that ended has no counts.
   Notes after `/undo`, for a goal, and about [a pull request](tech/auto-merge.md#what-the-model-hears-of-the-rest) are Servo's, and a goal's instructions are said once.
+- A refused line that Servo cannot read [names the word or option](tech/auto-permissions.md) that leaves open what it runs, by owner decision. Before, it
+  said that "what a command starts cannot be told", which helped neither the owner nor the model.
 - The line of [`agent`](tech/subagents.md) in the prompt's command index opens with what agents are for, "Use to delegate work", by owner decision. Before, it
   said only what the command does.
 - The lines around the prompt no longer [join what they say with a dot](DESIGN.md#the-attention-line), as the owner asked: a hint is a short sentence that
@@ -93,11 +93,6 @@
   what they got.
 - A switch says nothing of a session that is [left at rest](tech/detached-sessions.md#leaving-and-coming-back), by owner decision. One that
   still has something going is named with it, as before.
-- A session that an app opens [searches its project once](tech/config.md), not twice: `servo rpc` tells the host where the files are, as the terminal does.
-- A session that an app opens in a trusted project no longer waits for [the search of the whole project](tech/config.md), which follows once it is open, as for the
-  first session of a terminal ([ADR-0151](adr/0151-sessions-of-apps-check-the-files-they-know-first.md)), by owner decision. Before, the search was made twice.
-- The [Mac app](tech/mac-app.md#what-comes-first) (`F66`) is being built in `app/`, and its first release is smaller, by owner decision: setup, the
-  sidebar, and working sessions (`S967`). Rows of the conversation draw their own text, because SwiftUI inside them was too slow in a prototype.
 - A menu page [says that its command is at work](DESIGN.md#acting-on-a-page) after 200 ms, on the row too, and can be used meanwhile, as the owner chose. Listing and
   changing the config [searches the project once at most](tech/config.md) ([ADR-0139](adr/0139-menus-look-where-the-last-search-found-the-files.md)): turning
   a plugin off took 0.78 s in a project of 30,000 folders and takes 0.23 s, most of it the reload.
