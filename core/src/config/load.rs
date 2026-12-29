@@ -1,5 +1,7 @@
 //! Reading the layers, merging them in order, and resolving the result.
 
+use servo_agent_sdk::{AGENT_DEFINITION_PARENTS, SKILL_PARENTS};
+
 use super::*;
 
 /// Whether the `-c` layer is what set `key`.
@@ -320,17 +322,44 @@ fn hold_gated(layer: &mut files::ProjectLayer) -> Vec<Waiting> {
 /// The key by which a plugin is told which of the project's directories to look in.
 const PROJECT_DIRS: &str = "project_dirs";
 
-/// Whether `value` sets [`PROJECT_DIRS`] for any plugin. A start then opens files there too,
-/// and only a walk of the whole project finds one that is new. The key counts wherever it is,
-/// because this is asked before anything says which plugins there are.
-fn names_directories(value: &Value) -> bool {
+/// Whether `value`, which is at `path` in a config, sets [`PROJECT_DIRS`] to more than a start
+/// looks in by default. It then opens files there too, and only a walk of the whole project
+/// finds one that is new. The key counts wherever it is, because this is asked before anything
+/// says which plugins there are.
+fn looks_elsewhere(path: &[&str], value: &Value) -> bool {
+    match path {
+        [plugin, PROJECT_DIRS] => return !are_default_dirs(plugin, value),
+        path if path.contains(&PROJECT_DIRS) => return true,
+        _ => {}
+    }
     match value {
         Value::Object(map) => map
             .iter()
-            .any(|(name, value)| name == PROJECT_DIRS || names_directories(value)),
-        Value::Array(items) => items.iter().any(names_directories),
+            .any(|(name, value)| looks_elsewhere(&[path, &[name.as_str()]].concat(), value)),
+        Value::Array(items) => items.iter().any(|item| looks_elsewhere(path, item)),
         _ => false,
     }
+}
+
+/// Whether `value`, set as the `project_dirs` of `plugin`, names only folders that this plugin
+/// looks in without it. The walk of a start then covers all it can open.
+///
+/// Each has to be spelled as the default is, because a file system can open one folder by
+/// several names.
+#[must_use]
+pub fn are_default_dirs(plugin: &str, value: &Value) -> bool {
+    let parents: &[&str] = match plugin {
+        "skills" => &SKILL_PARENTS,
+        "agents" => &AGENT_DEFINITION_PARENTS,
+        _ => return false,
+    };
+    let is_default = |entry: &Value| {
+        let entry = entry.as_str().and_then(|entry| entry.split_once('/'));
+        entry.is_some_and(|(parent, folder)| folder == plugin && parents.contains(&parent))
+    };
+    value
+        .as_array()
+        .is_some_and(|entries| entries.iter().all(is_default))
 }
 
 pub(super) fn trust_error(error: TrustError) -> ConfigError {
@@ -417,11 +446,12 @@ pub(super) fn read_layers(sources: &mut Sources) -> Result<Layers, ConfigError> 
     }
 
     let layers = merged_from.iter().map(|layer| &layer.value);
-    let mut given = layers
-        .chain(project_layers.iter().map(|layer| &layer.value))
-        .chain(sources.overrides.iter().map(|item| &item.value));
-    if given.any(names_directories)
-        || (sources.overrides.iter()).any(|item| item.key.iter().any(|name| name == PROJECT_DIRS))
+    let mut layers = layers.chain(project_layers.iter().map(|layer| &layer.value));
+    if layers.any(|layer| looks_elsewhere(&[], layer))
+        || sources.overrides.iter().any(|item| {
+            let path: Vec<&str> = item.key.iter().map(String::as_str).collect();
+            looks_elsewhere(&path, &item.value)
+        })
     {
         if sources.start != Start::Not {
             sources.start = Start::WithoutList;

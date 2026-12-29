@@ -4,6 +4,7 @@
 //! its standard input, answers one more line on its standard output, and has nothing to do
 //! with either after that. It never asks anything: whoever starts one has settled that.
 
+mod early;
 mod hosted;
 mod keep;
 mod library;
@@ -32,6 +33,7 @@ use servo_agent_core::host::{
 };
 use servo_agent_core::{NotifyDetached, SessionStore};
 use servo_agent_sdk::protocol::connection::{ClientKind, PROTOCOL, SurfaceEnv};
+use servo_agent_sdk::redaction::PatternRedactor;
 use servo_agent_sdk::signals::SignalWatcher;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Input, OpenOptions, Opened, OwnerNeed, SessionHandle,
@@ -46,6 +48,7 @@ use crate::assemble::{self, First, OpenError, StartPermissions};
 use crate::manager::{Manager, Unopened};
 use crate::sessions;
 use crate::version::VERSION as SERVO_VERSION;
+pub(crate) use early::begin as begin_early;
 use hosted::Hosted;
 pub(crate) use hosted::{Own, TOLD_FILE};
 use keep::{Beside, Kept};
@@ -147,8 +150,28 @@ pub(crate) fn hosts() -> Result<Hosts, Fail> {
 /// The `servo` that this process is, for a host in place of the copy that it runs from.
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
+/// The answer of [`program`], while a thread looks for it.
+static LOOKING: Mutex<Option<std::thread::JoinHandle<io::Result<PathBuf>>>> = Mutex::new(None);
+
+/// Begin to look for [`program`] on a thread: the folders of `PATH` can be many.
+fn look_for_program() {
+    let looking = std::thread::Builder::new().spawn(program_now);
+    *LOOKING.lock().unwrap_or_else(PoisonError::into_inner) = looking.ok();
+}
+
 /// Where the `servo` is that this process is, which is where an update puts the next one.
 pub(crate) fn program() -> io::Result<PathBuf> {
+    let looking = LOOKING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    match looking.and_then(|looking| looking.join().ok()) {
+        Some(found) => found,
+        None => program_now(),
+    }
+}
+
+fn program_now() -> io::Result<PathBuf> {
     if let Some(program) = PROGRAM.get() {
         return Ok(program.clone());
     }
@@ -198,6 +221,7 @@ fn serve() -> Result<Option<Answer>, Fail> {
     // The terminal it was started from closes one day, and must not take it along.
     setsid()
         .map_err(|error| failure("the session's process could not leave its terminal", &error))?;
+    prepare();
     let mut asked = Vec::new();
     io::stdin()
         .read_to_end(&mut asked)
@@ -205,6 +229,15 @@ fn serve() -> Result<Option<Answer>, Fail> {
     let start: Start = serde_json::from_slice(&asked)
         .map_err(|error| failure("the session's process could not read what to open", &error))?;
     crate::driving_runtime()?.block_on(host(start))
+}
+
+/// Do what every session needs, on threads, while this process waits to hear what to open.
+fn prepare() {
+    std::thread::spawn(PatternRedactor::prepare);
+    servo_agent_core::read_path_ahead();
+    if let Ok(folder) = std::env::current_dir() {
+        servo_agent_plugin_context_files::look_ahead(&folder);
+    }
 }
 
 fn failure(what: &str, why: &dyn std::fmt::Display) -> Fail {

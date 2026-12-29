@@ -490,7 +490,7 @@ impl Track {
             // Whoever signed in or out since then goes another way.
             Some(store) if store.is_for(login.is_some()) => store,
             _ => {
-                let git = self.hub.git.clone();
+                let git = self.hub.programs.git();
                 let git = git.ok_or_else(|| Wait::Pause("git was not found".to_owned()))?;
                 let home = self
                     .home()
@@ -524,7 +524,7 @@ impl Track {
 
     /// Whether there is a login to answer and merge with.
     pub(crate) async fn can_write(&self) -> bool {
-        self.hub.gh.is_some() || matches!(self.login().await, Ok(Some(_)))
+        self.hub.programs.gh().is_some() || matches!(self.login().await, Ok(Some(_)))
     }
 
     /// What changes GitHub: Servo's own sign-in where it reaches the repository, and else a
@@ -535,7 +535,7 @@ impl Track {
             let login = Login::Servo(servo);
             return Ok(Writer { login, repository });
         }
-        let program = self.hub.gh.clone().ok_or("gh is not installed")?;
+        let program = self.hub.programs.gh().ok_or("gh is not installed")?;
         if is_exposed(&program, self.posture().as_ref()) {
             return Err(format!(
                 "{} can be written by the session's commands, so Servo doesn't use your login \

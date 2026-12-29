@@ -85,7 +85,7 @@ fn a_configured_repository_is_an_owner_and_a_name() {
     }
 }
 
-fn git(folder: &Path, args: &[&str]) {
+pub(super) fn git(folder: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
         .arg("-C")
         .arg(folder)
