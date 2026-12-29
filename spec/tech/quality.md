@@ -106,17 +106,20 @@ records.
 ### What grows with a session
 
 Measured on 2026-12-28 on Linux with four cores, `dist` builds before and after reading and redacting were made faster.
-Only search has a target, and none of this was measured on a Mac:
+Only search has a target; the two `servo usage` rows were measured later on a Mac, as noted below:
 
 | Measure | Before | After |
 |---|---|---|
 | One step of a turn without the model and the command, 5 KB sent | 18ms | 9ms |
 | The same late in a turn of 300 commands, 655 KB sent | 138ms | 26ms |
-| `servo usage` over 2,000 sessions, 1 GB of logs | 10.9s | 1.9s |
+| `servo usage` over 2,000 sessions, 1 GB of logs, first report (no summaries saved; writes them) | 10.9s | 3.5s |
+| the same with saved summaries | 10.9s | 0.31s |
 | Opening a session of 3,000 turns, a log of 37 MB, until ready | 1.8s | 1.1s |
 | A command that prints 100 MB | 5.8s | 2.4s |
 | `servo session search` for a word nothing has, 1 GB | 860ms | 410ms |
 | Drawing one frame late in a reply of 100 KB of prose | 7.9ms | 5.1ms |
+
+The two `servo usage` rows were measured on 2026-12-29 on macOS arm64 with `dist` builds; the 1.9s they replace was measured on Linux. The first report includes the summaries it writes beside the logs.
 
 Every request is redacted whole before it is sent, so a step costs more the longer the session is. The patterns that find
 a credential by its name are looked for at their `:` or `=` (`sdk/src/redaction/separator.rs`). A test holds them to the
