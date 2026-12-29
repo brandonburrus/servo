@@ -979,8 +979,15 @@ impl Fold {
                 self.add(BlockKind::Note(note), safe(message));
             }
             EventPayload::PluginEvent { plugin, kind, data } => {
-                if let Some(news) = WorkflowNews::read(plugin, kind, data) {
-                    self.note(NoteAbout::Other, safe(&news.text()));
+                match WorkflowNews::read(plugin, kind, data) {
+                    Some(WorkflowNews::Asked { line, .. }) => {
+                        let line = safe(&line);
+                        let mut user = UserBlock::default();
+                        user.message.clone_from(&line);
+                        self.add(BlockKind::User(user), line);
+                    }
+                    Some(news) => self.note(NoteAbout::Other, safe(&news.text())),
+                    None => {}
                 }
             }
             EventPayload::Notice {

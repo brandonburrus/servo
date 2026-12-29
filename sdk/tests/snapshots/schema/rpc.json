@@ -8957,7 +8957,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Absent for the slash command that started a workflow, which the model does not read."
         },
         "queue_id": {
           "anyOf": [

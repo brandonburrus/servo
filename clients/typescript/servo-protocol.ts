@@ -8228,6 +8228,7 @@ export interface UserBlock {
   files?: NamedFile[];
   /** What they wrote, without what the session added to it. */
   message: string;
+  /** Absent for the slash command that started a workflow, which the model does not read. */
   msg_id?: MsgId | null;
   /** What it was called while it waited. */
   queue_id?: QueueId | null;
