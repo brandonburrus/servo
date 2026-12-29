@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use crate::{Redaction, RedactionStream, Redactor, StreamRedaction};
 
+mod clean;
 mod separator;
 
 use separator::Around;
@@ -373,8 +374,15 @@ impl PatternRedactor {
     }
 
     pub fn redact_without_notice(&self, text: &str, known: &[String]) -> Option<(String, usize)> {
+        let key = clean::key(text, known, self.redact_urls);
+        if key.is_some_and(clean::is_clean) {
+            return None;
+        }
         let ranges = self.ranges(text, known);
         if ranges.is_empty() {
+            if let Some(key) = key {
+                clean::remember(key);
+            }
             return None;
         }
 
