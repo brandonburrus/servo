@@ -149,13 +149,14 @@ struct Inner {
     turn: tokio::sync::Mutex<()>,
     client: Client,
     api: Api,
+    gh: Gh,
 }
 
 impl Account {
     /// The sign-in that is kept in `secrets`, for the Servo whose home is `servo_home`.
     #[must_use]
     pub fn new(secrets: SecretsHandle, servo_home: Option<&Path>) -> Self {
-        Self::at(secrets, servo_home, CLIENT, Api::default())
+        Self::at(secrets, servo_home, CLIENT, Api::default(), Gh::default())
     }
 
     pub(crate) fn at(
@@ -163,6 +164,7 @@ impl Account {
         servo_home: Option<&Path>,
         client: Client,
         api: Api,
+        gh: Gh,
     ) -> Self {
         Self(Arc::new(Inner {
             secrets,
@@ -170,6 +172,7 @@ impl Account {
             turn: tokio::sync::Mutex::default(),
             client,
             api,
+            gh,
         }))
     }
 
@@ -184,12 +187,22 @@ impl Account {
         format!("https://github.com/apps/{slug}/installations/new")
     }
 
+    /// The account that the owner signed in to with Servo.
+    pub(crate) async fn login(&self) -> Option<String> {
+        self.0.kept().await.map(|kept| kept.login)
+    }
+
+    /// The account of `gh`, which is run in `folder`. One without a plain name is empty.
+    pub(crate) async fn gh(&self, folder: &Path) -> Option<String> {
+        self.0.gh.login(folder, GITHUB, ASKING).await
+    }
+
     /// Whose login is used. `folder` is where `gh` is run.
     pub async fn via(&self, folder: &Path) -> Via {
-        if let Some(kept) = self.0.kept().await {
-            return Via::Servo(kept.login);
+        if let Some(login) = self.login().await {
+            return Via::Servo(login);
         }
-        match Gh::default().login(folder, GITHUB, ASKING).await {
+        match self.gh(folder).await {
             Some(login) => Via::Gh(Some(login).filter(|login| !login.is_empty())),
             None => Via::Nobody,
         }

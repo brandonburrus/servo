@@ -97,7 +97,15 @@ impl Moving {
 
     /// The worktrees git knows of besides the project itself.
     fn worktree_paths(&self) -> Vec<String> {
-        let listed = self.git(&["worktree", "list", "--porcelain"]).stdout;
+        let mut listed = Vec::new();
+        // Git fails when a worktree goes while it lists them.
+        eventually("the worktrees are listed", || {
+            let mut git = Command::new("git");
+            git.args(["worktree", "list", "--porcelain"]);
+            let ran = git.current_dir(&self.project).output().expect("git runs");
+            listed = ran.stdout;
+            ran.status.success()
+        });
         let listed = String::from_utf8(listed).expect("paths");
         let paths = listed
             .lines()
@@ -194,7 +202,12 @@ fn a_terminal_that_is_killed_while_the_worktree_is_made_leaves_none() {
     let mock = Mock::start(vec![says("The first answer.")]);
     let (mut one, before) = moving.trusted(&mock);
     let mut other = moving.open(&mock, &["session", "resume", before.session.as_str()]);
+    // It draws before it is there. The session would end with the first one until then.
+    eventually("both are there", || moving.home.host().surfaces == 2);
     other.wait_until_ready();
+    // It takes a line before the host counts it, and a session that was never used ends with
+    // the last terminal that is counted.
+    eventually("both are counted", || moving.home.host().surfaces == 2);
     moving.mark("hold");
     one.type_at("from the one\r");
     eventually("the hook is asked", || moving.is_marked("asked"));

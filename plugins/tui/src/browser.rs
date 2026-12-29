@@ -19,6 +19,7 @@ use servo_agent_sdk::{
     Sheet,
 };
 
+use crate::clipboard::Copied;
 use crate::keymap::{By, Context, Key, Keymap};
 use crate::pager::{Control, one_line};
 
@@ -52,6 +53,10 @@ pub(crate) enum Ask {
     Find(String),
     /// What this comes to, which is being typed in answer to a question.
     Preview(PagePreview, String),
+    /// To put this code on the clipboard.
+    Copy(String),
+    /// To open this address in the browser.
+    Open(String),
 }
 
 /// The answer to an [`Ask`].
@@ -60,6 +65,10 @@ pub(crate) enum Got {
     Sheet(usize, Sheet, Read),
     Found(String, Vec<usize>),
     Previewed(String, Read),
+    /// What became of a code that was to be copied.
+    Copied(Result<Copied, String>),
+    /// Why the browser did not open.
+    Unopened(String),
 }
 
 /// What is behind a row, as it was answered.
@@ -206,6 +215,11 @@ pub(crate) struct Browser {
 }
 
 impl Browser {
+    /// Whether it is there only to ask on.
+    pub(crate) fn is_bare(&self) -> bool {
+        self.page.bare
+    }
+
     pub(crate) fn new(title: String, mut page: sdk::Browser, sheets: BrowserSheets) -> Self {
         if page.views.is_empty() {
             page.views.push(sdk::BrowserView::new("", Vec::new()));
@@ -775,7 +789,7 @@ impl Browser {
                 }
             }
             // The question has it.
-            Got::Previewed(..) => {}
+            Got::Previewed(..) | Got::Copied(_) | Got::Unopened(_) => {}
         }
         self.wants()
     }

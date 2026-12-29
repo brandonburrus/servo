@@ -1405,6 +1405,10 @@
           },
           "type": "array"
         },
+        "bare": {
+          "description": "Whether it is there only to ask on, and shows nothing itself. What was on screen\nbefore stays around what is asked.",
+          "type": "boolean"
+        },
         "columns": {
           "description": "What the cells of a row are, in order.",
           "items": {
@@ -9054,10 +9058,36 @@
         "note": {
           "description": "What there is to know of it, beside it.",
           "type": "string"
+        },
+        "opens": {
+          "description": "The `https` address that choosing it opens in the browser. The question stays up then,\nand the command hears nothing of it.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "label"
+      ],
+      "type": "object"
+    },
+    "PageCode": {
+      "description": "A code for the person to enter somewhere else, such as on a web page.\n\nThe surface puts it on the clipboard once it shows it, says so beside it, and does it\nagain when the person clicks on it. So it is never a secret.",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "under": {
+          "description": "What there is to know of it, under it.",
+          "items": {
+            "$ref": "#/$defs/PagePart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -9280,6 +9310,26 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Words of several colours, some of which can lead to an address.",
+          "properties": {
+            "spans": {
+              "items": {
+                "$ref": "#/$defs/PromptAdornmentSpan"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "spans",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "spans"
           ],
           "type": "object"
         },
@@ -9667,6 +9717,17 @@
           },
           "type": "array"
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageCode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A code that the person takes somewhere else, under the text."
+        },
         "error": {
           "description": "Why the last answer was not taken. To refuse one is to ask again with this.",
           "type": [
@@ -9736,6 +9797,13 @@
             "string",
             "null"
           ]
+        },
+        "waits": {
+          "description": "What goes on while the question is up and can end it, in a line under the choices.",
+          "items": {
+            "$ref": "#/$defs/PromptAdornmentSpan"
+          },
+          "type": "array"
         }
       },
       "type": "object"
