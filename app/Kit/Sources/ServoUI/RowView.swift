@@ -232,14 +232,25 @@ final class RowView: NSView {
         for shape in layout.shapes { draw(shape, dirty) }
         if let button = layout.buttons.first(where: { $0.rect == over }) { light(button) }
         for mark in layout.marks { mark.box.draw(at: mark.origin, in: context, dirty: dirty) }
+        // Fainter text leaves what is behind it alone, and needs no blending of what is drawn
+        // already, which can take far longer than the text itself.
+        let faded = faded(CACurrentMediaTime()).map { part in
+            (rects: part.rects.filter { $0.intersects(dirty) }, missing: part.missing)
+        }.filter { !$0.rects.isEmpty }
+        context.saveGState()
+        if !faded.isEmpty {
+            context.addRect(dirty)
+            for part in faded { context.addRects(part.rects) }
+            context.clip(using: .evenOdd)
+        }
         for piece in layout.pieces { draw(piece, context, dirty) }
-        if !arrivals.isEmpty {
+        context.restoreGState()
+        for part in faded {
             context.saveGState()
-            context.setBlendMode(.destinationOut)
-            for (rects, missing) in faded(CACurrentMediaTime()) {
-                context.setFillColor(CGColor(gray: 0, alpha: missing))
-                for rect in rects { context.fill(rect) }
-            }
+            context.clip(to: part.rects)
+            context.setAlpha(1 - part.missing)
+            let area = part.rects.reduce(CGRect.null) { $0.union($1) }
+            for piece in layout.pieces { draw(piece, context, area) }
             context.restoreGState()
         }
         if let clock = layout.clock {
@@ -247,9 +258,9 @@ final class RowView: NSView {
         }
         if isUnderPointer, let (time, rect) = layout.took { write(time, rect) }
         for button in layout.buttons {
-            guard case .copy(let text) = button.press, isUnderPointer || !button.isHidden else {
-                continue
-            }
+            guard case .copy(let text) = button.press, isUnderPointer || !button.isHidden,
+                button.rect.intersects(dirty)
+            else { continue }
             icon(
                 copied == text ? "checkmark" : "square.on.square",
                 button.rect.insetBy(dx: 5, dy: 5), button.rect == over ? Look.ink : Look.dim)
@@ -292,7 +303,9 @@ final class RowView: NSView {
             whole.size.height += radius
             NSBezierPath(roundedRect: whole, xRadius: radius, yRadius: radius).fill()
             NSGraphicsContext.restoreGraphicsState()
-        case .icon(let name, let rect, let color): icon(name, rect, color)
+        case .icon(let name, let rect, let color):
+            guard rect.intersects(dirty) else { return }
+            icon(name, rect, color)
         }
     }
 

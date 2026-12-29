@@ -61,7 +61,7 @@ import XCTest
             state: state, text: "", content: content)
     }
 
-    private func stage(more: [Servo.Block] = []) async throws -> Stage {
+    private func stage(more: [Servo.Block] = [], grows: Bool = false) async throws -> Stage {
         let desk = Desk(folder: FileManager.default.temporaryDirectory)
         let conversation = desk.newConversation(in: "/tmp/\(UUID().uuidString)/api")
         conversation.stage = .stored
@@ -85,11 +85,16 @@ import XCTest
             contentRect: CGRect(x: 0, y: 0, width: 1000, height: 700),
             styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(
-            rootView: SessionView(conversation: conversation, place: place, desk: desk))
-        // The window has its size from the start.
-        host.sizingOptions = []
-        window.contentView = host
+        let view = SessionView(conversation: conversation, place: place, desk: desk)
+        if grows {
+            // It is as small as it can be before it gets its size.
+            window.contentViewController = NSHostingController(rootView: view)
+            window.setContentSize(CGSize(width: 1000, height: 700))
+        } else {
+            let host = NSHostingView(rootView: view)
+            host.sizingOptions = []
+            window.contentView = host
+        }
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(700))
         window.layoutIfNeeded()
@@ -101,6 +106,16 @@ import XCTest
     private func find<Found: NSView>(_ kind: Found.Type, in view: NSView) -> Found? {
         if let found = view as? Found { return found }
         return view.subviews.lazy.compactMap { self.find(kind, in: $0) }.first
+    }
+
+    func testItOpensAtItsEndInAWindowThatGrows() async throws {
+        let words = String(repeating: "More words of it. ", count: 200)
+        for more in [[], [block(5, .reply(.init(markdown: words)))]] {
+            let stage = try await stage(more: more, grows: true)
+            XCTAssertEqual(
+                stage.reader.scroll.contentView.bounds.minY, stage.reader.end, accuracy: 1)
+            XCTAssertFalse(stage.place.reading.isAway)
+        }
     }
 
     func testAClickOpensAFoldedLine() async throws {

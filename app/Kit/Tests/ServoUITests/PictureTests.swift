@@ -147,6 +147,35 @@ import XCTest
         }
     }
 
+    /// What comes fades in, and the ground of the code that it is in stays as it is.
+    func testOnlyTheTextFades() throws {
+        func layout(_ code: String) -> RowLayout {
+            let transcript = Transcript()
+            let markdown = "```\nlet a = 1;\n" + code
+            transcript.replay([block(1, .reply(.init(markdown: markdown)), state: .live)])
+            return Composer(width: 400).lay(.init(row: transcript.rows[0]))
+        }
+        func color(_ view: RowView, _ point: CGPoint) throws -> NSColor {
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / view.bounds.width
+            return try XCTUnwrap(image.colorAt(x: Int(point.x * scale), y: Int(point.y * scale)))
+        }
+        let after = layout("              b")
+        let view = RowView(frame: CGRect(x: 0, y: 0, width: 400, height: after.height))
+        view.show(layout(""))
+        view.show(after)
+        let piece = try XCTUnwrap(after.pieces.last)
+        // In the spaces before the letter.
+        let spot = CGPoint(
+            x: view.inset + piece.origin.x + 30, y: piece.origin.y + piece.box.size.height - 6)
+        let beside = CGPoint(x: view.inset + 395, y: spot.y)
+        XCTAssertGreaterThan(try color(view, beside).alphaComponent, 0)
+        XCTAssertEqual(
+            try color(view, spot).alphaComponent, try color(view, beside).alphaComponent,
+            accuracy: 0.01)
+    }
+
     func testTheFontsAreItsOwn() {
         XCTAssertEqual(Look.text(15).fontName, "Geist-Regular")
         XCTAssertEqual(Look.text(13, weight: .medium).fontName, "Geist-Medium")

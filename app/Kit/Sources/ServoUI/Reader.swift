@@ -425,6 +425,9 @@ final class Reader: NSObject {
         // A scroller that always shows makes the clip view narrower, and moves no text.
         let new = min(max(scroll.frame.width - 2 * Look.margin, 200), Look.column)
         table.tableColumns.first?.width = scroll.contentView.bounds.width
+        // AppKit takes the width of a scroller off twice when it comes with the rows.
+        table.setFrameSize(
+            NSSize(width: scroll.contentView.bounds.width, height: table.frame.height))
         makeRoom(top: scroll.contentInsets.top)
         guard new != width else {
             if follows { settle() }
@@ -539,17 +542,18 @@ final class Reader: NSObject {
                     toEnd()
                 }
             } else if let (id, away) = anchor, let at = index(of: id, orAfter: true) {
-                move(to: table.rect(ofRow: at).minY - away)
+                // Less is left below it when the rows got lower.
+                move(to: min(table.rect(ofRow: at).minY - away, furthest))
             }
         }
     }
 
     @objc private func scrolled() {
-        // The clip view also moves when it gets another size, and there is nothing to leave while
-        // the list is empty.
+        // The clip view also moves when it or the scroll view gets another size, and there is
+        // nothing to leave while the list is empty.
         let isSame = clip.bounds.size == size
         size = clip.bounds.size
-        if !isMoving, isSame, !shown.isEmpty {
+        if !isMoving, !scroll.isSizing, isSame, !shown.isEmpty {
             let left = table.rowsEnd - inView.maxY
             follows = left < 24
             isPast = left < -1 && clip.bounds.minY > end + 1
@@ -959,6 +963,14 @@ final class ReaderTable: NSTableView {
 final class ReaderScroll: NSScrollView {
     /// What floats over the conversation at its bottom takes this much.
     var foot: CGFloat = 0
+    /// Whether it moves what is in view because it gets another size.
+    private(set) var isSizing = false
+
+    override func setFrameSize(_ size: NSSize) {
+        isSizing = true
+        super.setFrameSize(size)
+        isSizing = false
+    }
 
     /// The other style draws the scroller in a layer of its own that is too narrow for the knob.
     override var scrollerStyle: NSScroller.Style {
