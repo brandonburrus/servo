@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{ApprovalPolicy, SpendLimits};
+use super::{ApprovalPolicy, PermissionMode, SpendLimits};
 
 /// What becomes of a question when nobody is there to answer it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +64,17 @@ pub struct RunTerms {
     /// waits for the owner. After a crash it starts over with the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_active_ms: Option<u64>,
+    /// The mode of the run, in a session that has one of its own: the stricter of the two
+    /// holds. What the owner allowed in the session before the run does not count in it, and
+    /// neither does what they said there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<PermissionMode>,
+    /// The automation whose run it is, when one started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<AutomationRun>,
+    /// Which ends the owner is told of. Absent for what their config says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<RunTells>,
 }
 
 impl RunTerms {
@@ -76,7 +87,45 @@ impl RunTerms {
         with_from => from: Option<String>,
         with_ask_timeout_ms => ask_timeout_ms: Option<u64>,
         with_max_active_ms => max_active_ms: Option<u64>,
+        with_permissions => permissions: Option<PermissionMode>,
+        with_automation => automation: Option<AutomationRun>,
+        with_tells => tells: Option<RunTells>,
     );
+}
+
+/// Which ends of a run the owner is told of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RunTells {
+    /// Each of them.
+    #[default]
+    Always,
+    /// The ones that did not go well.
+    Problems,
+    Never,
+}
+
+/// Text that goes along with a message and is not its sender's: an issue, say, or what a
+/// check found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct OutsideText {
+    /// Where it came from, as in [`Input::from`](crate::Input::from).
+    pub from: String,
+    pub text: String,
+}
+
+impl OutsideText {
+    #[must_use]
+    pub fn new(from: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            from: from.into(),
+            text: text.into(),
+        }
+    }
 }
 
 /// What a session is a run of, when an automation started it.
@@ -88,6 +137,10 @@ pub struct AutomationRun {
     /// The `id` of the item that started it. Absent for one that a time or a person started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    /// What kind of thing started it, in words that go on from "it was started by", such as
+    /// `a failed check on GitHub`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
 }
 
 impl AutomationRun {
@@ -97,11 +150,13 @@ impl AutomationRun {
         Self {
             name: name.into(),
             item: None,
+            trigger: None,
         }
     }
 
     with_fields!(
         with_item => item: Option<String>,
+        with_trigger => trigger: Option<String>,
     );
 }
 

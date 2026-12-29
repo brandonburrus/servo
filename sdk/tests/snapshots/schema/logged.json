@@ -2768,6 +2768,17 @@
           "format": "uint64",
           "minimum": 0
         },
+        "automation": {
+          "description": "The automation whose run it is, when one started it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AutomationRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "from": {
           "description": "What started the run, in the words of whoever did.",
           "type": [
@@ -2815,6 +2826,28 @@
             "null"
           ],
           "additionalProperties": true
+        },
+        "permissions": {
+          "description": "The mode of the run, in a session that has one of its own: the stricter of the two\nholds. What the owner allowed in the session before the run does not count in it, and\nneither does what they said there.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tells": {
+          "description": "Which ends the owner is told of. Absent for what their config says.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunTells"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "type": {
           "type": "string",
@@ -3473,6 +3506,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "trigger": {
+          "description": "What kind of thing started it, in words that go on from \"it was started by\", such as\n`a failed check on GitHub`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5341,6 +5381,27 @@
       "required": [
         "router",
         "models"
+      ]
+    },
+    "RunTells": {
+      "description": "Which ends of a run the owner is told of.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "never"
+          ]
+        },
+        {
+          "description": "Each of them.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "The ones that did not go well.",
+          "type": "string",
+          "const": "problems"
+        }
       ]
     },
     "ServedBy": {

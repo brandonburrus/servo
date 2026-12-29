@@ -306,6 +306,14 @@ pub struct Input {
     /// letters, digits, `-`, and `_`, not starting with `queue_`, which the session's own
     /// names do.
     pub send_id: Option<crate::QueueId>,
+    /// What the session is held to for a run that begins with this message. Only a session
+    /// where nothing is at work takes one; any other refuses it as [`Error::Busy`].
+    ///
+    /// [`Error::Busy`]: crate::Error::Busy
+    pub terms: Option<Box<crate::RunTerms>>,
+    /// What is read right after it, as words that are not its sender's. Each counts as one
+    /// that has a [`from`](Self::from) does.
+    pub beside: Vec<crate::OutsideText>,
 }
 
 impl Input {
@@ -321,6 +329,8 @@ impl Input {
             from: None,
             typed: None,
             send_id: None,
+            terms: None,
+            beside: Vec::new(),
         }
     }
 
@@ -356,6 +366,20 @@ impl Input {
     #[must_use]
     pub fn with_send_id(mut self, send_id: Option<crate::QueueId>) -> Self {
         self.send_id = send_id;
+        self
+    }
+
+    /// The same message, with which a run begins. See [`Input::terms`].
+    #[must_use]
+    pub fn with_terms(mut self, terms: Option<crate::RunTerms>) -> Self {
+        self.terms = terms.map(Box::new);
+        self
+    }
+
+    /// The same message, with text from elsewhere after it. See [`Input::beside`].
+    #[must_use]
+    pub fn with_beside(mut self, beside: Vec<crate::OutsideText>) -> Self {
+        self.beside = beside;
         self
     }
 

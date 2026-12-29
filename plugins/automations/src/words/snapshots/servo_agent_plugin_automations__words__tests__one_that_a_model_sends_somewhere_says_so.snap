@@ -1,0 +1,21 @@
+---
+source: plugins/automations/src/words/tests.rs
+expression: "github(on, \"goes_to: dispatch\\n\", &manual)"
+---
+When
+  Checks     When someone comments in ada/news. Looks every 5 minutes, with the login of your gh
+  Starts     One run for each new thing it finds. What is there at first starts nothing, and neither does what an automation did
+  Goes to    A small model picks: one of its last 20 sessions, a new one, or none
+  Picked by  test/small, at most 100 times a day
+
+What it may do
+  Folder        ~/news
+  Commands      Asks you first, unless a rule allows it. Waits up to 24 hours for your answer, then takes it as no
+  Project       Its AGENTS.md, skills, config, and hooks apply, as they are at the time
+  What it gets  The title, text, and link of what was found, marked as not from you
+  Text from     Anyone on GitHub, so a stranger can write to this run
+
+Left at the default
+  Session    A new one gets no worktree
+  Model      Yours: test/model
+  Tells you  About problems and questions
