@@ -22,3 +22,7 @@ agent reviewer: It is fine.
 note: Allowed for this session: make *
 warning: guard failed at tool_before: it broke
 note: Compacted
+user: /improve file=src/a.rs
+note: Started Improve workflow: Improve, Show
+note: Improve workflow: Judge #2 failed. It timed out
+note: You stopped the Improve workflow after 14s

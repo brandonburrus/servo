@@ -479,7 +479,7 @@ impl SessionStore {
                     permission_id,
                     answer: servo_agent_sdk::PermissionDecision::Deny,
                     by: servo_agent_sdk::ApprovalBy::Policy,
-                    reason: Some("the session was forked before the owner answered".to_owned()),
+                    reason: Some("the session was forked before the user answered".to_owned()),
                 },
             ));
             rewritten.push(true);

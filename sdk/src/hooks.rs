@@ -1367,8 +1367,18 @@ impl ToolAfterInput {
 #[non_exhaustive]
 pub struct UserMessagePatch {
     pub input: String,
-    /// What the model reads after the message, as the plugin's own words and not as the
-    /// owner's. It is there only when the message is.
+    /// What the model reads after the message as a note of Servo's, for what a plugin that
+    /// ships with Servo knows itself. The model takes it at its word, so nothing goes in it
+    /// that somebody else wrote; that is what `context` is for. A surface shows nothing of
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The same, for what the model only has to have read: it is not sent again while the
+    /// model still has it word for word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<String>,
+    /// What the model reads after the message, as words that nobody vouches for: between two
+    /// lines which say that they are not the owner's. It is there only when the message is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// Whether only the model needs the `context`, because the person sees what it is about
@@ -1382,12 +1392,16 @@ impl UserMessagePatch {
     pub fn new(input: impl Into<String>) -> Self {
         Self {
             input: input.into(),
+            note: None,
+            reminder: None,
             context: None,
             quiet: false,
         }
     }
 
     with_fields!(
+        with_note => note: Option<String>,
+        with_reminder => reminder: Option<String>,
         with_context => context: Option<String>,
         with_quiet => quiet: bool,
     );

@@ -107,7 +107,7 @@ impl Walker<'_> {
                     if script.is_operand() {
                         self.expect_script(script, scope);
                     } else {
-                        self.fail("what it reads as a script cannot be told");
+                        self.fail_at(name, rest, 0);
                     }
                 }
             }

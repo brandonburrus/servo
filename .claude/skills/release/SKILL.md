@@ -45,7 +45,7 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
      PREV_TAG="$(gh api repos/brandonburrus/servo/releases/latest --jq .tag_name)"
      ```
 
-     Verify `$PREV_TAG` is an ancestor of `HEAD` with `git merge-base --is-ancestor "$PREV_TAG" HEAD`. If there is no final tag, stop and ask for the baseline version.
+     Verify `$PREV_TAG` is an ancestor of `HEAD` with `git merge-base --is-ancestor "$PREV_TAG" HEAD`. If there is no final tag, stop and ask for the baseline version. The tag of a [patch of an older commit](#patch-an-older-commit) is no ancestor: go on when `CHANGELOG.md` has its entry, and leave its fixes, which are on `main` as commits of their own, out of the new notes.
    - Read `docs/versions.json`. Its `current` version must match `$PREV_TAG` without the leading `v`; an rc release never becomes `current`. Otherwise stop and report the drift.
 
 2. **Choose the version.** Inspect the changes with `git log --no-merges --format='%h %s%n%b' "$PREV_TAG..HEAD"` and `git diff --stat "$PREV_TAG..HEAD"`. Review what changed and choose minor or patch per the rules above, and state the chosen version plus the commits that drove it. If there are no changes, stop.
@@ -152,6 +152,16 @@ This works from any clean checkout, in the cloud or on the owner's machine. Comm
    - When the owner asks for a change to the notes, edit both changelog files, run the script again, commit, push, and update the PR body.
    - When `main` moves, merge it into the branch, read the new commits, and add what a user notices to the notes. Delete `core/tests/fixtures/logs/$VERSION.jsonl` so that the script records it again, then do the same.
    - If the version changes, close the PR, delete the branch, and start again.
+
+## Patch an older commit
+
+Only when the owner wants a fix released without what `main` has gained since. The fix is merged into `main` first.
+
+1. Create `stable/<major>.<minor>` at the tag, `git cherry-pick` the fix onto it, and push it.
+2. Prepare the release PR as above from that branch, with that branch as its base instead of `main`.
+3. After the merge nothing starts by itself, because `tag-release.yml` runs only on `main`. With the owner's word, run `python3 scripts/release-steps.py start "$RELEASE_COMMIT"` once, on their machine, from a clean worktree of that commit. A cloud session cannot create the draft.
+4. A tag pushed by a person starts `release.yml` by itself, so there are two runs on the tag. Cancel the one with the event `workflow_dispatch`.
+5. Bring the release commit to `main` in a PR with another title than `chore: release v…`, which would release it again.
 
 ## Follow a release
 

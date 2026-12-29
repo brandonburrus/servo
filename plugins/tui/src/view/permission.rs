@@ -176,8 +176,11 @@ fn edge(view: &View<'_>, ask: &Ask, width: usize) -> Line<'static> {
     let label = match ask.stage {
         Stage::Remembering => "Allow for this session",
         Stage::Allowing => "Always allow",
-        _ if ask.rerun => "Run this command again?",
-        _ => "Run this command?",
+        _ => match ask.starts() {
+            Some((question, _)) => question,
+            None if ask.rerun => "Run this command again?",
+            None => "Run this command?",
+        },
     };
     let place = match view.permissions {
         0 | 1 => String::new(),
@@ -185,9 +188,12 @@ fn edge(view: &View<'_>, ask: &Ask, width: usize) -> Line<'static> {
     };
     let taken = 3 + cells(&place);
     let label = if taken + cells(label) + 2 <= width {
-        label
+        label.to_owned()
+    } else if ask.starts().is_some() {
+        // What would start is nowhere else in the box.
+        clip(label, width.saturating_sub(taken + 2))
     } else {
-        ""
+        String::new()
     };
     if taken + 1 > width {
         return field_edge('╭', '╮', width, border);
@@ -320,6 +326,22 @@ fn lay_out(ask: &Ask, inner: usize, palette: &Palette) -> Vec<Row> {
             palette.style(Role::Prose),
         ));
         hang(&mut rows, lead, said, inner, palette);
+    }
+    if let Some((_, about)) = ask.starts() {
+        for (index, text) in about.iter().enumerate() {
+            let role = if index == 0 { Role::Prose } else { Role::Dim };
+            hang(
+                &mut rows,
+                "",
+                toned(text, palette.style(role)),
+                inner,
+                palette,
+            );
+            if index == 0 {
+                rows.push(Row::new());
+            }
+        }
+        return rows;
     }
     line(&mut rows, ask, inner, palette);
     if let Some(shell) = &ask.shell {

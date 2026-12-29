@@ -122,7 +122,7 @@ impl Asked {
     pub fn answer(self) -> Result<QuestionReply> {
         Err(Error::Invalid(match self {
             Self::Answered(reply) => return Ok(reply),
-            Self::Declined => "the owner declined to answer".to_owned(),
+            Self::Declined => "the user declined to answer".to_owned(),
             Self::Cancelled => "the question was cancelled".to_owned(),
             Self::Nobody(why) => why,
         }))
@@ -184,6 +184,20 @@ pub struct QuestionLook {
     /// What the key that refuses does, such as `Back`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decline: Option<String>,
+    /// What each choice does, in the order of the choices. Empty when they say it themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<String>,
+    /// The choice that is selected first, counted from 0.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub first: usize,
+    /// The workflow that the title begins with, as it is written there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_first(at: &usize) -> bool {
+    *at == 0
 }
 
 /// The page of a question whose choices are only taken once it was read.
@@ -365,6 +379,22 @@ impl QuestionRequest {
         self.look.submit = Some(submit.into());
         self.look.decline = Some(decline.into());
         self
+    }
+
+    /// Offer `choices`, each with what it does, and select the one at `first`. The owner takes
+    /// one of them and says nothing else.
+    #[must_use]
+    pub fn with_explained(mut self, choices: Vec<(String, String)>, first: usize) -> Self {
+        (self.choices, self.look.about) = choices.into_iter().unzip();
+        self.look.first = first.min(self.choices.len().saturating_sub(1));
+        self.with_only_choices()
+    }
+
+    /// Ask about `workflow`, by the name that a person reads, which becomes the title.
+    #[must_use]
+    pub fn about_workflow(mut self, workflow: &str) -> Self {
+        self.look.workflow = Some(workflow.to_owned());
+        self.with_title(format!("{workflow} workflow"))
     }
 
     /// Show `page` first. The question needs choices, of which the owner takes one.

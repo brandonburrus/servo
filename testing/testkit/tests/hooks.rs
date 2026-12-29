@@ -414,6 +414,7 @@ async fn a_denied_call_never_runs_and_the_model_is_told_who_refused_it() {
                 plugin,
                 reason,
                 call_id,
+                ..
             } => Some((plugin, reason, call_id)),
             _ => None,
         })
@@ -435,7 +436,7 @@ async fn a_denied_call_never_runs_and_the_model_is_told_who_refused_it() {
     );
     assert_eq!(
         last.messages[2].text(),
-        "denied by guard: that is the whole filesystem"
+        "Not run: the hook guard refused it: that is the whole filesystem"
     );
 }
 

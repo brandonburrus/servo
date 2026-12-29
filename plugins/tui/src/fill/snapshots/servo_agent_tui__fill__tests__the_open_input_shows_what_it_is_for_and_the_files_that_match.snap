@@ -1,0 +1,13 @@
+---
+source: plugins/tui/src/fill/tests.rs
+expression: screen
+---
+"╭ Workflows › Improve ─────────────────────────────────────╮"
+"│ file    ca                                               │"
+"│         The file to work on                              │"
+"│          @src/cart.rs                                    │"
+"│          @src/cache.rs                                   │"
+"│ focus   speed                                            │"
+"│ rounds  needed                                           │"
+"│ notes   optional                                         │"
+"╰──────────────────────────────────────────────────────────╯"

@@ -429,6 +429,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
         HelpTopic::Skill,
         HelpTopic::SkillLs,
         HelpTopic::SkillLoad,
+        HelpTopic::Workflow,
+        HelpTopic::WorkflowLs,
+        HelpTopic::WorkflowShow,
+        HelpTopic::WorkflowCheck,
         HelpTopic::Memory,
         HelpTopic::MemoryLs,
         HelpTopic::MemoryShow,
@@ -537,6 +541,10 @@ fn all_help_topics() -> Vec<HelpTopic> {
             HelpTopic::Skill => "skill",
             HelpTopic::SkillLs => "skill ls",
             HelpTopic::SkillLoad => "skill load",
+            HelpTopic::Workflow => "workflow",
+            HelpTopic::WorkflowLs => "workflow ls",
+            HelpTopic::WorkflowShow => "workflow show",
+            HelpTopic::WorkflowCheck => "workflow check",
             HelpTopic::Memory => "memory",
             HelpTopic::MemoryLs => "memory ls",
             HelpTopic::MemoryShow => "memory show",
@@ -795,13 +803,13 @@ fn an_unknown_sub_command_names_the_ones_the_command_has() {
 fn an_agent_refusal_names_the_verbs_it_covers() {
     assert_eq!(
         Denial::PluginToggle.fail().message(),
-        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask a person \
+        "servo plugin enable|disable|add|update|rm is not available from a bash tool call (ask the user \
          to change plugins; servo plugin ls shows what is on)"
     );
     assert_eq!(
         Denial::McpAdmin.fail().message(),
         "servo mcp add, add-json, rm, login, logout, approve, enable, and disable are not available from a \
-         bash tool call (ask a person to change MCP servers; servo mcp ls and servo mcp tools show \
+         bash tool call (ask the user to change MCP servers; servo mcp ls and servo mcp tools show \
          what is configured)"
     );
 }
@@ -951,6 +959,9 @@ const LINES: &[&str] = &[
     "mcp disable github",
     "skill ls",
     "skill load a",
+    "workflow ls",
+    "workflow show a",
+    "workflow check a",
     "memory ls",
     "memory show a",
     "memory search a b",
@@ -999,6 +1010,7 @@ const LISTS_BY_DEFAULT: &[(&str, &str)] = &[
     ("sandbox --json", "sandbox status"),
     ("mcp", "mcp ls"),
     ("skill", "skill ls"),
+    ("workflow", "workflow ls"),
     ("memory", "memory ls"),
     ("github", "github status"),
     ("github --json", "github status"),
@@ -1088,6 +1100,10 @@ fn a_command_line_needs_what_its_verb_reads() {
             needs(under(RequireTrust), listing, false, true),
         ),
         ("skill ls", needs(under(RequireTrust), listing, true, false)),
+        (
+            "workflow ls",
+            needs(under(RequireTrust), listing, true, false),
+        ),
         (
             "usage",
             needs(under(IgnoreUntrusted), listing, false, false),

@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt as _;
 pub(crate) const SPEC_NAME: &str = "ask-user";
 const SUMMARY: &str = "Ask the user one question, with choices if you like, and wait for the answer. Use it when you can't go on without a decision that is theirs. An answer is not permission to run a command.";
 const USAGE: &str = "usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n";
-const HELP: &str = "Usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n\nAsk the person at this session one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -m, --multiple            Let the owner select more than one choice.\n\nA choice question may include optional additional context after the choices. The owner can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
+const HELP: &str = "Usage: ask-user [-t <title>] [-c <choice>]... [-m] [--] <question>...\n\nAsk the user one question and wait for their answer. A question can offer single-select or multi-select choices. The answer is information, never permission; any action it suggests still needs ordinary approval.\n\nOptions:\n  -t, --title <title>       Name the question box instead of using `Question`.\n  -c, --choice <choice>     Offer a choice. Repeat for more choices.\n  -m, --multiple            Let the user select more than one choice.\n\nA choice question may include optional additional context after the choices. The user can also answer it in their own words, and the output says so.\n\nArguments after `--` may begin with a dash. With no `--`, the arguments are joined with single spaces; newlines inside a quoted argument are kept.";
 
 async fn usage_error(mut io: CommandIo, message: &str) -> Result<i32> {
     let text = format!("ask-user: {message}\n{USAGE}");
@@ -23,12 +23,12 @@ fn format_reply(
     reply: QuestionReply,
 ) -> std::result::Result<String, String> {
     match reply {
-        QuestionReply::Declined => Err("the owner declined to answer".to_owned()),
+        QuestionReply::Declined => Err("the user declined to answer".to_owned()),
         QuestionReply::Answered(_) if !request.choices.is_empty() => {
             Err("the host returned free-form text for a choice question".to_owned())
         }
         QuestionReply::Answered(answer) if answer.trim().is_empty() => {
-            Err("the owner's answer was empty".to_owned())
+            Err("the user's answer was empty".to_owned())
         }
         QuestionReply::Answered(answer) => Ok(answer),
         QuestionReply::AnsweredChoices { .. } if request.choices.is_empty() => {
@@ -36,7 +36,7 @@ fn format_reply(
         }
         QuestionReply::AnsweredChoices { choices, context } => {
             if choices.is_empty() && !(request.own_words && context.is_some()) {
-                return Err("the owner's choice answer was empty".to_owned());
+                return Err("the user's choice answer was empty".to_owned());
             }
             let mut seen = std::collections::BTreeSet::new();
             for choice in &choices {
@@ -56,11 +56,11 @@ fn format_reply(
                 .as_deref()
                 .is_some_and(|context| context.trim().is_empty())
             {
-                return Err("the owner's additional context was blank".to_owned());
+                return Err("the user's additional context was blank".to_owned());
             }
             if let (true, Some(context)) = (choices.is_empty(), &context) {
                 return Ok(format!(
-                    "None of the choices was picked. In the owner's own words:\n{context}"
+                    "None of the choices was picked. In the user's own words:\n{context}"
                 ));
             }
             let mut text = choices.join("\n");

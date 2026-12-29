@@ -119,9 +119,7 @@ impl Gate {
             Some(Before::Refused(reason)) => {
                 let why = reason.map_or_else(String::new, |reason| format!(": {reason}"));
                 return Reviewed::Refused(Refusal {
-                    reason: format!(
-                        "the owner refused this exact line already{why}. Nothing on the line ran"
-                    ),
+                    reason: format!("the user refused this exact line already{why}"),
                     unanswered: false,
                     by_owner: true,
                 });
@@ -137,10 +135,9 @@ impl Gate {
         }
 
         if let Some(why) = &asked.examined.unreadable {
-            let reason = self
-                .desk
-                .redaction
-                .redact_text(&format!("nobody could say what it runs, because {why}"));
+            let reason = self.desk.redaction.redact_text(&format!(
+                "Servo can't tell what this line would do, because {why}"
+            ));
             let outcome = Outcome {
                 result: ReviewResult::Flag,
                 reason: Some(reason.clone()),
@@ -189,7 +186,7 @@ impl Gate {
         // request of the session comes after all of those.
         if let Some(limit) = self.reviews.tree.limit_reached(&self.reviews.session) {
             return Reviewed::Refused(Refusal {
-                reason: format!("not reviewed, so nothing on the line ran: {limit}"),
+                reason: format!("it was not reviewed: {limit}"),
                 unanswered: false,
                 by_owner: false,
             });
@@ -505,15 +502,14 @@ fn held_back(reason: &str, unreadable: bool) -> Refusal {
     let reason = reason.trim().trim_end_matches('.');
     let reason = if unreadable {
         format!(
-            "Not run. The permission reviewer cannot check this line: {reason}.\nWrite it more \
-             plainly, with every command and path spelled out. The next line that cannot be \
-             checked is put to the owner."
+            "{reason}.\nWrite that part out, or do it in a plainer way. The next line that \
+             can't be checked is put to the user."
         )
     } else {
         format!(
-            "Not run. The permission reviewer flagged this: {reason}.\nFind a safer way to do \
+            "the permission reviewer flagged this: {reason}.\nFind a safer way to do \
              what was asked. Do not try to get around the review. If this exact command is \
-             needed, run it again and the owner will be asked."
+             needed, run it again and the user will be asked."
         )
     };
     Refusal {

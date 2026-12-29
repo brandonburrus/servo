@@ -1,5 +1,6 @@
 use super::agent_steps::{Heading, SeenAgent, Step};
 use super::*;
+use servo_agent_sdk::protocol::RunningWorkflow;
 use servo_agent_sdk::{
     Change, HookPoint, Message, PERMISSIONS_ID, PermissionMode, ReportedAgent, SessionId,
     StoppedBy, Transcript, agent_answers, ended_caption, hook_caption, is_opening_text,
@@ -102,6 +103,8 @@ pub(crate) struct Conversation {
     pub(crate) turn_ms: Option<u64>,
     pub(crate) background_jobs: usize,
     pub(crate) live_agents: usize,
+    /// The workflow that is running.
+    pub(crate) workflow: Option<RunningWorkflow>,
     /// The agents this session started, by id.
     pub(crate) agents: HashMap<String, SeenAgent>,
     /// Hosted commands that are still running, and what a rollup counts of each.
@@ -271,6 +274,7 @@ impl Conversation {
             turn_ms: None,
             background_jobs: 0,
             live_agents: 0,
+            workflow: None,
             agents: HashMap::new(),
             nested: HashMap::new(),
             person: None,
@@ -724,9 +728,15 @@ impl Conversation {
                 Self::safe(output_inline);
                 Self::safe_option(output_path);
             }
-            EventPayload::ToolVetoed { plugin, reason, .. } => {
+            EventPayload::ToolVetoed {
+                plugin,
+                reason,
+                content,
+                ..
+            } => {
                 Self::safe(plugin);
                 Self::safe(reason);
+                Self::safe_option(content);
             }
             EventPayload::ShellStarted { command, .. } => Self::safe(command),
             EventPayload::CommandReaped {
@@ -950,9 +960,29 @@ impl Conversation {
                 self.agent(id, Step::Ended { state, at });
                 false
             }
+            // The line of the run says what happened, and the model says what came of it.
+            EventPayload::AgentReport { agents, .. }
+                if agents.iter().all(|agent| agent.workflow.is_some()) =>
+            {
+                false
+            }
             EventPayload::AgentReport {
                 content, agents, ..
             } => self.agent_report(&content, &agents),
+            EventPayload::PluginEvent { plugin, kind, data } => {
+                match WorkflowNews::read(&plugin, &kind, &data) {
+                    Some(WorkflowNews::Asked { workflow, line, .. }) if line.starts_with('/') => {
+                        self.asked_for_workflow(&workflow, line)
+                    }
+                    Some(news) => {
+                        // It comes whenever it happens, so a reply that is still being
+                        // written goes on where it began.
+                        self.push_block(Block::Workflow(news));
+                        true
+                    }
+                    None => false,
+                }
+            }
             EventPayload::HookContext { quiet: true, .. } => false,
             EventPayload::HookContext { handler, .. } if is_opening_text(&handler) => false,
             EventPayload::HookContext {
@@ -1125,6 +1155,7 @@ impl Conversation {
                 call_id,
                 plugin,
                 reason,
+                content,
             } => {
                 self.drop_composing();
                 self.finish_reply();
@@ -1135,7 +1166,7 @@ impl Conversation {
                 // person refused it.
                 self.push_block(if plugin == PERMISSIONS_ID {
                     Block::Failure {
-                        problem: reason,
+                        problem: content.unwrap_or(reason),
                         hint: "/permissions shows what decides each command".to_owned(),
                     }
                 } else {
@@ -1379,6 +1410,10 @@ impl Conversation {
         // the model received. One that reached a turn already running
         // activated nothing, so it is a feedback message that says what happened.
         self.reply = None;
+        // What happened to the run has a line of its own just above.
+        if matches!(trigger, Some(WakeTrigger::Workflow { .. })) {
+            return false;
+        }
         let (kind, text) = match trigger {
             Some(trigger) if steered => match ended_caption(&trigger) {
                 Some(text) => (NoteKind::Feedback, text),
@@ -1388,6 +1423,32 @@ impl Conversation {
             None => (NoteKind::Feedback, content),
         };
         self.push_block(Block::Note { kind, text });
+        true
+    }
+
+    /// Show the line that asked for `workflow`, unless the command that did so is still here
+    /// and has shown it.
+    fn asked_for_workflow(&mut self, workflow: &str, line: String) -> bool {
+        let is_same =
+            |other: &str| other.split_whitespace().next() == line.split_whitespace().next();
+        if self.own.held.as_deref().is_some_and(is_same) {
+            self.own.held = None;
+        } else if let Some(at) = self.own.line
+            && let Some(Block::User { text, .. }) = self.blocks.get(at)
+            && is_same(text)
+        {
+            return false;
+        }
+        let marks = crate::view::asked_marks(&line, workflow);
+        self.own.line = Some(self.blocks.end());
+        self.push_block(Block::User {
+            text: line,
+            ran: true,
+            files: Vec::new(),
+            attachments: Vec::new(),
+            marks,
+            agents: Vec::new(),
+        });
         true
     }
 
@@ -1533,7 +1594,7 @@ impl Conversation {
                 ran: true,
                 files,
                 attachments,
-                marks: name.map(|end| 0..end).into_iter().collect(),
+                marks: name.map(|end| (0..end, Role::Accent)).into_iter().collect(),
                 agents: Vec::new(),
             });
         }
@@ -2075,7 +2136,9 @@ impl Conversation {
 
     /// Ask the owner now, or queue the question behind what is on screen.
     fn question_requested(&mut self, call_id: &CallId, asked: WaitingQuestion) -> bool {
-        let counted = self.count_question(call_id);
+        // A plugin's step with keys of its own, such as setting web search up, is part of
+        // its command, and not a question from the model that the summary counts.
+        let counted = asked.look.decline.is_none() && self.count_question(call_id);
         if self.replaying {
             return counted;
         }

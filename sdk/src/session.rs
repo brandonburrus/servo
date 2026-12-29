@@ -17,10 +17,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::agents::{AgentInfo, AgentLoad, ChildHandle};
+use crate::assignment::Assignment;
 use crate::attention::Standing;
 use crate::changes::{ChangeSet, ChangeView, FileDiff};
 use crate::frontend::Completions;
 use crate::hooks::{ElicitationOutcome, ElicitationRequest, HookOutcome, HookPayload};
+use crate::hosted::{HostedJob, HostedWork, JobPost};
+use crate::lines::{LineOutcome, PluginLine, StartRequest};
 use crate::protocol::{
     AgentDefinition, ApprovalDecision, ApprovalId, ApprovalPolicy, CommandFilter, ContextEdit,
     ContextInfo, ContextUse, DEFAULT_MAX_DEPTH, Event, ForkTake, GrantDecision, GrantId, ModelRole,
@@ -107,6 +110,17 @@ pub struct ChildSpec {
     /// session asks counts.
     #[serde(default)]
     pub max_running: Option<usize>,
+    /// What the agent works for, when that is not the session it is started from. Every
+    /// ending of it goes there, and nothing is delivered to the session.
+    #[serde(skip)]
+    pub assignment: Option<Assignment>,
+    /// The step of a workflow that the agent does, as `Test#3`, for the session's record.
+    #[serde(default)]
+    pub step: Option<String>,
+    /// The number of the [hosted job](crate::HostedJob) that the agent works for. What it
+    /// spends counts toward the limits of that job too.
+    #[serde(skip)]
+    pub job: Option<String>,
 }
 
 impl ChildSpec {
@@ -133,6 +147,9 @@ impl ChildSpec {
             allow_unenforced_read_only: false,
             limits: SpendLimits::default(),
             max_running: None,
+            assignment: None,
+            step: None,
+            job: None,
         }
     }
 
@@ -148,6 +165,9 @@ impl ChildSpec {
         with_allow_unenforced_read_only => allow_unenforced_read_only: bool,
         with_limits => limits: SpendLimits,
         with_max_running => max_running: Option<usize>,
+        with_assignment => assignment: Option<Assignment>,
+        with_step => step: Option<String>,
+        with_job => job: Option<String>,
     );
 
     /// Run the child on a system prompt of its own.
@@ -226,6 +246,8 @@ pub struct Activity {
     /// How many surfaces show the session, this one included, when it goes on without them
     /// in a process of its own. `None` for one that ends with the process of its surface.
     pub surfaces: Option<usize>,
+    /// The workflow that is running in it, when one is.
+    pub workflow: Option<crate::protocol::RunningWorkflow>,
 }
 
 impl Activity {
@@ -236,6 +258,7 @@ impl Activity {
         with_turn_started_at_ms => turn_started_at_ms: Option<u64>,
         with_last => last: Option<Arc<TurnOutcome>>,
         with_surfaces => surfaces: Option<usize>,
+        with_workflow => workflow: Option<crate::protocol::RunningWorkflow>,
     );
 }
 
@@ -367,6 +390,17 @@ pub trait SessionRef: Send + Sync {
     fn approval_report(&self) -> Option<ApprovalReport> {
         None
     }
+    /// What this session works for, when it is an agent that a plugin of the session
+    /// above it started for work of its own.
+    fn assignment(&self) -> Option<Assignment> {
+        None
+    }
+    /// The work behind the newest [job](SessionOps::host_job) that `plugin` hosts in this
+    /// session, also once it has ended. It is how a plugin finds its work again after a
+    /// reload, which makes the plugin anew.
+    fn hosted_work(&self, _plugin: &str) -> Option<Arc<dyn HostedWork>> {
+        None
+    }
     /// The reasoning effort the next turn will ask for, and the levels this
     /// model supports.
     ///
@@ -466,6 +500,55 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot start an agent".to_owned(),
         ))
     }
+    /// Host work that goes on after the command that began it, as a job of this session.
+    ///
+    /// It is a job from the moment this returns. Whoever stops the session's jobs stops
+    /// it, and the session's end does.
+    async fn host_job(&self, _job: HostedJob) -> Result<Arc<dyn JobPost>> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot host a job".to_owned(),
+        ))
+    }
+    /// Run one line for a plugin, held to what holds a line of the model: the owner's
+    /// rules, `tool_before` hooks, and the sandbox. It returns when the line has ended.
+    async fn run_line(
+        &self,
+        _line: PluginLine,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<LineOutcome> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot run a command".to_owned(),
+        ))
+    }
+    /// Have the owner say yes to work that a command is about to begin, in every
+    /// permission mode. An entry of the owner's, or an answer they gave before, can say
+    /// it for them.
+    ///
+    /// # Errors
+    ///
+    /// Why it may not begin, in words for the model.
+    async fn allow_start(
+        &self,
+        _start: StartRequest,
+        _call_id: Option<&crate::CallId>,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session cannot ask its user".to_owned(),
+        ))
+    }
+    /// Stop the [hosted job](Self::host_job) `id`, and wait until it has. `false` when no
+    /// hosted job has that number.
+    async fn stop_job(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Leave a line for the next time the session asks the model. It starts no turn.
+    fn leave_note(&self, _line: &str) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot leave the session a note".to_owned(),
+        ))
+    }
     /// Every agent below this session, each one's own agents right after it.
     async fn agents(&self) -> Result<Vec<AgentInfo>> {
         Ok(Vec::new())
@@ -560,13 +643,26 @@ pub trait SessionOps: SessionRef {
             "this session handle cannot start a turn".to_owned(),
         ))
     }
+    /// Have a config that was just changed apply once the work that runs is over, and before
+    /// the next turn, one of [`start_turn`](Self::start_turn) included.
+    fn apply_config_later(&self) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot apply a config".to_owned(),
+        ))
+    }
+    /// Write an event of `plugin` into the log, from which a surface draws a line.
+    fn log_event(&self, _plugin: &str, _kind: &str, _data: serde_json::Value) -> Result<()> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot keep an event".to_owned(),
+        ))
+    }
     /// Ask the owner something that belongs to no command, and wait for what they say.
     ///
     /// `None` when nobody was there to answer. Dropping the future takes the question
     /// back. The question holds a session that goes on by itself, as any other does.
     async fn ask_owner(&self, _question: QuestionRequest) -> Result<Option<QuestionReply>> {
         Err(crate::Error::Invalid(
-            "this session handle cannot ask the owner".to_owned(),
+            "this session handle cannot ask the user".to_owned(),
         ))
     }
     /// The settings of `plugin` as the config has them now, which can be newer than those the

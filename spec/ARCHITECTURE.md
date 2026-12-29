@@ -42,6 +42,7 @@ The design-relevant requirements are:
 
 - Rust, single static binary per platform. macOS first. The benchmark containers use a Linux musl build. Native Windows support is tracked separately.
 - Frontier models only. No prompt scaffolding for weaker models.
+- The model or the user acts. Servo by itself only guards and keeps books ([ADR-0146](adr/0146-the-model-or-the-user-acts.md)).
 - No PTY: commands run with stdin closed and no controlling terminal.
 - License split: `servo-agent-sdk` is MIT. Everything else is FSL-1.1-MIT ([ADR-0010](adr/0010-publishable-crates.md)).
 - Commands run with the user's permissions under the `none` executor; on macOS the `macos` executor (Seatbelt) is the default. Terminal MVP documents the `none` risk here and in the README, not in a dismissible notice.
@@ -132,9 +133,9 @@ flowchart LR
 | `plugins/search` | `servo-agent-plugin-search` | FSL | yes | `search`: web pages that match a query, through Tavily, Firecrawl, Exa, or a SearXNG server that the owner chose, and the boxes that set one up ([F56](ROADMAP.md), [web search](tech/web-search.md), [ADR-0129](adr/0129-search-starts-as-a-trial-and-halts-at-its-limit.md)) | sdk |
 | `plugins/reflection` | `servo-agent-plugin-reflection` | FSL | yes | Empty placeholder that holds the name for the planned [reflection](tech/reflection.md) plugin ([F194](ROADMAP.md)) | — |
 | `plugins/web` | `servo-agent-plugin-web` | FSL | yes | Empty placeholder that holds the name for the planned [web](tech/web.md) plugin ([F71](ROADMAP.md)) | — |
-| `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | Empty placeholder that holds the name for the planned [workflows](tech/workflows.md) plugin ([F58](ROADMAP.md)) | — |
+| `plugins/workflows` | `servo-agent-plugin-workflows` | FSL | yes | [Workflows](tech/workflows.md): reads and checks a `WORKFLOW.md`, runs its agents and commands, and adds the `workflow` command, `/workflows`, and one slash command per workflow ([F58](ROADMAP.md)) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
-| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend), `otlp` (OTLP export in core), and `voice` (voice input) | core, sdk, plugin-agents, plugin-auto-merge, plugin-btw, plugin-checkpoints, plugin-commands, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-copilot, plugin-github, plugin-goals, plugin-hooks, plugin-jobs, plugin-mcp, plugin-search, plugin-secrets, plugin-sandbox, plugin-skills, plugin-voice (optional), plugin-worktree, tui (optional) |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. Default features are `tui` (terminal frontend), `otlp` (OTLP export in core), and `voice` (voice input) | core, sdk, plugin-agents, plugin-auto-merge, plugin-btw, plugin-checkpoints, plugin-commands, plugin-budgeting, plugin-compaction, plugin-context, plugin-context-files, plugin-copilot, plugin-github, plugin-goals, plugin-hooks, plugin-jobs, plugin-mcp, plugin-search, plugin-secrets, plugin-sandbox, plugin-skills, plugin-voice (optional), plugin-workflows, plugin-worktree, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, session and manager fakes, recording sinks, and reply builders | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Shared scenario drivers and mock Chat Completions, Messages, Responses, Generate Content, and Interactions server (axum, SSE) in its library, real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
@@ -178,6 +179,7 @@ session connection has a loopback suite in one process and an end-to-end one acr
 |---|---|---|---|
 | Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
 | Plugin mechanism | Compile-time Rust crates; JSON-RPC subprocess plugins deferred | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Who acts | The model or the user; Servo informs, guards, and keeps books | Servo finishing work for the model, such as its commits | [0146](adr/0146-the-model-or-the-user-acts.md) |
 | Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
 | Provider APIs | Built into core behind the `Provider` trait; a plugin can add another | A plugin per vendor; Chat Completions only | [0089](adr/0089-provider-apis-are-built-into-core.md) |
 | Process model | One process per session, apart from its terminal ([detached sessions](tech/detached-sessions.md)) | Always-on daemon | [0005](adr/0005-process-per-session.md), [0062](adr/0062-a-session-has-its-own-host.md) |

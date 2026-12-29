@@ -171,16 +171,53 @@ pub(crate) fn seam(
 /// The title is the box; the keys are the same on every box of its kind. The rule
 /// gives way first, then the keys, and the title is what stays.
 pub(crate) fn top(width: usize, title: &str, keys: &str, palette: &Palette) -> Line<'static> {
+    top_with(width, title, None, keys, palette)
+}
+
+/// `title` with the `workflow` that it begins with in the color of workflows, and the rest in
+/// `style`.
+pub(crate) fn naming(
+    title: &str,
+    workflow: Option<&str>,
+    style: Style,
+    palette: &Palette,
+) -> Vec<Span<'static>> {
+    let rest = workflow.and_then(|name| title.strip_prefix(name));
+    // A title that was cut inside the name is nothing but that name.
+    let is_cut = workflow.is_some_and(|name| {
+        let start = title.strip_suffix('…');
+        start.is_some_and(|start| name.starts_with(start))
+    });
+    let (name, rest) = match rest {
+        Some(rest) => title.split_at(title.len() - rest.len()),
+        None if is_cut => (title, ""),
+        None => ("", title),
+    };
+    let named = style.patch(palette.style(Role::Workflow));
+    [(name, named), (rest, style)]
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+        .map(|(text, style)| Span::styled(text.to_owned(), style))
+        .collect()
+}
+
+/// [`top`] with a title that begins with the name of `workflow`.
+pub(crate) fn top_with(
+    width: usize,
+    title: &str,
+    workflow: Option<&str>,
+    keys: &str,
+    palette: &Palette,
+) -> Line<'static> {
     let dim = palette.style(Role::Dim);
     let with_keys = !keys.is_empty() && width > 8 + cells(title) + cells(keys);
     let question = match with_keys {
         true => title.to_owned(),
         false => fit(title, width.saturating_sub(5)),
     };
-    let mut ahead = vec![
-        Span::raw(" "),
-        Span::styled(question, palette.style(Role::Prose)),
-    ];
+    let mut ahead = vec![Span::raw(" ")];
+    let prose = palette.style(Role::Prose);
+    ahead.extend(naming(&question, workflow, prose, palette));
     match with_keys {
         true => {
             ahead.push(Span::raw("  "));

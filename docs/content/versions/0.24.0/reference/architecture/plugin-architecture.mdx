@@ -1,0 +1,205 @@
+---
+title: Plugin Architecture
+description: "How Servo is split into crates, what a plugin can add, how plugins load at startup, and what the host checks."
+order: 40
+---
+
+Most of what Servo does is in plugins: Rust crates that are compiled into the `servo` binary
+and add commands, hooks, or a frontend to a small core. This page says how the crates depend
+on each other, what a plugin can add, and what happens between startup and the first session.
+
+A plugin has two parts: a manifest that names it, and a `register` function that adds its
+contributions to a registry.
+
+```rust
+#[async_trait]
+impl Plugin for Hello {
+    fn manifest(&self) -> Manifest {
+        let version = env!("CARGO_PKG_VERSION");
+        Manifest::new("hello", version, "Adds the hello command")
+    }
+
+    async fn register(
+        &self,
+        registry: &mut Registry,
+        _config: &PluginConfig,
+    ) -> Result<()> {
+        registry.command(Arc::new(HelloCommand));
+        Ok(())
+    }
+}
+```
+
+These are harness plugins. Folders of skills, commands, and MCP servers that you install are
+[Agent Plugins](/docs/customize/agent-plugins/), which contain no Rust and are not covered here.
+
+## Crates
+
+| Crate | Role |
+|---|---|
+| `servo-agent-sdk` | The contract: the `Plugin` trait, the registry, every trait a plugin can implement, and the wire types. |
+| `servo-agent-core` | The host: the agent loop, sessions, the command runtime, the system prompt, the built-in provider APIs, and the executor without a sandbox. |
+| `servo-agent-plugin-<name>` | One [built-in plugin](/reference/built-in-plugins/) each, such as `servo-agent-plugin-jobs`. |
+| `servo-agent-tui` | The terminal interface, which is a plugin too. |
+| `servo-agent` | The `servo` binary. It links the core and the plugins, and holds the list of what to load. |
+
+`servo-agent-sdk` has the MIT license. The other crates have the FSL-1.1-MIT license.
+
+### Who depends on whom
+
+```text
+servo-agent ──┬── servo-agent-core ───────────┐
+              ├── servo-agent-tui ────────────┼── servo-agent-sdk
+              └── servo-agent-plugin-<name> ──┘
+```
+
+- A plugin depends only on `servo-agent-sdk`. It cannot reach into the core or another plugin,
+  and `task deps:rule` fails a build where one does.
+- The core knows no plugin by name. It is given a list and loads it.
+- Only the binary knows both sides, so that is where a build is put together.
+
+### Builds with fewer parts
+
+The core compiles and passes its tests with no frontend. The binary has three features, all on
+by default:
+
+| Feature | What a build without it loses |
+|---|---|
+| `tui` | The interactive terminal. `servo run` and the `servo session` commands stay. |
+| `voice` | Voice input. |
+| `otlp` | The export of traces over OTLP. |
+
+`cargo check -p servo-agent --no-default-features` checks the build without all three.
+
+### Builds with more plugins
+
+A binary of your own can call `servo_agent::run` with a list of plugins. One that has the id of
+a built-in plugin takes its place. The others load after the built-in ones.
+
+## What a plugin can add
+
+A plugin does not run a loop of its own and does not change the conversation directly. It adds
+pieces that the core calls at fixed points.
+
+For the model:
+
+| Contribution | What it is |
+|---|---|
+| Command | A program the model runs through its `bash` tool, with a summary in the prompt and its own `--help`. |
+| External command | An executable file on the same command path. It runs through the session's executor, with no shell and a filtered environment. |
+| Prompt contribution | A named block in the system prompt. |
+| Opening text | Words the model reads before the first message. |
+
+For the session:
+
+| Contribution | What it is |
+|---|---|
+| Hook | A callback at a point of a session, turn, model request, or command. |
+| Context policy | What the model is sent of the conversation. |
+| Provider | An API that `providers.*.api` can name. |
+| Executor | A way to run commands that `sandbox.mode` can name. A different sandbox is a different executor. |
+| Reviewer, decision provider, undo check | The parts of the [`auto` permission mode](/reference/plugin-sdk/command-review/). |
+| Secret store, redactor | Where secrets are kept, and what removes them from text. |
+
+For the person:
+
+| Contribution | What it is |
+|---|---|
+| Frontend | A way to start and drive a session, such as the terminal. |
+| Slash command | A command you type, such as `/model`. A source can add and remove some while a session runs. |
+| Name source | Names that can follow an `@`. |
+| Prompt adornment, live status | Text drawn at the prompt, and short labels such as a wait for the keychain. |
+| Dictation | A source of spoken text for the prompt field. |
+| Change source, spending source, GitHub reader | What `/diff`, the usage reports, and mentions of issues read. |
+
+The [registry reference](/reference/plugin-sdk/registration/#registry) has the method for each.
+
+## Where a new feature goes
+
+| You want to add | Make it |
+|---|---|
+| Something the model can do | A command. The model keeps its one tool, `bash`. |
+| A new way to use a session | A frontend that drives sessions through `Sessions`. |
+| A model service with an API of its own | A provider factory. |
+| A different sandbox | An executor factory. |
+| A type that both sides of the contract use | A type in `servo-agent-sdk`. |
+
+The agent loop, the `bash` tool, and the conversation itself stay in the core.
+
+## Loading at startup
+
+Servo loads the plugins in the order of [one fixed list](/reference/built-in-plugins/#load-order).
+It stops at the first error, which names the plugin or the setting.
+
+<Steps>
+
+1. **Read the manifests.** Each id has the right form and is used once, no id is that of a core
+   setting, and each plugin was built for an `api_version` this Servo supports. The ids `tui`
+   and `sandbox` are the exception: those blocks are shared with the core.
+2. **Match the config.** Every top-level key of `config.json` is a core setting or an installed
+   plugin.
+3. **Check project settings.** A project's file may only tighten the settings that a plugin
+   [marks as limits](/reference/plugin-sdk/registration/#narrowing-project-layers).
+4. **Decide what is on.** `<id>.disabled` drops a plugin before it registers. `core` cannot be
+   turned off.
+5. **Register.** Each plugin that is on registers once, in list order.
+6. **Look for conflicts.** Two plugins cannot claim the same [name or role](#names-and-conflicts).
+7. **Check what the config selects.** `sandbox.mode` and each `providers.*.api` have to name
+   something that a plugin registered.
+
+</Steps>
+
+The result is frozen, and every session of that load uses the same set. The ids and versions of
+the plugins are recorded in the session's
+[`session.created`](/reference/servo-events/) event, so a stored session says what it ran with.
+
+### Order of contributions
+
+The list decides who registers first. Three kinds of contribution have an order of their own:
+
+| Contribution | Ordered by |
+|---|---|
+| Prompt blocks | Their own `order()`, then the `priority` in the manifest. |
+| Hooks at one point | Their phase (`early`, `normal`, `late`, `last`), then the plugin id. |
+| Context policies | Which one [wraps](/reference/plugin-sdk/registration/#registry) which. The host uses the outermost, and no setting selects it. |
+
+### When plugins register again
+
+`register` can be called more than once in a process:
+
+- An interactive start loads the plugins with only your own config first, so that the terminal
+  can draw. It loads them again with what the project may set, and once more after you answer
+  the trust question. See
+  [Startup and presentation](/reference/plugin-sdk/frontends/#startup-and-presentation).
+- `/reload` builds a new set and gives it to the session only when all of it loaded. A reload
+  that fails leaves the old set in place. One that succeeds is recorded as `session.reloaded`.
+
+Nothing registers between turns.
+
+## Names and conflicts
+
+Each contribution carries the id of its plugin, which `servo plugin ls` and the breakdown of the
+prompt show. These have to be unique in a build, and a conflict is a startup error that names
+both plugins:
+
+| Claimed by one plugin only | Detail |
+|---|---|
+| Command name | Commands and external commands share the names. |
+| Slash command name or alias | They share one set of names. |
+| Frontend id, executor id, context policy id | Each kind has its own names. |
+| Provider `api` | Shared with decision providers. |
+| Secret store, redactor, dictation, reviewer | A build has one of each. |
+
+Two cases are not errors:
+
+- A slash command whose name comes from a file, such as a skill's, gives way to a built-in
+  command with the same name. Servo leaves it out and shows a warning.
+- Live status ids are unique only within a plugin. When two plugins use one id, the first that
+  has something to show wins, by `priority`.
+
+## Related
+
+- [Servo SDK](/reference/plugin-sdk/), and [Registration](/reference/plugin-sdk/registration/) for the manifest and the registry
+- [Harness Built-ins](/reference/built-in-plugins/)
+- [Agentic Loop](/reference/architecture/agent-loop/)
+- [How Plugins Fit Together](/docs/understand/plugins-and-extensions/)

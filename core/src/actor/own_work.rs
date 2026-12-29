@@ -130,6 +130,12 @@ impl OwnWork {
         Ok(turn)
     }
 
+    /// Have the session reload its config once it is idle, before the next turn.
+    pub(crate) fn apply_config(&self) -> Result<()> {
+        let calls = self.wired()?.calls.upgrade().ok_or_else(over)?;
+        calls.send(Call::Apply { reply: None }).map_err(|_| over())
+    }
+
     /// Put `question` to the owner, and wait for what becomes of it.
     pub(crate) async fn ask(
         &self,
@@ -142,11 +148,13 @@ impl OwnWork {
         let mut question = question.validate()?;
         if question.look.secret {
             return Err(Error::Invalid(
-                "only a command can ask the owner for a secret".to_owned(),
+                "only a command can ask the user for a secret".to_owned(),
             ));
         }
         question.question = redaction.redact_text(&question.question);
         question.title = question.title.map(|title| redaction.redact_text(&title));
+        let look = &mut question.look;
+        look.warning = look.warning.take().map(|said| redaction.redact_text(&said));
         let _asking = StayOpen::counted(&self.asking);
         // It belongs to no call, and its record has to name one.
         let call_id = CallId::from(ids.next("call"));

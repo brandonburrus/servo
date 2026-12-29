@@ -1,0 +1,215 @@
+//! What the coordinator and the owner do about a step that failed.
+
+use std::collections::BTreeMap;
+
+use crate::plan::Plan;
+use crate::value::Value;
+
+use super::{Action, Progress, Run, State};
+
+impl Run {
+    /// The lanes that have failed and wait for a repair, as stage and lane.
+    pub(crate) fn repairs(&self) -> Vec<(usize, usize)> {
+        if !matches!(self.record.state, State::Running | State::Blocked) {
+            return Vec::new();
+        }
+        let stages = self.record.stages.iter().enumerate();
+        let lanes = stages.flat_map(|(at, stage)| {
+            let lanes = stage.lanes.iter().enumerate();
+            lanes
+                .filter(|(_, lane)| lane.state == Progress::Failed && !lane.passed_over)
+                .map(move |(lane, _)| (at, lane))
+        });
+        // What is inside a group that has failed or was left is repaired with the group.
+        lanes
+            .filter(|(stage, _)| {
+                let mut groups = self.record.groups(*stage);
+                groups.all(|work| self.record.works[work].state == Progress::Running)
+            })
+            .collect()
+    }
+
+    /// The work that last failed in a lane.
+    pub(crate) fn last(&self, (stage, lane): (usize, usize)) -> Option<usize> {
+        let lane = &self.record.stages[stage].lanes[lane];
+        let mut tries = lane.tries.iter().rev();
+        tries.find_map(|rounds| rounds.last().copied())
+    }
+
+    /// The failed step that somebody calls `name`.
+    ///
+    /// # Errors
+    ///
+    /// Says that nothing with this name waits for a repair, or that several do.
+    pub(crate) fn failed(&self, name: &str) -> Result<(usize, usize), String> {
+        let repairs = self.repairs();
+        let called = |lane: &(usize, usize)| self.last(*lane).map(|work| self.name(work));
+        let exact = repairs
+            .iter()
+            .find(|lane| called(lane).is_some_and(|it| it.eq_ignore_ascii_case(name)));
+        if let Some(lane) = exact {
+            return Ok(*lane);
+        }
+        let plan = Plan::new(&self.workflow);
+        let heading = |(stage, _): &(usize, usize)| {
+            plan.nodes[self.record.stages[*stage].step]
+                .step
+                .name
+                .as_str()
+        };
+        let fitting: Vec<_> = repairs
+            .iter()
+            .filter(|lane| heading(lane).eq_ignore_ascii_case(name))
+            .collect();
+        let names = |lanes: Vec<&(usize, usize)>| {
+            let names: Vec<_> = lanes.into_iter().filter_map(called).collect();
+            names.join(", ")
+        };
+        match fitting.as_slice() {
+            [lane] => Ok(**lane),
+            [] if repairs.is_empty() => Err(format!(
+                "{name} does not wait for a repair, and nothing else does"
+            )),
+            [] => Err(format!(
+                "{name} does not wait for a repair; these do: {}",
+                names(repairs.iter().collect())
+            )),
+            _ => Err(format!("{name} is several steps: {}", names(fitting))),
+        }
+    }
+
+    /// Run a failed step or group again.
+    ///
+    /// # Errors
+    ///
+    /// Says why it cannot be.
+    pub fn redo(&mut self, name: &str) -> Result<Vec<Action>, String> {
+        let (stage, lane) = self.failed(name)?;
+        let lane = &mut self.record.stages[stage].lanes[lane];
+        if lane.ran_out {
+            return Err(format!(
+                "{name} did all of its rounds; take the last one as it is with \
+                 `workflow finish {name}`, or go on without it with `workflow skip {name}`"
+            ));
+        }
+        lane.state = Progress::Running;
+        lane.tries.push(Vec::new());
+        Ok(self.advance())
+    }
+
+    /// Go on without a failed step.
+    ///
+    /// # Errors
+    ///
+    /// Says why it cannot be.
+    pub fn skip(&mut self, name: &str) -> Result<Vec<Action>, String> {
+        let (stage, lane) = self.failed(name)?;
+        let lane = &mut self.record.stages[stage].lanes[lane];
+        lane.passed_over = true;
+        lane.ran_out = false;
+        lane.kept = Some(false);
+        Ok(self.advance())
+    }
+
+    /// Give the results of a failed step by hand. A loop that ran out takes its last round as
+    /// it is, and needs none.
+    ///
+    /// # Errors
+    ///
+    /// Says why it cannot be.
+    pub fn finish(
+        &mut self,
+        name: &str,
+        results: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Vec<Action>, String> {
+        let (stage, lane) = self.failed(name)?;
+        let work = self.last((stage, lane)).ok_or("it never started")?;
+        let plan = Plan::new(&self.workflow);
+        let step = plan.nodes[self.record.stages[stage].step].step;
+        if self.record.stages[stage].lanes[lane].ran_out {
+            if !results.is_empty() {
+                return Err(format!(
+                    "{name} takes its last round as it is, so it needs no results"
+                ));
+            }
+            self.record.stages[stage].lanes[lane].state = Progress::Finished;
+            return Ok(self.advance());
+        }
+        if !step.steps().is_empty() {
+            return Err(format!(
+                "{name} is a group, and its results come from its steps; use `workflow redo` or \
+                 `workflow skip`"
+            ));
+        }
+        let results = step.results(results).map_err(|wrong| wrong.join("\n"))?;
+        self.record.works[work].state = Progress::Finished;
+        self.record.works[work].results = results;
+        self.record.stages[stage].lanes[lane].state = Progress::Running;
+        Ok(self.advance())
+    }
+}
+
+impl crate::file::Step {
+    /// Read what was handed back for each result of this step.
+    ///
+    /// # Errors
+    ///
+    /// Each result that is missing, unknown, or of the wrong type.
+    pub fn results(
+        &self,
+        given: &BTreeMap<String, Vec<String>>,
+    ) -> Result<BTreeMap<String, Value>, Vec<String>> {
+        let mut fields = self.outputs.clone();
+        if fields.is_empty() {
+            let own: &[(&str, crate::value::Type)] = match self.kind {
+                crate::file::Kind::Agent { .. } => &[("answer", crate::value::Type::Text)],
+                _ => &[],
+            };
+            fields.extend(own.iter().map(|(name, ty)| crate::value::Field {
+                name: (*name).to_owned(),
+                ty: ty.clone(),
+            }));
+        }
+        let mut wrong = Vec::new();
+        let mut results = BTreeMap::new();
+        for name in given.keys() {
+            if !fields.iter().any(|field| field.name == *name) {
+                let known: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+                wrong.push(match known.is_empty() {
+                    true => format!("{name} is not a result of this step, which has none"),
+                    false => format!(
+                        "{name} is not a result of this step; it has {}",
+                        known.join(", ")
+                    ),
+                });
+            }
+        }
+        for field in fields {
+            match given.get(&field.name) {
+                None if field.ty.is_list() => {
+                    wrong.push(format!(
+                        "{0} is missing; for an empty list write {0}=",
+                        field.name
+                    ));
+                }
+                None => wrong.push(format!("{} is missing", field.name)),
+                Some(given) => {
+                    // One empty value is how an empty list is written.
+                    let empty =
+                        field.ty.is_list() && matches!(given.as_slice(), [one] if one.is_empty());
+                    match field.ty.value(if empty { &[] } else { given }) {
+                        Ok(value) => {
+                            results.insert(field.name, value);
+                        }
+                        Err(why) => wrong.push(format!("{} {why}", field.name)),
+                    }
+                }
+            }
+        }
+        if wrong.is_empty() {
+            Ok(results)
+        } else {
+            Err(wrong)
+        }
+    }
+}

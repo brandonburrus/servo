@@ -834,6 +834,10 @@
           },
           "type": "array"
         },
+        "open": {
+          "description": "Whether it opens with what is behind that row on the whole page. When there is no other\nrow, there is no list to go back to either.",
+          "type": "boolean"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/BrowserRow"
@@ -860,6 +864,13 @@
             "$ref": "#/$defs/BrowserView"
           },
           "type": "array"
+        },
+        "workflow": {
+          "description": "The workflow that the title of the page begins with, whose name is drawn in its color.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -970,6 +981,10 @@
             "null"
           ]
         },
+        "numbered": {
+          "description": "Whether `text` ends in a number of its own, as `Test #2` does. Its `#` is drawn dim.",
+          "type": "boolean"
+        },
         "other": {
           "description": "What it says in a view with [`BrowserView::other`], when that is something else.",
           "type": [
@@ -998,6 +1013,17 @@
             "string",
             "null"
           ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Role"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tone of `text`, here and wherever it is a title, for a name that is known by its\ncolor."
         },
         "under": {
           "description": "The [`Head`](BrowserRowKind::Head) or [`Label`](BrowserRowKind::Label) row it\nbelongs to.",
@@ -3102,6 +3128,13 @@
     "ForkWorkspace": {
       "description": "Where a fork works, and what its files started as.",
       "properties": {
+        "base": {
+          "description": "The source's `HEAD`, when `start` is a commit Servo made of the changes that were not\ncommitted there. Absent when the branch started at `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "branch": {
           "description": "The branch of that worktree.",
           "type": [
@@ -5282,6 +5315,39 @@
           "type": "object"
         },
         {
+          "description": "A file, with a number before each of its lines. The person can copy it.",
+          "properties": {
+            "language": {
+              "description": "The language that it is code in, such as `python`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "description": "The line, counted from 1, that it is opened at.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "source",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Words about what is being read, drawn dimmed so they are not taken for it.",
           "properties": {
             "text": {
@@ -5442,6 +5508,27 @@
           },
           "required": [
             "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The end of something that goes on elsewhere, in a dim box that has `title` in its edge.",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "const": "preview",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
             "text"
           ],
           "type": "object"
@@ -5873,6 +5960,32 @@
           "required": [
             "type",
             "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The command begins work of its own, such as a workflow, which the owner is asked\nabout in every mode.",
+          "properties": {
+            "about": {
+              "description": "What would begin, a line each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "description": "What they are asked.",
+              "type": "string"
+            },
+            "type": {
+              "const": "start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "question",
+            "about"
           ],
           "type": "object"
         },
@@ -6415,6 +6528,13 @@
     "QuestionBlock": {
       "description": "What a [`BlockKind::Question`] asks the owner. What they answered is not in the log.",
       "properties": {
+        "about": {
+          "description": "What each choice does, in the order of the choices. Empty when they say it themselves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "allow_blank": {
           "type": "boolean"
         },
@@ -6433,6 +6553,12 @@
             "string",
             "null"
           ]
+        },
+        "first": {
+          "description": "The choice that is selected first, counted from 0.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         },
         "multiple": {
           "type": "boolean"
@@ -6500,6 +6626,13 @@
         },
         "warning": {
           "description": "One line on what is not as usual about it, which stands out.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workflow": {
+          "description": "The workflow that the title begins with, as it is written there.",
           "type": [
             "string",
             "null"
@@ -7091,6 +7224,11 @@
         {
           "const": "agent",
           "description": "What somebody else does or decides: the name of an agent and the mark of its work,\nthe reviewer, and on a page what another level sets.",
+          "type": "string"
+        },
+        {
+          "const": "workflow",
+          "description": "Everything that is a workflow: its name, and the mark of each line about it.",
           "type": "string"
         },
         {
@@ -8915,7 +9053,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Absent for the slash command that started a workflow, which the model does not read."
         },
         "queue_id": {
           "anyOf": [

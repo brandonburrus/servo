@@ -161,8 +161,7 @@ const UNANSWERED_APPROVAL_NOTE: &str = "The sandbox refused part of this command
     before the refusal happened.";
 
 /// Why a call is refused when servo ended while the owner was asked about it.
-const UNANSWERED_PERMISSION_NOTE: &str = "servo ended before the owner answered. Nothing on the \
-    line ran";
+const UNANSWERED_PERMISSION_NOTE: &str = "servo ended before the user answered";
 
 /// What a person's command reads when servo ended while asking whether to run it.
 const UNSTARTED_APPROVAL_NOTE: &str = "servo ended before the request to run this command \
@@ -547,6 +546,7 @@ fn turn_recovery(
                 call_id: call,
                 plugin: PERMISSIONS_ID.to_owned(),
                 reason: UNANSWERED_PERMISSION_NOTE.to_owned(),
+                content: Some(crate::session::not_run(UNANSWERED_PERMISSION_NOTE)),
             });
             continue;
         }
@@ -633,7 +633,7 @@ fn refused_permission(open: &OpenPermission<'_>) -> CommittedPayload {
         permission_id: open.id.clone(),
         answer: PermissionDecision::Deny,
         by: ApprovalBy::Policy,
-        reason: Some("servo ended before the owner answered".to_owned()),
+        reason: Some("servo ended before the user answered".to_owned()),
     }
 }
 

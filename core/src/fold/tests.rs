@@ -374,24 +374,30 @@ fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
                 call_id: CallId::from("call_1"),
                 plugin: "guard".to_owned(),
                 reason: "not that".to_owned(),
+                content: None,
             },
         ),
     ];
 
     let snapshot = fold(events.clone());
     // The call needs an answer to stay a valid conversation, and the answer
-    // is the veto: the transcript says the same thing the live model was told.
-    assert_eq!(
-        snapshot.messages[2],
-        Message::Tool {
-            tool_call_id: CallId::from("call_1"),
-            content: vec![ContentPart::Text {
-                text: "denied by guard: not that".to_owned()
-            }],
-            is_error: true,
-            annotations: Vec::new(),
-        }
-    );
+    // is the veto: the transcript says the same thing the live model was told. A log from
+    // before the words were in it has them as they were made then, so that a request in it
+    // can still be made again byte for byte.
+    let answer = |text: &str| Message::Tool {
+        tool_call_id: CallId::from("call_1"),
+        content: vec![ContentPart::Text {
+            text: text.to_owned(),
+        }],
+        is_error: true,
+        annotations: Vec::new(),
+    };
+    assert_eq!(snapshot.messages[2], answer("denied by guard: not that"));
+    let mut told = events.clone();
+    if let EventPayload::ToolVetoed { content, .. } = &mut told[3].payload {
+        *content = Some("Not run: not that.".to_owned());
+    }
+    assert_eq!(fold(told).messages[2], answer("Not run: not that."));
     // Recovery and the transcript agree on what is answered, so a resume does
     // not answer the call a second time.
     assert_eq!(

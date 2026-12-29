@@ -474,12 +474,12 @@ async fn a_job_is_not_asked_for_again_once_the_owner_refused_it() {
             .expect("the question is pending");
     };
     let (ran, ()) = tokio::join!(world.invoke("tool act", &held), refusing);
-    assert!(ran.expect_err("refused").contains("the owner refused"));
+    assert!(ran.expect_err("refused").contains("the user refused"));
 
     let ran = world.invoke("tool other", &held).await;
     assert!(
         ran.expect_err("refused")
-            .contains("the owner refused this job already")
+            .contains("the user refused this job already")
     );
     assert_eq!(world.questions(), 1);
 }
@@ -502,8 +502,8 @@ async fn a_job_is_asked_for_again_when_nobody_was_there() {
     let refused = ran.expect("nobody is waited for");
     assert_eq!(
         refused.expect_err("refused"),
-        "`tool act` needs the owner's permission (permission mode manual), and nobody is there \
-         to give it. Nothing on the line ran"
+        "Not run: `tool act` needs the user's permission (permission mode manual), and nobody \
+         is there to give it."
     );
 
     there.send_modify(|now| now.surfaces = 1);

@@ -131,7 +131,7 @@ Every open feature, by priority, with deferred ones last:
 | [F73](roadmap/open/e09-editor.md) | Editor support through the Agent Client Protocol | P3 | M19 | `F157` |
 | [F80](roadmap/open/e11-sdk.md) | Version compatibility | P3 | M19 |  |
 | [F56](roadmap/open/e05-plugins.md) | Web search and fetch | P3 | M20 | `F38` |
-| [F58](roadmap/open/e05-plugins.md) | Dynamic workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
+| [F58](roadmap/open/e05-plugins.md) | Workflows | P3 | M20 | `F5`, `F6`, `F36`, `F54`, `F38` |
 | [F132](roadmap/open/e01-core.md) | Programmatic tool calling (proposed) | P4 | M19 |  |
 | [F176](roadmap/open/e05-plugins.md) | Loops (deferred) | P4 | M20 |  |
 | [F194](roadmap/open/e05-plugins.md) | Reflection | P4 | M20 | `F58`, `F131` |
@@ -161,7 +161,7 @@ Each count links to the file that holds those features:
 | E2 | CLI | [2](roadmap/open/e02-cli.md) | [25](roadmap/delivered/e02-cli.md) |
 | E3 | TUI | [2](roadmap/open/e03-tui.md) | [31](roadmap/delivered/e03-tui.md) |
 | E4 | Execution Engine | [5](roadmap/open/e04-execution.md) | [15](roadmap/delivered/e04-execution.md) |
-| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [27](roadmap/delivered/e05-plugins.md) |
+| E5 | Plugin Runtime | [9](roadmap/open/e05-plugins.md) | [28](roadmap/delivered/e05-plugins.md) |
 | E6 | Evaluation Harness | [2](roadmap/open/e06-evals.md) | [3](roadmap/delivered/e06-evals.md) |
 | E7 | Desktop App | [8](roadmap/open/e07-desktop.md) | [1](roadmap/delivered/e07-desktop.md) |
 | E8 | Web Interface | [3](roadmap/open/e08-web.md) | 0 |

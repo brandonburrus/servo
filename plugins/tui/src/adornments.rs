@@ -2,13 +2,15 @@
 
 use std::sync::{Arc, OnceLock};
 
+use servo_agent_sdk::protocol::{WorkflowAt, workflow_title};
 use servo_agent_sdk::{
     PromptAdornment, PromptAdornmentEnv, PromptAdornmentSlot, PromptAdornmentSpan, Role,
+    display_safe,
 };
 
 use crate::view::{WEDGE, spinner};
 
-/// Whether agents or background jobs are at work and how many of each.
+/// Which workflow runs, and whether agents or background jobs are at work and how many of each.
 struct BackgroundJobs;
 
 impl PromptAdornment for BackgroundJobs {
@@ -21,7 +23,7 @@ impl PromptAdornment for BackgroundJobs {
     }
 
     fn render(&self, env: &PromptAdornmentEnv<'_>) -> Option<Vec<PromptAdornmentSpan>> {
-        if env.agents + env.background_jobs == 0 {
+        if env.agents + env.background_jobs == 0 && env.workflow.is_none() {
             return None;
         }
         let phase = (env.tick / WEDGE) as u8;
@@ -29,6 +31,15 @@ impl PromptAdornment for BackgroundJobs {
             PromptAdornmentSpan::new(spinner(phase).to_string(), Role::Accent),
             PromptAdornmentSpan::new(" ", Role::Dim),
         ];
+        if let Some(running) = env.workflow {
+            spans.push(PromptAdornmentSpan::new("Workflow: ", Role::Dim));
+            let name = workflow_title(&display_safe(&running.name));
+            spans.push(PromptAdornmentSpan::new(name, Role::Workflow));
+            spans.extend(running.at.iter().flat_map(place));
+            if env.agents + env.background_jobs > 0 {
+                spans.push(PromptAdornmentSpan::new(" / ", Role::Faint));
+            }
+        }
         if env.agents > 0 {
             spans.push(PromptAdornmentSpan::new("Agents: ".to_owned(), Role::Dim));
             spans.push(PromptAdornmentSpan::new(
@@ -51,6 +62,26 @@ impl PromptAdornment for BackgroundJobs {
         }
         Some(spans)
     }
+}
+
+/// Where a run is, behind its name: ` (Judge #2)`.
+fn place(at: &WorkflowAt) -> Vec<PromptAdornmentSpan> {
+    let span = |text: &str, role| PromptAdornmentSpan::new(display_safe(text), role);
+    let mut spans = vec![span(" (", Role::Dim)];
+    // The number of a step stands apart, and its sign is dim.
+    match at.step.rsplit_once(" #") {
+        Some((step, number)) => spans.extend([
+            span(&format!("{step} "), Role::Prose),
+            span("#", Role::Dim),
+            span(number, Role::Prose),
+        ]),
+        None => spans.push(span(&at.step, Role::Prose)),
+    }
+    spans.push(span(")", Role::Dim));
+    if at.waits {
+        spans.push(span(" Needs your input", Role::Warn));
+    }
+    spans
 }
 
 fn builtins() -> &'static Vec<Arc<dyn PromptAdornment>> {

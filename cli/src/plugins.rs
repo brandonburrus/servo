@@ -23,7 +23,7 @@ use servo_agent_sdk::{
     Dictation, Frontend, NameSource, OpeningText, Plugin, PluginConfig, PluginListing,
     PluginToggle, PriceTable, PromptAdornment, PromptAdornmentSlot, Registered,
     RegisteredDictation, RegisteredPromptAdornment, RegisteredSlashCommand, RegisteredStatus,
-    Registry, Result, SlashCommandEntry, SlashCommandSource, StatusContribution,
+    Registry, Result, SlashCommandEntry, SlashCommandSource, SnippetReader, StatusContribution,
 };
 
 use crate::args::Fail;
@@ -157,6 +157,8 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     plugins.push(servo_agent_plugin_context_files::plugin());
     plugins.push(servo_agent_plugin_skills::plugin());
+    // After the skills, which keep a name that both have.
+    plugins.push(servo_agent_plugin_workflows::plugin());
     plugins.push(servo_agent_plugin_memory::plugin());
     plugins.push(servo_agent_plugin_search::plugin());
     plugins.push(servo_agent_plugin_github::plugin());
@@ -221,6 +223,8 @@ pub(crate) struct Surface {
     pub(crate) commands: Vec<Arc<SlashCommandEntry>>,
     /// Every prompt adornment the build's plugins registered, in load order.
     pub(crate) prompt_adornments: Vec<Arc<dyn PromptAdornment>>,
+    /// What knows a kind of code, in load order.
+    pub(crate) snippet_readers: Vec<Arc<dyn SnippetReader>>,
     /// Every live status the build's plugins registered, in load order.
     pub(crate) statuses: Vec<Arc<dyn StatusContribution>>,
     /// The source of spoken text a plugin registered, when one did.
@@ -243,6 +247,8 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
     let commands = commands(plugins);
     let prompt_adornments = adornments(plugins);
+    let snippet_readers = contributions.snippet_readers().iter();
+    let snippet_readers = snippet_readers.map(Registered::item_arc).collect();
     let statuses = statuses(plugins);
     let dictations = dictations(plugins);
     contributions
@@ -255,6 +261,7 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             frontend: registered.into_item(),
             commands,
             prompt_adornments,
+            snippet_readers,
             statuses,
             dictations,
         })
@@ -548,6 +555,8 @@ pub(crate) fn register_from(
     load: Load,
 ) -> Result<PluginSet, PluginError> {
     let host = crate::app::host_context(sources).with_extension(pricing.clone());
+    let workflows = crate::workflows::support(settings, &host, sources);
+    let host = host.with_extension(workflows);
     match load {
         Load::Full => block_on(PluginSet::load_in(
             builtins,

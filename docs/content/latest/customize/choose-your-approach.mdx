@@ -15,6 +15,7 @@ solves the problem.
 | The model to know your project's conventions every time | [Context Files](/docs/customize/instructions/) | `AGENTS.md` and rule files in the repository |
 | A repeatable task the model can do on request | [Skills](/docs/customize/skills/) | A skill directory with `SKILL.md` |
 | A helper with its own instructions, model, and limits that you start by name | [Agents](/docs/customize/agents/) | A Markdown file in an `agents/` folder |
+| A plan of several agents and commands that runs the same way each time | [Workflows](/docs/customize/workflows/) | A folder with `WORKFLOW.md` |
 | The model to call an external service's tools | [MCP Servers](/docs/customize/mcp/) | `mcp.servers` or `servo mcp add` |
 | To watch, log, or block actions at a point in a session | [Hooks](/docs/customize/hooks/) | `hooks.handlers` in config |
 | To keep a key out of config and out of model-visible text | [Secrets](/docs/customize/secrets/) | The OS keychain, through `servo secret` |
@@ -31,6 +32,8 @@ solves the problem.
   it is made. To stop a prompt or a tool call from going ahead, you need a hook.
 - A skill runs in your conversation. A custom agent does its task in a conversation
   of its own, and only its answer comes back.
+- A skill leaves the order of the work to the model. A workflow fixes it: Servo starts
+  each step, repeats a loop until its check holds, and hands results on.
 - An MCP server is a program that already exists. A skill that calls a script
   you wrote is simpler when nothing else needs the server.
 - Secrets hold values you might type into config otherwise. Provider keys, MCP

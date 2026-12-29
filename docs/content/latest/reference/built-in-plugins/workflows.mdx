@@ -1,0 +1,185 @@
+---
+title: Workflows
+description: "The workflows plugin: the WORKFLOW.md format, the workflow command, and how a run goes on, fails, and is repaired."
+order: 30
+---
+
+`workflows` runs plans of agents and commands. A plan is a folder with a `WORKFLOW.md`.
+
+```markdown
+---
+name: fix
+description: Fix one thing and check it
+inputs:
+  what (text): What to fix
+---
+
+# Fix
+
+Fix {{what}}.
+
+# Check
+- run: npm test
+```
+
+## Contributions
+
+- The `workflow` command, which the model runs through `bash`. An agent does not have it,
+  apart from `workflow finish` in a step that has `outputs`.
+- A prompt block, `workflows`, with a line for each workflow. A session with no workflow has
+  none.
+- [`/workflows`](/reference/slash-commands/workflows/), and one slash command per workflow,
+  `/<name>`.
+- Colors for a valid workflow that a reply shows in a block of code.
+
+[`servo workflow`](/reference/commands/workflow/) lists, shows, and checks workflows from the
+command line.
+
+## Where workflows are found
+
+| Scope | Folder |
+|---|---|
+| Project | `.servo/workflows/<name>/` under the project root, when the project is trusted |
+| Yours | `workflows/<name>/` under `SERVO_HOME` (`~/.servo` by default) |
+
+A project's workflow is used before yours of the same name, and a warning says so. Links inside
+a project's workflow are not followed. A `WORKFLOW.md` is at most 1 MiB, and a folder at most
+100 MiB with 10,000 files.
+
+## Front matter
+
+| Field | Value |
+|---|---|
+| `name` | Required. The name of the folder: lowercase letters, digits, and hyphens, starting with a letter, up to 32 characters. |
+| `description` | Required. What it does, in one line. |
+| `inputs` | What a run is given, one line each: `name (type): what it is`. After the type, `optional` or `default <value>` lets it be left out. |
+| `limits` | What a run may use: `cost` in US dollars, `tokens`, `requests`, and `time` such as `2h`. |
+| `uses` | Agent definitions and skills from outside the folder: `{ agents: [a], skills: [b] }`. |
+
+### Types
+
+| Type | Value |
+|---|---|
+| `text` | Any text, up to 64 KiB. |
+| `file` | The path of a file. Only for inputs. |
+| `number` | A number. |
+| `yes/no` | `yes` or `no`. |
+| `one of a, b` | One of 2 to 20 choices. |
+| `list` | Up to 1,000 texts, 256 KiB together. |
+| `list of title, risk (one of low, high)` | A list whose entries have fields. A field with no type is a text. |
+
+## Steps
+
+Each heading is a step. It is one of these:
+
+- An agent, which is told the text below the heading. It hands back its `outputs`, or without
+  any its last message as `answer`.
+- A command, with `run`. It gives `passed`, `output`, and `lines`. When it exits with another
+  code than 0, the step fails, unless something reads `passed`. With `outputs`, it has to print
+  one JSON object with a value for each.
+- A group, when there are headings below it.
+
+Steps run one after another. A step in a group cannot be named like another step of the file.
+
+### Settings
+
+| Setting | Meaning |
+|---|---|
+| `outputs: score (number), findings (list)` | The results of the step. |
+| `run: npm test` | Run a command. |
+| `agent: reviewer` | Use an [agent definition](/docs/customize/agents/). |
+| `model: openai/gpt-6.2-sol`, `effort: high` | The model and its reasoning effort. |
+| `skills: a, b` | Skills that the agent has read when it starts. |
+| `read only` | The agent cannot change the project. |
+| `for each: task in Plan.tasks` | Run once for each entry, all at the same time. A list can be written out: `angle in security, speed`. |
+| `repeat: 3 times` | Run that often, one after another. Add `, in parallel` to start all together. |
+| `repeat: up to 5 times, until Judge.score >= 8` | On a group: repeat it until the condition holds. Add `, 2 times in a row` to ask for it in that many rounds. |
+| `at once: 4` | How many entries work at a time. |
+| `steps: in parallel` | On a group: its steps start together. |
+| `if: Sort.kind = bug` | Skip the step unless this holds. |
+| `keep if: most of Judge.real = yes` | With `for each`: hand on only the entries for which it holds, as `kept`. |
+| `stop when: any of Test.passed = yes` | On a group: end it early. |
+| `retry: 2`, `2 or stop`, `2 or skip` | How often a failed step runs again, and what happens then. |
+| `time limit: 10 minutes` | Stop the step after that. A command has 30 minutes when nothing is said. |
+
+A step has `for each` or `repeat`. For both, put one of them on a group around it.
+
+### Values
+
+`{{file}}` is an input and `{{Judge.findings}}` a result. Inside a `for each`, `{{task}}` is the
+entry and `{{task.title}}` one of its fields.
+
+- In a loop, a result is the latest one. `{{all Search.found}}` is every round so far.
+- From outside a `for each`, a result is the list of all entries.
+- In a command, a value is an argument by itself and is written without quotes. Servo quotes it,
+  so a value never becomes a part of the command.
+
+### Conditions
+
+`=`, `!=`, `<`, `<=`, `>`, and `>=` compare a result with a word, a number, or an input. Join
+several with `and` or with `or`, and not with both. A result with many entries needs `any of`,
+`all of`, `none of`, `most of`, or `at least 2 of` in front.
+
+`Build.failed = yes` asks whether a step with `retry: 0 or skip` has failed.
+
+### Other files
+
+- `scripts/check.py` is run by `run: check.py --fast`, with `python3`.
+- `agents/<name>.md` and `skills/<name>/SKILL.md` belong to this workflow only.
+- A link to a file in `references/` or `assets/`, such as `[the rules](references/rules.md)`,
+  becomes its path in the task.
+
+## The `workflow` command
+
+| Command | Effect |
+|---|---|
+| `workflow list` | The workflows, the current run, and past runs. |
+| `workflow guide` | How to write a workflow. |
+| `workflow read <name \| folder>` | Where a workflow is, its `WORKFLOW.md`, and the names of its other files. |
+| `workflow check <name \| folder>` | Say everything that is wrong. Runs nothing. |
+| `workflow start <name \| folder> [input=value]...` | Start one, after you agree. |
+| `workflow show [<step>] [--run <n>] [--json]` | The steps of a run, or one step in full. |
+| `workflow redo <step>` | Run a failed step again. |
+| `workflow finish <step> [name=value]...` | Give the results of a failed step by hand. |
+| `workflow skip <step>` | Go on without a failed step. |
+| `workflow stop` | End the run. |
+
+A folder has to be in the session's temporary folder. A list is given by repeating its name, and
+`name=-` reads a value from standard input. The command exits 0 on success, 2 when it is refused
+or cannot be read, and 1 for any other failure and for a check that found something.
+
+## A run
+
+- Servo copies the folder when a run starts, so an edit counts from the next start.
+- When the model starts a workflow, you are asked in every permission mode. An `allow` entry for
+  `workflow start <name>` under
+  [`permissions.commands`](/reference/configuration/sandbox-and-permissions/) answers for you. A
+  workflow that you start yourself is not asked about.
+- Servo checks the workflow before it runs. When something is wrong, you choose between
+  [running it anyway, a fix, and canceling](/reference/slash-commands/workflows/#the-check-before-a-start).
+- A session runs one workflow at a time. The steps are [agents](/docs/use/agents/) of the
+  session, with its permissions and its sandbox, and share the number of agents that may work at
+  once.
+- The session is told when a step fails, unless `retry` settles it, and when the run ends. With
+  each message of yours it also gets a short summary of the run.
+- A step that failed holds up what needs it. Everything else goes on.
+- A run ends as failed when it reaches one of its `limits`, or after 1,000 steps.
+- Exiting Servo stops the run. After a restart, `workflow show` still has what its steps gave.
+
+## Trust
+
+The workflows of a project are trusted by name, as
+[skills](/reference/commands/trust/#skills-are-trusted-by-name) are. An edit does not end the
+trust. A workflow with a new name is trusted by the yes to its first start.
+
+## Settings
+
+The plugin has no settings of its own. `workflows.disabled: true` turns it off, and nothing of
+it is left: no command, no slash command, and no prompt text.
+
+## Related
+
+- [Workflows guide](/docs/customize/workflows/)
+- [`/workflows`](/reference/slash-commands/workflows/)
+- [`servo workflow`](/reference/commands/workflow/)
+- [Agents plugin](/reference/built-in-plugins/agents/)

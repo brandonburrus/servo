@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use servo_agent_sdk::protocol::WorkflowNews;
 use servo_agent_sdk::view::{
     BlockKind, BlockPart, BlockState, CommandBlock, CommandState, NoteAbout, ReplyBlock,
 };
 use servo_agent_sdk::{
-    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, memory_annotation,
+    ErrorKind, EventPayload, MemoryDid, MemoryTouch, TurnReason, WorkflowState, memory_annotation,
 };
 
 use super::*;
@@ -925,6 +926,35 @@ fn what_is_set_is_a_note_once_the_conversation_has_begun() {
             "note: Model: maker/huge",
         ]
     );
+}
+
+#[test]
+fn what_a_workflow_did_is_a_note_and_other_records_of_plugins_are_not_shown() {
+    let mut script = Script::new();
+    for (plugin, news) in [
+        (
+            "workflows",
+            WorkflowNews::started("review-change", 1, vec!["Look".to_owned()]),
+        ),
+        (
+            "workflows",
+            WorkflowNews::step_failed("review-change", 1, "Look", None, "no answer"),
+        ),
+        (
+            "other",
+            WorkflowNews::ended("other", 1, WorkflowState::Finished, 1),
+        ),
+    ] {
+        let (kind, data) = news.event();
+        script.log(json!({"type": "plugin.event", "plugin": plugin, "kind": kind, "data": data}));
+    }
+    let lines = script.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[0].starts_with("note: ") && lines[0].contains("Review Change workflow"),
+        "{lines:?}"
+    );
+    assert!(lines[1].ends_with("Look failed. No answer"), "{lines:?}");
 }
 
 #[test]

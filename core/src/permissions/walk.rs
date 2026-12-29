@@ -20,6 +20,9 @@ use super::links::plain;
 use super::old_bash;
 use super::reader::Setting;
 
+/// The longest word of a line that a reason quotes, in characters.
+const LONGEST_SHOWN: usize = 60;
+
 /// How many times over a line may run text as code, or one command another.
 const DEEPEST: usize = 40;
 /// How much work one line may ask for. Repeated wrappers and braces can make a
@@ -128,6 +131,8 @@ pub(super) enum Stdin {
 
 pub(super) struct Walker<'a> {
     pub(super) setting: &'a Setting,
+    /// The whole line, which every [`Span`] is a place in.
+    line: &'a str,
     pub(super) reading: Reading,
     /// The variables set so far, and whether each was only ever set to a number.
     pub(super) names: HashMap<String, bool>,
@@ -154,13 +159,13 @@ pub(super) struct Walker<'a> {
 
 impl<'a> Walker<'a> {
     pub(super) fn read_line(line: &str, setting: &Setting) -> Reading {
-        Self::read(setting, |walker, scope| {
+        Self::read(line, setting, |walker, scope| {
             walker.text(line, scope);
         })
     }
 
     pub(super) fn read_command(argv: &[String], setting: &Setting) -> Reading {
-        Self::read(setting, |walker, scope| {
+        Self::read("", setting, |walker, scope| {
             let words = argv
                 .iter()
                 .map(|word| Word::new(Text::Known(word.clone()), None))
@@ -171,8 +176,8 @@ impl<'a> Walker<'a> {
 
     /// Reading takes two passes when the line sets a variable to a number: only
     /// at its end is it known that nothing sets it to something else.
-    fn read(setting: &Setting, walk: impl Fn(&mut Walker<'_>, &Scope)) -> Reading {
-        let first = Walker::pass(setting, HashSet::new(), &walk);
+    fn read(line: &str, setting: &Setting, walk: impl Fn(&mut Walker<'_>, &Scope)) -> Reading {
+        let first = Walker::pass(line, setting, HashSet::new(), &walk);
         let numbers: HashSet<String> = first
             .names
             .into_iter()
@@ -181,10 +186,11 @@ impl<'a> Walker<'a> {
         if numbers.is_empty() {
             return first.reading;
         }
-        Walker::pass(setting, numbers, &walk).reading
+        Walker::pass(line, setting, numbers, &walk).reading
     }
 
     fn pass<'b>(
+        line: &'b str,
         setting: &'b Setting,
         numbers: HashSet<String>,
         walk: &impl Fn(&mut Walker<'_>, &Scope),
@@ -192,6 +198,7 @@ impl<'a> Walker<'a> {
         let start = vec![Some(setting.dir.clone())];
         let mut walker = Walker {
             setting,
+            line,
             reading: Reading::default(),
             names: HashMap::new(),
             numbers,
@@ -231,6 +238,32 @@ impl<'a> Walker<'a> {
         self.reading
             .unreadable
             .get_or_insert_with(|| why.to_owned());
+    }
+
+    /// The same for the word at `at` after `program`, which leaves open what runs.
+    pub(super) fn fail_at(&mut self, program: &str, words: &[Word], at: usize) {
+        let why = match words.get(at) {
+            Some(word) if word.known().is_some() => {
+                let option = self.quoted(word);
+                format!("{option} is an option of `{program}` that Servo does not know")
+            }
+            Some(word) => {
+                let word = self.quoted(word);
+                format!("{word} after `{program}` is only known when it runs")
+            }
+            None => format!("`{program}` ends too early"),
+        };
+        self.fail(&why);
+    }
+
+    /// A word as the line has it, where that is short and plain enough to show.
+    pub(super) fn quoted(&self, word: &Word) -> String {
+        let written = word.at.and_then(|(start, end)| self.line.get(start..end));
+        let shown = written.or(word.known()).filter(|text| {
+            text.chars().count() <= LONGEST_SHOWN
+                && !text.contains(|letter: char| letter == '`' || letter.is_control())
+        });
+        shown.map_or_else(|| "a word".to_owned(), |text| format!("`{text}`"))
     }
 
     /// Whether there is room for `amount` more work.
