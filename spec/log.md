@@ -5,6 +5,16 @@
 - Sessions open sooner, by owner request: the [process of a terminal's first session](tech/detached-sessions.md#finding-and-starting-a-host) starts with
   the terminal, the [GitHub remote](tech/github.md#which-repository) is read without starting `git`, and what goes before the log
   [waits for the log's sync](tech/sessions.md#event-log) to reach the drive on macOS.
+- The owner can sign in to GitHub [from the terminal and a shell](tech/github.md#from-the-terminal) (`S994`), with `/github`, `servo github`, or when
+  `/auto-merge` needs a login, from a mock that they approved. A question on a page can hold a code to copy, and end by itself.
+- In auto-merge [the model looks after the pull request](tech/auto-merge.md#while-it-is-on) ([ADR-0147](adr/0147-the-model-looks-after-its-pull-request.md), `S1003`), by owner
+  decision: it pushes, replies, resolves, and runs a flaky check again, with commands that work in every turn. Servo wakes it for what is new, keeps the guardrails, and merges.
+  Before, Servo did those steps after each turn, and took a turn that had pushed by itself for one that did nothing. **Breaking**: `auto_merge.reply` is on by default,
+  `auto-merge fixed` and `leave` are gone, commits from the owner's own turns are no longer pushed by themselves, a change in `.github/` is pushed without a question, and the record `auto_merge.fix` is `auto_merge.push`.
+- The model hears that [the branch is out of date](tech/auto-merge.md#when-the-branch-is-out-of-date) and merges the base branch itself (`S1002`), in the push of a fix where there is one.
+  Before, GitHub merged it after the fix, and every check ran twice.
+- An Agent Plugin can be added and updated when the owner's git settings [send `https` addresses to `ssh`](tech/agent-plugins.md#installing). It is
+  still fetched over `https` alone.
 - A pull request can merge without the newest `main`, and CodeQL scans `main` at night and not each push
   ([ADR-0145](adr/0145-main-tests-what-was-merged-together.md)), by owner decision. `main` tests its newest commit, one run at a time.
 - The coverage run [writes far less](tech/quality.md#testing-strategy), which the session tests likely failed at random over.
@@ -59,7 +69,7 @@
 - The terminal [does not move to blocks](tech/rpc.md#the-conversation-as-blocks) (`S718`, [ADR-0138](adr/0138-the-terminal-keeps-drawing-from-events.md)), by owner decision. A test holds it and what an app shows to the
   same words. An app can ask for [the pull request of each branch](tech/github.md#pull-requests-by-branch) with `workspaces.pulls` (part of `S882`).
 - An app can [sign the owner in to GitHub](tech/github.md#signing-in) without `gh` (`S882`). By owner decision that app can also write, so that
-  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal is left (`S994`).
+  auto-merge [needs no `gh` either](tech/auto-merge.md#logins) ([ADR-0144](adr/0144-servos-sign-in-can-write.md), `S993`). Signing in from the terminal followed (`S994`).
 - [`servo acp`](tech/editors.md) (`F73`) runs Servo in editors: sessions, replies, questions, changes, menus, and the editor's MCP servers (`S196`, `S959`, `S956`,
   `S957`). `servo rpc` has [what it needed](tech/editors.md#what-servo-rpc-gains). `session/close` became `end` in `sessions.close`, because only the host knows who else has the session open.
   The owner tried it in Zed and had two things changed: commands that an editor can't show are not offered, and neither are decision models. Trying it in a JetBrains IDE is left (`S197`).

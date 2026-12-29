@@ -37,15 +37,7 @@ fn each_word_turns_on_what_it_names_and_nothing_else() {
         ),
         (
             "all merge=ask",
-            start(
-                &[],
-                Some(|set| {
-                    *set = Settings {
-                        reply: true,
-                        ..Settings::default()
-                    };
-                }),
-            ),
+            start(&[], Some(|set| *set = Settings::default())),
         ),
     ];
     for (typed, asked) in cases {

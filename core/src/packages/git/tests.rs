@@ -212,3 +212,46 @@ fn an_error_keeps_a_login_to_itself() {
     assert!(!said.contains("pw") && !said.contains('\x1b'), "{said}");
     assert_eq!(super::said(b""), "git failed without a word");
 }
+
+/// Set for a run of a test in a process of its own, to the address that it fetches from.
+const ADDRESS: &str = "SERVO_TEST_GIT_ADDRESS";
+
+/// Run the test called `name` once more, as an owner whose git settings are `settings`.
+fn run_with_settings(name: &str, settings: &str, address: &str) {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(home.path().join(".gitconfig"), settings).unwrap();
+    let ran = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("packages::git::tests::{name}")])
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env(ADDRESS, address)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "{settings}: {said}"
+    );
+}
+
+#[test]
+fn settings_that_send_an_address_to_ssh_do_not_stop_a_fetch() {
+    if let Ok(address) = std::env::var(ADDRESS) {
+        let address = Address::stored(&address).unwrap();
+        let scratch = || tempfile::tempdir().unwrap().keep();
+        let first = fetch(&scratch(), &address, &Ref::Default).unwrap();
+        fetch_within(&scratch(), &address, &Ref::Default, &first.commit).unwrap();
+        return;
+    }
+    let repo = Repo::new(&[("a", "1")]);
+    let below = format!("file://{}", repo.dir.path().display());
+    let address = format!("{below}/repo");
+    let name = "settings_that_send_an_address_to_ssh_do_not_stop_a_fetch";
+    for part in ["file://", &below] {
+        let ssh = format!("[url \"ssh://git@example.invalid/\"]\ninsteadOf = \"{part}\"\n");
+        run_with_settings(name, &ssh, &address);
+    }
+    // One that stays on the protocol is followed.
+    let mirror = format!("[url \"{below}/\"]\ninsteadOf = file:///nowhere/\n");
+    run_with_settings(name, &mirror, "file:///nowhere/repo");
+}

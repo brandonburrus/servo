@@ -176,7 +176,7 @@ fn runs(pid: u32) -> bool {
     !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
-fn eventually(what: &str, so: impl Fn() -> bool) {
+fn eventually(what: &str, mut so: impl FnMut() -> bool) {
     let give_up = Instant::now() + PATIENCE;
     while !so() {
         assert!(Instant::now() < give_up, "never so: {what}");

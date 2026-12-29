@@ -13,9 +13,9 @@ fn nothing_is_chosen_until_a_setting_is_there() {
     assert_eq!(read(json!({})).expect("fine"), Config::default());
     let limits = read(json!({ "limits": { "fixes": 9 } })).expect("fine");
     assert_eq!((limits.defaults, limits.limits.fixes), (None, 9));
-    let chosen = read(json!({ "reply": true, "merge": "none" })).expect("fine");
+    let chosen = read(json!({ "reply": false, "merge": "none" })).expect("fine");
     let expected = Settings {
-        reply: true,
+        reply: false,
         merge: Merge::None,
         ..Settings::default()
     };
@@ -49,7 +49,7 @@ fn a_sentence_says_what_it_does() {
         ci: true,
         ..Settings::NOTHING
     };
-    assert_eq!(one.says(), "fixes failed checks, doesn't merge");
+    assert_eq!(one.says(), "looks after failed checks, doesn't merge");
     let two = Settings {
         conflicts: true,
         merge: Merge::Auto,
@@ -57,23 +57,7 @@ fn a_sentence_says_what_it_does() {
     };
     assert_eq!(
         two.says(),
-        "fixes merge conflicts and failed checks, merges once it is ready"
-    );
-    assert!(
-        !Settings {
-            resolve: true,
-            reply: true,
-            ..one
-        }
-        .resolves()
-    );
-    assert!(
-        !Settings {
-            resolve: true,
-            reply: true,
-            ..one
-        }
-        .replies()
+        "looks after failed checks and conflicts, merges once it is ready"
     );
 }
 
