@@ -6,6 +6,7 @@
 //! group guard and reap machinery comes from the SDK, so a confined command is
 //! stopped on timeout and reconciled on resume exactly like an unconfined one.
 
+mod ahead;
 mod audit;
 mod broker;
 mod caches;
@@ -17,6 +18,8 @@ mod grant;
 mod layout;
 mod listen;
 mod profile;
+
+pub use ahead::follow_ahead;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

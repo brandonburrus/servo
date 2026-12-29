@@ -21,9 +21,9 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
@@ -428,7 +428,23 @@ pub struct ProjectWalk {
     /// Whether an earlier start found it. It then lacks what was added since where a start
     /// opens nothing, so it can only say that a project is trusted ([`TrustReview::is_settled`]).
     is_kept: bool,
+    /// When the folders where a start opens files were last looked through for others.
+    #[serde(default)]
+    looked: Option<Looked>,
 }
+
+/// A look for files that are not in what was found, made by the process that began a start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Looked {
+    /// Before it began.
+    at: SystemTime,
+    /// The folders that it was made for a start in.
+    from: BTreeSet<PathBuf>,
+}
+
+/// How long the next process of a start goes by such a look. Between looking and opening
+/// what was found, any process leaves some time in which a file can be added.
+const LOOK_STAYS: Duration = Duration::from_secs(1);
 
 impl ProjectWalk {
     /// The walk of the project at `root` that failed with `error`.
@@ -436,7 +452,27 @@ impl ProjectWalk {
         Self {
             found: BTreeMap::from([(root.0.clone(), Err(error))]),
             is_kept: false,
+            looked: None,
         }
+    }
+
+    /// The same, looked through at `at` for a start in `cwd`. That covers one in the root too,
+    /// and in the main checkout of a worktree.
+    pub(crate) fn looked(mut self, at: SystemTime, cwd: &Path) -> Self {
+        let checkouts = self.found.keys().cloned();
+        // The next process can be told of the folder by its real path.
+        let real = fs::canonicalize(cwd).ok();
+        let from = checkouts.chain([cwd.to_path_buf()]).chain(real).collect();
+        self.looked = Some(Looked { at, from });
+        self
+    }
+
+    /// When a look for a start in `cwd` was made that still counts, which makes one of its own
+    /// needless.
+    pub(crate) fn just_looked(&self, cwd: &Path) -> Option<SystemTime> {
+        let looked = self.looked.as_ref()?;
+        let is_new = looked.at.elapsed().is_ok_and(|since| since < LOOK_STAYS);
+        (is_new && looked.from.contains(cwd)).then_some(looked.at)
     }
 
     /// The same, as found by an earlier start when `is_kept`.
@@ -463,9 +499,15 @@ impl ProjectWalk {
             None => None,
         };
         let still = found.and_then(|files| {
-            let opened = opened_files(root.as_path(), cwd).ok()?;
-            let known = opened.iter().all(|file| files.binary_search(file).is_ok())
-                && knows_linked_skills(root.as_path(), files);
+            let is_found = |file: &String| files.binary_search(file).is_ok();
+            // Config can name hooks and servers, so a new one is looked for in any case.
+            let known = if self.just_looked(cwd).is_some() {
+                let configs = opened_configs(root.as_path(), cwd).ok()?;
+                configs.iter().all(is_found)
+            } else {
+                let opened = opened_files(root.as_path(), cwd).ok()?;
+                opened.iter().all(is_found) && knows_linked_skills(root.as_path(), files)
+            };
             // One that is gone, or cannot be read, is for the walk to judge.
             known.then(|| project_digest(root.as_path(), files.clone()).ok())?
         });
@@ -496,6 +538,7 @@ impl From<&TrustReview> for ProjectWalk {
         Self {
             found: found.collect(),
             is_kept: false,
+            looked: None,
         }
     }
 }
@@ -517,17 +560,28 @@ fn project_files_within(
     limit: usize,
     threads: Threads,
 ) -> Result<Vec<String>, TrustError> {
-    let worktrees = linked_worktrees(root);
+    let worktrees = Worktrees::of(root);
     files_below(root, limit, threads, &|directory, files| {
         read_directory(root, directory, &worktrees, files)
     })
+}
+
+/// The config files that a start in `cwd` opens in the project at `root`.
+fn opened_configs(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
+    let cwd = fs::canonicalize(cwd).map_err(|error| content_error(cwd, error))?;
+    let cwd = cwd.strip_prefix(root).unwrap_or(Path::new(""));
+    let mut files = Vec::new();
+    for folder in cwd.ancestors() {
+        add_file(root, &folder.join(PROJECT_FILE), &mut files)?;
+    }
+    Ok(files)
 }
 
 /// The trust files in the directories below `root` where a start in `cwd` opens files.
 fn opened_files(root: &Path, cwd: &Path) -> Result<Vec<String>, TrustError> {
     let cwd = fs::canonicalize(cwd).map_err(|error| content_error(cwd, error))?;
     let cwd = cwd.strip_prefix(root).unwrap_or(Path::new(""));
-    let worktrees = linked_worktrees(root);
+    let worktrees = Worktrees::of(root);
     files_below(
         root,
         MAX_PROJECT_DIRS,
@@ -887,6 +941,27 @@ fn read_git_pointer(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// The linked worktrees of the repository at a root, read once something is in a place where
+/// one could be.
+struct Worktrees {
+    root: PathBuf,
+    registered: OnceLock<BTreeSet<PathBuf>>,
+}
+
+impl Worktrees {
+    fn of(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            registered: OnceLock::new(),
+        }
+    }
+
+    fn contains(&self, canonical: &Path) -> bool {
+        let registered = self.registered.get_or_init(|| linked_worktrees(&self.root));
+        registered.contains(canonical)
+    }
+}
+
 /// The canonical roots of the linked worktrees registered with the repository at
 /// `root`. A registry that cannot be read names none, so the walk covers more.
 fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
@@ -901,14 +976,39 @@ fn linked_worktrees(root: &Path) -> BTreeSet<PathBuf> {
     let Ok(registered) = fs::read_dir(common.join("worktrees")) else {
         return BTreeSet::new();
     };
-    registered
-        .filter_map(|entry| {
-            let admin = entry.ok()?.path();
-            let back = read_git_pointer(&admin.join("gitdir"))?;
-            fs::canonicalize(admin.join(back.trim()).parent()?).ok()
-        })
-        .collect()
+    let admins: Vec<PathBuf> = registered
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
+    let checkout = &|admin: &PathBuf| {
+        let back = read_git_pointer(&admin.join("gitdir"))?;
+        fs::canonicalize(admin.join(back.trim()).parent()?).ok()
+    };
+    // Each takes a few reads of the disk, and a project can have dozens.
+    let threads =
+        thread::available_parallelism().map_or(1, |runs| runs.get().min(MAX_WALK_THREADS));
+    let share = admins.len().div_ceil(threads).max(WORKTREES_PER_THREAD);
+    thread::scope(|scope| {
+        let mut shares = admins.chunks(share);
+        let own = shares.next().unwrap_or_default();
+        let others: Vec<_> = shares
+            .map(|share| {
+                let read = move || share.iter().filter_map(checkout).collect::<Vec<_>>();
+                (share, thread::Builder::new().spawn_scoped(scope, read).ok())
+            })
+            .collect();
+        let mut checkouts: BTreeSet<PathBuf> = own.iter().filter_map(checkout).collect();
+        for (share, reading) in others {
+            match reading.map(thread::ScopedJoinHandle::join) {
+                Some(Ok(read)) => checkouts.extend(read),
+                _ => checkouts.extend(share.iter().filter_map(checkout)),
+            }
+        }
+        checkouts
+    })
 }
+
+/// How many linked worktrees one thread reads before another helps.
+const WORKTREES_PER_THREAD: usize = 8;
 
 /// The main checkout of the repository that has `root` as a registered linked
 /// worktree. `None` for anything else: a main checkout, a submodule, a worktree of
@@ -1096,7 +1196,7 @@ fn is_skipped_worktree(
     path: &Path,
     relative: &Path,
     canonical: &Path,
-    worktrees: &BTreeSet<PathBuf>,
+    worktrees: &Worktrees,
 ) -> bool {
     let under_worktrees_dir = relative
         .ancestors()
@@ -1205,7 +1305,7 @@ impl Directory {
 fn read_directory(
     root: &Path,
     directory: &Arc<Directory>,
-    worktrees: &BTreeSet<PathBuf>,
+    worktrees: &Worktrees,
     files: &mut Vec<String>,
 ) -> Result<Vec<Arc<Directory>>, TrustError> {
     let path = root.join(&directory.relative);

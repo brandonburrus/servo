@@ -465,7 +465,10 @@ fn a_host_does_not_walk_what_was_walked_for_it() {
             }
 
             // It is read as it is now, and one that changed is not what was trusted.
-            let walk = walked(&checkouts.main());
+            // The look of the terminal counts for a moment, and this start comes after that.
+            let mut walk = serde_json::to_value(walked(&checkouts.main())).expect("JSON");
+            walk["looked"] = serde_json::Value::Null;
+            let walk = serde_json::from_value(walk).expect("a walk");
             checkouts.add_skill();
             let start = Start {
                 walk,

@@ -91,6 +91,7 @@ impl KnownFiles {
             let walk = ProjectWalk {
                 found,
                 is_kept: true,
+                looked: None,
             };
             taken = Some((walk, Claim { mark, roots }));
             Some(())

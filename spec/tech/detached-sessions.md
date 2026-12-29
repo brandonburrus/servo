@@ -528,7 +528,9 @@ A key that the owner pastes goes to the keychain and never over the connection.
 **The host of a terminal's first session starts with the terminal**, so that the two starts overlap. It
 stops at step 1: it knows of no project, opens no file of its folder, and takes no lock until it is told.
 What it does while it waits only saves time: it compiles the patterns of secrets, and lists the names on
-`PATH` and those below its folder, to know later whether a subdirectory has context files. It is used when
+`PATH` and those below its folder, to know later whether a subdirectory has context files. On macOS it also
+follows the links to the paths of the home that the [sandbox](executors.md) names. The session uses those
+when they are less than 2 seconds old, as if it had started that much earlier. It is used when
 the terminal is still in the folder that it was started in, and only for a session that opens on screen. It
 ends when its standard input closes, with the terminal at the latest, or as soon as the session turns out to
 run in another host.
@@ -536,7 +538,9 @@ run in another host.
 The host of the first session is told how the project's config is to be read and where its trust files
 are, so that the project is [walked once](config.md). It is told nothing of what is in them. It reads
 them and the trust store itself, so a file that changed in between is not trusted, and it walks the
-project when one is gone or a new one is in a place where a start opens files. For a session that the
+project when one is gone or a new one is in a place where a start opens files. For a second it goes by the
+terminal's look for new ones, and only looks for new config itself
+([ADR-0153](../adr/0153-a-host-goes-by-the-terminals-look.md)). For a session that the
 same terminal opens later, the host makes the walk. The files can be ones that [an earlier start](config.md) found, and
 the host then walks the project whenever they do not show that it is trusted.
 

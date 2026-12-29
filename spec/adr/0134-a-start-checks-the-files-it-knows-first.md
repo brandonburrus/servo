@@ -13,7 +13,8 @@ generated: { by: "claude-code/1.0", at: "2026-12-28T00:00:00Z" }
 **Date**: 2026-12-28
 **Deciders**: @brandonburrus
 **Amends**: [ADR-0043](0043-content-bound-trust-and-host-enforced-narrowing.md), [ADR-0097](0097-draw-before-trust.md)
-**Amended by**: [ADR-0151](0151-sessions-of-apps-check-the-files-they-know-first.md)
+**Amended by**: [ADR-0151](0151-sessions-of-apps-check-the-files-they-know-first.md),
+[ADR-0153](0153-a-host-goes-by-the-terminals-look.md)
 
 ## Context
 

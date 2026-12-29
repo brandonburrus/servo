@@ -1,7 +1,7 @@
 //! What a loaded configuration holds: the settings types, the sources they are
 //! read from, and the questions a [`Config`] answers about its own values.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use servo_agent_sdk::GivenServers;
 
@@ -2410,7 +2410,9 @@ impl Sources {
             return ProjectWalk::default();
         };
         match &held.outcome {
-            Ok(review) => ProjectWalk::from(&**review).kept(held.is_kept),
+            Ok(review) => ProjectWalk::from(&**review)
+                .kept(held.is_kept)
+                .looked(held.at, &self.cwd),
             // The project was walked, and it was the store that could not be read.
             Err(error) if error.project().is_some() => ProjectWalk::default(),
             Err(error) => ProjectWalk::refused(&held.root, error.clone()),
@@ -2573,15 +2575,17 @@ impl Sources {
 
     /// The review of the project at `root` through `walk`.
     fn of_walk(&self, root: ProjectRoot, walk: &ProjectWalk) -> Held {
+        let at = walk.just_looked(&self.cwd).unwrap_or_else(SystemTime::now);
         let store = TrustStore::for_env(&self.env);
         match walk.content(root.clone(), &self.cwd) {
-            Ok(content) => Held::of(store, content, walk, self.run_trust.as_ref()),
+            Ok(content) => Held::of(store, content, walk, self.run_trust.as_ref(), at),
             Err(error) => Held {
                 root,
                 store: store_path(&store),
                 outcome: Err(error),
                 is_kept: false,
                 search: None,
+                at,
             },
         }
     }
@@ -2630,6 +2634,8 @@ pub(super) struct Held {
     is_kept: bool,
     /// The search that is left to do for it.
     search: Option<PendingSearch>,
+    /// From before the folders were looked through that a start opens files in.
+    at: SystemTime,
 }
 
 impl Held {
@@ -2638,6 +2644,7 @@ impl Held {
         content: ProjectContent,
         walk: &ProjectWalk,
         run: Option<&RunTrust>,
+        at: SystemTime,
     ) -> Self {
         let root = content.root().clone();
         Self {
@@ -2649,6 +2656,7 @@ impl Held {
             root,
             is_kept: false,
             search: None,
+            at,
         }
     }
 }
